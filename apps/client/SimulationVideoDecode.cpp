@@ -49,6 +49,7 @@ SimulationVideoDecode::SimulationVideoDecode(transport::UdpVideoReceiver &receiv
         updateDisplay(state, false);
         emit statusChanged(statusText(state));
         refreshRates();
+        emit receiveHealthChanged(receiveHealth());
     });
     connect(&receiver, &transport::UdpVideoReceiver::statusChanged, this, [this, &receiver] {
         if (receiver.status().state != video::UdpVideoState::Bound) {
@@ -74,6 +75,7 @@ SimulationVideoDecode::SimulationVideoDecode(transport::UdpVideoReceiver &receiv
         refresh_.start();
         refreshRates();
         emit statusChanged(statusText(decoder_.status()));
+        emit receiveHealthChanged(receiveHealth());
     });
     connect(&receiver, &transport::UdpVideoReceiver::frameAssembled, this,
             [this](quint16, const QByteArray &bytes, const QString &address, quint16 port) {
@@ -177,6 +179,19 @@ QJsonObject SimulationVideoDecode::diagnosticSnapshot()
         {"error_present", !status.error.isEmpty()}, {"diagnostic_present", !status.diagnostic.isEmpty()}};
 }
 
+video::VideoReceiveHealth SimulationVideoDecode::receiveHealth() const
+{
+    if (!refresh_.isActive()) return {};
+    const auto state = decoder_.status();
+    const bool waiting = state.phase == video::HevcStreamPhase::WaitingForPicture;
+    if (!state.error.isEmpty()) return {video::VideoReceiveState::Error, waiting, state.error};
+    if (!currentFrame_.isValid()) return {video::VideoReceiveState::Waiting, waiting, {}};
+    const auto now = Clock::now();
+    const bool expired = stale_ || waiting || now - lastInput_ >= FrameTimeout
+        || now - lastOutput_ >= FrameTimeout;
+    return {expired ? video::VideoReceiveState::Stale : video::VideoReceiveState::Playing, waiting, {}};
+}
+
 void SimulationVideoDecode::deliverCurrentFrame()
 {
     if (!sink_)
@@ -222,6 +237,7 @@ void SimulationVideoDecode::presentLatest()
         }
     }
     updateDisplay(decoder_.status(), true);
+    emit receiveHealthChanged(receiveHealth());
 }
 
 void SimulationVideoDecode::updateDisplay(const video::HevcStreamStatus &state, bool newFrame)
@@ -317,6 +333,7 @@ void SimulationVideoDecode::stop()
     emit decodeRateChanged(QStringLiteral("最近 1 秒解码输出：—"));
     emit presentationRateChanged(QStringLiteral("最近 1 秒控件交付：—"));
     emit statusChanged(QStringLiteral("本机模拟解码 · 已停止 · 已解码 0 帧"));
+    emit receiveHealthChanged(receiveHealth());
 }
 
 } // namespace rm27::client

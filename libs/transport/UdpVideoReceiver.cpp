@@ -90,6 +90,7 @@ void UdpVideoReceiver::closeSocket()
     notification_.stop();
     expiry_.stop();
     status_.lastValidPacketAt.invalidate();
+    status_.lastCompletedFrameAt.invalidate();
     packetRate_.clear();
     status_.validPacketsLastSecond = 0;
     frameRate_.clear();
@@ -185,6 +186,7 @@ void UdpVideoReceiver::drain()
                     QByteArrayView(bytes + video::VideoHeaderBytes, length - video::VideoHeaderBytes), sessionClock_.elapsed());
                 status_.assembly = assembler_.stats();
                 if (frame) {
+                    status_.lastCompletedFrameAt.start();
                     status_.completedFramesLastSecond = frameRate_.record(sessionClock_.elapsed());
                     status_.lastFrame = video::UdpFrameInfo{header.frameId, frame->size(), address, senderPort};
                     emit frameAssembled(header.frameId, *frame, address, senderPort);

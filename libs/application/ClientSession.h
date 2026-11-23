@@ -22,6 +22,8 @@ public:
     bool hasSnapshot() const { return hasSnapshot_; }
     bool active() const { return active_; }
     const domain::BasicState &basicState() const { return basicState_; }
+    bool identityRejected() const { return identityRejected_; }
+    std::optional<std::uint32_t> rejectedRobotId() const { return rejectedRobotId_; }
     int robotId() const { return robotId_; }
     domain::OperatorSeat seat() const { return seat_; }
     const QString &actionFeedback() const { return actionFeedback_; }
@@ -58,6 +60,8 @@ private:
     bool active_ = false;
     quint64 startGeneration_ = 0;
     domain::BasicState basicState_;
+    bool identityRejected_ = false;
+    std::optional<std::uint32_t> rejectedRobotId_;
     int robotId_ = 1;
     domain::OperatorSeat seat_ = domain::OperatorSeat::Unspecified;
     QString actionFeedback_;

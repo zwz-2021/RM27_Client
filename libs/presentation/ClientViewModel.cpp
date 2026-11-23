@@ -132,13 +132,19 @@ ClientViewModel::ClientViewModel(application::ClientSession &session,
             this, &ClientViewModel::actionFeedbackChanged);
     udpPacketAgeRefresh_.setInterval(200);
     connect(&udpPacketAgeRefresh_, &QTimer::timeout, this, &ClientViewModel::udpPacketAgeChanged);
+    connect(this, &ClientViewModel::stateChanged, this, &ClientViewModel::refreshSelfCheck);
+    connect(this, &ClientViewModel::basicStateChanged, this, &ClientViewModel::refreshSelfCheck);
+    connect(this, &ClientViewModel::identityChanged, this, &ClientViewModel::refreshSelfCheck);
+    connect(this, &ClientViewModel::udpChanged, this, &ClientViewModel::refreshSelfCheck);
+    connect(this, &ClientViewModel::udpPacketAgeChanged, this, &ClientViewModel::refreshSelfCheck);
+    refreshSelfCheck();
 }
 
 void ClientViewModel::setUdpStatus(const video::UdpVideoStatus &status)
 {
     udpStatus_ = status;
     // Packet notifications refresh the label during traffic. Keep it ticking through silence.
-    if (mode_ == domain::RunMode::Simulation && status.lastValidPacketAt.isValid())
+    if (status.lastValidPacketAt.isValid())
         udpPacketAgeRefresh_.start();
     else
         udpPacketAgeRefresh_.stop();
@@ -594,7 +600,8 @@ QVariantMap ClientViewModel::basicEvidence() const
             {QStringLiteral("units"), unitsSummary()}, {QStringLiteral("topics"), topicStates()},
             {QStringLiteral("diagnostic"), diagnosticText()},
             {QStringLiteral("moduleStatus"), moduleStatusText()},
-            {QStringLiteral("modulesSummary"), moduleSummary()}, {QStringLiteral("moduleRows"), moduleRows()}};
+            {QStringLiteral("modulesSummary"), moduleSummary()}, {QStringLiteral("moduleRows"), moduleRows()},
+            {QStringLiteral("selfCheck"), selfCheckRows()}, {QStringLiteral("selfCheckSummary"), selfCheckSummary()}};
 }
 
 QString ClientViewModel::startupError() const { return startupError_; }

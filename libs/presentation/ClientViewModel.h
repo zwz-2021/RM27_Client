@@ -3,6 +3,7 @@
 #include "application/ClientSession.h"
 #include "domain/RunMode.h"
 #include "video/UdpVideoStatus.h"
+#include "video/VideoReceiveHealth.h"
 
 #include <QObject>
 #include <QString>
@@ -64,6 +65,8 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString moduleSummary READ moduleSummary NOTIFY basicStateChanged)
     Q_PROPERTY(QVariantList moduleRows READ moduleRows NOTIFY basicStateChanged)
     Q_PROPERTY(QVariantList topicStates READ topicStates NOTIFY basicStateChanged)
+    Q_PROPERTY(QVariantList selfCheckRows READ selfCheckRows NOTIFY selfCheckChanged)
+    Q_PROPERTY(QString selfCheckSummary READ selfCheckSummary NOTIFY selfCheckChanged)
 
 public:
     ClientViewModel(application::ClientSession &session,
@@ -124,6 +127,9 @@ public:
     QString moduleSummary() const;
     QVariantList moduleRows() const;
     QVariantList topicStates() const;
+    QVariantList selfCheckRows() const { return selfCheckRows_; }
+    QString selfCheckSummary() const;
+    void setVideoReceiveHealth(const video::VideoReceiveHealth &health);
 
     // Read-only evidence from the same projection displayed by QML.
     Q_INVOKABLE QVariantMap basicEvidence() const;
@@ -149,8 +155,11 @@ signals:
     void personalConfigPathChanged();
     void configFeedbackChanged();
     void snapshotSaveChanged();
+    void selfCheckChanged();
 
 private:
+    QVariantList buildSelfCheckRows() const;
+    void refreshSelfCheck();
     application::ClientSession &session_;
     std::optional<domain::RunMode> mode_;
     QString startupError_;
@@ -162,6 +171,8 @@ private:
     std::function<QString(int)> saveConfig_;
     QString configFeedback_;
     video::UdpVideoStatus udpStatus_;
+    video::VideoReceiveHealth videoReceiveHealth_;
+    QVariantList selfCheckRows_;
     QTimer udpPacketAgeRefresh_;
     QString videoDecodeText_;
     QString videoDecodeRateText_;

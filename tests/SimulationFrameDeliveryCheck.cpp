@@ -71,6 +71,9 @@ private slots:
                 ++displayed;
         });
         QString status, rate, presentationRate;
+        auto healthState = rm27::video::VideoReceiveState::Stopped;
+        connect(&decode, &SimulationVideoDecode::receiveHealthChanged, this,
+                [&](const rm27::video::VideoReceiveHealth &health) { healthState = health.state; });
         QStringList rateChanges;
         connect(&decode, &SimulationVideoDecode::statusChanged, this, [&](const QString &text) { status = text; });
         connect(&decode, &SimulationVideoDecode::decodeRateChanged, this, [&](const QString &text) {
@@ -93,6 +96,8 @@ private slots:
         QCOMPARE(presentationRate, presentationZero);
         const auto waitingSnapshot = decode.diagnosticSnapshot();
         QCOMPARE(waitingSnapshot["state"].toString(), QStringLiteral("waiting"));
+        QCOMPARE(decode.receiveHealth().state, rm27::video::VideoReceiveState::Waiting);
+        QCOMPARE(healthState, rm27::video::VideoReceiveState::Waiting);
         QCOMPARE(waitingSnapshot["decoded_frames_last_second"].toString(), QStringLiteral("0"));
         QVERIFY(waitingSnapshot["width"].isNull());
 
@@ -180,6 +185,8 @@ private slots:
         QCOMPARE(silentSnapshot["decoded_frames_last_second"].toString(), QStringLiteral("0"));
         QCOMPARE(silentSnapshot["presented_frames_last_second"].toString(), QStringLiteral("0"));
         QVERIFY(silentSnapshot["frame_stale"].toBool());
+        QCOMPARE(decode.receiveHealth().state, rm27::video::VideoReceiveState::Stale);
+        QCOMPARE(healthState, rm27::video::VideoReceiveState::Stale);
         receiver.stop();
         QCOMPARE(rate, stopped);
         QCOMPARE(presentationRate, presentationStopped);
@@ -189,6 +196,8 @@ private slots:
         QVERIFY(stoppedSnapshot["decoded_frames_last_second"].isNull());
         QVERIFY(stoppedSnapshot["presented_frames_last_second"].isNull());
         QVERIFY(!stoppedSnapshot["has_frame"].toBool());
+        QCOMPARE(decode.receiveHealth().state, rm27::video::VideoReceiveState::Stopped);
+        QCOMPARE(healthState, rm27::video::VideoReceiveState::Stopped);
         receiver.stop();
         QCOMPARE(rate, stopped);
         QCOMPARE(presentationRate, presentationStopped);

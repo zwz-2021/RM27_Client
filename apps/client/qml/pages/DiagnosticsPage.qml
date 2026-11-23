@@ -16,6 +16,49 @@ ScrollView {
 
     Frame {
       Layout.fillWidth: true
+      visible: root.viewModel.infantrySeat && !root.viewModel.preview
+      padding: 20
+      ColumnLayout {
+        anchors.fill: parent
+        spacing: 12
+        Label { text: "步兵本机接收自检"; font.bold: true; font.pixelSize: 18 }
+        Label {
+          objectName: "selfCheckSummary"
+          Layout.fillWidth: true
+          text: root.viewModel.selfCheckSummary
+          wrapMode: Text.Wrap
+        }
+        Label {
+          Layout.fillWidth: true
+          text: "自动随本会话更新。模块与身份采用本机 3 秒时效，视频采用 1 秒时效；这些是软件诊断门槛。"
+          color: "#526078"
+          wrapMode: Text.Wrap
+        }
+        GridLayout {
+          Layout.fillWidth: true
+          columns: root.availableWidth >= 900 ? 2 : 1
+          columnSpacing: 24
+          rowSpacing: 10
+          Repeater {
+            model: root.viewModel.selfCheckRows
+            delegate: Label {
+              required property var modelData
+              objectName: "selfcheck_" + modelData.id
+              Layout.fillWidth: true
+              Layout.alignment: Qt.AlignTop
+              text: modelData.text
+              wrapMode: Text.Wrap
+              color: modelData.state === "error" ? "#b42318"
+                : modelData.state === "stale" ? "#9a6700"
+                : modelData.state === "ready" ? "#17603a" : "#526078"
+            }
+          }
+        }
+      }
+    }
+
+    Frame {
+      Layout.fillWidth: true
       padding: 20
       ColumnLayout {
         anchors.fill: parent

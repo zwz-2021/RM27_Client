@@ -98,6 +98,8 @@ void ClientSession::clearSessionData()
     hasSnapshot_ = false;
     snapshot_ = {};
     basicState_ = {};
+    identityRejected_ = false;
+    rejectedRobotId_.reset();
     diagnostic_.clear();
     actionFeedback_.clear();
     emit basicStateChanged();
@@ -161,6 +163,8 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
             // Dynamic/global messages have no robot ID. Bind them only after a
             // matching static identity in this session, never infer identity from HP.
             if (data.robot_id != static_cast<std::uint32_t>(robotId_)) {
+                identityRejected_ = true;
+                rejectedRobotId_ = data.robot_id;
                 basicState_.units = {};
                 basicState_.logistics = {};
                 basicState_.robotDynamic = {};
@@ -169,6 +173,8 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
                 setDiagnostic(QStringLiteral("静态身份未提供或不匹配：配置机器人 %1，收到 %2；等待身份一致的数据。")
                     .arg(robotId_).arg(data.robot_id ? QString::number(*data.robot_id) : QStringLiteral("未提供")));
             } else {
+                identityRejected_ = false;
+                rejectedRobotId_.reset();
                 save(basicState_.robotStatic);
                 if (diagnostic_.startsWith(QStringLiteral("静态身份"))) setDiagnostic({});
             }

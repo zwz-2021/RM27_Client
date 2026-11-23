@@ -32,6 +32,11 @@ if(BUILD_TESTING)
     set_target_properties(RM27_ModuleStatusCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME module_status COMMAND RM27_ModuleStatusCheck)
 
+    add_executable(RM27_ReceiveSelfCheckCheck ../../tests/ReceiveSelfCheckCheck.cpp)
+    target_link_libraries(RM27_ReceiveSelfCheckCheck PRIVATE rm27_presentation)
+    set_target_properties(RM27_ReceiveSelfCheckCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_test(NAME receive_self_check COMMAND RM27_ReceiveSelfCheckCheck)
+
     add_executable(RM27_LinkDiagnosticsCheck ../../tests/LinkDiagnosticsCheck.cpp
         LinkDiagnostics.cpp LinkDiagnostics.h)
     target_include_directories(RM27_LinkDiagnosticsCheck PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")

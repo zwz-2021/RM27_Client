@@ -63,6 +63,7 @@ struct UdpVideoStatus {
     int lastPacketBytes = 0;
     VideoFrameAssemblyStats assembly;
     quint64 completedFramesLastSecond = 0;
+    QElapsedTimer lastCompletedFrameAt;
     std::optional<UdpFrameInfo> lastFrame;
 
     quint64 droppedPackets() const

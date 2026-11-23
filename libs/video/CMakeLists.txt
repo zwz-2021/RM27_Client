@@ -7,6 +7,7 @@ add_library(rm27_video STATIC
     VideoFrameAssembler.cpp
     VideoFrameAssembler.h
     UdpVideoStatus.h
+    VideoReceiveHealth.h
 )
 target_include_directories(rm27_video PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_link_libraries(rm27_video PUBLIC Qt6::Core PRIVATE Qt6::Network)

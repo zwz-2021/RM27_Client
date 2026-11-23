@@ -1,6 +1,7 @@
 #pragma once
 
 #include "video/HevcStreamDecoder.h"
+#include "video/VideoReceiveHealth.h"
 #include "transport/OneSecondCountWindow.h"
 #include <QObject>
 #include <QJsonObject>
@@ -30,6 +31,7 @@ public:
     bool stale() const { return stale_; }
     // Owner-thread diagnostic sampling; never includes pixels or free-form errors.
     QJsonObject diagnosticSnapshot();
+    video::VideoReceiveHealth receiveHealth() const;
 
 signals:
     void videoSinkChanged();
@@ -37,6 +39,7 @@ signals:
     void statusChanged(const QString &text);
     void decodeRateChanged(const QString &text);
     void presentationRateChanged(const QString &text);
+    void receiveHealthChanged(const video::VideoReceiveHealth &health);
     void logRecord(const QString &level, const QString &event, const QString &detail);
 
 private:

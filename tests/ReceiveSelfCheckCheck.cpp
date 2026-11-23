@@ -1,0 +1,232 @@
+#include "application/ClientSession.h"
+#include "presentation/ClientViewModel.h"
+
+#include <QCoreApplication>
+#include <QEventLoop>
+#include <QTimer>
+#include <iostream>
+#include <stdexcept>
+
+using namespace rm27;
+
+namespace {
+
+void require(bool passed, const char *reason)
+{
+    if (!passed) throw std::runtime_error(reason);
+}
+
+class Source final : public application::IDataSource {
+public:
+    void start() override { emit connectionChanged(domain::ConnectionState::Connected, "ready"); }
+    void stop() override { emit basicMessageReceived(domain::RobotModuleData{}); }
+    void send(const domain::BasicMessage &message, qint64 ageMs = 0) { emit basicMessageReceived(message, ageMs); }
+};
+
+QVariantMap row(const presentation::ClientViewModel &view, const QString &id)
+{
+    for (const auto &value : view.selfCheckRows()) {
+        const auto result = value.toMap();
+        if (result.value("id") == id) return result;
+    }
+    throw std::runtime_error(("missing self-check row: " + id).toStdString());
+}
+
+void state(const presentation::ClientViewModel &view, const QString &id, const QString &expected)
+{
+    const auto value = row(view, id);
+    if (value.value("state") != expected)
+        throw std::runtime_error((id + ": expected " + expected + ", got " + value.value("text").toString()).toStdString());
+    require(!value.value("reason").toString().isEmpty(), "check has no observable reason");
+}
+
+void waitMs(int milliseconds)
+{
+    QEventLoop wait;
+    QTimer::singleShot(milliseconds, &wait, &QEventLoop::quit);
+    wait.exec();
+}
+
+domain::RobotModuleData onlineModules()
+{
+    domain::RobotModuleData values;
+    values.power_manager = values.rfid = values.light_strip = values.small_shooter = 1;
+    values.uwb = values.armor = values.video_transmission = values.capacitor = values.main_controller = 1;
+    // Explicitly bad-looking, but inapplicable values must not fail infantry.
+    values.big_shooter = 0;
+    values.modular_42mm = 0;
+    return values;
+}
+
+void checkStateAndLifecycle()
+{
+    Source source;
+    application::ClientSession session(source);
+    session.configureIdentity(3, "local test", domain::OperatorSeat::Infantry);
+    presentation::ClientViewModel view(session, domain::RunMode::Simulation, {}, {});
+    const QStringList primary{"mqtt", "identity", "modules", "udp", "assembly", "decode"};
+    for (const auto &id : primary) state(view, id, "stopped");
+    for (const auto &id : {"controller", "authorization", "physical_installation", "official_video", "field_conditions"})
+        state(view, id, "unverified");
+
+    session.start();
+    state(view, "mqtt", "ready");
+    for (const auto &id : {"identity", "modules", "udp", "assembly", "decode"}) state(view, id, "missing");
+    source.send(onlineModules());
+    state(view, "modules", "missing"); // Unbound data is never replayed.
+
+    domain::RobotStaticData identity;
+    identity.robot_id = 3;
+    source.send(identity);
+    state(view, "identity", "ready");
+    state(view, "modules", "missing");
+    state(view, "module_big_shooter", "not_applicable");
+    state(view, "module_modular_42mm", "not_applicable");
+    source.send(onlineModules());
+    state(view, "modules", "ready");
+    state(view, "module_power_manager", "ready");
+    auto values = onlineModules();
+    values.power_manager = 0;
+    values.rfid = 2;
+    values.armor.reset();
+    source.send(values);
+    state(view, "modules", "error");
+    state(view, "module_power_manager", "error");
+    state(view, "module_rfid", "error");
+    state(view, "module_armor", "missing");
+    require(row(view, "module_power_manager").value("reason").toString().contains("离线（0）")
+        && row(view, "module_rfid").value("reason").toString().contains("安装不规范"), "0 and 2 reasons conflated");
+    source.send(domain::RobotModuleData{});
+    state(view, "modules", "missing");
+    source.send(onlineModules(), 3000);
+    state(view, "modules", "stale");
+    source.send(onlineModules());
+    source.send(identity, 3000);
+    state(view, "identity", "stale");
+    state(view, "modules", "stale");
+    state(view, "module_power_manager", "stale"); // Even a still-fresh module needs current identity.
+    source.send(identity);
+    state(view, "modules", "ready");
+    identity.robot_id = 103;
+    source.send(identity);
+    state(view, "identity", "error");
+    state(view, "modules", "error");
+    require(row(view, "identity").value("reason").toString().contains("103"), "rejected identity not explained");
+    identity.robot_id.reset();
+    source.send(identity);
+    state(view, "identity", "error");
+    require(row(view, "identity").value("reason").toString().contains("未提供"), "missing wire identity not explained");
+    identity.robot_id = 3;
+    source.send(identity);
+    state(view, "modules", "missing");
+    source.send(onlineModules());
+
+    video::UdpVideoStatus udp;
+    udp.state = video::UdpVideoState::Bound;
+    udp.shortPackets = 200;
+    // Totals and cached frame metadata are deliberately nonzero. Freshness
+    // must use current timestamps, not historical success or bad packet traffic.
+    udp.validPackets = 100;
+    udp.assembly.completedFrames = 100;
+    udp.lastFrame = video::UdpFrameInfo{1, 100, "127.0.0.1", 10001};
+    view.setUdpStatus(udp);
+    state(view, "udp", "missing");
+    state(view, "assembly", "missing");
+    udp.lastValidPacketAt.start();
+    view.setUdpStatus(udp);
+    state(view, "udp", "ready");
+    state(view, "assembly", "missing");
+    require(row(view, "assembly").value("reason").toString().contains("已有有效包"), "packet vs frame boundary hidden");
+    udp.lastCompletedFrameAt.start();
+    view.setUdpStatus(udp);
+    view.setVideoReceiveHealth({video::VideoReceiveState::Waiting, true, {}});
+    state(view, "assembly", "ready");
+    state(view, "decode", "missing");
+    require(row(view, "decode").value("reason").toString().contains("参数集和关键帧"), "decode starting point hidden");
+    view.setVideoReceiveHealth({video::VideoReceiveState::Playing, false, {}});
+    state(view, "decode", "ready");
+    // MQTT recovery is independent of the still-running UDP/decoder path.
+    source.connectionChanged(domain::ConnectionState::RetryWaiting, "broker disconnected");
+    state(view, "mqtt", "error");
+    state(view, "identity", "missing");
+    state(view, "modules", "missing");
+    state(view, "udp", "ready");
+    state(view, "assembly", "ready");
+    state(view, "decode", "ready");
+    source.connectionChanged(domain::ConnectionState::Connected, "reconnected");
+    source.send(onlineModules());
+    state(view, "modules", "missing");
+    source.send(identity);
+    source.send(onlineModules());
+    state(view, "modules", "ready");
+
+    waitMs(1250); // The ViewModel's real timer must expire idle UDP and assembly.
+    state(view, "udp", "stale");
+    state(view, "assembly", "stale");
+    view.setVideoReceiveHealth({video::VideoReceiveState::Stale, false, {}});
+    state(view, "decode", "stale");
+    udp.lastValidPacketAt.start();
+    view.setUdpStatus(udp);
+    state(view, "udp", "ready");
+    state(view, "assembly", "stale");
+    state(view, "decode", "stale");
+    view.setVideoReceiveHealth({video::VideoReceiveState::Stale, true, {}});
+    require(row(view, "decode").value("reason").toString().contains("旧画面已过期"), "old frame restored by new undecodable input");
+    udp.lastCompletedFrameAt.start();
+    view.setUdpStatus(udp);
+    view.setVideoReceiveHealth({video::VideoReceiveState::Playing, false, {}});
+    state(view, "assembly", "ready");
+    state(view, "decode", "ready");
+    view.setVideoReceiveHealth({video::VideoReceiveState::Error, false, "FFmpeg test failure"});
+    state(view, "decode", "error");
+    require(row(view, "decode").value("reason").toString().contains("FFmpeg test failure"), "decoder error missing");
+    for (const auto failure : {video::UdpVideoState::BindFailed, video::UdpVideoState::ReadFailed}) {
+        udp.state = failure;
+        udp.error = QStringLiteral("test socket failure");
+        view.setUdpStatus(udp);
+        for (const auto &id : {"udp", "assembly", "decode"}) state(view, id, "error");
+    }
+    session.stop();
+    for (const auto &id : primary) state(view, id, "stopped");
+    // Mirror composition-root teardown/start. Late producer updates while
+    // stopped cannot relabel rows as ready and a restart starts with no samples.
+    view.setVideoReceiveHealth({video::VideoReceiveState::Playing, false, {}});
+    state(view, "decode", "stopped");
+    view.setVideoReceiveHealth({});
+    view.setUdpStatus({});
+    session.start();
+    for (const auto &id : {"identity", "modules", "udp", "assembly", "decode"}) state(view, id, "missing");
+    require(view.selfCheckSummary().contains("不代表比赛合格"), "self-check claims competition approval");
+    session.stop();
+}
+
+void checkScope()
+{
+    Source source;
+    application::ClientSession session(source);
+    session.configureIdentity(3, "official", domain::OperatorSeat::Infantry);
+    presentation::ClientViewModel official(session, domain::RunMode::Official, {}, {});
+    session.start();
+    state(official, "assembly", "unverified");
+    state(official, "decode", "unverified");
+    session.stop();
+    session.configureIdentity(3, "preview", domain::OperatorSeat::Unspecified);
+    require(official.selfCheckRows().isEmpty(), "unsupported seat claimed covered");
+    presentation::ClientViewModel preview(session, domain::RunMode::Preview, {}, {});
+    require(preview.selfCheckRows().isEmpty(), "preview heartbeat treated as real self-check");
+}
+
+} // namespace
+
+int main(int argc, char **argv)
+{
+    QCoreApplication app(argc, argv);
+    try {
+        checkStateAndLifecycle();
+        checkScope();
+        std::cout << "PASS: receive self-check identity/module states, independent links, video freshness, failures, scope and restart\n";
+    } catch (const std::exception &error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}
