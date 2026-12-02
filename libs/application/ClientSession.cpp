@@ -98,6 +98,8 @@ void ClientSession::clearSessionData()
     hasSnapshot_ = false;
     snapshot_ = {};
     basicState_ = {};
+    lastKnownRound_.reset();
+    observedDead_ = false;
     identityRejected_ = false;
     rejectedRobotId_.reset();
     diagnostic_.clear();
@@ -158,6 +160,15 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
             || std::is_same_v<T, domain::RobotDynamicData> ? 1000 : 3000;
         const auto save = [&](auto &sample) { sample = {data, ageMs >= threshold, now}; };
         if constexpr (std::is_same_v<T, domain::GameData>) {
+            // The round number starts at one. A missing field in a partial
+            // sample carries no evidence that the previous round has ended.
+            if (data.current_round && *data.current_round > 0) {
+                if (lastKnownRound_ && lastKnownRound_ != data.current_round) {
+                    basicState_.robotInjury = {};
+                    observedDead_ = false;
+                }
+                lastKnownRound_ = data.current_round;
+            }
             save(basicState_.game);
         } else if constexpr (std::is_same_v<T, domain::RobotStaticData>) {
             // Dynamic/global messages have no robot ID. Bind them only after a
@@ -169,12 +180,19 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
                 basicState_.logistics = {};
                 basicState_.robotDynamic = {};
                 basicState_.robotModule = {};
+                basicState_.robotInjury = {};
+                observedDead_ = false;
                 basicState_.robotStatic = {};
                 setDiagnostic(QStringLiteral("静态身份未提供或不匹配：配置机器人 %1，收到 %2；等待身份一致的数据。")
                     .arg(robotId_).arg(data.robot_id ? QString::number(*data.robot_id) : QStringLiteral("未提供")));
             } else {
                 identityRejected_ = false;
                 rejectedRobotId_.reset();
+                if (data.alive_state == 2) observedDead_ = true;
+                if (data.alive_state == 1 && observedDead_) {
+                    basicState_.robotInjury = {};
+                    observedDead_ = false;
+                }
                 save(basicState_.robotStatic);
                 if (diagnostic_.startsWith(QStringLiteral("静态身份"))) setDiagnostic({});
             }
@@ -183,6 +201,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
             if constexpr (std::is_same_v<T, domain::LogisticsData>) save(basicState_.logistics);
             if constexpr (std::is_same_v<T, domain::RobotDynamicData>) save(basicState_.robotDynamic);
             if constexpr (std::is_same_v<T, domain::RobotModuleData>) save(basicState_.robotModule);
+            if constexpr (std::is_same_v<T, domain::RobotInjuryData>) save(basicState_.robotInjury);
         }
     }, message);
     emit basicStateChanged();
@@ -204,6 +223,7 @@ void ClientSession::refreshFreshness()
     refresh(basicState_.robotStatic, 3000);
     refresh(basicState_.robotDynamic, 1000);
     refresh(basicState_.robotModule, 3000);
+    refresh(basicState_.robotInjury, 3000);
     if (changed) emit basicStateChanged();
 }
 

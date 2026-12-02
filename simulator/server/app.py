@@ -429,7 +429,7 @@ def create_app(args):
                 data.get("hold_heat", False),
             )
             if mqtt_publisher:
-                mqtt_publisher.publish_robot_static_status(state_manager.get_state())
+                mqtt_publisher.publish_robot_static_status()
         elif cmd == "set_tech_core_motion_state":
             state_manager.set_tech_core_motion_state(
                 maximum_difficulty_level=data.get("maximum_difficulty_level"),
@@ -453,19 +453,13 @@ def create_app(args):
             )
 
         elif cmd == "set_robot_injury_stat":
+            fields = {k: v for k, v in data.items()
+                      if k not in ("command", "robot_id", "expected_generation")}
             state_manager.set_robot_injury_stat(
-                data.get("robot_id", args.current_robot_id),
-                total_damage=data.get("total_damage"),
-                collision_damage=data.get("collision_damage"),
-                small_projectile_damage=data.get("small_projectile_damage"),
-                large_projectile_damage=data.get("large_projectile_damage"),
-                dart_splash_damage=data.get("dart_splash_damage"),
-                module_offline_damage=data.get("module_offline_damage"),
-                offline_damage=data.get("offline_damage"),
-                penalty_damage=data.get("penalty_damage"),
-                server_kill_damage=data.get("server_kill_damage"),
-                killer_id=data.get("killer_id"),
+                data.get("robot_id"), expected_generation=data.get("expected_generation"), **fields
             )
+        elif cmd == "set_robot_injury_publishing":
+            state_manager.set_robot_injury_publishing(data.get("enabled"))
 
         elif cmd == "set_robot_path_plan":
             state_manager.set_robot_path_plan(
@@ -481,7 +475,7 @@ def create_app(args):
         elif cmd == "send_robot_static_status":
             state_manager.set_robot_static_status(data)
             if mqtt_publisher:
-                mqtt_publisher.publish_robot_static_status(state_manager.get_state())
+                mqtt_publisher.publish_robot_static_status()
         elif cmd == "send_robot_dynamic_status":
             state_manager.set_robot_dynamic_status(data)
             if mqtt_publisher:
@@ -966,7 +960,8 @@ def create_app(args):
         return {
             "status": "ok", "protocol": "rm27-base-v1.0.0+legacy-tools",
             "basicTopics": ["GameStatus", "GlobalUnitStatus", "GlobalLogisticsStatus",
-                            "RobotStaticStatus", "RobotDynamicStatus"],
+                            "RobotStaticStatus", "RobotDynamicStatus", "RobotModuleStatus",
+                            "RobotInjuryStat"],
             "instanceId": os.getenv("RM_SIM_INSTANCE_ID", ""),
             "mqttConnected": bool(mqtt_publisher and mqtt_publisher.connected),
             "currentRobotId": state_manager.current_robot_id,

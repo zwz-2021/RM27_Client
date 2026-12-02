@@ -60,6 +60,8 @@ private:
     bool active_ = false;
     quint64 startGeneration_ = 0;
     domain::BasicState basicState_;
+    std::optional<std::uint32_t> lastKnownRound_;
+    bool observedDead_ = false;
     bool identityRejected_ = false;
     std::optional<std::uint32_t> rejectedRobotId_;
     int robotId_ = 1;

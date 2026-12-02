@@ -7,10 +7,10 @@
 
 namespace rm27::protocol {
 namespace {
-constexpr std::array<TopicContract, 6> contracts{{
+constexpr std::array<TopicContract, 7> contracts{{
     {"GameStatus", 5, 1}, {"GlobalUnitStatus", 1, 1},
     {"GlobalLogisticsStatus", 1, 1}, {"RobotStaticStatus", 1, 1},
-    {"RobotDynamicStatus", 10, 1}, {"RobotModuleStatus", 1, 1}
+    {"RobotDynamicStatus", 10, 1}, {"RobotModuleStatus", 1, 1}, {"RobotInjuryStat", 1, 1}
 }};
 
 domain::GameData fromWire(const wire::GameStatus &source)
@@ -221,6 +221,38 @@ wire::RobotModuleStatus toWire(const domain::RobotModuleData &source)
     return result;
 }
 
+domain::RobotInjuryData fromWire(const wire::RobotInjuryStat &source)
+{
+    domain::RobotInjuryData result;
+    if (source.has_total_damage()) result.total_damage = source.total_damage();
+    if (source.has_collision_damage()) result.collision_damage = source.collision_damage();
+    if (source.has_small_projectile_damage()) result.small_projectile_damage = source.small_projectile_damage();
+    if (source.has_large_projectile_damage()) result.large_projectile_damage = source.large_projectile_damage();
+    if (source.has_dart_splash_damage()) result.dart_splash_damage = source.dart_splash_damage();
+    if (source.has_module_offline_damage()) result.module_offline_damage = source.module_offline_damage();
+    if (source.has_offline_damage()) result.offline_damage = source.offline_damage();
+    if (source.has_penalty_damage()) result.penalty_damage = source.penalty_damage();
+    if (source.has_server_kill_damage()) result.server_kill_damage = source.server_kill_damage();
+    if (source.has_killer_id()) result.killer_id = source.killer_id();
+    return result;
+}
+
+wire::RobotInjuryStat toWire(const domain::RobotInjuryData &source)
+{
+    wire::RobotInjuryStat result;
+    if (source.total_damage) result.set_total_damage(*source.total_damage);
+    if (source.collision_damage) result.set_collision_damage(*source.collision_damage);
+    if (source.small_projectile_damage) result.set_small_projectile_damage(*source.small_projectile_damage);
+    if (source.large_projectile_damage) result.set_large_projectile_damage(*source.large_projectile_damage);
+    if (source.dart_splash_damage) result.set_dart_splash_damage(*source.dart_splash_damage);
+    if (source.module_offline_damage) result.set_module_offline_damage(*source.module_offline_damage);
+    if (source.offline_damage) result.set_offline_damage(*source.offline_damage);
+    if (source.penalty_damage) result.set_penalty_damage(*source.penalty_damage);
+    if (source.server_kill_damage) result.set_server_kill_damage(*source.server_kill_damage);
+    if (source.killer_id) result.set_killer_id(*source.killer_id);
+    return result;
+}
+
 QString validate(const domain::BasicMessage &message)
 {
     return std::visit([](const auto &value) -> QString {
@@ -284,6 +316,7 @@ DecodeResult decode(const QString &topic, const QByteArray &payload)
     if (topic == QLatin1String("RobotStaticStatus")) return parse<wire::RobotStaticStatus>(payload);
     if (topic == QLatin1String("RobotDynamicStatus")) return parse<wire::RobotDynamicStatus>(payload);
     if (topic == QLatin1String("RobotModuleStatus")) return parse<wire::RobotModuleStatus>(payload);
+    if (topic == QLatin1String("RobotInjuryStat")) return parse<wire::RobotInjuryStat>(payload);
     return {std::nullopt, QStringLiteral("未找到解析器。")};
 }
 
@@ -304,6 +337,7 @@ EncodeResult encode(const domain::BasicMessage &message)
         if constexpr (std::is_same_v<T, domain::RobotStaticData>) topic = QStringLiteral("RobotStaticStatus");
         if constexpr (std::is_same_v<T, domain::RobotDynamicData>) topic = QStringLiteral("RobotDynamicStatus");
         if constexpr (std::is_same_v<T, domain::RobotModuleData>) topic = QStringLiteral("RobotModuleStatus");
+        if constexpr (std::is_same_v<T, domain::RobotInjuryData>) topic = QStringLiteral("RobotInjuryStat");
         return {topic, QByteArray(bytes.data(), static_cast<qsizetype>(bytes.size())), {}};
     }, message);
 }

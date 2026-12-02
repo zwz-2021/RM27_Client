@@ -44,6 +44,21 @@ message GlobalLogisticsStatus {
   optional uint32 encryption_level = 4;
 }
 
+// 2.2.8. Cumulative damage for one life. An explicit killer_id of 0 means
+// that the server detected no killer; an omitted field remains unknown.
+message RobotInjuryStat {
+  optional uint32 total_damage = 1;
+  optional uint32 collision_damage = 2;
+  optional uint32 small_projectile_damage = 3;
+  optional uint32 large_projectile_damage = 4;
+  optional uint32 dart_splash_damage = 5;
+  optional uint32 module_offline_damage = 6;
+  optional uint32 offline_damage = 7;
+  optional uint32 penalty_damage = 8;
+  optional uint32 server_kill_damage = 9;
+  optional uint32 killer_id = 10;
+}
+
 message RobotStaticStatus {
   optional uint32 connection_state = 1;
   optional uint32 field_state = 2;

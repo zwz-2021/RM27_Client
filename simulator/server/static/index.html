@@ -9,7 +9,7 @@
     <script src="/vendor/socket.io.min.js" defer></script>
     <script src="/vendor/vue.min.js" defer></script>
     <script src="/map_geometry.js?v=20260809_01" defer></script>
-    <script src="/app.js?v=20261121_module" defer></script>
+    <script src="/app.js?v=20261202_injury" defer></script>
 </head>
 
 <body>
@@ -44,7 +44,7 @@
             <section class="panel basic-fixture" id="basicData">
                 <h2>第 1 步：2027 基础数据准备</h2>
                 <p v-if="baseInputError" role="alert" class="base-input-error">{{ baseInputError }}</p>
-                <p>比赛阶段与秒数、机器人编号、血量、热量、允许发弹量、经济和模块状态通过六类 MQTT 消息发布。客户端使用 simulation 模式接收，机器人编号须与顶部选择一致。这里的值是手工测试场景，不是官方设备数据。</p>
+                <p>比赛阶段与秒数、机器人编号、血量、热量、允许发弹量、经济、模块状态和本次存活受伤统计通过七类 MQTT 消息发布。客户端使用 simulation 模式接收，机器人编号须与顶部选择一致。这里的值是手工测试场景，不是官方设备数据。</p>
                 <p class="hint">全局血量报文按己方 1/3/4/7、对方 1/3/4/7 排列；5/6 号的血量可在其自身动态状态中发送。全局发弹量按 P-002 的己方 1/2（保留为 0）/3/4/6/7 六项排列。</p>
                 <div class="score-control-grid">
                     <div class="score-control-card">
@@ -125,6 +125,22 @@
                         <div class="control-line"><label for="module-publishing">模块周期发布（1 Hz）</label><input id="module-publishing" type="checkbox" :checked="robotModulePublishing" :disabled="!connected || robotModuleBusy" @change="setRobotModulePublishing($event.target.checked)"></div>
                         <div class="actions"><button id="module-save" @click="sendRobotModuleStatus" :disabled="!connected || robotModuleBusy">保存模块状态</button></div>
                         <p id="module-feedback" role="status" class="hint">{{ robotModuleFeedback }}</p>
+                    </div>
+                    <div id="robot-injury-stat" class="score-control-card robot-status-card">
+                        <h4>本次存活受伤统计（RobotInjuryStat）</h4>
+                        <p class="hint">当前机器人 {{ statusRobotId }}。每次保存整组替换，留空表示未提供。换局或静态状态从战亡恢复存活后，请重新填写。</p>
+                        <div class="control-line" v-for="field in robotInjuryFields" :key="field.key">
+                            <label :for="'injury-' + field.key">{{ field.label }}</label>
+                            <input :id="'injury-' + field.key" type="text" inputmode="numeric" placeholder="未提供"
+                                v-model="robotInjuryForm[field.key]" @input="robotInjuryDirty = true" :disabled="!connected || robotInjuryBusy">
+                        </div>
+                        <div class="control-line">
+                            <label for="injury-publishing">统计周期发布（1 Hz）</label>
+                            <input id="injury-publishing" type="checkbox" :checked="robotInjuryPublishing" :disabled="!connected || robotInjuryBusy"
+                                @change="sendInjuryCommand('set_robot_injury_publishing', { enabled: $event.target.checked })">
+                        </div>
+                        <div class="actions"><button id="injury-save" @click="sendRobotInjuryStat" :disabled="!connected || robotInjuryBusy || injuryFormGeneration == null">保存受伤统计</button></div>
+                        <p id="injury-feedback" role="status" class="hint">{{ robotInjuryFeedback }}</p>
                     </div>
                 </div>
             </section>
@@ -1027,72 +1043,6 @@
                         <div class="actions">
                             <button @click="sendCustomByteBlock()">发送字节块</button>
                         </div>
-                    </div>
-                </div>
-            </section>
-
-            <section class="panel score-economy">
-                <h3>机器人伤害统计</h3>
-                <div class="score-control-card">
-                    <div class="control-line">
-                        <label>机器人 ID</label>
-                        <select v-model.number="robotInjuryForm.robot_id" @focus="isEditingRobotInjuryForm=true" @blur="isEditingRobotInjuryForm=false">
-                            <option v-for="robotId in robotIds" :key="robotId" :value="robotId">
-                                {{ getRobotLabel(robotId) }} ({{ robotId }})
-                            </option>
-                        </select>
-                    </div>
-                    <div class="control-line">
-                        <label>总伤害</label>
-                        <input type="number" v-model.number="robotInjuryForm.total_damage" min="0" @focus="isEditingRobotInjuryForm=true" @blur="isEditingRobotInjuryForm=false">
-                    </div>
-                    <div class="control-line">
-                        <label>撞击伤害</label>
-                        <input type="number" v-model.number="robotInjuryForm.collision_damage" min="0" @focus="isEditingRobotInjuryForm=true" @blur="isEditingRobotInjuryForm=false">
-                    </div>
-                    <div class="control-line">
-                        <label>小弹丸伤害（自动补差）</label>
-                        <input type="number" :value="robotInjuryForm.small_projectile_damage" min="0" readonly>
-                    </div>
-                    <div class="control-line">
-                        <label>大弹丸伤害</label>
-                        <input type="number" v-model.number="robotInjuryForm.large_projectile_damage" min="0" @focus="isEditingRobotInjuryForm=true" @blur="isEditingRobotInjuryForm=false">
-                    </div>
-                    <div class="control-line">
-                        <label>飞镖溅射伤害</label>
-                        <input type="number" v-model.number="robotInjuryForm.dart_splash_damage" min="0" @focus="isEditingRobotInjuryForm=true" @blur="isEditingRobotInjuryForm=false">
-                    </div>
-                    <div class="control-line">
-                        <label>模块掉线伤害</label>
-                        <input type="number" v-model.number="robotInjuryForm.module_offline_damage" min="0" @focus="isEditingRobotInjuryForm=true" @blur="isEditingRobotInjuryForm=false">
-                    </div>
-                    <div class="control-line">
-                        <label>异常离线伤害</label>
-                        <input type="number" v-model.number="robotInjuryForm.offline_damage" min="0" @focus="isEditingRobotInjuryForm=true" @blur="isEditingRobotInjuryForm=false">
-                    </div>
-                    <div class="control-line">
-                        <label>判罚伤害</label>
-                        <input type="number" v-model.number="robotInjuryForm.penalty_damage" min="0" @focus="isEditingRobotInjuryForm=true" @blur="isEditingRobotInjuryForm=false">
-                    </div>
-                    <div class="control-line">
-                        <label>服务器强制伤害</label>
-                        <input type="number" v-model.number="robotInjuryForm.server_kill_damage" min="0" @focus="isEditingRobotInjuryForm=true" @blur="isEditingRobotInjuryForm=false">
-                    </div>
-                    <div class="control-line">
-                        <label>击杀者 ID</label>
-                        <input type="number" v-model.number="robotInjuryForm.killer_id" min="0" @focus="isEditingRobotInjuryForm=true" @blur="isEditingRobotInjuryForm=false">
-                    </div>
-                    <div class="control-line">
-                        <label>当前状态</label>
-                        <strong>
-                            总伤害={{ getRobotInjuryStat(robotInjuryForm.robot_id).total_damage || 0 }},
-                            小弹丸={{ getRobotInjuryStat(robotInjuryForm.robot_id).small_projectile_damage || 0 }},
-                            判罚={{ getRobotInjuryStat(robotInjuryForm.robot_id).penalty_damage || 0 }},
-                            击杀者={{ getRobotInjuryStat(robotInjuryForm.robot_id).killer_id || 0 }}
-                        </strong>
-                    </div>
-                    <div class="actions">
-                        <button @click="sendRobotInjuryStat()">发送伤害统计</button>
                     </div>
                 </div>
             </section>

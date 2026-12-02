@@ -182,21 +182,24 @@ if (!hasSocketIo || !hasVue) {
             enemy_fortress_sec: 0
         },
         isEditingSpecialMechanismForm: false,
-        robotInjuryStats: {},
-        robotInjuryForm: {
-            robot_id: 1,
-            total_damage: 0,
-            collision_damage: 0,
-            small_projectile_damage: 0,
-            large_projectile_damage: 0,
-            dart_splash_damage: 0,
-            module_offline_damage: 0,
-            offline_damage: 0,
-            penalty_damage: 0,
-            server_kill_damage: 0,
-            killer_id: 0
-        },
-        isEditingRobotInjuryForm: false,
+        robotInjuryFields: [
+            { key: 'total_damage', label: '本次存活累计受伤' },
+            { key: 'collision_damage', label: '撞击伤害' },
+            { key: 'small_projectile_damage', label: '17mm 弹丸伤害' },
+            { key: 'large_projectile_damage', label: '42mm 弹丸伤害' },
+            { key: 'dart_splash_damage', label: '飞镖溅射伤害' },
+            { key: 'module_offline_damage', label: '模块离线扣血' },
+            { key: 'offline_damage', label: '异常离线扣血' },
+            { key: 'penalty_damage', label: '判罚扣血' },
+            { key: 'server_kill_damage', label: '服务器强制战亡扣血' },
+            { key: 'killer_id', label: '击杀者 ID（0 表示未检测到）' }
+        ],
+        robotInjuryForm: {},
+        robotInjuryDirty: false,
+        robotInjuryBusy: false,
+        robotInjuryPublishing: true,
+        injuryFormGeneration: null,
+        robotInjuryFeedback: '',
         robotPerformanceSelectionSync: {
             shooter: 1,
             chassis: 1,
@@ -365,19 +368,6 @@ if (!hasSocketIo || !hasVue) {
             ally_fortress_sec: 0,
             enemy_fortress_sec: 0
         },
-        robotInjuryForm: {
-            robot_id: 1,
-            total_damage: 0,
-            collision_damage: 0,
-            small_projectile_damage: 0,
-            large_projectile_damage: 0,
-            dart_splash_damage: 0,
-            module_offline_damage: 0,
-            offline_damage: 0,
-            penalty_damage: 0,
-            server_kill_damage: 0,
-            killer_id: 0
-        },
         robotPathPlanForm: {
             intention: 1,
             start_pos_x: 0,
@@ -413,7 +403,6 @@ if (!hasSocketIo || !hasVue) {
             command_id: 0,
             result_code: 0
         },
-        isNormalizingRobotInjuryForm: false,
         customByteBlockForm: {
             encoding: 'hex',
             hex_data: '01 02 03 04',
@@ -586,6 +575,9 @@ if (!hasSocketIo || !hasVue) {
         socket.on('disconnect', () => {
             this.connected = false;
             this.robotModuleFeedback = '与模拟器断开，模块修改暂不可保存';
+            this.robotInjuryDirty = false;
+            this.injuryFormGeneration = null;
+            this.robotInjuryFeedback = '与模拟器断开，伤害统计暂不可保存';
             this.simulationUiMessage = '与仿真服务的连接已断开，赛事控制暂不可用';
         });
 
@@ -674,9 +666,16 @@ if (!hasSocketIo || !hasVue) {
             }
             this.robotIds = data.robotIds || this.robotIds;
             this.globalSpecialMechanism = data.globalSpecialMechanism || this.globalSpecialMechanism;
-            this.robotInjuryStats = data.robotInjuryStats || this.robotInjuryStats;
-            if (!this.isEditingRobotInjuryForm) {
-                this.syncRobotInjuryFormFromState();
+            if (data.injuryFormGeneration !== this.injuryFormGeneration) {
+                this.injuryFormGeneration = data.injuryFormGeneration;
+                this.robotInjuryDirty = false;
+                this.robotInjuryFeedback = '';
+            }
+            this.robotInjuryPublishing = data.robotInjuryPublishing;
+            if (!this.robotInjuryDirty) {
+                const fixture = (data.robotInjuryStats || {})[this.statusRobotId] || {};
+                this.robotInjuryForm = Object.fromEntries(this.robotInjuryFields.map(field =>
+                    [field.key, fixture[field.key] == null ? '' : String(fixture[field.key])]));
             }
             this.robotPerformanceSelectionSync = data.robotPerformanceSelectionSync || this.robotPerformanceSelectionSync;
             if (!this.isEditingRobotPerformanceForm) {
@@ -1354,10 +1353,6 @@ if (!hasSocketIo || !hasVue) {
             this.runeInputs.activated_arms = selectedRuneInfo.activated_arms ?? 0;
             this.runeInputs.average_rings = selectedRuneInfo.average_rings ?? 0;
         },
-        getRobotInjuryStat(robotId) {
-            const key = String(robotId);
-            return this.robotInjuryStats[key] || this.robotInjuryStats[robotId] || {};
-        },
         toNonNegativeInt(value) {
             const normalized = Number(value);
             if (!Number.isFinite(normalized)) {
@@ -1464,67 +1459,6 @@ if (!hasSocketIo || !hasVue) {
         isRobotModuleApplicable(field) {
             return field.roles.includes(Number(this.statusRobotId) % 100);
         },
-        normalizeRobotInjuryForm() {
-            if (this.isNormalizingRobotInjuryForm) {
-                return;
-            }
-            this.isNormalizingRobotInjuryForm = true;
-            const nextForm = Object.assign({}, this.robotInjuryForm);
-            const numericKeys = [
-                'robot_id',
-                'total_damage',
-                'collision_damage',
-                'small_projectile_damage',
-                'large_projectile_damage',
-                'dart_splash_damage',
-                'module_offline_damage',
-                'offline_damage',
-                'penalty_damage',
-                'server_kill_damage',
-                'killer_id'
-            ];
-            numericKeys.forEach((key) => {
-                nextForm[key] = this.toNonNegativeInt(nextForm[key]);
-            });
-            const nonSmallKeys = [
-                'collision_damage',
-                'large_projectile_damage',
-                'dart_splash_damage',
-                'module_offline_damage',
-                'offline_damage',
-                'penalty_damage',
-                'server_kill_damage'
-            ];
-            const nonSmallSum = nonSmallKeys.reduce((sum, key) => sum + Number(nextForm[key] || 0), 0);
-            let totalDamage = Number(nextForm.total_damage || 0);
-            let smallProjectileDamage = totalDamage - nonSmallSum;
-            if (smallProjectileDamage < 0) {
-                totalDamage = nonSmallSum;
-                smallProjectileDamage = 0;
-            }
-            nextForm.total_damage = totalDamage;
-            nextForm.small_projectile_damage = smallProjectileDamage;
-            this.robotInjuryForm = Object.assign({}, this.robotInjuryForm, nextForm);
-            this.isNormalizingRobotInjuryForm = false;
-        },
-        syncRobotInjuryFormFromState() {
-            const stats = this.getRobotInjuryStat(this.robotInjuryForm.robot_id);
-            this.isNormalizingRobotInjuryForm = true;
-            this.robotInjuryForm = Object.assign({}, this.robotInjuryForm, {
-                total_damage: Number(stats.total_damage ?? 0),
-                collision_damage: Number(stats.collision_damage ?? 0),
-                small_projectile_damage: Number(stats.small_projectile_damage ?? 0),
-                large_projectile_damage: Number(stats.large_projectile_damage ?? 0),
-                dart_splash_damage: Number(stats.dart_splash_damage ?? 0),
-                module_offline_damage: Number(stats.module_offline_damage ?? 0),
-                offline_damage: Number(stats.offline_damage ?? 0),
-                penalty_damage: Number(stats.penalty_damage ?? 0),
-                server_kill_damage: Number(stats.server_kill_damage ?? 0),
-                killer_id: Number(stats.killer_id ?? 0)
-            });
-            this.isNormalizingRobotInjuryForm = false;
-            this.normalizeRobotInjuryForm();
-        },
         activateRune() {
             this.sendCommand('activate_rune', {
                 team: this.runeTeam,
@@ -1628,10 +1562,34 @@ if (!hasSocketIo || !hasVue) {
             this.setGlobalSpecialMechanism();
         },
         sendRobotInjuryStat() {
-            this.normalizeRobotInjuryForm();
-            this.sendCommand('set_robot_injury_stat', Object.assign({}, this.robotInjuryForm, {
-                robot_id: Number(this.robotInjuryForm.robot_id)
-            }));
+            const payload = { robot_id: this.statusRobotId, expected_generation: this.injuryFormGeneration };
+            for (const { key, label } of this.robotInjuryFields) {
+                const raw = this.robotInjuryForm[key];
+                if (raw == null || raw === '') continue;
+                if (!/^\d+$/.test(raw) || Number(raw) > 4294967295) {
+                    this.robotInjuryFeedback = label + '应为 0 到 4294967295 的整数，也可以留空';
+                    return;
+                }
+                payload[key] = Number(raw);
+            }
+            this.sendInjuryCommand('set_robot_injury_stat', payload);
+        },
+        sendInjuryCommand(command, payload) {
+            if (!this.connected || this.robotInjuryBusy) return;
+            this.robotInjuryBusy = true;
+            this.robotInjuryFeedback = '正在保存…';
+            const generation = this.injuryFormGeneration;
+            socket.timeout(5000).emit('referee_command', { command, ...payload }, (error, reply) => {
+                this.robotInjuryBusy = false;
+                if (generation !== this.injuryFormGeneration) return;
+                if (error || !reply || !reply.ok) {
+                    this.robotInjuryFeedback = error ? '保存超时，请检查连接后重试' : (reply && reply.error) || '保存失败';
+                    return;
+                }
+                if (command === 'set_robot_injury_stat') this.robotInjuryDirty = false;
+                const enabled = command === 'set_robot_injury_publishing' ? payload.enabled : this.robotInjuryPublishing;
+                this.robotInjuryFeedback = enabled ? '已保存，有样本时按 1 Hz 发布' : '已保存，伤害统计周期发布已暂停';
+            });
         },
         clampPathPlanIntention(value) {
             const normalized = Math.trunc(Number(value) || 1);
@@ -2642,38 +2600,6 @@ if (!hasSocketIo || !hasVue) {
                 }
             },
             deep: true
-        },
-        'robotInjuryForm.robot_id': function() {
-            if (!this.isEditingRobotInjuryForm) {
-                this.syncRobotInjuryFormFromState();
-            }
-        },
-        'robotInjuryForm.total_damage': function() {
-            this.normalizeRobotInjuryForm();
-        },
-        'robotInjuryForm.collision_damage': function() {
-            this.normalizeRobotInjuryForm();
-        },
-        'robotInjuryForm.small_projectile_damage': function() {
-            this.normalizeRobotInjuryForm();
-        },
-        'robotInjuryForm.large_projectile_damage': function() {
-            this.normalizeRobotInjuryForm();
-        },
-        'robotInjuryForm.dart_splash_damage': function() {
-            this.normalizeRobotInjuryForm();
-        },
-        'robotInjuryForm.module_offline_damage': function() {
-            this.normalizeRobotInjuryForm();
-        },
-        'robotInjuryForm.offline_damage': function() {
-            this.normalizeRobotInjuryForm();
-        },
-        'robotInjuryForm.penalty_damage': function() {
-            this.normalizeRobotInjuryForm();
-        },
-        'robotInjuryForm.server_kill_damage': function() {
-            this.normalizeRobotInjuryForm();
         },
         'robotPathPlanForm.intention': function() {
             this.markRobotPathPlanDirty();

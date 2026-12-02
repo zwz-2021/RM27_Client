@@ -101,6 +101,18 @@ QJsonObject toJson(const domain::BasicMessage &message)
             if (value.can_remote_heal) result.insert(QStringLiteral("can_remote_heal"), *value.can_remote_heal);
             if (value.can_remote_ammo) result.insert(QStringLiteral("can_remote_ammo"), *value.can_remote_ammo);
         }
+        if constexpr (std::is_same_v<T, domain::RobotInjuryData>) {
+            if (value.total_damage) result.insert(QStringLiteral("total_damage"), static_cast<double>(*value.total_damage));
+            if (value.collision_damage) result.insert(QStringLiteral("collision_damage"), static_cast<double>(*value.collision_damage));
+            if (value.small_projectile_damage) result.insert(QStringLiteral("small_projectile_damage"), static_cast<double>(*value.small_projectile_damage));
+            if (value.large_projectile_damage) result.insert(QStringLiteral("large_projectile_damage"), static_cast<double>(*value.large_projectile_damage));
+            if (value.dart_splash_damage) result.insert(QStringLiteral("dart_splash_damage"), static_cast<double>(*value.dart_splash_damage));
+            if (value.module_offline_damage) result.insert(QStringLiteral("module_offline_damage"), static_cast<double>(*value.module_offline_damage));
+            if (value.offline_damage) result.insert(QStringLiteral("offline_damage"), static_cast<double>(*value.offline_damage));
+            if (value.penalty_damage) result.insert(QStringLiteral("penalty_damage"), static_cast<double>(*value.penalty_damage));
+            if (value.server_kill_damage) result.insert(QStringLiteral("server_kill_damage"), static_cast<double>(*value.server_kill_damage));
+            if (value.killer_id) result.insert(QStringLiteral("killer_id"), static_cast<double>(*value.killer_id));
+        }
         if constexpr (std::is_same_v<T, domain::RobotModuleData>) {
             if (value.power_manager) result.insert(QStringLiteral("power_manager"), static_cast<double>(*value.power_manager));
             if (value.rfid) result.insert(QStringLiteral("rfid"), static_cast<double>(*value.rfid));
@@ -155,7 +167,8 @@ void selfTest()
     check(logistics.remaining_economy == 0 && logistics.total_economy_obtained == std::numeric_limits<std::uint64_t>::max(),
           "zero economy presence and full uint64 precision");
 
-    for (auto topic : {"GameStatus", "GlobalUnitStatus", "GlobalLogisticsStatus", "RobotStaticStatus", "RobotDynamicStatus", "RobotModuleStatus"}) {
+    for (auto topic : {"GameStatus", "GlobalUnitStatus", "GlobalLogisticsStatus", "RobotStaticStatus",
+                       "RobotDynamicStatus", "RobotModuleStatus", "RobotInjuryStat"}) {
         const auto empty = protocol::decode(QString::fromLatin1(topic), {});
         check(empty.message.has_value(), "empty protobuf is valid but unknown");
         const auto encoded = protocol::encode(*empty.message);
@@ -170,6 +183,23 @@ void selfTest()
     check(!protocol::decode(QStringLiteral("RobotDynamicStatus"), QByteArray::fromHex("150000c07f")).message, "reject NaN heat");
     const auto future = decoded<domain::GameData>("GameStatus", "288407980607");
     check(future.current_stage == 900, "preserve unknown stage, accept unknown protobuf fields");
+
+    // PDF §2.2.8. The server's single-life sample carries all ten independent fields.
+    const char injuryBytes[] = "08ac02100118022003280430053806400748085000";
+    const auto injury = decoded<domain::RobotInjuryData>("RobotInjuryStat", injuryBytes);
+    check(injury.total_damage == 300 && injury.collision_damage == 1 && injury.small_projectile_damage == 2
+          && injury.large_projectile_damage == 3 && injury.dart_splash_damage == 4 && injury.module_offline_damage == 5
+          && injury.offline_damage == 6 && injury.penalty_damage == 7 && injury.server_kill_damage == 8
+          && injury.killer_id == 0, "ten injury fields including explicit undetected killer");
+    const auto injuryEncoded = protocol::encode(injury);
+    check(injuryEncoded.topic == QStringLiteral("RobotInjuryStat") && injuryEncoded.error.isEmpty()
+          && injuryEncoded.payload == QByteArray::fromHex(injuryBytes), "injury fixed bytes encode");
+    const auto injuriesOnly = decoded<domain::RobotInjuryData>("RobotInjuryStat", "08ffffffff0f980601");
+    check(injuriesOnly.total_damage == std::numeric_limits<std::uint32_t>::max() && !injuriesOnly.killer_id,
+          "injury uint32 limit and absent killer survive unknown fields");
+    check(!protocol::decode(QStringLiteral("RobotInjuryStat"), QByteArray::fromHex("08075080")).message,
+          "incomplete killer varint rejects the entire injury sample");
+    check(protocol::contractFor(QStringLiteral("RobotInjuryStat"))->frequencyHz == 1, "injury statistics at 1 Hz");
 
     const auto module = decoded<domain::RobotModuleData>("RobotModuleStatus", "08001001180220002801300238004001480250005801");
     check(module.power_manager == 0 && module.rfid == 1 && module.light_strip == 2
@@ -292,7 +322,11 @@ void emitFixtures(const QString &directory)
     dynamic.current_health = 321; dynamic.current_heat = 12.5f;
     dynamic.remaining_ammo = std::numeric_limits<std::uint32_t>::max();
     dynamic.reserved = 0;
-    for (const domain::BasicMessage &message : std::vector<domain::BasicMessage>{game,unit,logistics,stat,dynamic}) {
+    domain::RobotInjuryData injury;
+    injury.total_damage = std::numeric_limits<std::uint32_t>::max();
+    injury.penalty_damage = 23;
+    injury.killer_id = 0;
+    for (const domain::BasicMessage &message : std::vector<domain::BasicMessage>{game,unit,logistics,stat,dynamic,injury}) {
         const auto encoded = protocol::encode(message);
         check(encoded.error.isEmpty(), "encode C++ fixture");
         QFile file(dir.filePath(encoded.topic + QStringLiteral(".bin")));

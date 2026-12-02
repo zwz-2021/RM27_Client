@@ -115,6 +115,9 @@ class MQTTPublisher:
         self.current_robot_id: Optional[int] = int(current_robot_id or 1)
         self._last_respawn_target_robot_id: Optional[int] = None
         self._last_respawn_snapshot = None
+        # Keep anonymous injury packets ordered with their sampled identity and round.
+        self._status_publish_lock = threading.Lock()
+        self._published_round = None
         self._publish_log_context = threading.local()
 
         self._init_client()
@@ -139,7 +142,9 @@ class MQTTPublisher:
             client.disconnect()
             return
         if rc == 0:
-            self.connected = True
+            with self._status_publish_lock:
+                self._published_round = None
+                self.connected = True
             print(
                 "MQTTPublisher: 已连接到 "
                 f"{self.broker_host}:{self.broker_port}, current_robot_id={self.current_robot_id}"
@@ -643,9 +648,10 @@ class MQTTPublisher:
         while self.running:
             try:
                 if self.connected:
-                    state = self.state_manager.get_state()
-                    with self._periodic_publish_log_scope():
+                    with self._status_publish_lock, self._periodic_publish_log_scope():
+                        state = self.state_manager.get_state()
                         self._publish_game_status(state)
+                        self._published_round = state["gameStatus"]["current_round"]
             except Exception as e:
                 print(f"MQTTPublisher: 5Hz 发布错误 - {e}")
             self._stop_event.wait(0.2)
@@ -655,9 +661,12 @@ class MQTTPublisher:
         while self.running:
             try:
                 if self.connected:
-                    state = self.state_manager.get_state()
-                    with self._periodic_publish_log_scope():
+                    with self._status_publish_lock, self._periodic_publish_log_scope():
+                        state = self.state_manager.get_state()
                         self._publish_robot_static_status(state)
+                        if (state["robotInjuryPublishing"]
+                                and state["gameStatus"]["current_round"] == self._published_round):
+                            self._publish_robot_injury_stat(state)
                         if state.get("robotModulePublishing", True):
                             self._publish_robot_module_status(state)
                         self._publish_global_unit_status(state)
@@ -886,32 +895,12 @@ class MQTTPublisher:
         self._publish("GlobalSpecialMechanism", msg.SerializeToString())
 
     def _publish_robot_injury_stat(self, state: dict):
-        if pb is None:
+        robot_id = state["currentRobotId"]
+        fixtures = state["robotInjuryStats"]
+        stats = fixtures.get(robot_id, fixtures.get(str(robot_id)))
+        if stats is None:
             return
-
-        robot_id = self.current_robot_id or 1
-        stats = (
-            state.get("robotInjuryStats", {}).get(robot_id)
-            or state.get("robotInjuryStats", {}).get(str(robot_id))
-            or {}
-        )
-        msg = pb.RobotInjuryStat()
-        msg.total_damage = max(0, int(stats.get("total_damage", 0)))
-        msg.collision_damage = max(0, int(stats.get("collision_damage", 0)))
-        msg.small_projectile_damage = max(
-            0, int(stats.get("small_projectile_damage", 0))
-        )
-        msg.large_projectile_damage = max(
-            0, int(stats.get("large_projectile_damage", 0))
-        )
-        msg.dart_splash_damage = max(0, int(stats.get("dart_splash_damage", 0)))
-        msg.module_offline_damage = max(
-            0, int(stats.get("module_offline_damage", 0))
-        )
-        msg.offline_damage = max(0, int(stats.get("offline_damage", 0)))
-        msg.penalty_damage = max(0, int(stats.get("penalty_damage", 0)))
-        msg.server_kill_damage = max(0, int(stats.get("server_kill_damage", 0)))
-        msg.killer_id = max(0, int(stats.get("killer_id", 0)))
+        msg = base_pb.RobotInjuryStat(**stats)
         self._publish("RobotInjuryStat", msg.SerializeToString())
 
     def _publish_robot_position(self, state: dict):
@@ -1151,8 +1140,9 @@ class MQTTPublisher:
             )
 
     def publish_robot_static_status(self, state: Optional[dict] = None):
-        source = state or self.state_manager.get_state()
-        return self._publish_robot_static_status(source)
+        with self._status_publish_lock:
+            source = state or self.state_manager.get_state()
+            return self._publish_robot_static_status(source)
 
     def _publish_robot_dynamic_status(self, state: dict):
         if pb is None:

@@ -40,6 +40,13 @@ class StateManager:
         "modular_42mm",
     )
 
+    # Fixed 2027 communication protocol §2.2.8, PDF 59 (printed 58).
+    INJURY_FIELDS = (
+        "total_damage", "collision_damage", "small_projectile_damage",
+        "large_projectile_damage", "dart_splash_damage", "module_offline_damage",
+        "offline_damage", "penalty_damage", "server_kill_damage", "killer_id",
+    )
+
     def __init__(self):
         self.lock = threading.Lock()
         self.running = False
@@ -187,9 +194,11 @@ class StateManager:
         self.robot_dynamic_status = self.robot_dynamic_by_id[1]
         self.robot_module_status = self.robot_module_by_id[1]
 
-        self.robot_injury_stats = {
-            rid: self._empty_robot_injury_stat() for rid in self.robot_ids
-        }
+        # Absent robot = no fixture yet. An explicitly saved {} is an empty packet.
+        self.robot_injury_stats = {}
+        self.robot_injury_publishing = True
+        self.injury_dead_robots = set()
+        self.injury_form_generation = 0  # Local console draft guard, never sent on MQTT.
 
         # 黄牌统计状态
         self.last_yellow_ts = {rid: 0.0 for rid in self.robot_ids}
@@ -495,21 +504,6 @@ class StateManager:
             return "未知"
 
     @staticmethod
-    def _empty_robot_injury_stat():
-        return {
-            "total_damage": 0,
-            "collision_damage": 0,
-            "small_projectile_damage": 0,
-            "large_projectile_damage": 0,
-            "dart_splash_damage": 0,
-            "module_offline_damage": 0,
-            "offline_damage": 0,
-            "penalty_damage": 0,
-            "server_kill_damage": 0,
-            "killer_id": 0,
-        }
-
-    @staticmethod
     def _normalize_robot_performance_value(value, maximum, default=0):
         try:
             normalized = int(value)
@@ -548,74 +542,6 @@ class StateManager:
         if value is None:
             return bool(default)
         return bool(value)
-
-    @classmethod
-    def _normalize_robot_injury_stat_payload(cls, payload):
-        normalized = cls._empty_robot_injury_stat()
-        for key in normalized.keys():
-            try:
-                normalized[key] = max(0, int((payload or {}).get(key, 0) or 0))
-            except Exception:
-                normalized[key] = 0
-
-        non_small_keys = (
-            "collision_damage",
-            "large_projectile_damage",
-            "dart_splash_damage",
-            "module_offline_damage",
-            "offline_damage",
-            "penalty_damage",
-            "server_kill_damage",
-        )
-        non_small_sum = sum(int(normalized.get(key, 0)) for key in non_small_keys)
-        total_damage = int(normalized.get("total_damage", 0))
-        small_projectile_damage = total_damage - non_small_sum
-        if small_projectile_damage < 0:
-            total_damage = non_small_sum
-            small_projectile_damage = 0
-
-        normalized["total_damage"] = total_damage
-        normalized["small_projectile_damage"] = small_projectile_damage
-        return normalized
-
-    def _resolve_robot_id(self, robot_ref):
-        try:
-            rid = int(robot_ref)
-        except Exception:
-            return None
-
-        if rid in self.robot_ids:
-            return rid
-
-        if 0 <= rid < len(self.robot_ids):
-            return self.robot_ids[rid]
-
-        return None
-
-    def _record_robot_damage_locked(
-        self,
-        robot_index,
-        damage,
-        *,
-        damage_key="penalty_damage",
-        killer_id=0,
-    ):
-        try:
-            damage_value = max(0, int(damage))
-        except Exception:
-            return
-
-        if damage_value <= 0 or not (0 <= robot_index < len(self.robot_ids)):
-            return
-
-        rid = self.robot_ids[robot_index]
-        stats = self.robot_injury_stats.setdefault(
-            rid, self._empty_robot_injury_stat()
-        )
-        stats["total_damage"] = int(stats.get("total_damage", 0)) + damage_value
-        if damage_key in stats:
-            stats[damage_key] = int(stats.get(damage_key, 0)) + damage_value
-        stats["killer_id"] = max(0, int(killer_id or 0))
 
     def can_pay_for_respawn(self, robot_id, cost):
         """
@@ -1076,9 +1002,7 @@ class StateManager:
         self.last_sentry_ctrl_result["command_id"] = 0
         self.last_sentry_ctrl_result["result_code"] = 0
         self.sentry_ctrl_result_queue.clear()
-        self.robot_injury_stats = {
-            rid: self._empty_robot_injury_stat() for rid in self.robot_ids
-        }
+        self._reset_injury_stats_locked()
         self.dart_status_by_team = {
             team_name: self._create_dart_status() for team_name in self.TEAM_NAMES
         }
@@ -1236,33 +1160,41 @@ class StateManager:
                 ),
             }
 
-    def set_robot_injury_stat(self, robot_ref, **updates):
+    def _reset_injury_stats_locked(self, robot_id=None):
+        if robot_id is None:
+            self.robot_injury_stats.clear()
+            self.injury_dead_robots.clear()
+        else:
+            self.robot_injury_stats.pop(robot_id, None)
+            self.injury_dead_robots.discard(robot_id)
+        if robot_id is None or robot_id == self.current_robot_id:
+            self.injury_form_generation += 1
+
+    def set_robot_injury_stat(self, robot_ref, *, expected_generation=None, **fields):
+        robot_id = self._check_basic_uint(robot_ref, "robot_id")
+        unknown = fields.keys() - set(self.INJURY_FIELDS)
+        if unknown:
+            raise ValueError(f"RobotInjuryStat 未定义字段：{', '.join(sorted(unknown))}")
+        stats = {key: self._check_basic_uint(value, key)
+                 for key, value in fields.items() if value is not None}
         with self.lock:
-            robot_id = self._resolve_robot_id(robot_ref)
-            if robot_id is None:
-                return False
-
-            stats = self.robot_injury_stats.setdefault(
-                robot_id, self._empty_robot_injury_stat()
-            )
-            for key in stats.keys():
-                if key not in updates or updates[key] is None:
-                    continue
-                stats[key] = max(0, int(updates[key]))
-
-            stats.update(self._normalize_robot_injury_stat_payload(stats))
-
+            if robot_id != self.current_robot_id:
+                raise ValueError("当前机器人已切换，请重新填写伤害统计")
+            if expected_generation is not None and expected_generation != self.injury_form_generation:
+                raise ValueError("机器人、存活状态或局次已变化，请重新填写伤害统计")
+            self.robot_injury_stats[robot_id] = stats
             self.log("Referee", f"Set RobotInjuryStat: robot_id={robot_id}, stats={stats}")
-            return True
 
-    def get_robot_injury_stat(self, robot_ref):
+    def get_robot_injury_stat(self, robot_id):
         with self.lock:
-            robot_id = self._resolve_robot_id(robot_ref)
-            if robot_id is None:
-                return self._empty_robot_injury_stat()
-            return dict(
-                self.robot_injury_stats.get(robot_id, self._empty_robot_injury_stat())
-            )
+            stats = self.robot_injury_stats.get(robot_id)
+            return None if stats is None else dict(stats)
+
+    def set_robot_injury_publishing(self, enabled):
+        if not isinstance(enabled, bool):
+            raise ValueError("伤害统计周期发布开关必须是布尔值")
+        with self.lock:
+            self.robot_injury_publishing = enabled
 
     def set_robot_path_plan(
         self,
@@ -1349,6 +1281,8 @@ class StateManager:
         if rid not in self.robot_ids:
             raise ValueError("当前基础数据支持的机器人编号中不存在此编号")
         with self.lock:
+            if self.current_robot_id != rid:
+                self.injury_form_generation += 1
             self.current_robot_id = rid
             self.robot_module_status = self.robot_module_by_id[rid]
             self._sync_basic_robot_locked()
@@ -1438,6 +1372,10 @@ class StateManager:
             normalized["max_chassis_energy"] = self._normalize_robot_status_uint(
                 source.get("max_chassis_energy", normalized["max_chassis_energy"]), 120
             )
+            if normalized["alive_state"] == 2:
+                self.injury_dead_robots.add(current_robot_id)
+            elif normalized["alive_state"] == 1 and current_robot_id in self.injury_dead_robots:
+                self._reset_injury_stats_locked(current_robot_id)
             self.robot_static_status = normalized
             self.robot_static_by_id[current_robot_id] = normalized
             index = self.robot_ids.index(current_robot_id)
@@ -1717,10 +1655,6 @@ class StateManager:
                 )
                 next_hp = max(0, min(max_hp, int(hp)))
                 self.global_unit_status["robot_health"][robot_index] = next_hp
-                if old_hp > next_hp:
-                    self._record_robot_damage_locked(
-                        robot_index, old_hp - next_hp, damage_key="penalty_damage"
-                    )
                 self.log("Referee", f"Set Robot {robot_index} HP: {old_hp} -> {hp}")
                 # HP 由正数变为 0：入队击杀/阵亡事件（不依赖比赛阶段），并尝试触发复活
                 if old_hp > 0 and next_hp <= 0:
@@ -1757,10 +1691,6 @@ class StateManager:
                 )
                 next_hp = max(0, min(max_hp, int(old_hp) + int(delta)))
                 self.global_unit_status["robot_health"][robot_index] = next_hp
-                if old_hp > next_hp:
-                    self._record_robot_damage_locked(
-                        robot_index, old_hp - next_hp, damage_key="penalty_damage"
-                    )
                 self.log("Referee", f"Adjust Robot {robot_index} HP: {old_hp} -> {next_hp} (delta={delta})")
                 if old_hp > 0 and next_hp <= 0:
                     try:
@@ -1937,6 +1867,8 @@ class StateManager:
                 )
             else:
                 next_round = max(1, min(int(current_round), next_total))
+            if next_round != previous_round:
+                self._reset_injury_stats_locked()
             self.game_status["current_round"] = next_round
 
             self.log(
@@ -2600,13 +2532,6 @@ class StateManager:
                         else self._default_robot_max_hp
                     )
                     hp = max(0, min(maximum, int(value)))
-                    previous = int(current_health[index])
-                    if previous > hp:
-                        self._record_robot_damage_locked(
-                            index,
-                            previous - hp,
-                            damage_key="projectile_damage",
-                        )
                     next_health.append(hp)
                 self.global_unit_status["robot_health"] = next_health
 
@@ -2761,9 +2686,6 @@ class StateManager:
                 current = self.global_unit_status["robot_health"][robot_index]
                 new_hp = max(0, current - damage)
                 self.global_unit_status["robot_health"][robot_index] = new_hp
-                self._record_robot_damage_locked(
-                    robot_index, current - new_hp, damage_key="penalty_damage"
-                )
                 self.log("Referee", f"Penalty Robot {robot_index}: -{damage} HP")
                 # 若由正数扣到 0：入队击杀/阵亡事件，并尝试触发复活
                 if current > 0 and new_hp <= 0:
@@ -3051,6 +2973,8 @@ class StateManager:
                         self.global_special_mechanism["mechanism_time_sec"]
                     ),
                 },
+                "robotInjuryPublishing": self.robot_injury_publishing,
+                "injuryFormGeneration": self.injury_form_generation,
                 "robotInjuryStats": {
                     rid: dict(stats) for rid, stats in self.robot_injury_stats.items()
                 },

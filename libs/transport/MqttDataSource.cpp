@@ -9,7 +9,6 @@
 #include <array>
 #include <chrono>
 #include <cstring>
-#include <deque>
 #include <mutex>
 #include <optional>
 #include <utility>
@@ -17,14 +16,20 @@
 
 namespace rm27::transport {
 namespace {
-constexpr std::array<const char *, 6> topics{
-    "GameStatus", "GlobalUnitStatus", "GlobalLogisticsStatus",
-    "RobotStaticStatus", "RobotDynamicStatus", "RobotModuleStatus"};
-// Engineering bounds, not official message lengths. Five latest-value slots,
-// eight ordered static identity barriers and one diagnostic slot are bounded;
-// there is no Qt per-packet event queue.
+struct ReceiveTopic {
+    const char *name;
+    std::size_t orderedCapacity = 0; // zero keeps only the latest packet
+    const char *queueLabel = nullptr;
+};
+// Preserve ordered game and static packets so an intervening round, identity
+// or life transition cannot disappear. Keep injury reports ordered as well:
+// an invalid report immediately after a valid one must leave that value usable.
+constexpr std::array<ReceiveTopic, 7> topics{{
+    {"GameStatus", 32, "比赛状态"}, {"GlobalUnitStatus"}, {"GlobalLogisticsStatus"},
+    {"RobotStaticStatus", 8, "静态身份"}, {"RobotDynamicStatus"}, {"RobotModuleStatus"},
+    {"RobotInjuryStat", 8, "受伤统计"}
+}};
 constexpr int maximumPayload = 1024 * 1024;
-constexpr std::size_t maximumStaticBarriers = 8;
 // Local retry policy, measured from the end of each failed attempt.
 constexpr int initialRetryMs = 500;
 constexpr int maximumRetryMs = 4000;
@@ -47,8 +52,8 @@ struct MqttDataSource::Context {
     bool accepting = true;
     bool connected = false;
     std::array<bool, topics.size()> accepted{};
-    std::array<std::optional<Pending>, topics.size()> latest;
-    std::deque<Pending> staticBarriers;
+    using Mailbox = std::array<std::vector<Pending>, topics.size()>;
+    Mailbox mailbox;
     quint64 arrival = 0;
     std::array<Subscription, topics.size()> subscriptions;
     QString failure;
@@ -89,7 +94,7 @@ struct MqttDataSource::Context {
             self.accepted[subscription.index] = true;
         } else {
             self.failure = QStringLiteral("订阅被拒绝或 QoS 超过 1：%1（返回 %2）")
-                .arg(QString::fromLatin1(topics[subscription.index])).arg(qos);
+                .arg(QString::fromLatin1(topics[subscription.index].name)).arg(qos);
         }
     }
     static void subscribeFailed(void *data, MQTTAsync_failureData *response)
@@ -98,7 +103,7 @@ struct MqttDataSource::Context {
         auto &self = *subscription.owner;
         std::lock_guard lock(self.mutex);
         if (!self.accepting || !self.failure.isEmpty()) return;
-        const QString topic = QString::fromLatin1(topics[subscription.index]);
+        const QString topic = QString::fromLatin1(topics[subscription.index].name);
         const int code = response ? response->code : MQTTASYNC_FAILURE;
         // Paho 1.3.15 reports a refused MQTT 3.1.1 SUBACK via onFailure.
         if (code == MQTT_BAD_SUBSCRIBE) {
@@ -117,29 +122,31 @@ struct MqttDataSource::Context {
                 const int length = nameLength > 0 ? nameLength : static_cast<int>(std::strlen(name));
                 std::optional<std::size_t> index;
                 for (std::size_t i = 0; i < topics.size(); ++i) {
-                    if (length == static_cast<int>(std::strlen(topics[i]))
-                        && std::memcmp(name, topics[i], length) == 0) index = i;
+                    if (length == static_cast<int>(std::strlen(topics[i].name))
+                        && std::memcmp(name, topics[i].name, length) == 0) index = i;
                 }
                 if (!index) {
-                    self.diagnostic = QStringLiteral("已丢弃不在本轮六类订阅中的 Topic。");
+                    self.diagnostic = QStringLiteral("已丢弃未经订阅的 Topic。");
                 } else if (message->retained) {
                     self.diagnostic = QStringLiteral("已忽略 %1 的保留报文，等待本次连接后的实时数据。")
-                        .arg(QString::fromLatin1(topics[*index]));
+                        .arg(QString::fromLatin1(topics[*index].name));
                 } else if (message->qos < 0 || message->qos > 1
                            || message->payloadlen < 0 || message->payloadlen > maximumPayload) {
                     self.diagnostic = QStringLiteral("已丢弃 %1：QoS 或负载长度超出接收边界。")
-                        .arg(QString::fromLatin1(topics[*index]));
+                        .arg(QString::fromLatin1(topics[*index].name));
                 } else {
                     Pending pending{
                         QByteArray(static_cast<const char *>(message->payload), message->payloadlen),
                         ++self.arrival, std::chrono::steady_clock::now()};
-                    if (*index == 3) {
-                        // Static identity is an ordering barrier. Coalescing A ->
-                        // B -> A could otherwise assign B's ID-less data to A.
-                        if (self.staticBarriers.size() >= maximumStaticBarriers) {
-                            self.failure = QStringLiteral("静态身份报文积压超过接收上限，已丢弃本次连接的数据。");
-                        } else self.staticBarriers.push_back(std::move(pending));
-                    } else self.latest[*index] = std::move(pending);
+                    auto &queue = self.mailbox[*index];
+                    const auto &topic = topics[*index];
+                    if (topic.orderedCapacity && queue.size() >= topic.orderedCapacity) {
+                        self.failure = QStringLiteral("%1报文积压超过接收上限，已丢弃本次连接的数据。")
+                            .arg(QString::fromUtf8(topic.queueLabel));
+                    } else {
+                        if (!topic.orderedCapacity) queue.clear();
+                        queue.push_back(std::move(pending));
+                    }
                 }
             }
         }
@@ -242,17 +249,17 @@ void MqttDataSource::subscribe()
     subscribing_ = true;
     phaseClock_.restart();
     emit connectionChanged(domain::ConnectionState::Subscribing,
-        QStringLiteral("MQTT 已连接，正在确认六类消息订阅……"));
+        QStringLiteral("MQTT 已连接，正在确认 %1 类消息的订阅……").arg(topics.size()));
     if (!active_ || generation != generation_) return;
     for (std::size_t i = 0; i < topics.size(); ++i) {
         MQTTAsync_responseOptions options = MQTTAsync_responseOptions_initializer;
         options.context = &context_->subscriptions[i];
         options.onSuccess = &Context::subscribed;
         options.onFailure = &Context::subscribeFailed;
-        const int result = MQTTAsync_subscribe(client_, topics[i], 1, &options);
+        const int result = MQTTAsync_subscribe(client_, topics[i].name, 1, &options);
         if (result != MQTTASYNC_SUCCESS) {
             fail(QStringLiteral("无法发起订阅 %1：%2")
-                .arg(QString::fromLatin1(topics[i]), codeText(result)));
+                .arg(QString::fromLatin1(topics[i].name), codeText(result)));
             return;
         }
     }
@@ -264,8 +271,7 @@ void MqttDataSource::drain()
     const auto generation = generation_;
     QString failure, diagnostic;
     bool connected = false, allAccepted = true;
-    std::array<std::optional<Context::Pending>, topics.size()> latest;
-    std::deque<Context::Pending> staticBarriers;
+    Context::Mailbox mailbox;
     {
         std::lock_guard lock(context_->mutex);
         failure.swap(context_->failure);
@@ -273,10 +279,7 @@ void MqttDataSource::drain()
         connected = context_->connected;
         for (bool accepted : context_->accepted) allAccepted = allAccepted && accepted;
         // Leave early arrivals in the bounded slots until every SUBACK succeeds.
-        if (allAccepted) {
-            latest.swap(context_->latest);
-            staticBarriers.swap(context_->staticBarriers);
-        }
+        if (allAccepted) mailbox.swap(context_->mailbox);
     }
     if (!failure.isEmpty()) { fail(failure); return; }
     if (!diagnostic.isEmpty()) emit diagnosticReceived(diagnostic);
@@ -286,7 +289,7 @@ void MqttDataSource::drain()
         ready_ = true;
         nextRetryMs_ = initialRetryMs;
         emit connectionChanged(domain::ConnectionState::Connected,
-            QStringLiteral("六类消息订阅就绪（QoS≤1）；收到报文后显示数据。"));
+            QStringLiteral("%1 类消息订阅就绪（QoS≤1）；收到报文后显示数据。").arg(topics.size()));
         if (!active_ || generation != generation_) return;
     }
     if (!ready_ && phaseClock_.elapsed() >= timeoutMs_) {
@@ -295,27 +298,24 @@ void MqttDataSource::drain()
         return;
     }
     if (!ready_) return;
-    // Preserve every static barrier as well as order across the remaining latest
-    // values. An overwritten mismatching identity must still clear old data.
+    // Replay lifecycle signals and latest-value samples in arrival order.
     std::vector<std::pair<std::size_t, Context::Pending>> packets;
-    packets.reserve(topics.size() - 1 + staticBarriers.size());
-    for (std::size_t i = 0; i < latest.size(); ++i) {
-        if (latest[i]) packets.emplace_back(i, std::move(*latest[i]));
+    for (std::size_t i = 0; i < mailbox.size(); ++i) {
+        for (auto &pending : mailbox[i]) packets.emplace_back(i, std::move(pending));
     }
-    for (auto &pending : staticBarriers) packets.emplace_back(3, std::move(pending));
     std::sort(packets.begin(), packets.end(), [](const auto &left, const auto &right) {
         return left.second.arrival < right.second.arrival;
     });
     for (const auto &[i, pending] : packets) {
         if (!active_ || generation != generation_) return;
-        const auto decoded = protocol::decode(QString::fromLatin1(topics[i]), pending.payload);
+        const auto decoded = protocol::decode(QString::fromLatin1(topics[i].name), pending.payload);
         if (decoded.message) {
             const auto age = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - pending.receivedAt).count();
             emit basicMessageReceived(*decoded.message, static_cast<qint64>(age));
         }
         else emit diagnosticReceived(QStringLiteral("已丢弃 %1 坏包：%2")
-            .arg(QString::fromLatin1(topics[i]), decoded.error));
+            .arg(QString::fromLatin1(topics[i].name), decoded.error));
     }
 }
 
@@ -329,8 +329,7 @@ void MqttDataSource::releaseAttempt()
     if (context_) {
         std::lock_guard lock(context_->mutex);
         context_->accepting = false;
-        context_->latest = {};
-        context_->staticBarriers.clear();
+        context_->mailbox = {};
     }
     // No application mutex is held while joining Paho callbacks. destroy closes
     // the clean session, cancels outstanding operations and releases its socket.

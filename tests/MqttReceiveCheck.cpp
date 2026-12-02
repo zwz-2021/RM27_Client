@@ -35,15 +35,19 @@ class WindowInputs : public QObject {
 public:
     int presses = 0;
     int releases = 0;
+    int focusedReleases = 0;
     int moves = 0;
 protected:
-    bool eventFilter(QObject *, QEvent *event) override
+    bool eventFilter(QObject *recipient, QEvent *event) override
     {
         if (event->type() == QEvent::MouseMove) ++moves;
         if (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) {
             if (static_cast<QKeyEvent *>(event)->key() == Qt::Key_W) {
                 if (event->type() == QEvent::KeyPress) ++presses;
-                else ++releases;
+                else {
+                    ++releases;
+                    if (recipient == QGuiApplication::focusWindow()) ++focusedReleases;
+                }
             }
         }
         return false;
@@ -81,10 +85,13 @@ int main(int argc, char **argv)
     if (!window) return 4;
     QWindow focusPeer;
     focusPeer.setTitle(QStringLiteral("RM27 focus check"));
+    focusPeer.setTransientParent(window);
     focusPeer.resize(160, 80);
     WindowInputs inputs;
+    WindowInputs peerInputs;
+    bool releaseInPeerPending = false;
     window->installEventFilter(&inputs);
-    focusPeer.installEventFilter(&inputs);
+    focusPeer.installEventFilter(&peerInputs);
     const auto click = [&](const char *name) {
         auto *item = window->findChild<QQuickItem *>(name);
         if (item && item->isEnabled() && item->isVisible()) {
@@ -110,6 +117,7 @@ int main(int argc, char **argv)
         topic("GlobalLogisticsStatus", s.logistics); topic("RobotStaticStatus", s.robotStatic);
         topic("RobotDynamicStatus", s.robotDynamic);
         topic("RobotModuleStatus", s.robotModule);
+        topic("RobotInjuryStat", s.robotInjury);
         QJsonObject row{{"commandSeq", commandSeq}, {"running", session.active()},
             {"connected", session.connectionState() == domain::ConnectionState::Connected
                 || session.connectionState() == domain::ConnectionState::Subscribing},
@@ -131,7 +139,8 @@ int main(int argc, char **argv)
             {"topics", topics}, {"staleTopics", stale}, {"qmlLoaded", true},
             {"windowFocused", QGuiApplication::focusWindow() == window},
             {"peerFocused", QGuiApplication::focusWindow() == &focusPeer},
-            {"wPresses", inputs.presses}, {"wReleases", inputs.releases}, {"mouseMoves", inputs.moves},
+            {"wPresses", inputs.presses}, {"wReleases", inputs.releases},
+            {"peerFocusedWReleases", peerInputs.focusedReleases}, {"mouseMoves", inputs.moves},
             {"source", session.sourceDescription()}, {"ui", QJsonObject::fromVariantMap(model.basicEvidence())}};
         if (auto *health = window->findChild<QObject *>("healthValue"))
             row.insert("qmlHealth", health->property("text").toString());
@@ -173,16 +182,30 @@ int main(int argc, char **argv)
                     QTest::keyPress(window, Qt::Key_W);
                     QTest::mouseMove(window, QPoint(15, 15));
                 } else if (parts[1] == "blur") {
+                    // Keep the non-modal peer over the pointer used in held-input.
+                    focusPeer.setPosition(window->mapToGlobal(QPoint(0, 0)));
                     focusPeer.show();
+                    focusPeer.raise();
                     focusPeer.requestActivate();
                 } else if (parts[1] == "focus") {
+                    releaseInPeerPending = false;
                     focusPeer.hide();
-                    window->requestActivate();
-                } else if (parts[1] == "release" && QGuiApplication::focusWindow()) {
-                    QTest::keyRelease(QGuiApplication::focusWindow(), Qt::Key_W);
+                    if (QGuiApplication::focusWindow() != window) window->requestActivate();
+                } else if (parts[1] == "release") {
+                    releaseInPeerPending = true;
                 } else if (parts[1] == "resize" && parts.size() == 4) {
                     window->resize(parts[2].toInt(), parts[3].toInt());
                 }
+            }
+        }
+        // Foreground activation can change between the Python observation and
+        // its next command. Release exactly once to the actually focused peer.
+        if (releaseInPeerPending && focusPeer.isVisible()) {
+            if (QGuiApplication::focusWindow() == &focusPeer) {
+                releaseInPeerPending = false;
+                QTest::keyRelease(&focusPeer, Qt::Key_W);
+            } else {
+                focusPeer.requestActivate();
             }
         }
         observe();

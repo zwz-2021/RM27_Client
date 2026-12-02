@@ -120,8 +120,16 @@ struct RobotModuleData {
     std::optional<std::uint32_t> capacitor, main_controller, modular_42mm;
 };
 
+// Section 2.2.8: one cumulative snapshot for the current life.
+struct RobotInjuryData {
+    std::optional<std::uint32_t> total_damage, collision_damage;
+    std::optional<std::uint32_t> small_projectile_damage, large_projectile_damage, dart_splash_damage;
+    std::optional<std::uint32_t> module_offline_damage, offline_damage, penalty_damage;
+    std::optional<std::uint32_t> server_kill_damage, killer_id;
+};
+
 using BasicMessage = std::variant<GameData, GlobalUnitData, LogisticsData,
-                                  RobotStaticData, RobotDynamicData, RobotModuleData>;
+                                  RobotStaticData, RobotDynamicData, RobotModuleData, RobotInjuryData>;
 
 // Relative slots; blue IDs = red IDs + 100. Health includes both teams.
 inline constexpr std::array<int, 8> healthSlots{1, 3, 4, 7, 101, 103, 104, 107};

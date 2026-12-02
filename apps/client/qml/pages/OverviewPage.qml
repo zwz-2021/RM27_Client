@@ -231,6 +231,32 @@ ScrollView {
       }
     }
 
+    Frame {
+      Layout.fillWidth: true
+      visible: !root.viewModel.preview
+      padding: 20
+      ColumnLayout {
+        anchors.fill: parent
+        spacing: 10
+        Label {
+          Layout.fillWidth: true
+          objectName: "injuryStatus"
+          Accessible.id: objectName
+          text: "一次存活受伤统计 · " + root.viewModel.injuryStatusText
+          font.bold: true
+          wrapMode: Text.Wrap
+        }
+        Label {
+          Layout.fillWidth: true
+          objectName: "injurySummary"
+          Accessible.id: objectName
+          visible: text.length > 0
+          text: root.viewModel.injurySummary
+          wrapMode: Text.Wrap
+        }
+      }
+    }
+
     InfoCard {
       Layout.fillWidth: true
       visible: !root.viewModel.preview
@@ -266,7 +292,7 @@ ScrollView {
         }
         Label {
           Layout.fillWidth: true
-          text: root.viewModel.infantrySeat ? "图传 UDP 收包计数可在“运行信息”查看。" : "当前显示六类消息的接收状态。"
+          text: root.viewModel.infantrySeat ? "图传 UDP 收包计数可在“运行信息”查看。" : "当前显示七类消息的接收状态。"
           color: "#748096"
           wrapMode: Text.Wrap
         }

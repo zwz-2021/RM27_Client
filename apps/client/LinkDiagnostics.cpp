@@ -112,7 +112,8 @@ QJsonObject captureLinkDiagnostics(const application::ClientSession &session,
         {"GlobalLogisticsStatus", sampleState(samples.logistics)},
         {"RobotStaticStatus", sampleState(samples.robotStatic)},
         {"RobotDynamicStatus", sampleState(samples.robotDynamic)},
-        {"RobotModuleStatus", sampleState(samples.robotModule)}
+        {"RobotModuleStatus", sampleState(samples.robotModule)},
+        {"RobotInjuryStat", sampleState(samples.robotInjury)}
     };
     const QJsonObject header = udp.lastHeader ? QJsonObject{
         {"frame_id", udp.lastHeader->frameId}, {"fragment_index", udp.lastHeader->fragmentIndex},

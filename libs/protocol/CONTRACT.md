@@ -4,6 +4,12 @@
 - [协议问题和用户指定的特殊处理](../../docs/planning/09_Open_Questions.md)
 - [第 1 步基础数据契约的历史核对](../../docs/planning/history/basic-data-contract.md)
 
+## RobotInjuryStat（2026-12-02）
+
+固定通信 PDF 第 48 页表 2-1 规定，服务器每秒向自定义终端发送一次 `RobotInjuryStat`，最高 QoS 为 1。第 59 页 §2.2.8 定义每次存活期间的累计受伤统计。字段均为可单独缺省的 `uint32`。逐项编号和含义见[协议矩阵](../../docs/planning/03_Protocol_Coverage.md#08-robotinjurystat)。
+
+每条报文整体替换上一条统计。第 1 项显示服务器给出的累计总数，第 2–9 项分别显示各类伤害和扣血。第 10 项 `killer_id` 显式为 0 表示服务器未检测到击杀者，缺失表示未收到该项。消息自身没有机器人 ID、局号或生命编号。检查入口为 CTest 的 `protocol_basic` 和 `scripts/check-basic-data.ps1`，包含独立固定字节、字段存在性和两端编解码。
+
 ## RobotModuleStatus（2026-11-21）
 
 固定通信协议 V1.0.0（20261029）§2.2.12，PDF 63–64 页；表 2-1 PDF 48 页：服务器到自定义终端，1 Hz，最高 QoS 1。消息字段均为 `optional uint32`，编号按下表。客户端和模拟器采用同一 `rm27_base.proto`，原 PDF 不变。

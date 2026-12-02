@@ -56,6 +56,13 @@ CONTRACT = {
         ("out_of_combat_countdown", 11, "uint32"), ("can_remote_heal", 12, "bool"),
         ("can_remote_ammo", 13, "bool"),
     ],
+    "RobotInjuryStat": [
+        ("total_damage", 1, "uint32"), ("collision_damage", 2, "uint32"),
+        ("small_projectile_damage", 3, "uint32"), ("large_projectile_damage", 4, "uint32"),
+        ("dart_splash_damage", 5, "uint32"), ("module_offline_damage", 6, "uint32"),
+        ("offline_damage", 7, "uint32"), ("penalty_damage", 8, "uint32"),
+        ("server_kill_damage", 9, "uint32"), ("killer_id", 10, "uint32"),
+    ],
 }
 
 
@@ -126,6 +133,7 @@ def main():
             "RobotStaticStatus": {"robot_id": 103, "robot_type": 3, "max_health": 600, "max_heat": 240, "heat_cooldown_rate": 12.5},
             "RobotDynamicStatus": {"current_health": 321, "current_heat": 12.5,
                                    "remaining_ammo": 4294967295, "reserved": 0},
+            "RobotInjuryStat": {"total_damage": 4294967295, "penalty_damage": 23, "killer_id": 0},
         }
         for topic, expected in cpp_expected.items():
             message = getattr(pb, topic)()
@@ -181,7 +189,7 @@ def main():
                 require(decoded["robot_id"] == robot_id and decoded["robot_type"] == robot_id % 100
                         and decoded["role"] == roles[robot_id % 100],
                         f"simulator -> C++ static role for robot {robot_id}")
-    print("PASS: five PDF contracts, Python -> C++ all fields/unknown/zero, C++ -> Python fixtures; no MQTT.")
+    print("PASS: five base PDF contracts and RobotInjuryStat, Python -> C++ all fields/missing/zero, C++ -> Python fixtures; no MQTT.")
     print("PASS: P-003 static roles, red/blue precedence, missing/zero/unknown values; no MQTT.")
     print("PASS: actual simulator payload -> C++ roles for all 12 step-1 robots; no MQTT.")
     return 0

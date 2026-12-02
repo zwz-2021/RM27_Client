@@ -61,6 +61,8 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString economyText READ economyText NOTIFY basicStateChanged)
     Q_PROPERTY(QString logisticsSummary READ logisticsSummary NOTIFY basicStateChanged)
     Q_PROPERTY(QString unitsSummary READ unitsSummary NOTIFY basicStateChanged)
+    Q_PROPERTY(QString injuryStatusText READ injuryStatusText NOTIFY basicStateChanged)
+    Q_PROPERTY(QString injurySummary READ injurySummary NOTIFY basicStateChanged)
     Q_PROPERTY(QString moduleStatusText READ moduleStatusText NOTIFY basicStateChanged)
     Q_PROPERTY(QString moduleSummary READ moduleSummary NOTIFY basicStateChanged)
     Q_PROPERTY(QVariantList moduleRows READ moduleRows NOTIFY basicStateChanged)
@@ -123,6 +125,8 @@ public:
     QString economyText() const;
     QString logisticsSummary() const;
     QString unitsSummary() const;
+    QString injuryStatusText() const;
+    QString injurySummary() const;
     QString moduleStatusText() const;
     QString moduleSummary() const;
     QVariantList moduleRows() const;

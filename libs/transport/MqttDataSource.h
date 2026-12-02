@@ -8,9 +8,9 @@
 
 namespace rm27::transport {
 
-// A six-topic MQTT 3.1.1 receiver. The Paho callbacks never access Qt objects;
-// a bounded mailbox is drained on the object's thread. Static identity changes
-// are ordered barriers, never coalesced away. Each connection attempt owns a new
+// MQTT 3.1.1 receiver. The Paho callbacks never access Qt objects;
+// a bounded mailbox is drained on the object's thread. Game and static statuses
+// preserve lifecycle transitions in arrival order. Each connection attempt owns a new
 // callback context, which is retired before destruction, preventing old writes.
 class MqttDataSource final : public application::IDataSource {
     Q_OBJECT

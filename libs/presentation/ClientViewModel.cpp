@@ -291,7 +291,7 @@ QString ClientViewModel::connectionText() const
     case domain::ConnectionState::Connecting: return QStringLiteral("连接中");
     case domain::ConnectionState::Subscribing: return QStringLiteral("Broker 已连接 · 正在订阅");
     case domain::ConnectionState::Connected:
-        return preview() ? QStringLiteral("预览运行中") : QStringLiteral("六类订阅就绪");
+        return preview() ? QStringLiteral("预览运行中") : QStringLiteral("七类订阅就绪");
     case domain::ConnectionState::RetryWaiting: return QStringLiteral("等待重连");
     case domain::ConnectionState::Unavailable: return QStringLiteral("连接不可用");
     }
@@ -495,6 +495,31 @@ QString ClientViewModel::moduleStatusText() const
     return status(session_.basicState().robotModule);
 }
 
+QString ClientViewModel::injuryStatusText() const
+{
+    const auto &state = session_.basicState();
+    if (state.robotInjury.stale) return status(state.robotInjury);
+    if (!fresh(state.robotStatic)) return QStringLiteral("等待本机器人身份");
+    return status(state.robotInjury);
+}
+
+QString ClientViewModel::injurySummary() const
+{
+    const auto &state = session_.basicState();
+    const auto *data = fresh(state.robotInjury);
+    if (!data || !fresh(state.robotStatic)) return {};
+    const QString killer = data->killer_id == 0 ? QStringLiteral("未检测到（0）") : number(data->killer_id);
+    return QStringList{
+        QStringLiteral("累计受伤 %1  ·  击杀者 ID %2").arg(number(data->total_damage), killer),
+        QStringLiteral("撞击 %1  ·  17mm 弹丸 %2  ·  42mm 弹丸 %3  ·  飞镖溅射 %4")
+            .arg(number(data->collision_damage), number(data->small_projectile_damage),
+                 number(data->large_projectile_damage), number(data->dart_splash_damage)),
+        QStringLiteral("模块离线 %1  ·  异常离线 %2  ·  判罚 %3  ·  服务器强制战亡 %4")
+            .arg(number(data->module_offline_damage), number(data->offline_damage),
+                 number(data->penalty_damage), number(data->server_kill_damage))
+    }.join(QLatin1Char('\n'));
+}
+
 QString ClientViewModel::moduleSummary() const
 {
     return QStringLiteral("装甲为协议提供的整体模块状态，不代表四块装甲分别在线。\n"
@@ -586,7 +611,8 @@ QVariantList ClientViewModel::topicStates() const
             topicEntry(QStringLiteral("GlobalLogisticsStatus"), state.logistics),
             topicEntry(QStringLiteral("RobotStaticStatus"), state.robotStatic),
             topicEntry(QStringLiteral("RobotDynamicStatus"), state.robotDynamic),
-            topicEntry(QStringLiteral("RobotModuleStatus"), state.robotModule)};
+            topicEntry(QStringLiteral("RobotModuleStatus"), state.robotModule),
+            topicEntry(QStringLiteral("RobotInjuryStat"), state.robotInjury)};
 }
 
 QVariantMap ClientViewModel::basicEvidence() const
@@ -599,6 +625,7 @@ QVariantMap ClientViewModel::basicEvidence() const
             {QStringLiteral("economy"), economyText()}, {QStringLiteral("logistics"), logisticsSummary()},
             {QStringLiteral("units"), unitsSummary()}, {QStringLiteral("topics"), topicStates()},
             {QStringLiteral("diagnostic"), diagnosticText()},
+            {QStringLiteral("injuryStatus"), injuryStatusText()}, {QStringLiteral("injurySummary"), injurySummary()},
             {QStringLiteral("moduleStatus"), moduleStatusText()},
             {QStringLiteral("modulesSummary"), moduleSummary()}, {QStringLiteral("moduleRows"), moduleRows()},
             {QStringLiteral("selfCheck"), selfCheckRows()}, {QStringLiteral("selfCheckSummary"), selfCheckSummary()}};

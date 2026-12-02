@@ -21,6 +21,84 @@ public:
     void send(const domain::BasicMessage &message, qint64 ageMs = 0) { emit basicMessageReceived(message, ageMs); }
 };
 
+static void checkInjuryLifetime()
+{
+    Source source;
+    application::ClientSession session(source);
+    session.configureIdentity(3, "test", domain::OperatorSeat::Infantry);
+    session.start();
+    const auto &sample = session.basicState().robotInjury;
+    domain::RobotStaticData identity;
+    identity.robot_id = 3;
+    identity.alive_state = 1;
+    domain::RobotInjuryData injury;
+    injury.total_damage = 320;
+    injury.penalty_damage = 50;
+    injury.killer_id = 0;
+    source.send(injury);
+    require(!sample.value, "injury accepted before matching static ID");
+    source.send(identity, 3000);
+    source.send(injury);
+    require(!sample.value, "stale identity bound an injury sample");
+    source.send(identity);
+    source.send(injury, 3000);
+    require(sample.value && sample.stale, "old queued injury considered fresh");
+    source.send(injury);
+    require(sample.value && !sample.stale && sample.value->killer_id == 0, "fresh explicit zero lost");
+    domain::RobotInjuryData correction;
+    correction.total_damage = 8;
+    source.send(correction);
+    source.send(correction);
+    require(sample.value && sample.value->total_damage == 8 && !sample.value->penalty_damage && !sample.value->killer_id,
+            "duplicate or partial injury report merged with previous report");
+
+    domain::GameData game;
+    game.current_round = 1;
+    source.send(game);
+    identity.alive_state = 2;
+    source.send(identity);
+    require(sample.value && sample.value->total_damage == 8, "death prematurely erased final statistics");
+    identity.alive_state = 0;
+    source.send(identity);
+    identity.alive_state.reset();
+    source.send(identity);
+    require(sample.value && sample.value->total_damage == 8, "unknown or missing life state cleared statistics");
+    identity.alive_state = 1;
+    source.send(identity);
+    require(!sample.value, "observed respawn retained statistics");
+    source.send(injury);
+    source.send(identity);
+    source.send(game);
+    require(sample.value && sample.value->total_damage == 320, "repeated alive or round cleared statistics");
+    source.send(domain::GameData{});
+    game.current_round = 0;
+    source.send(game);
+    require(sample.value && sample.value->total_damage == 320, "missing or zero round erased statistics");
+    game.current_round = 2;
+    source.send(game);
+    require(!sample.value, "round change after missing round retained statistics");
+    source.send(correction);
+    require(sample.value && sample.value->total_damage == 8, "new round report not accepted");
+    identity.robot_id = 103;
+    source.send(identity);
+    source.send(injury);
+    require(!sample.value, "mismatched identity retained statistics");
+    identity.robot_id = 3;
+    source.send(identity);
+    require(!sample.value, "recovered identity restored previous statistics");
+    source.send(injury);
+    source.connectionChanged(domain::ConnectionState::RetryWaiting, "lost");
+    require(!sample.value, "abandoned connection retained injury statistics");
+    source.connectionChanged(domain::ConnectionState::Connected, "reconnected");
+    source.send(injury);
+    require(!sample.value, "reconnected injury reused old static ID");
+    source.send(identity);
+    source.send(injury);
+    session.stop();
+    session.start();
+    require(!sample.value, "session restart retained injury statistics");
+}
+
 static void checkReadOnlySeat()
 {
     using domain::ConnectionState;
@@ -69,6 +147,7 @@ int main(int argc, char **argv)
     QCoreApplication app(argc, argv);
     try {
         checkReadOnlySeat();
+        checkInjuryLifetime();
         Source source;
         application::ClientSession session(source);
         session.configureIdentity(103, "test");

@@ -39,6 +39,8 @@ async def exercise_window(phase, configuration, config, title, broker, services)
                 is_blue = subscribers == {"103"} and not waiting_for_mismatch
                 for topic, payload in (
                     ("RobotStaticStatus", "20 67 28 03" if is_blue else "20 03 28 03"),
+                    ("RobotModuleStatus", "08 01"),
+                    ("RobotInjuryStat", "08 07 50 00"),
                     ("RobotDynamicStatus", "08 c2 02" if is_blue else "08 c1 02"),
                     ("GameStatus", "30 0a"),
                     ("GlobalLogisticsStatus", "10 2a"),
@@ -97,9 +99,9 @@ async def verify(configuration, evidence):
     counts = []
     for rows in sessions:
         topics = [pair for row in rows if row["kind"] == "subscribe" for pair in row["topics"]]
-        require(sorted(topics) == sorted((topic, 1) for topic in TOPICS), "Expected five exact subscriptions")
+        require(sorted(topics) == sorted((topic, 1) for topic in TOPICS), "Incorrect topic set or subscription QoS")
         require({r["topic"] for r in rows if r["kind"] == "broker-publish"} == TOPICS,
-                "Broker did not deliver all five messages")
+                "Broker did not deliver every subscribed topic")
         require(not any(r["kind"] == "client-publish" for r in rows), "Client sent a business PUBLISH")
         acks = sum(r["kind"] == "client-puback" for r in rows)
         require(acks > 0, "Client sent no acknowledgements")
