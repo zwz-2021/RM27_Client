@@ -31,6 +31,13 @@ struct BasicState {
     std::optional<RuneSize> lastActivatedRune;
     std::optional<LargeRuneResult> lastLargeRuneResult;
 
+    void appendOutpostEvent(const EventData &notification)
+    {
+        constexpr std::size_t limit = 5;
+        if (outpostHistory.size() == limit) outpostHistory.pop_front();
+        outpostHistory.push_back(notification);
+    }
+
     void clearEvents()
     {
         event = {};

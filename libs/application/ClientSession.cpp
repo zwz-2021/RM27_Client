@@ -232,10 +232,7 @@ void ClientSession::acceptEvent(const domain::EventData &event, qint64 receivedA
         if (destroyedTeam) basicState_.lastDestroyedOutpost = destroyedTeam;
         else basicState_.receivedOpponentOutpostStop = true;
 
-        constexpr std::size_t historyLimit = 5;
-        auto &history = basicState_.outpostHistory;
-        if (history.size() == historyLimit) history.pop_front();
-        history.push_back(event);
+        basicState_.appendOutpostEvent(event);
         clearEventDiagnostic();
         return;
     }
@@ -250,8 +247,12 @@ void ClientSession::acceptEvent(const domain::EventData &event, qint64 receivedA
         return;
     }
     if (event.positionControl()) {
-        if (event.isOutpostChange()) basicState_.lastOutpostEvent = event;
-        else basicState_.lastBaseEvent = event;
+        if (event.isOutpostChange()) {
+            basicState_.lastOutpostEvent = event;
+            basicState_.appendOutpostEvent(event);
+        } else {
+            basicState_.lastBaseEvent = event;
+        }
         clearEventDiagnostic();
         return;
     }

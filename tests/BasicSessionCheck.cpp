@@ -212,10 +212,12 @@ static void checkEvents()
     require(state.receivedOpponentOutpostStop && !state.event.stale && state.event.value->param == ""
             && state.lastDestroyedOutpost == domain::Team::Red && state.lastOutpostEvent->event_id == 5,
             "repeated stop notifications expired or changed other outpost reports");
-    require(historyIs({redDestroyed, stopped, stoppedEmpty}), "outpost history lost order or parameter presence");
+    require(historyIs({red, redDestroyed, stopped, stoppedEmpty}), "outpost history lost order or parameter presence");
     source.send(identity, 3000);
+    source.send(blue);
     source.send(blueDestroyed);
-    require(historyIs({redDestroyed, stopped, stoppedEmpty}), "stale identity accepted or cleared outpost history");
+    require(historyIs({red, redDestroyed, stopped, stoppedEmpty}) && state.lastOutpostEvent->event_id == 5,
+            "stale identity accepted or cleared outpost notifications");
     source.send(identity);
     source.send(redBase, 5000);
     require(state.lastBaseEvent && state.lastBaseEvent->positionControl() == domain::PositionControl::BlueTemporary
@@ -235,7 +237,10 @@ static void checkEvents()
     require(state.lastLargeRuneResult->activatedArms == 7 && state.lastLargeRuneResult->averageRings == "8.75",
             "latest result did not replace both numbers together");
     source.send(blue);
+    require(historyIs({red, redDestroyed, stopped, stoppedEmpty, blue}), "fifth notification evicted an earlier one");
     source.send(blue);
+    require(historyIs({redDestroyed, stopped, stoppedEmpty, blue, blue}),
+            "sixth notification did not evict just the oldest");
     require(state.lastOutpostEvent->event_id == 6 && state.lastOutpostEvent->positionControl() == domain::PositionControl::BlueFull
             && state.lastBaseEvent->event_id == 7 && state.lastDestroyedOutpost == domain::Team::Red,
             "outpost control replaced a different notification");
@@ -264,11 +269,11 @@ static void checkEvents()
             && state.lastDestroyedOutpost == domain::Team::Blue && state.receivedOpponentOutpostStop
             && session.diagnostic().contains("尚未展示"), "unimplemented event overwrote a notification");
     source.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：缺少参数"));
-    require(historyIs({redDestroyed, stopped, stoppedEmpty, blueDestroyed, blueDestroyed}),
+    require(historyIs({stoppedEmpty, blue, blue, blueDestroyed, blueDestroyed}),
             "other events or a rejected payload changed the five received notifications");
     source.send(blueDestroyed);
-    require(historyIs({stopped, stoppedEmpty, blueDestroyed, blueDestroyed, blueDestroyed}),
-            "sixth notification did not evict just the oldest");
+    require(historyIs({blue, blue, blueDestroyed, blueDestroyed, blueDestroyed}),
+            "destruction did not advance the shared history");
     require(session.diagnostic().isEmpty(), "valid outpost destruction retained an event diagnostic");
     source.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：意外参数"));
     source.send(stopped);
@@ -284,12 +289,16 @@ static void checkEvents()
     source.send(game);
     require(state.lastDestroyedOutpost && state.receivedOpponentOutpostStop && state.lastOutpostEvent
             && state.lastBaseEvent && state.lastActivatedRune && state.lastLargeRuneResult
-            && historyIs({stoppedEmpty, blueDestroyed, blueDestroyed, blueDestroyed, stopped}),
+            && historyIs({blueDestroyed, blueDestroyed, blueDestroyed, stopped, red}),
             "partial round report erased event");
     game.current_round = 2;
     source.send(game);
     require(eventsCleared(), "changed round retained event");
     sendAll();
+    for (int i = 0; i < 5; ++i) source.send(stopped);
+    require(historyIs({stopped, stopped, stopped, stopped, stopped}) && state.lastOutpostEvent
+            && state.lastOutpostEvent->event_id == red.event_id && state.lastOutpostEvent->param == red.param,
+            "evicting a control change also cleared the latest position notification");
     identity.robot_id = 103;
     source.send(identity);
     sendAll();

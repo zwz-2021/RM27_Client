@@ -546,10 +546,9 @@ static QString eventStatus(const domain::BasicState &state, bool received)
     return fresh(state.robotStatic) ? QStringLiteral("未收到") : QStringLiteral("等待本机器人身份");
 }
 
-static QString positionEventSummary(const std::optional<domain::EventData> &event)
+static QString positionEventSummary(const domain::EventData &event)
 {
-    if (!event) return {};
-    const auto control = event->positionControl();
+    const auto control = event.positionControl();
     if (!control) return {};
     static const std::array<QString, 4> positions{
         QStringLiteral("红方前哨阵地"), QStringLiteral("蓝方前哨阵地"),
@@ -561,7 +560,7 @@ static QString positionEventSummary(const std::optional<domain::EventData> &even
     case domain::PositionControl::BlueTemporary: description = QStringLiteral("蓝方临时控制"); break;
     case domain::PositionControl::BlueFull: description = QStringLiteral("蓝方完全控制"); break;
     }
-    return QStringLiteral("%1 · %2").arg(positions.at(*event->event_id - 5), description);
+    return QStringLiteral("%1 · %2").arg(positions.at(*event.event_id - 5), description);
 }
 
 QString ClientViewModel::destroyedOutpostEventStatus() const
@@ -607,6 +606,7 @@ QString ClientViewModel::outpostHistorySummary() const
     for (const auto &event : state.outpostHistory) {
         if (const auto team = event.destroyedOutpostTeam()) rows.append(destroyedOutpostText(*team));
         else if (event.isOpponentOutpostStop()) rows.append(stoppedOutpostText(session_.robotId()));
+        else if (event.isOutpostChange()) rows.append(positionEventSummary(event));
     }
     return rows.join(u'\n');
 }
@@ -619,7 +619,8 @@ QString ClientViewModel::outpostEventStatus() const
 
 QString ClientViewModel::outpostEventSummary() const
 {
-    return positionEventSummary(session_.basicState().lastOutpostEvent);
+    const auto &event = session_.basicState().lastOutpostEvent;
+    return event ? positionEventSummary(*event) : QString{};
 }
 
 QString ClientViewModel::baseEventStatus() const
@@ -630,7 +631,8 @@ QString ClientViewModel::baseEventStatus() const
 
 QString ClientViewModel::baseEventSummary() const
 {
-    return positionEventSummary(session_.basicState().lastBaseEvent);
+    const auto &event = session_.basicState().lastBaseEvent;
+    return event ? positionEventSummary(*event) : QString{};
 }
 
 QString ClientViewModel::runeEventStatus() const
