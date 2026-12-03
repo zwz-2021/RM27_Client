@@ -4,7 +4,8 @@ const { chromium } = require("playwright-core");
 
 async function run() {
     const [url, form, capture, fields, mode] = process.argv.slice(2);
-    const section = { injury: "#robot-injury-stat", respawn: "#robot-respawn-status", mechanism: "#global-special-mechanism" }[form];
+    const section = { injury: "#robot-injury-stat", respawn: "#robot-respawn-status",
+        mechanism: "#global-special-mechanism", "outpost-event": "#outpost-event-id" }[form];
     assert.ok(section, "Unknown form " + form);
     const browser = await chromium.launch({ channel: "msedge" });
     let page;
@@ -14,8 +15,8 @@ async function run() {
         page.on("pageerror", error => errors.push(error.message));
         await page.goto(url);
         await page.locator(".connection.active").waitFor();
-        await page.locator(".robot-selector select").selectOption("3");
-        if (form !== "mechanism") {
+        if (form !== "outpost-event") await page.locator(".robot-selector select").selectOption("3");
+        if (form === "injury" || form === "respawn") {
             await page.locator(section + " .hint").filter({ hasText: "当前机器人 3" }).waitFor();
         }
         for (const [name, value] of Object.entries(JSON.parse(fields))) {
@@ -26,9 +27,15 @@ async function run() {
                 await field.fill(String(value));
             }
         }
-        const save = page.locator("#" + form + "-save");
+        const save = page.locator("#" + form + (form === "outpost-event" ? "-send" : "-save"));
         const feedback = page.locator("#" + form + "-feedback");
         await save.click();
+        if (form === "outpost-event") {
+            await feedback.filter({ hasText: "已提交" }).waitFor();
+            await feedback.screenshot({ path: capture });
+            assert.deepEqual(errors, []);
+            return;
+        }
         await feedback.filter({ hasText: "已保存" }).waitFor();
         if (mode === "full") {
             const card = page.locator(section);

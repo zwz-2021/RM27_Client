@@ -64,7 +64,7 @@ void checkCapture()
         && child(snapshot, "udp").value("last_valid_packet_age_ms").isNull()
         && child(snapshot, "assembly").value("completed_frames_last_second").isNull(), "stopped or missing data look measured");
     const auto missing = child(child(snapshot, "mqtt"), "topics");
-    require(missing.size() == 9, "MQTT topic set");
+    require(missing.size() == 10 && missing.contains("Event"), "MQTT topic set");
     for (auto it = missing.begin(); it != missing.end(); ++it)
         require(!it.value().toObject().value("received").toBool() && it.value().toObject().value("stale").isNull(), "missing MQTT sample");
     require(child(snapshot, "decode").value("state") == "not_available"
@@ -90,6 +90,7 @@ void checkCapture()
     source.basicMessageReceived(domain::RobotInjuryData{}, 3000);
     source.basicMessageReceived(domain::RobotRespawnData{}, 3000);
     source.basicMessageReceived(domain::GlobalSpecialMechanismData{}, 3000);
+    source.basicMessageReceived(domain::EventData{5, "2"}, 5000);
     source.basicMessageReceived(domain::GameData{}, 0);
     source.diagnosticReceived("do-not-export-raw-diagnostic");
     udp.validPackets = std::numeric_limits<quint64>::max();
@@ -129,6 +130,8 @@ void checkCapture()
         && child(topics, "RobotRespawnStatus").value("stale").toBool()
         && child(topics, "GlobalSpecialMechanism").value("received").toBool()
         && child(topics, "GlobalSpecialMechanism").value("stale").toBool()
+        && child(topics, "Event").value("received").toBool()
+        && !child(topics, "Event").value("stale").toBool()
         && !child(topics, "GameStatus").value("stale").toBool(), "MQTT accepted/stale state lost");
     const auto wire = child(snapshot, "udp");
     require(wire.value("valid_packets_total") == "18446744073709551615"

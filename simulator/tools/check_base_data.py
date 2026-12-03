@@ -12,6 +12,7 @@ import io
 import time
 import unittest
 from unittest.mock import patch
+from paho.mqtt.client import MQTTMessageInfo
 
 from simulator.protocol import rm27_base_pb2 as pb
 from simulator.server.mqtt_publisher import MQTTPublisher
@@ -170,7 +171,10 @@ class BaseDataChecks(unittest.TestCase):
         self.state.set_robot_injury_stat(self.state.current_robot_id, total_damage=0)
         self.state.set_robot_respawn_status(self.state.current_robot_id, gold_cost_for_respawn=0)
         counts = Counter()
-        self.publisher._publish = lambda topic, payload, qos=1: counts.update([topic])
+        def capture(topic, payload, qos=1):
+            counts.update([topic])
+            return MQTTMessageInfo(1)
+        self.publisher._publish = capture
         self.publisher.connect = lambda: setattr(self.publisher, "connected", True) or True
         self.publisher.disconnect = lambda: setattr(self.publisher, "connected", False)
         try:

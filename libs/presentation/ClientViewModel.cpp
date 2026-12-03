@@ -302,7 +302,7 @@ QString ClientViewModel::connectionText() const
     case domain::ConnectionState::Connecting: return QStringLiteral("连接中");
     case domain::ConnectionState::Subscribing: return QStringLiteral("Broker 已连接 · 正在订阅");
     case domain::ConnectionState::Connected:
-        return preview() ? QStringLiteral("预览运行中") : QStringLiteral("九类订阅就绪");
+        return preview() ? QStringLiteral("预览运行中") : QStringLiteral("订阅就绪");
     case domain::ConnectionState::RetryWaiting: return QStringLiteral("等待重连");
     case domain::ConnectionState::Unavailable: return QStringLiteral("连接不可用");
     }
@@ -539,6 +539,24 @@ QString ClientViewModel::moduleStatusText() const
     return status(session_.basicState().robotModule);
 }
 
+QString ClientViewModel::outpostEventStatus() const
+{
+    const auto &state = session_.basicState();
+    if (state.lastOutpostEvent) return QStringLiteral("已收到");
+    return fresh(state.robotStatic) ? QStringLiteral("未收到") : QStringLiteral("等待本机器人身份");
+}
+
+QString ClientViewModel::outpostEventSummary() const
+{
+    const auto &event = session_.basicState().lastOutpostEvent;
+    if (!event) return {};
+    static const std::array<QString, 4> controls{
+        QStringLiteral("红方临时控制"), QStringLiteral("红方完全控制"),
+        QStringLiteral("蓝方临时控制"), QStringLiteral("蓝方完全控制")};
+    const auto outpost = event->event_id == 5 ? QStringLiteral("红方前哨阵地") : QStringLiteral("蓝方前哨阵地");
+    return QStringLiteral("%1 · %2").arg(outpost, controls.at(*event->outpostControl() - 1));
+}
+
 QString ClientViewModel::injuryStatusText() const
 {
     const auto &state = session_.basicState();
@@ -687,6 +705,7 @@ QVariantList ClientViewModel::topicStates() const
             topicEntry(QStringLiteral("GlobalUnitStatus"), state.units),
             topicEntry(QStringLiteral("GlobalLogisticsStatus"), state.logistics),
             topicEntry(QStringLiteral("GlobalSpecialMechanism"), state.globalSpecialMechanism),
+            topicEntry(QStringLiteral("Event"), state.event),
             topicEntry(QStringLiteral("RobotStaticStatus"), state.robotStatic),
             topicEntry(QStringLiteral("RobotDynamicStatus"), state.robotDynamic),
             topicEntry(QStringLiteral("RobotModuleStatus"), state.robotModule),
@@ -704,6 +723,7 @@ QVariantMap ClientViewModel::basicEvidence() const
             {QStringLiteral("economy"), economyText()}, {QStringLiteral("logistics"), logisticsSummary()},
             {QStringLiteral("units"), unitsSummary()}, {QStringLiteral("topics"), topicStates()},
             {QStringLiteral("mechanismStatus"), mechanismStatusText()}, {QStringLiteral("mechanismSummary"), mechanismSummary()},
+            {QStringLiteral("outpostEventStatus"), outpostEventStatus()}, {QStringLiteral("outpostEventSummary"), outpostEventSummary()},
             {QStringLiteral("diagnostic"), diagnosticText()},
             {QStringLiteral("injuryStatus"), injuryStatusText()}, {QStringLiteral("injurySummary"), injurySummary()},
             {QStringLiteral("respawnStatus"), respawnStatusText()}, {QStringLiteral("respawnSummary"), respawnSummary()},

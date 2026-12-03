@@ -61,8 +61,10 @@ class RespawnChecks(unittest.TestCase):
 
     def test_periodic_snapshot_pause_and_resume(self):
         packets = []
-        self.publisher.client.publish.side_effect = lambda topic, data, qos: packets.append(
-            (topic, data, qos, time.monotonic()))
+        def capture(topic, data, qos):
+            packets.append((topic, data, qos, time.monotonic()))
+            return Mock(rc=0)
+        self.publisher.client.publish.side_effect = capture
         self.publisher.connect = lambda: True
         self.publisher.disconnect = lambda: None
 

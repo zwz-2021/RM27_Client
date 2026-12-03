@@ -9,7 +9,7 @@
     <script src="/vendor/socket.io.min.js" defer></script>
     <script src="/vendor/vue.min.js" defer></script>
     <script src="/map_geometry.js?v=20260809_01" defer></script>
-    <script src="/app.js?v=20261203_mechanism" defer></script>
+    <script src="/app.js?v=20261203_outpost_event" defer></script>
 </head>
 
 <body>
@@ -45,6 +45,7 @@
                 <h2>第 1 步：2027 基础数据准备</h2>
                 <p v-if="baseInputError" role="alert" class="base-input-error">{{ baseInputError }}</p>
                 <p>比赛阶段与秒数、机器人编号、血量、热量、允许发弹量、经济、模块状态、受伤统计、复活状态和全局机制计时通过九类 MQTT 消息发布。客户端使用 simulation 模式接收，机器人编号须与顶部选择一致。受伤统计、复活状态和机制计时在保存对应表单后按 1 Hz 发布。</p>
+                <p>前哨阵地控制变化由下方表单单次触发。每次提交向客户端发送一条 Event 消息。</p>
                 <p class="hint">全局血量报文按己方 1/3/4/7、对方 1/3/4/7 排列；5/6 号的血量可在其自身动态状态中发送。全局发弹量按 P-002 的己方 1/2（保留为 0）/3/4/6/7 六项排列。</p>
                 <div class="score-control-grid">
                     <div class="score-control-card">
@@ -185,6 +186,27 @@
                         </div>
                         <div class="actions"><button id="mechanism-save" @click="saveMechanism" :disabled="!connected || mechanismBusy || mechanismGeneration == null">保存机制计时</button></div>
                         <p id="mechanism-feedback" role="status" class="hint">{{ mechanismFeedback }}</p>
+                    </div>
+                    <div id="outpost-control-event" class="score-control-card robot-status-card">
+                        <h4>前哨阵地控制变化</h4>
+                        <div class="control-line">
+                            <label for="outpost-event-id">阵地</label>
+                            <select id="outpost-event-id" v-model.number="outpostEventId">
+                                <option :value="5">红方前哨阵地</option>
+                                <option :value="6">蓝方前哨阵地</option>
+                            </select>
+                        </div>
+                        <div class="control-line">
+                            <label for="outpost-event-param">变更后的控制状态</label>
+                            <select id="outpost-event-param" v-model="outpostEventParam">
+                                <option value="1">红方临时控制</option>
+                                <option value="2">红方完全控制</option>
+                                <option value="3">蓝方临时控制</option>
+                                <option value="4">蓝方完全控制</option>
+                            </select>
+                        </div>
+                        <div class="actions"><button id="outpost-event-send" @click="sendOutpostEvent" :disabled="!connected || outpostEventBusy">触发一次事件</button></div>
+                        <p id="outpost-event-feedback" role="status" class="hint">{{ outpostEventFeedback }}</p>
                     </div>
                 </div>
             </section>
@@ -813,7 +835,6 @@
                             <h4>机器人 {{ card.robotId }}</h4>
                             <div v-if="card.robotId === 1" class="actions hero-deploy">
                                 <button :class="{ primary: deployStatusByTeam.red === 0 }" @click="toggleHeroDeploy('red', deployStatusByTeam.red === 1 ? 0 : 1)">{{ deployStatusByTeam.red === 1 ? '退出部署' : 'Hero 部署' }}</button>
-                                <button @click="sendCommand('trigger_hero_snipe', {robot_id: 1})">造成狙击</button>
                             </div>
                             <div class="hp-bar">
                                 <div class="fill" :style="{ width: ((globalUnitStatus.robot_health[card.index] || 0) / getRobotMaxHp(card.index) * 100) + '%' }"></div>
@@ -872,7 +893,6 @@
                             <h4>机器人 {{ card.robotId }}</h4>
                             <div v-if="card.robotId === 101" class="actions hero-deploy">
                                 <button :class="{ primary: deployStatusByTeam.blue === 0 }" @click="toggleHeroDeploy('blue', deployStatusByTeam.blue === 1 ? 0 : 1)">{{ deployStatusByTeam.blue === 1 ? '退出部署' : 'Hero 部署' }}</button>
-                                <button @click="sendCommand('trigger_hero_snipe', {robot_id: 101})">造成狙击</button>
                             </div>
                             <div class="hp-bar">
                                 <div class="fill" :style="{ width: ((globalUnitStatus.robot_health[card.index] || 0) / getRobotMaxHp(card.index) * 100) + '%' }"></div>
@@ -1075,18 +1095,19 @@
                 <div class="score-control-card">
                     <div class="control-line">
                         <label>事件 ID</label>
-                        <input type="number" v-model.number="eventCommand.event_id" min="0" @focus="isEditingEventCommand=true" @blur="isEditingEventCommand=false">
+                        <input id="legacy-event-id" type="number" v-model.number="eventCommand.event_id" min="0" @focus="isEditingEventCommand=true" @blur="isEditingEventCommand=false">
                     </div>
                     <div class="control-line">
                         <label>事件参数</label>
                         <input v-model="eventCommand.param" placeholder="字符串参数，例如 Event 15 填 0~8" @focus="isEditingEventCommand=true" @blur="isEditingEventCommand=false">
                     </div>
                     <div class="actions">
-                        <button @click="sendEvent()">发送事件</button>
+                        <button id="legacy-event-send" @click="sendEvent()" :disabled="[5, 6].includes(Number(eventCommand.event_id))">发送事件</button>
                         <button @click="sendEvent(14, '')">Event 14 对方请求四级装配</button>
                         <button @click="sendEvent(15, '0')">Event 15 成功</button>
                         <button @click="sendEvent(15, '7')">Event 15 未检测到能量单元</button>
                     </div>
+                    <p v-if="[5, 6].includes(Number(eventCommand.event_id))" class="hint">事件 5、6 请在<a href="#outpost-control-event">前哨阵地控制变化</a>表单中触发。</p>
                 </div>
             </section>
 

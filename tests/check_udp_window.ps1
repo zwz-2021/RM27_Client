@@ -29,7 +29,7 @@ $closed = Invoke-ProductWindow $ConfigFile $WindowTitle $Configuration $director
                     if ($id -like 'module_*' -or $id -like 'selfcheck_*' -or
                         $id -in @('moduleStatus', 'moduleSummary', 'diagnosticLabel', 'selfCheckSummary',
                                   'injuryStatus', 'injurySummary', 'respawnStatus', 'respawnSummary', 'respawnLife',
-                                  'mechanismStatus', 'mechanismSummary')) {
+                                  'mechanismStatus', 'mechanismSummary', 'outpostEventStatus', 'outpostEventSummary')) {
                         $view[$id] = $controls[$id].Current.Name
                     }
                 }

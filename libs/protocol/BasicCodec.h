@@ -10,7 +10,7 @@ namespace rm27::protocol {
 
 struct TopicContract {
     const char *name;
-    int frequencyHz;
+    int frequencyHz; // Zero denotes a triggered event with no periodic deadline.
     int maximumQos;
 };
 

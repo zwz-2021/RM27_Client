@@ -47,6 +47,8 @@ signals:
 
 private:
     void clearSessionData();
+    void acceptEvent(const domain::EventData &event, qint64 receivedAtMs);
+    void clearEventDiagnostic();
     void acceptBasicMessage(const domain::BasicMessage &message, qint64 ageMs);
     void refreshFreshness();
     void setDiagnostic(const QString &detail);

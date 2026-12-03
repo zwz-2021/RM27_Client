@@ -17,8 +17,10 @@ class InjuryChecks(unittest.TestCase):
         self.publisher = MQTTPublisher(self.state)
         self.wire = []
         self.publisher.client = Mock()
-        self.publisher.client.publish.side_effect = lambda topic, payload, qos: self.wire.append(
-            (topic, payload, qos, time.monotonic()))
+        def capture(topic, payload, qos):
+            self.wire.append((topic, payload, qos, time.monotonic()))
+            return Mock(rc=0)
+        self.publisher.client.publish.side_effect = capture
         self.publisher.connected = True
 
     def samples(self):

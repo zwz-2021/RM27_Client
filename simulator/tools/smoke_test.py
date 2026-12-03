@@ -244,7 +244,7 @@ def exercise_clients(base_url, mqtt_host, mqtt_port, video_directory):
                     uploaded_file.unlink(missing_ok=True)
 
 
-async def run_smoke(mqtt_host="127.0.0.1", mqtt_port=None):
+async def run_smoke(mqtt_host="127.0.0.1", mqtt_port=None, *, exercise=exercise_clients):
     import uvicorn
     from simulator.server.app import create_app
     from simulator.server.main import build_parser
@@ -284,7 +284,7 @@ async def run_smoke(mqtt_host="127.0.0.1", mqtt_port=None):
         for component in (runtime.video_streamer, runtime.industrial_camera_streamer):
             component.video_resource_path = videos.name
             component.video_dir = videos.name
-        await asyncio.to_thread(exercise_clients, f"http://127.0.0.1:{web_port}",
+        await asyncio.to_thread(exercise, f"http://127.0.0.1:{web_port}",
                                 mqtt_host, mqtt_port, videos.name)
     finally:
         try:

@@ -120,6 +120,7 @@ int main(int argc, char **argv)
         topic("RobotInjuryStat", s.robotInjury);
         topic("RobotRespawnStatus", s.robotRespawn);
         topic("GlobalSpecialMechanism", s.globalSpecialMechanism);
+        topic("Event", s.event);
         QJsonObject row{{"commandSeq", commandSeq}, {"running", session.active()},
             {"connected", session.connectionState() == domain::ConnectionState::Connected
                 || session.connectionState() == domain::ConnectionState::Subscribing},

@@ -147,7 +147,7 @@ async def verify(configuration, evidence, browser_handoff):
                 'video': {'bindAddress': '127.0.0.1', 'port': udp_port}})
             async with open_window(config, title, configuration) as window:
                 connections += 1
-                await window.observe('connected without module sample', connectionValue='^九类订阅就绪$',
+                await window.observe('connected without module sample', connectionValue='^订阅就绪$',
                                      identityValue=rf'ID {robot_id} ·', moduleStatus='尚未收到|未收到')
                 await command('set_robot_module_publishing', enabled=True)
                 await window.observe('present message with all optional fields missing',
@@ -184,7 +184,7 @@ async def verify(configuration, evidence, browser_handoff):
                                              diagnosticLabel='RobotModuleStatus.*坏包.*' + reason,
                                              **displayed(mixed, applicable, permission))
                     await window.observe('only module topic becomes stale', moduleStatus='已过期',
-                                         connectionValue='^九类订阅就绪$', identityValue='ID 1 ·')
+                                         connectionValue='^订阅就绪$', identityValue='ID 1 ·')
                     current = await state()
                     await command('set_basic_robot_values', robot_index=current['robotIds'].index(1), health=321)
                     await window.observe('MQTT dynamic continues while modules are stale', healthValue='^321$',
@@ -203,7 +203,7 @@ async def verify(configuration, evidence, browser_handoff):
                 await command('set_robot_module_publishing', enabled=False)
                 await window.action('startButton')
                 connections += 1
-                await window.observe('reopen waits for new module data', connectionValue='^九类订阅就绪$',
+                await window.observe('reopen waits for new module data', connectionValue='^订阅就绪$',
                                      moduleStatus='尚未收到|未收到')
                 await command('set_robot_module_publishing', enabled=True)
                 await window.observe('reopen accepts new sample', **displayed(mixed, applicable, permission))

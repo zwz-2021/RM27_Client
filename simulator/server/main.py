@@ -91,6 +91,8 @@ def main(argv=None):
         return 0 if accepted else 1
     try:
         check_environment()
+        print("RM27 MQTT 默认周期发布六类基础消息。保存样本后，受伤统计、复活状态和全局机制计时按 1 Hz 发布。")
+        print("前哨阵地控制变化（Event 5、6）由模拟器网页单次触发。")
         if args.check:
             print("Simulator dependency and asset check passed; no listeners or workers started.")
             print(f"FFmpeg: {shutil.which('ffmpeg') or 'not found (required for video)'}")
@@ -104,7 +106,6 @@ def main(argv=None):
         server = uvicorn.Server(uvicorn.Config(application, host=args.web_host, port=args.web_port))
         application.fastapi_app.state.request_exit = lambda: setattr(server, "should_exit", True)
         print(f"Web: http://{args.web_host}:{args.web_port}; MQTT: {args.mqtt_host}:{args.mqtt_port}")
-        print("RM27 simulator: six periodic topics plus RobotInjuryStat, RobotRespawnStatus and GlobalSpecialMechanism at 1 Hz when their fixtures are saved.")
         server.run()
         return 0
     except (ImportError, RuntimeError, OSError, ValueError) as error:

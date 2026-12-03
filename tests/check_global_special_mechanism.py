@@ -78,7 +78,7 @@ async def verify(configuration, evidence, browser):
             await window.observe("mismatched lengths keep last good data",
                                  diagnosticLabel="GlobalSpecialMechanism.*坏包", mechanismSummary=DISPLAY)
             await window.observe("only the paused list expires", mechanismStatus="过期", mechanismSummary="^$",
-                                 connectionValue="^九类订阅就绪$", identityValue="ID 3 ·")
+                                 connectionValue="^订阅就绪$", identityValue="ID 3 ·")
             await publish(True)
             await window.observe("receiving resumes", mechanismStatus="已收到", mechanismSummary=DISPLAY)
 
@@ -99,7 +99,7 @@ async def verify(configuration, evidence, browser):
             await window.action("stopButton")
             await window.observe("stop clears the list", connectionValue="已停止", mechanismSummary="^$")
             await window.action("startButton")
-            await window.observe("reopen waits for this session", connectionValue="^九类订阅就绪$", mechanismStatus="未收到")
+            await window.observe("reopen waits for this session", connectionValue="^订阅就绪$", mechanismStatus="未收到")
             await publish(True)
             await window.observe("reopen accepts a fresh list", mechanismSummary=r"红方前哨阵地\s+-1 秒")
             await command("set_current_robot", robot_id=103)

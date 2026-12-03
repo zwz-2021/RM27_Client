@@ -143,6 +143,10 @@ QJsonObject toJson(const domain::BasicMessage &message)
             result.insert(QStringLiteral("mechanism_id"), ids);
             result.insert(QStringLiteral("mechanism_time_sec"), seconds);
         }
+        if constexpr (std::is_same_v<T, domain::EventData>) {
+            if (value.event_id) result.insert(QStringLiteral("event_id"), *value.event_id);
+            if (value.param) result.insert(QStringLiteral("param"), QString::fromStdString(*value.param));
+        }
         return result;
     }, message);
 }
@@ -165,8 +169,45 @@ QString staticRoleName(const domain::RobotStaticData &message)
     return QStringLiteral("未知");
 }
 
+void checkOutpostEvents()
+{
+    const auto topic = QStringLiteral("Event");
+    const auto *contract = protocol::contractFor(topic);
+    check(contract && contract->frequencyHz == 0 && contract->maximumQos == 1, "Event is triggered, QoS <= 1");
+
+    // Independent §2.2.7 wire samples. Field 2 carries an ASCII digit as text.
+    for (int id : {5, 6}) {
+        for (unsigned control = 1; control <= 4; ++control) {
+            QByteArray bytes = QByteArray::fromHex("0805120131");
+            bytes[1] = static_cast<char>(id);
+            bytes[4] = static_cast<char>('0' + control);
+            const auto parsed = protocol::decode(topic, bytes);
+            check(parsed.message.has_value(), "outpost fixture decodes");
+            const auto &event = std::get<domain::EventData>(*parsed.message);
+            check(event.event_id == id && event.outpostControl() == control, "outpost and control are independent");
+            const auto encoded = protocol::encode(event);
+            check(encoded.topic == topic && encoded.payload == bytes, "outpost encoding matches fixed bytes");
+        }
+    }
+    for (auto hex : {"", "120134", "0805", "08061200", "0805120130", "0806120135",
+                     "080612023031", "080512023120", "08051203312c32", "08051003", "0806120231"}) {
+        const auto rejected = protocol::decode(topic, QByteArray::fromHex(hex));
+        check(!rejected.message && !rejected.error.isEmpty(), "reject missing, invalid or truncated event fields");
+    }
+    const auto invalid = protocol::encode(domain::EventData{5, "1,2"});
+    check(!invalid.error.isEmpty() && invalid.error.contains(QStringLiteral("1,2")), "retain invalid parameter in diagnostic");
+    const auto oversized = protocol::encode(domain::EventData{5, std::string(10000, 'x')});
+    check(oversized.error.contains(QStringLiteral("已截断")) && oversized.error.contains(QStringLiteral("10000"))
+          && oversized.error.size() < 200, "bound invalid parameter preview");
+    const auto unknown = decoded<domain::EventData>("Event", "08ffffffffffffffffff011203312c32");
+    check(unknown.event_id == -1 && unknown.param == "1,2" && !unknown.outpostControl(), "retain signed unknown event and original parameter");
+    const auto noParam = decoded<domain::EventData>("Event", "080a");
+    check(!noParam.param && !noParam.outpostControl(), "another event may omit its parameter");
+}
+
 void selfTest()
 {
+    checkOutpostEvents();
     // Hand-calculated wire bytes, independently checked against the PDF.
     const auto game = decoded<domain::GameData>("GameStatus", "280430c1023806400048ff0150ff01");
     check(game.current_stage == 4 && game.stage_countdown_sec == 321, "stage/countdown field numbers");
@@ -391,8 +432,9 @@ void emitFixtures(const QString &directory)
     respawn.gold_cost_for_respawn = 42;
     respawn.can_pay_for_respawn = true;
     const domain::GlobalSpecialMechanismData mechanisms{{{1, 30}, {3, -17}, {6, 0}}};
+    const domain::EventData outpost{6, "1"};
     for (const domain::BasicMessage &message :
-            std::vector<domain::BasicMessage>{game,unit,logistics,stat,dynamic,injury,respawn,mechanisms}) {
+            std::vector<domain::BasicMessage>{game,unit,logistics,stat,dynamic,injury,respawn,mechanisms,outpost}) {
         const auto encoded = protocol::encode(message);
         check(encoded.error.isEmpty(), "encode C++ fixture");
         QFile file(dir.filePath(encoded.topic + QStringLiteral(".bin")));

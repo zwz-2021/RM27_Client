@@ -28,8 +28,9 @@ from amqtt.plugins.base import BasePlugin
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-TOPICS = {"GameStatus", "GlobalUnitStatus", "GlobalLogisticsStatus", "GlobalSpecialMechanism",
-          "RobotStaticStatus", "RobotDynamicStatus", "RobotModuleStatus", "RobotInjuryStat", "RobotRespawnStatus"}
+PERIODIC_TOPICS = {"GameStatus", "GlobalUnitStatus", "GlobalLogisticsStatus", "GlobalSpecialMechanism",
+                   "RobotStaticStatus", "RobotDynamicStatus", "RobotModuleStatus", "RobotInjuryStat", "RobotRespawnStatus"}
+TOPICS = PERIODIC_TOPICS | {"Event"}
 TOTAL_ECONOMY = "18446744073709551615"
 INFANTRY_LABEL = "本地席位 · 步兵（只读）"
 UNSPECIFIED_LABEL = "本地席位 · 未指定（只读）"
@@ -265,11 +266,14 @@ def exercise_console(executable, evidence, base_url, port, cycles):
                     "Console JSON lost uint64 decimal precision")
             seat = "infantry" if team == "blue" else None
             with QtProbe(executable, evidence, f"qt-{team}", port, robot_id, screenshot=True, seat=seat) as qt:
+                qt.wait(lambda s: s["subscriptionsReady"] and s["receivedRobotId"] == robot_id,
+                        "matching identity before triggering an event")
+                command("send_event", event_id=5, param="1", expected_round=state["gameStatus"]["current_round"])
                 sample = qt.wait(
                     lambda s: s["subscriptionsReady"] and set(s["topics"]) == TOPICS
                     and s["receivedRobotId"] == robot_id and s["health"] == "321"
                     and s["totalEconomy"] == TOTAL_ECONOMY,
-                    f"nine normal console topics visible in Qt ({team})")
+                    f"periodic data and the triggered event visible in Qt ({team})")
                 require(sample["qmlLoaded"], "Qt probe did not load production QML")
                 require(sample["qmlHealth"] == "321", "Actual QML HP label does not show 321")
                 require(TOTAL_ECONOMY in sample["ui"]["logistics"],
@@ -279,7 +283,7 @@ def exercise_console(executable, evidence, base_url, port, cycles):
                         "Qt lost signed game time or pause state")
                 require(sample["unitHealth"][1] == 321 and sample["unitBullets"][2] == -7,
                         "Qt global array mapping differs from wire")
-                checks.append(f"{team}: console -> broker -> Qt/QML HP 321 and all nine topics")
+                checks.append(f"{team}: console -> broker -> Qt/QML HP 321 and all ten topics")
                 require(sample["qmlSeat"] == (INFANTRY_LABEL if seat else UNSPECIFIED_LABEL)
                         and sample["actionAvailable"] == bool(seat),
                         "QML seat or action visibility differs from the explicit configuration")
@@ -287,7 +291,7 @@ def exercise_console(executable, evidence, base_url, port, cycles):
                     qt.blur_with_input()
                     command("set_basic_robot_values", robot_index=index, health=323)
                     qt.wait(lambda s: s["qmlHealth"] == "323" and s["peerFocused"] and set(s["topics"]) == TOPICS,
-                            "nine-topic receiving continues while product window is unfocused")
+                            "ten-topic receiving continues while product window is unfocused")
                     qt.perform("focus", lambda s: s["windowFocused"] and not s["peerFocused"],
                                "focus returns to product window")
                 else:
@@ -305,8 +309,8 @@ def exercise_console(executable, evidence, base_url, port, cycles):
                         qt.stop()
                     checks.append(f"{cycles} start/stop cycles; each stop cleared transport/data")
                 seq = qt.command("start")
-                qt.wait(lambda s: s["health"] == "322" and set(s["topics"]) == TOPICS,
-                        "fresh data after restart", after=seq)
+                qt.wait(lambda s: s["health"] == "322" and set(s["topics"]) == PERIODIC_TOPICS,
+                        "periodic data resumes after restart without replaying Event", after=seq)
                 qt.stop()
             require((evidence / f"qt-{team}.png").is_file(), "Qt did not save its actual QML screenshot")
         return checks
@@ -635,7 +639,8 @@ class RecoveryPacketLog(BasePlugin):
         if kind == CONNECT:
             row.update(kind="connect", clientId=packet.client_id, cleanSession=packet.clean_session_flag)
         elif kind == PUBLISH:
-            row.update(kind="client-publish", topic=packet.variable_header.topic_name, qos=packet.qos)
+            row.update(kind="client-publish", topic=packet.variable_header.topic_name, qos=packet.qos,
+                       retain=bool(packet.retain_flag))
         elif kind == SUBSCRIBE:
             row.update(kind="subscribe", id=packet.variable_header.packet_id, topics=packet.payload.topics)
         elif kind == PUBACK:
@@ -692,6 +697,7 @@ async def exercise_recovery(executable, evidence):
         await publish("RobotInjuryStat", "08 0c 50 00")
         await publish("RobotRespawnStatus", "20 00 28 2a")
         await publish("GlobalSpecialMechanism", "0a 01 03 12 01 02")
+        await publish("Event", "08 05 12 01 33")
 
     def next_attempt(qt, after_ms):
         return next((row for row in qt.samples if row["elapsedMs"] > after_ms
@@ -713,15 +719,15 @@ async def exercise_recovery(executable, evidence):
             and str(delay) + " 毫秒" in s["connectionDetail"] and "重连" in s.get("qmlConnection", "")
             and not s["subscriptionsReady"] and not s["topics"] and not s["staleTopics"]
             and s["receivedRobotId"] is None and s.get("qmlHealth") == "—",
-            f"clear all nine topics and show {delay}ms retry", 15)
+            f"clear all ten topics and show {delay}ms retry", 15)
 
     try:
         await start_broker("before-loss")
         with QtProbe(executable, evidence, "qt-recovery", port, seat="infantry") as qt:
-            await asyncio.to_thread(qt.wait, lambda s: s["subscriptionsReady"], "initial nine SUBACKs")
+            await asyncio.to_thread(qt.wait, lambda s: s["subscriptionsReady"], "initial ten SUBACKs")
             await publish_all("08 c1 02")
             before = await asyncio.to_thread(qt.wait, lambda s: set(s["topics"]) == TOPICS and s["qmlHealth"] == "321",
-                                             "all nine topics before AMQTT shutdown")
+                                             "all ten topics before AMQTT shutdown")
             require(before["qmlSeat"] == INFANTRY_LABEL and before["actionAvailable"] and not before["qmlActionFeedback"],
                     "Infantry seat/action/initial feedback not rendered from configuration")
             await asyncio.to_thread(qt.perform, "click-action", lambda s: s["qmlActionFeedback"] == INFANTRY_FEEDBACK,
@@ -730,7 +736,7 @@ async def exercise_recovery(executable, evidence):
             await publish_all("08 c3 02")
             await asyncio.to_thread(qt.wait, lambda s: s["peerFocused"] and s["qmlHealth"] == "323"
                                     and set(s["topics"]) == TOPICS and not s["staleTopics"],
-                                    "fresh nine-topic receiving during loss of input focus")
+                                    "fresh ten-topic receiving during loss of input focus")
             await asyncio.to_thread(qt.perform, "focus", lambda s: s["windowFocused"], "focus restored to product")
             await stop_broker()
             last = None
@@ -776,7 +782,7 @@ async def exercise_recovery(executable, evidence):
             await publish_all("08 c2 02")
             await asyncio.to_thread(qt.wait, lambda s: set(s["topics"]) == TOPICS
                                     and s["receivedRobotId"] == 3 and s["qmlHealth"] == "322"
-                                    and not s["staleTopics"], "all nine fresh topics after matching identity")
+                                    and not s["staleTopics"], "all ten fresh topics after matching identity")
             require(all(s["health"] not in ("321", "444") and s["qmlHealth"] not in ("321", "444")
                         for s in qt.samples[first:]), "Old HP or unbound HP briefly appeared")
 
@@ -829,15 +835,15 @@ async def exercise_recovery(executable, evidence):
             require(sorted(acks) == sorted((row["id"], [1] * len(row["topics"])) for row in subs),
                     f"{phase}: subscriptions did not all receive the expected SUBACK")
             require({row["topic"] for row in rows if row["kind"] == "broker-publish"} == TOPICS,
-                    f"{phase}: broker capture missing one of the nine topics")
+                    f"{phase}: broker capture missing one of the ten topics")
             require(not any(row["kind"] == "client-publish" for row in rows),
                     f"{phase}: read-only client sent a business PUBLISH")
-        return [f"real AMQTT stop/restart: nine resubscriptions in {recovery_ms} ms, "
-                "all nine fresh after new identity, QML HP 321 -> 323 unfocused -> missing -> 322",
+        return [f"real AMQTT stop/restart: ten resubscriptions in {recovery_ms} ms, "
+                "all ten fresh after new identity, QML HP 321 -> 323 unfocused -> missing -> 322",
                 "one configured infantry Qt process: visible button/F6 refusal, key/mouse, focus transfer, stop and "
                 "reconnect with zero client PUBLISH; explicit infantry seat also refused for robot ID 1",
                 "bounded retries 500/1000/2000/4000/4000 ms; stop cancels, quit releases pending retry",
-                "one clean robot3 CONNECT per live broker, nine QoS1 subscriptions and ACKs per connection, "
+                "one clean robot3 CONNECT per live broker, ten QoS1 subscriptions and ACKs per connection, "
                 "zero client PUBLISH across recovery"]
     finally:
         await stop_broker()
@@ -910,11 +916,11 @@ async def run(args, evidence):
         require({row["topic"] for row in packets if row["kind"] == "broker-publish"} == TOPICS
                 and any(row["kind"] == "client-puback" for row in packets)
                 and not any(row["kind"] == "client-publish" for row in packets),
-                f"Client {client_id}: expected nine-topic receiving, PUBACK and zero business PUBLISH")
+                f"Client {client_id}: expected ten-topic receiving, PUBACK and zero business PUBLISH")
     require(TOPICS.issubset({row["topic"] for row in broker_packets if row["kind"] == "client-publish"
                              and row["clientId"] == f"rm27_simulator_{os.getpid()}"}),
             "Broker capture did not distinguish actual simulator publications from Qt connections")
-    checks.append("simulator published all nine topics; client IDs 3/103 received and acknowledged, "
+    checks.append("simulator published all ten topics; client IDs 3/103 received and acknowledged, "
                   "both sent zero business PUBLISH; blue infantry HP remained live while unfocused")
     runtime = application.fastapi_app.state.simulator
     for component in (runtime.state_manager, runtime.mqtt_publisher,
@@ -948,7 +954,7 @@ async def run(args, evidence):
                 require([r["clientId"] for r in rows if r["kind"] == "connect"] == ["3"],
                         f"Attempt {attempt}: expected one robot 3 CONNECT")
                 require(sorted(r["topic"] for r in rows if r["kind"] == "subscribe") == sorted(TOPICS),
-                        f"Attempt {attempt}: expected nine exact subscriptions")
+                        f"Attempt {attempt}: expected ten exact subscriptions")
                 require([code for r in rows if r["kind"] == "suback" for code in r["codes"]] == [1] * confirmed,
                         f"Attempt {attempt}: expected {confirmed} QoS1 acknowledgments")
             require(sorted(row["packetId"] for row in fixture.observed if row["kind"] == "old-puback") == [1, 2],
@@ -956,7 +962,7 @@ async def run(args, evidence):
         if mode != "timeout":
             subscriptions = [x for x in fixture.observed if x["kind"] == "subscribe"]
             require({x["topic"] for x in subscriptions} == TOPICS,
-                    "Client subscriptions were not exactly the nine supported topics")
+                    "Client subscriptions were not exactly the ten supported topics")
             require(all(x["qos"] <= 1 for x in subscriptions), "Subscription exceeded QoS 1")
         checks.append(f"wire fixture: {mode}")
     # Reserve a bound but non-listening port, avoiding races with another service.

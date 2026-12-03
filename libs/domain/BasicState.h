@@ -21,6 +21,8 @@ struct BasicState {
     BasicSample<RobotInjuryData> robotInjury;
     BasicSample<RobotRespawnData> robotRespawn;
     BasicSample<GlobalSpecialMechanismData> globalSpecialMechanism;
+    BasicSample<EventData> event;
+    std::optional<EventData> lastOutpostEvent;
 };
 
 } // namespace rm27::domain

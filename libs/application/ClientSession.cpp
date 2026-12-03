@@ -1,4 +1,5 @@
 #include "ClientSession.h"
+#include <algorithm>
 #include <type_traits>
 
 namespace rm27::application {
@@ -160,11 +161,15 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
             || std::is_same_v<T, domain::RobotDynamicData> ? 1000 : 3000;
         const auto save = [&](auto &sample) { sample = {data, ageMs >= threshold, now}; };
         if constexpr (std::is_same_v<T, domain::GameData>) {
+            bool roundChanged = false;
             // The round number starts at one. A missing field in a partial
             // sample carries no evidence that the previous round has ended.
             if (data.current_round && *data.current_round > 0) {
                 if (lastKnownRound_ && lastKnownRound_ != data.current_round) {
+                    roundChanged = true;
                     basicState_.globalSpecialMechanism = {};
+                    basicState_.event = {};
+                    basicState_.lastOutpostEvent.reset();
                     basicState_.robotInjury = {};
                     basicState_.robotRespawn = {};
                     observedDead_ = false;
@@ -172,6 +177,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
                 lastKnownRound_ = data.current_round;
             }
             save(basicState_.game);
+            if (roundChanged) clearEventDiagnostic();
         } else if constexpr (std::is_same_v<T, domain::RobotStaticData>) {
             // Dynamic/global messages have no robot ID. Bind them only after a
             // matching static identity in this session, never infer identity from HP.
@@ -181,6 +187,8 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
                 basicState_.units = {};
                 basicState_.logistics = {};
                 basicState_.globalSpecialMechanism = {};
+                basicState_.event = {};
+                basicState_.lastOutpostEvent.reset();
                 basicState_.robotDynamic = {};
                 basicState_.robotModule = {};
                 basicState_.robotInjury = {};
@@ -202,6 +210,9 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
                 if (diagnostic_.startsWith(QStringLiteral("静态身份"))) setDiagnostic({});
             }
         } else if (identityReady) {
+            if constexpr (std::is_same_v<T, domain::EventData>) {
+                acceptEvent(data, now);
+            }
             if constexpr (std::is_same_v<T, domain::GlobalUnitData>) save(basicState_.units);
             if constexpr (std::is_same_v<T, domain::LogisticsData>) save(basicState_.logistics);
             if constexpr (std::is_same_v<T, domain::GlobalSpecialMechanismData>) save(basicState_.globalSpecialMechanism);
@@ -212,6 +223,39 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
         }
     }, message);
     emit basicStateChanged();
+}
+
+void ClientSession::acceptEvent(const domain::EventData &event, qint64 receivedAtMs)
+{
+    // Triggered reports describe an occurrence and have no periodic expiry.
+    basicState_.event = {event, false, receivedAtMs};
+    if (event.outpostControl()) {
+        basicState_.lastOutpostEvent = event;
+        clearEventDiagnostic();
+        return;
+    }
+    const auto id = event.event_id ? QString::number(*event.event_id) : QStringLiteral("未提供");
+    const auto reason = event.event_id >= 1 && event.event_id <= 16
+        ? QStringLiteral("当前工作台尚未展示") : QStringLiteral("未知编号");
+    QString param = QStringLiteral("未提供");
+    if (event.param) {
+        // Keep the complete raw value in BasicState and bound only the UI preview.
+        constexpr size_t previewLimit = 96;
+        const auto &raw = *event.param;
+        size_t length = std::min(raw.size(), previewLimit);
+        if (length < raw.size()) {
+            while (length && (static_cast<unsigned char>(raw[length]) & 0xc0u) == 0x80u) --length;
+        }
+        param = QString::fromUtf8(raw.data(), static_cast<qsizetype>(length));
+        if (length < raw.size()) param += QStringLiteral("…（共 %1 字节）").arg(raw.size());
+    }
+    setDiagnostic(QStringLiteral("Event %1（%2），参数：%3").arg(id, reason, param));
+}
+
+void ClientSession::clearEventDiagnostic()
+{
+    if (diagnostic_.startsWith(QStringLiteral("Event "))
+        || diagnostic_.startsWith(QStringLiteral("已丢弃 Event 坏包"))) setDiagnostic({});
 }
 
 void ClientSession::refreshFreshness()

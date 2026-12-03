@@ -25,13 +25,12 @@ class MatchSimulationEngine:
     }
 
     # progress 表示比赛阶段内的相对进度（0.0 - 1.0），不包含开赛前短倒计时。
-    # 官方协议中的 Event 5/7/11/12/13 使用己方/对方语义。
+    # 未迁移的旧版事件沿用演示的己方/对方视角。
     # 元组只固定协议 ID 与阈值；队伍相关参数和文案按演示开始时的操作手视角解析。
     EVENT_TIMELINE = (
         ("rune_metrics", 0.08, 3, "4,7.2", "己方完成能量机关识别"),
         ("rune_activated", 0.12, 4, "1", "己方激活小能量机关"),
         ("air_support", 0.22, 7, "", "对方空中支援入场"),
-        ("hero_snipe", 0.30, 5, "100", "己方英雄完成狙击"),
         ("own_kill", 0.34, 1, "", "己方英雄击毁对方步兵"),
         ("dart_hit", 0.48, 9, "", "己方飞镖命中对方前哨站"),
         ("enemy_kill", 0.62, 1, "", "己方空中机器人阵亡"),
@@ -401,7 +400,7 @@ class MatchSimulationEngine:
         associated_team = ""
         target_team = ""
 
-        if key in ("rune_metrics", "rune_activated", "hero_snipe"):
+        if key in ("rune_metrics", "rune_activated"):
             associated_team = own_team
             resolved_label = resolved_label.replace("己方", self._team_label(own_team))
         elif key == "air_support":

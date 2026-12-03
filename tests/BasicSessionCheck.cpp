@@ -152,6 +152,70 @@ static void checkMechanismTimers()
     require(!sample.value, "session restart retained old mechanisms");
 }
 
+static void checkOutpostEvents()
+{
+    Source source;
+    application::ClientSession session(source);
+    session.configureIdentity(3, "test", domain::OperatorSeat::Infantry);
+    session.start();
+    const domain::EventData red{5, "1"}, blue{6, "4"};
+    const auto &state = session.basicState();
+    source.send(red);
+    require(!state.event.value && !state.lastOutpostEvent, "event accepted before identity");
+    domain::RobotStaticData identity;
+    identity.robot_id = 3;
+    source.send(identity);
+    domain::GameData game;
+    game.current_round = 1;
+    source.send(game);
+    source.send(red, 5000);
+    require(state.lastOutpostEvent && state.lastOutpostEvent->outpostControl() == 1
+            && state.event.value && !state.event.stale, "triggered report treated as periodic");
+    source.send(blue);
+    source.send(blue);
+    require(state.lastOutpostEvent->event_id == 6 && state.lastOutpostEvent->outpostControl() == 4,
+            "duplicate changed last outpost event");
+    const std::string longParam(300, 'x');
+    source.send(domain::EventData{-25, longParam});
+    require(state.event.value->param == longParam && state.lastOutpostEvent->event_id == 6
+            && session.diagnostic().contains("未知编号") && session.diagnostic().size() < 160,
+            "unknown event overwritten, mislabelled or displayed without a preview limit");
+    source.send(domain::EventData{7, "1"});
+    require(state.event.value->event_id == 7 && state.lastOutpostEvent->event_id == 6
+            && session.diagnostic().contains("尚未展示"), "unimplemented event overwrote outpost");
+    source.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：缺少参数"));
+    source.send(red);
+    require(session.diagnostic().isEmpty(), "corrected event retained prior event diagnostic");
+    source.diagnosticReceived(QStringLiteral("已丢弃 GameStatus 坏包"));
+    source.send(red);
+    require(session.diagnostic().contains("GameStatus"), "event cleared unrelated topic diagnostic");
+    source.send(domain::GameData{});
+    game.current_round = 0;
+    source.send(game);
+    require(state.lastOutpostEvent.has_value(), "partial round report erased event");
+    game.current_round = 2;
+    source.send(game);
+    require(!state.lastOutpostEvent && !state.event.value, "changed round retained event");
+    source.send(red);
+    identity.robot_id = 103;
+    source.send(identity);
+    source.send(red);
+    require(!state.lastOutpostEvent && !state.event.value, "wrong identity received event");
+    identity.robot_id = 3;
+    source.send(identity);
+    source.send(red);
+    source.connectionChanged(domain::ConnectionState::RetryWaiting, "lost");
+    require(!state.lastOutpostEvent && !state.event.value, "abandoned connection retained event");
+    source.connectionChanged(domain::ConnectionState::Connected, "reconnected");
+    source.send(blue);
+    require(!state.lastOutpostEvent, "reconnection reused previous identity");
+    source.send(identity);
+    source.send(blue);
+    session.stop();
+    session.start();
+    require(!state.lastOutpostEvent && !state.event.value, "manual restart retained event");
+}
+
 static void checkRespawnStatus()
 {
     Source source;
@@ -270,6 +334,7 @@ int main(int argc, char **argv)
         checkInjuryLifetime();
         checkRespawnStatus();
         checkMechanismTimers();
+        checkOutpostEvents();
         Source source;
         application::ClientSession session(source);
         session.configureIdentity(103, "test");

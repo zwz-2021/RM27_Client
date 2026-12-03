@@ -102,8 +102,8 @@ async def verify(configuration, evidence):
     for rows in sessions:
         topics = [pair for row in rows if row["kind"] == "subscribe" for pair in row["topics"]]
         require(sorted(topics) == sorted((topic, 1) for topic in TOPICS), "Incorrect topic set or subscription QoS")
-        require({r["topic"] for r in rows if r["kind"] == "broker-publish"} == TOPICS,
-                "Broker did not deliver every subscribed topic")
+        require({r["topic"] for r in rows if r["kind"] == "broker-publish"} == TOPICS - {"Event"},
+                "Expected all periodic profile samples and no untriggered events")
         require(not any(r["kind"] == "client-publish" for r in rows), "Client sent a business PUBLISH")
         acks = sum(r["kind"] == "client-puback" for r in rows)
         require(acks > 0, "Client sent no acknowledgements")

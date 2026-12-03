@@ -39,6 +39,7 @@ Frame {
     Label {
       Layout.fillWidth: true
       text: root.description
+      textFormat: Text.PlainText
       color: "#526078"
       wrapMode: Text.Wrap
     }

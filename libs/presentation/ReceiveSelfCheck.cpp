@@ -74,7 +74,7 @@ QVariantList ClientViewModel::buildSelfCheckRows() const
     QString mqttState = QStringLiteral("missing"), mqttReason = session_.connectionDetail();
     if (connection == domain::ConnectionState::Connected) {
         mqttState = QStringLiteral("ready");
-        mqttReason = QStringLiteral("九类精确订阅已确认，各项数据另外检查。");
+        mqttReason = QStringLiteral("已确认全部订阅，各项数据另外检查。");
     } else if (connection == domain::ConnectionState::RetryWaiting || connection == domain::ConnectionState::Unavailable) {
         mqttState = QStringLiteral("error");
     } else if (!running) mqttState = QStringLiteral("stopped");

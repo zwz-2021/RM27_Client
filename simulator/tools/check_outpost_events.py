@@ -1,0 +1,177 @@
+"""Check referee controls and actual Event publications on an isolated loopback broker."""
+
+import asyncio
+import queue
+import threading
+import time
+import unittest
+from unittest.mock import Mock, patch
+
+from amqtt.events import BrokerEvents
+from amqtt.plugins.manager import PluginManager
+import paho.mqtt.client as mqtt
+import requests
+import socketio
+
+from simulator.server.mqtt_publisher import MQTTPublisher
+from simulator.server.state_manager import StateManager
+from simulator.tools.smoke_test import run_smoke
+
+
+def exercise_outpost_events(url, host, port, _videos):
+    response = requests.get(url + "/api/health", timeout=3)
+    response.raise_for_status()
+    health = response.json()
+    assert len(health["basicTopics"]) == 9 and "Event" not in health["basicTopics"]
+    assert health["triggeredTopics"] == {"Event": [5, 6]}
+    ready = threading.Event()
+    subscribed = threading.Event()
+    events = queue.Queue()
+    peer = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+    console = socketio.Client(reconnection=False)
+
+    def on_connect(client, userdata, flags, reason_code, properties):
+        client.subscribe([("Event", 0), ("GameStatus", 1)])
+
+    def on_message(client, userdata, message):
+        if message.topic == "GameStatus":
+            ready.set()
+        else:
+            events.put((bytes(message.payload), message.qos, message.retain))
+
+    peer.on_connect = on_connect
+    peer.on_message = on_message
+    peer.on_subscribe = lambda *_: subscribed.set()
+    try:
+        peer.connect(host, port)
+        peer.loop_start()
+        assert subscribed.wait(5) and ready.wait(5), "MQTT subscription or round missing"
+        console.connect(url, transports=["websocket"], wait_timeout=5)
+
+        def trigger(**fields):
+            return console.call("referee_command", {"command": "send_event", **fields}, timeout=5)
+
+        for event_id in (5, 6):
+            for param in ("1", "2", "3", "4"):
+                result = trigger(event_id=event_id, param=param, expected_round=1)
+                assert result["ok"], result
+                wire = bytes((0x08, event_id, 0x12, 0x01, ord(param)))
+                assert events.get(timeout=4) == (wire, 0, False), (event_id, param)
+
+        for bad in ({}, {"param": ""}, {"param": "100"}, {"param": 1},
+                    {"param": "01"}, {"param": " 2"}, {"param": None},
+                    {"param": "3", "expected_round": 2}):
+            result = trigger(**{"event_id": 5, "expected_round": 1, **bad})
+            assert not result["ok"] and result["error"], bad
+        for round_fields in ({}, {"expected_round": True}, {"expected_round": "1"}):
+            result = trigger(event_id=6, param="2", **round_fields)
+            assert not result["ok"] and "局次" in result["error"], round_fields
+        legacy = console.call("referee_command", {"command": "trigger_hero_snipe"}, timeout=5)
+        assert not legacy["ok"], legacy
+        check_paho_recovery(host, port, events)
+
+        # A new subscription would receive a previously retained Event even if
+        # the broker delivered the original live message with RETAIN cleared.
+        subscribed.clear()
+        peer.subscribe("Event", qos=0)
+        assert subscribed.wait(5)
+        try:
+            unexpected = events.get(timeout=1.3)
+        except queue.Empty:
+            pass
+        else:
+            raise AssertionError(f"Unexpected repeated or retained Event: {unexpected}")
+    finally:
+        if console.connected:
+            console.disconnect()
+        peer.disconnect()
+        peer.loop_stop()
+
+
+def check_paho_recovery(host, port, events):
+    state = StateManager()
+    publisher = MQTTPublisher(state, host, port, client_id="rm27_outpost_recovery_check")
+    publisher.client.max_inflight_messages_set(1)
+
+    check = unittest.TestCase()
+
+    def pump_until(complete):
+        deadline = time.monotonic() + 5
+        while not complete():
+            assert time.monotonic() < deadline, "Timed out waiting for Paho"
+            assert publisher.client.loop(timeout=.05) == mqtt.MQTT_ERR_SUCCESS
+
+    try:
+        publisher.client.connect(host, port)
+        pump_until(lambda: publisher.connected)
+        receipt = publisher._publish_game_status(state.get_state())
+        pump_until(receipt.is_published)
+        publisher.disconnect()
+        # Model the short interval before the application receives its loss
+        # callback, with a real Paho client that already has no socket.
+        publisher.connected = True
+        with check.assertRaisesRegex(ValueError, "MQTT 未接受"):
+            publisher.publish_event(5, "3")
+        state.set_round_config(current_round=2)
+        refused = publisher._publish_game_status(state.get_state())
+        assert refused.rc == mqtt.MQTT_ERR_NO_CONN and publisher._published_round is None
+        publisher.connected = False
+        publisher.client.reconnect()
+        pump_until(lambda: publisher.connected)
+        # Hold PUBACK processing, with one QoS 1 packet filling the single
+        # in-flight slot. GameStatus can be queued but has not reached the broker.
+        blocker = publisher.client.publish("rm27_test/hold", b"hold", qos=1)
+        receipt = publisher._publish_game_status(state.get_state())
+        assert receipt.rc == mqtt.MQTT_ERR_SUCCESS and not receipt.is_published()
+        with check.assertRaisesRegex(ValueError, "正在同步"):
+            publisher.publish_event(6, "1")
+        pump_until(lambda: blocker.is_published() and receipt.is_published())
+        # Later periodic updates in this round do not block new events again.
+        later = publisher._publish_game_status(state.get_state())
+        assert not later.is_published()
+        fresh = publisher.publish_event(6, "4")
+        pump_until(lambda: fresh.is_published() and later.is_published())
+        assert events.get(timeout=5) == (bytes.fromhex("08 06 12 01 34"), 0, False)
+    finally:
+        publisher.disconnect()
+
+
+class OutpostEventChecks(unittest.TestCase):
+    def test_console_and_real_broker(self):
+        incoming = []
+        fire_event = PluginManager.fire_event
+
+        async def record(manager, event_name, **kwargs):
+            if event_name == BrokerEvents.MESSAGE_RECEIVED:
+                msg = kwargs.get("message")
+                if msg is not None and msg.topic == "Event":
+                    incoming.append((bytes(msg.data), msg.qos, bool(msg.retain)))
+            return await fire_event(manager, event_name, **kwargs)
+
+        with patch.object(PluginManager, "fire_event", record):
+            asyncio.run(run_smoke(exercise=exercise_outpost_events))
+        expected = [(bytes((8, event_id, 18, 1, ord(param))), 0, False)
+                    for event_id in (5, 6) for param in "1234"]
+        self.assertEqual(incoming, expected + [(bytes.fromhex("0806120134"), 0, False)])
+
+    def test_unavailable_broker_and_round_transition(self):
+        state = StateManager()
+        publisher = MQTTPublisher(state)
+        publisher.client = Mock()
+        with self.assertRaisesRegex(ValueError, "MQTT 未连接"):
+            publisher.publish_event(5, "1")
+        publisher.connected = True
+        with self.assertRaisesRegex(ValueError, "正在同步"):
+            publisher.publish_event(6, "2")
+        publisher.client.publish.assert_not_called()
+        publisher._published_round = 1
+        publisher._round_status_receipt = Mock()
+        publisher._round_status_receipt.is_published.return_value = True
+        publisher.client.publish.return_value.rc = mqtt.MQTT_ERR_QUEUE_SIZE
+        with self.assertRaisesRegex(ValueError, "MQTT 未接受"):
+            publisher.publish_event(5, "3")
+        publisher.client.publish.assert_called_once_with("Event", bytes.fromhex("08 05 12 01 33"), qos=0)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

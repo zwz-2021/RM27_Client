@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <variant>
 #include <vector>
 
@@ -137,6 +138,20 @@ struct GlobalSpecialMechanismData {
     std::vector<MechanismTimer> timers;
 };
 
+struct EventData {
+    std::optional<std::int32_t> event_id;
+    std::optional<std::string> param;
+
+    bool isOutpostChange() const { return event_id == 5 || event_id == 6; }
+    std::optional<unsigned> outpostControl() const
+    {
+        if (!isOutpostChange() || !param || param->size() != 1) return std::nullopt;
+        const char value = param->front();
+        if (value < '1' || value > '4') return std::nullopt;
+        return static_cast<unsigned>(value - '0');
+    }
+};
+
 struct RobotRespawnData {
     std::optional<bool> is_pending_respawn;
     std::optional<std::uint32_t> total_respawn_progress, current_respawn_progress;
@@ -147,7 +162,7 @@ struct RobotRespawnData {
 
 using BasicMessage = std::variant<GameData, GlobalUnitData, LogisticsData,
                                   RobotStaticData, RobotDynamicData, RobotModuleData,
-                                  RobotInjuryData, RobotRespawnData, GlobalSpecialMechanismData>;
+                                  RobotInjuryData, RobotRespawnData, GlobalSpecialMechanismData, EventData>;
 
 // Relative slots; blue IDs = red IDs + 100. Health includes both teams.
 inline constexpr std::array<int, 8> healthSlots{1, 3, 4, 7, 101, 103, 104, 107};

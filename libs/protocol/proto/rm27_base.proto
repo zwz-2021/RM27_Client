@@ -50,6 +50,12 @@ message GlobalSpecialMechanism {
   repeated int32 mechanism_time_sec = 2;
 }
 
+// 2.2.7. Event parameters are text and depend on the event number.
+message Event {
+  optional int32 event_id = 1;
+  optional string param = 2;
+}
+
 // 2.2.8. Cumulative damage for one life. An explicit killer_id of 0 means
 // that the server detected no killer; an omitted field remains unknown.
 message RobotInjuryStat {

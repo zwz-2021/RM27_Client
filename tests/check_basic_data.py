@@ -136,7 +136,19 @@ def main():
             require(inspect(executable, topic, path) == empty_expected, f"{topic}: explicit zero presence")
 
         subprocess.run([str(executable), "--emit-fixtures", str(directory)], check=True)
+        # §2.2.7: unlike a partial periodic sample, an event needs an ID to be usable.
+        fields = pb.Event.DESCRIPTOR.fields
+        require([(f.name, f.number, f.type, f.is_repeated, f.has_presence) for f in fields] == [
+            ("event_id", 1, 5, False, True), ("param", 2, 9, False, True)], "Event: optional int32 and string")
+        path = directory / "python-Event.bin"
+        for event_id in (5, 6):
+            for param in ("1", "2", "3", "4"):
+                event = pb.Event(event_id=event_id, param=param)
+                path.write_bytes(event.SerializeToString())
+                require(inspect(executable, "Event", path) == {"event_id": event_id, "param": param},
+                        "Event: Python -> C++ preserves both fields")
         cpp_expected = {
+            "Event": {"event_id": 6, "param": "1"},
             "GameStatus": {"current_stage": 4, "stage_countdown_sec": -1, "is_paused": False,
                            "game_result": 255, "end_reason": 255},
             "GlobalUnitStatus": {"robot_health": list(range(321, 329)),
@@ -209,6 +221,7 @@ def main():
                         f"simulator -> C++ static role for robot {robot_id}")
     print("PASS: five base PDF contracts, RobotInjuryStat, RobotRespawnStatus and GlobalSpecialMechanism; "
           "Python -> C++ all fields/missing/zero, C++ -> Python fixtures; no MQTT.")
+    print("PASS: Event descriptor, both outposts and four controls from Python to C++, and C++ Event fixture; no MQTT.")
     print("PASS: P-003 static roles, red/blue precedence, missing/zero/unknown values; no MQTT.")
     print("PASS: actual simulator payload -> C++ roles for all 12 step-1 robots; no MQTT.")
     return 0

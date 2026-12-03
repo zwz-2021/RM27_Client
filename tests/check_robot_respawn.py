@@ -87,7 +87,7 @@ async def verify(configuration, evidence, browser_form):
         await window.observe("invalid progress never replaces the accepted sample",
                              diagnosticLabel="RobotRespawnStatus.*坏包", respawnSummary=sparse_summary)
         await window.observe("only the paused respawn sample expires", respawnStatus="过期", respawnSummary="^$",
-                             respawnLife="战亡", identityValue="ID 3 ·", connectionValue="^九类订阅就绪$")
+                             respawnLife="战亡", identityValue="ID 3 ·", connectionValue="^订阅就绪$")
         await set_publishing(True)
         await window.observe("fresh progress returns", respawnStatus="已收到", respawnSummary=sparse_summary)
         mark = len(packets)
@@ -126,7 +126,7 @@ async def verify(configuration, evidence, browser_form):
         await window.action("stopButton")
         await window.observe("stop clears old data", connectionValue="已停止", respawnSummary="^$")
         await window.action("startButton")
-        await window.observe("new session waits for its own sample", connectionValue="^九类订阅就绪$",
+        await window.observe("new session waits for its own sample", connectionValue="^订阅就绪$",
                              identityValue="ID 3 ·", respawnStatus="未收到", respawnSummary="^$")
         await set_publishing(True)
         await window.observe("new session accepts fresh data", respawnSummary="所需金币 25")

@@ -547,15 +547,16 @@ def create_app(args):
             except Exception as exc:
                 state_manager.log("Referee", f"Publish CustomByteBlock failed: {exc}", "error")
         elif cmd == "send_event":
-            try:
-                event_id = int(data.get("event_id", 0))
-                param = str(data.get("param", ""))
-                state_manager.set_last_event_command(event_id, param)
-                state_manager.log_event_publish(event_id, param)
-                if mqtt_publisher:
-                    mqtt_publisher.publish_event(event_id, param)
-            except Exception as exc:
-                state_manager.log("Referee", f"Publish Event failed: {exc}", "error")
+            event_id = int(str(data.get("event_id", "")))
+            param = data.get("param", "")
+            if event_id in (5, 6) and type(data.get("expected_round")) is not int:
+                raise ValueError("请使用前哨阵地表单并提交当前局次")
+            if mqtt_publisher is None:
+                raise ValueError("MQTT 未启动，无法发送事件")
+            mqtt_publisher.publish_event(event_id, param if event_id in (5, 6) else str(param),
+                                         expected_round=data.get("expected_round"))
+            state_manager.set_last_event_command(event_id, param)
+            state_manager.log_event_publish(event_id, param)
         elif cmd == "send_buff":
             try:
                 robot_id = int(data.get("robot_id", args.current_robot_id))
@@ -775,17 +776,7 @@ def create_app(args):
                     mqtt_publisher.publish_event(8, "1")
 
         elif cmd == "trigger_hero_snipe":
-            robot_id = int(data.get("robot_id", 1))
-            state_manager.log("Referee", f"Hero {robot_id} snipe event sent")
-            if mqtt_publisher:
-                # 英雄狙击事件，使用event id 5、6
-                team = _normalize_team_name(data.get("team", "red"))
-                if team == _current_operator_team() :
-                    if mqtt_publisher:
-                        mqtt_publisher.publish_event(5, "100") #默认造成100狙击伤害
-                else:
-                    if mqtt_publisher:
-                        mqtt_publisher.publish_event(6, "100") #默认造成100狙击伤害
+            raise ValueError("旧版狙击事件已停用，RM27 事件 5、6 表示前哨阵地控制变化")
         elif cmd == "set_air_support_status_sync":
             team = str(data.get("team", "red")).strip().lower()
             state_manager.set_air_support_status_sync(
@@ -973,6 +964,7 @@ def create_app(args):
             "basicTopics": ["GameStatus", "GlobalUnitStatus", "GlobalLogisticsStatus",
                             "RobotStaticStatus", "RobotDynamicStatus", "RobotModuleStatus",
                             "RobotInjuryStat", "RobotRespawnStatus", "GlobalSpecialMechanism"],
+            "triggeredTopics": {"Event": [5, 6]},
             "instanceId": os.getenv("RM_SIM_INSTANCE_ID", ""),
             "mqttConnected": bool(mqtt_publisher and mqtt_publisher.connected),
             "currentRobotId": state_manager.current_robot_id,

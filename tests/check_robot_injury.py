@@ -92,7 +92,7 @@ async def verify(configuration, evidence, browser_form):
         await window.observe("truncated payload keeps the last accepted fields",
                              diagnosticLabel="RobotInjuryStat.*坏包", injurySummary=sparse)
         await window.observe("only the paused statistics expire", injuryStatus="过期", injurySummary="^$",
-                             connectionValue="^九类订阅就绪$", identityValue="ID 3 ·")
+                             connectionValue="^订阅就绪$", identityValue="ID 3 ·")
         await command("set_robot_injury_publishing", enabled=True)
         await window.observe("new sample recovers from staleness", injuryStatus="已收到", injurySummary=sparse)
 
@@ -126,7 +126,7 @@ async def verify(configuration, evidence, browser_form):
         await window.action("stopButton")
         await window.observe("stop clears statistics", connectionValue="已停止", injurySummary="^$")
         await window.action("startButton")
-        await window.observe("new session awaits new statistics", connectionValue="九类订阅就绪",
+        await window.observe("new session awaits new statistics", connectionValue="订阅就绪",
                              identityValue="ID 3 ·", injuryStatus="未收到", injurySummary="^$")
         await command("set_robot_injury_publishing", enabled=True)
         await window.observe("new session accepts a fresh sample", injurySummary="累计受伤 9 ")

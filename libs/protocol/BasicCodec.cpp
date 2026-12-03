@@ -1,17 +1,19 @@
 #include "BasicCodec.h"
 #include "rm27_base.pb.h"
 
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <array>
 #include <cmath>
 #include <type_traits>
 
 namespace rm27::protocol {
 namespace {
-constexpr std::array<TopicContract, 9> contracts{{
+constexpr std::array<TopicContract, 10> contracts{{
     {"GameStatus", 5, 1}, {"GlobalUnitStatus", 1, 1},
     {"GlobalLogisticsStatus", 1, 1}, {"RobotStaticStatus", 1, 1},
     {"RobotDynamicStatus", 10, 1}, {"RobotModuleStatus", 1, 1}, {"RobotInjuryStat", 1, 1},
-    {"RobotRespawnStatus", 1, 1}, {"GlobalSpecialMechanism", 1, 1}
+    {"RobotRespawnStatus", 1, 1}, {"GlobalSpecialMechanism", 1, 1}, {"Event", 0, 1}
 }};
 
 domain::GameData fromWire(const wire::GameStatus &source)
@@ -126,6 +128,22 @@ wire::GlobalSpecialMechanism toWire(const domain::GlobalSpecialMechanismData &so
         result.add_mechanism_id(timer.id);
         result.add_mechanism_time_sec(timer.seconds);
     }
+    return result;
+}
+
+domain::EventData fromWire(const wire::Event &source)
+{
+    domain::EventData result;
+    if (source.has_event_id()) result.event_id = source.event_id();
+    if (source.has_param()) result.param = source.param();
+    return result;
+}
+
+wire::Event toWire(const domain::EventData &source)
+{
+    wire::Event result;
+    if (source.event_id) result.set_event_id(*source.event_id);
+    if (source.param) result.set_param(*source.param);
     return result;
 }
 
@@ -297,6 +315,39 @@ wire::RobotRespawnStatus toWire(const domain::RobotRespawnData &source)
     return result;
 }
 
+QString validateEvent(const domain::EventData &value)
+{
+    QString reason;
+    if (!value.event_id)
+        reason = QStringLiteral("缺少事件编号 event_id");
+    else if (value.isOutpostChange()) {
+        if (!value.param)
+            reason = QStringLiteral("前哨阵地事件缺少 param");
+        else if (!value.outpostControl())
+            reason = QStringLiteral("前哨阵地事件 param 应为字符串 1、2、3 或 4");
+    }
+    if (reason.isEmpty()) return {};
+
+    // Quote received text so even an empty string or a line break is unambiguous.
+    QJsonObject fields;
+    if (value.event_id) fields.insert(QStringLiteral("event_id"), *value.event_id);
+    if (value.param) {
+        const auto &param = *value.param;
+        constexpr std::size_t previewLimit = 96;
+        if (param.size() <= previewLimit) {
+            fields.insert(QStringLiteral("param"), QString::fromStdString(param));
+        } else {
+            auto length = previewLimit;
+            // Stop before a partial UTF-8 character at the display boundary.
+            while (length && (static_cast<unsigned char>(param[length]) & 0xc0u) == 0x80u) --length;
+            fields.insert(QStringLiteral("param（已截断）"), QString::fromUtf8(param.data(), qsizetype(length)));
+            fields.insert(QStringLiteral("原参数字节数"), qint64(param.size()));
+        }
+    }
+    return reason + QStringLiteral("，收到 ")
+           + QString::fromUtf8(QJsonDocument(fields).toJson(QJsonDocument::Compact));
+}
+
 QString validate(const domain::BasicMessage &message)
 {
     return std::visit([](const auto &value) -> QString {
@@ -306,6 +357,8 @@ QString validate(const domain::BasicMessage &message)
                 return QStringLiteral("robot_health 必须为空或为协议规定的 8 项。");
             if (!value.robot_bullets.empty() && value.robot_bullets.size() != 6)
                 return QStringLiteral("robot_bullets 必须为空或为 P-002 指定基准的 6 项。");
+        } else if constexpr (std::is_same_v<T, domain::EventData>) {
+            return validateEvent(value);
         } else if constexpr (std::is_same_v<T, domain::RobotStaticData>) {
             if (value.heat_cooldown_rate && !std::isfinite(*value.heat_cooldown_rate))
                 return QStringLiteral("heat_cooldown_rate 不是有限数值。");
@@ -362,6 +415,7 @@ DecodeResult decode(const QString &topic, const QByteArray &payload)
     if (topic == QLatin1String("GlobalUnitStatus")) return parse<wire::GlobalUnitStatus>(payload);
     if (topic == QLatin1String("GlobalLogisticsStatus")) return parse<wire::GlobalLogisticsStatus>(payload);
     if (topic == QLatin1String("GlobalSpecialMechanism")) return parse<wire::GlobalSpecialMechanism>(payload);
+    if (topic == QLatin1String("Event")) return parse<wire::Event>(payload);
     if (topic == QLatin1String("RobotStaticStatus")) return parse<wire::RobotStaticStatus>(payload);
     if (topic == QLatin1String("RobotDynamicStatus")) return parse<wire::RobotDynamicStatus>(payload);
     if (topic == QLatin1String("RobotModuleStatus")) return parse<wire::RobotModuleStatus>(payload);
@@ -385,6 +439,7 @@ EncodeResult encode(const domain::BasicMessage &message)
         if constexpr (std::is_same_v<T, domain::GlobalUnitData>) topic = QStringLiteral("GlobalUnitStatus");
         if constexpr (std::is_same_v<T, domain::LogisticsData>) topic = QStringLiteral("GlobalLogisticsStatus");
         if constexpr (std::is_same_v<T, domain::GlobalSpecialMechanismData>) topic = QStringLiteral("GlobalSpecialMechanism");
+        if constexpr (std::is_same_v<T, domain::EventData>) topic = QStringLiteral("Event");
         if constexpr (std::is_same_v<T, domain::RobotStaticData>) topic = QStringLiteral("RobotStaticStatus");
         if constexpr (std::is_same_v<T, domain::RobotDynamicData>) topic = QStringLiteral("RobotDynamicStatus");
         if constexpr (std::is_same_v<T, domain::RobotModuleData>) topic = QStringLiteral("RobotModuleStatus");

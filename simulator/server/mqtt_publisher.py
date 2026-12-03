@@ -116,6 +116,7 @@ class MQTTPublisher:
         # Keep anonymous per-robot packets ordered with their sampled identity and round.
         self._status_publish_lock = threading.Lock()
         self._published_round = None
+        self._round_status_receipt = None
         self._publish_log_context = threading.local()
 
         self._init_client()
@@ -142,6 +143,7 @@ class MQTTPublisher:
         if rc == 0:
             with self._status_publish_lock:
                 self._published_round = None
+                self._round_status_receipt = None
                 self.connected = True
             print(
                 "MQTTPublisher: 已连接到 "
@@ -649,7 +651,6 @@ class MQTTPublisher:
                     with self._status_publish_lock, self._periodic_publish_log_scope():
                         state = self.state_manager.get_state()
                         self._publish_game_status(state)
-                        self._published_round = state["gameStatus"]["current_round"]
             except Exception as e:
                 print(f"MQTTPublisher: 5Hz 发布错误 - {e}")
             self._stop_event.wait(0.2)
@@ -707,9 +708,14 @@ class MQTTPublisher:
             else ""
         )
         if self.client and self.connected:
-            self.client.publish(topic, payload, qos=qos)
+            result = self.client.publish(topic, payload, qos=qos)
             if should_log:
-                print(f"MQTTPublisher: 发布 [{topic}] qos={qos} payload={payload_log}")
+                rc = getattr(result, "rc", 0)
+                if rc:
+                    print(f"MQTTPublisher: 发布 [{topic}] 失败 rc={rc}")
+                else:
+                    print(f"MQTTPublisher: 发布 [{topic}] qos={qos} payload={payload_log}")
+            return result
         else:
             if should_log:
                 print(
@@ -838,7 +844,14 @@ class MQTTPublisher:
             if end_reason != 255:
                 msg.end_reason = end_reason
 
-        self._publish("GameStatus", msg.SerializeToString())
+        result = self._publish("GameStatus", msg.SerializeToString())
+        if self._published_round != msg.current_round:
+            self._published_round = None
+            self._round_status_receipt = None
+            if result is not None and result.rc == mqtt.MQTT_ERR_SUCCESS:
+                self._published_round = msg.current_round
+                self._round_status_receipt = result
+        return result
 
     def _publish_global_unit_status(self, state: dict):
         """2027 2.2.4: fixed R/B outposts and an ally/enemy 8-robot view."""
@@ -1134,21 +1147,29 @@ class MQTTPublisher:
         source = state or self.state_manager.get_state()
         return self._publish_robot_module_status(source)
 
-    def publish_event(self, event_id: int, param: str = ""):
-        """
-        发布事件通知
+    def publish_event(self, event_id: int, param: str = "", *, expected_round=None):
+        if event_id in (5, 6):
+            if param not in ("1", "2", "3", "4"):
+                raise ValueError("前哨阵地控制参数须为字符串 1、2、3 或 4")
+            with self._status_publish_lock:
+                if not self.connected:
+                    raise ValueError("MQTT 未连接，未发送前哨阵地事件")
+                current_round = self.state_manager.get_state()["gameStatus"]["current_round"]
+                if expected_round is not None and expected_round != current_round:
+                    raise ValueError("局次已变化，请核对后重新触发")
+                if (self._published_round != current_round or self._round_status_receipt is None
+                        or not self._round_status_receipt.is_published()):
+                    raise ValueError("正在同步新局比赛状态，请稍后重新触发")
+                msg = base_pb.Event(event_id=event_id, param=param)
+                # QoS 0 avoids replaying a failed click after Paho reconnects.
+                result = self._publish("Event", msg.SerializeToString(), qos=0)
+                if result is None or result.rc != mqtt.MQTT_ERR_SUCCESS:
+                    raise ValueError("MQTT 未接受前哨阵地事件，请检查连接")
+                return result
 
-        Topic: Event
-        """
-        if pb is None:
-            return
-
-        msg = pb.Event()
-        msg.event_id = event_id
-        msg.param = param
-
-        self._publish("Event", msg.SerializeToString())
-        print(f"MQTTPublisher: Event event_id={event_id} param={param}")
+        # Other IDs retain their legacy simulator implementation until migrated.
+        msg = pb.Event(event_id=event_id, param=param)
+        return self._publish("Event", msg.SerializeToString())
 
     def publish_buff(
         self,
@@ -1462,10 +1483,7 @@ class MQTTPublisher:
             if event_type == "robot_respawn_status":
                 continue
 
-            msg = pb.Event()
-            msg.event_id = int(event.get("id", 0))
-            msg.param = str(event.get("param", event_type or ""))
-            self._publish("Event", msg.SerializeToString())
+            self.publish_event(int(event.get("id", 0)), str(event.get("param", event_type or "")))
 
     def publish_pending_warnings(self):
         """

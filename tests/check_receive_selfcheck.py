@@ -77,7 +77,7 @@ async def verify(configuration, evidence, window_width):
                 shutil.copyfile(evidence / 'udp-silence.png', evidence / (name + '.png'))
 
             connections += 1
-            await window.observe('connected before simulator starts', connectionValue='^九类订阅就绪$')
+            await window.observe('connected before simulator starts', connectionValue='^订阅就绪$')
             await window.action('diagnosticsTab')
             await check('subscription acknowledgement does not imply received identity or modules',
                 selfcheck_mqtt='就绪', selfcheck_identity='未收到', selfcheck_modules='未收到',
@@ -90,7 +90,7 @@ async def verify(configuration, evidence, window_width):
             blocker.close()
             await window.action('startButton')
             connections += 1
-            await window.observe('new receive session binds video', connectionValue='^九类订阅就绪$')
+            await window.observe('new receive session binds video', connectionValue='^订阅就绪$')
             await window.action('diagnosticsTab')
             await check('bound UDP socket still awaits its first valid packet',
                 selfcheck_identity='未收到', selfcheck_modules='未收到',
@@ -195,7 +195,7 @@ async def verify(configuration, evidence, window_width):
                 await window.action('overviewTab')
                 await window.action('startButton')
                 connections += 1
-                await window.observe('reopened subscriptions', connectionValue='^九类订阅就绪$')
+                await window.observe('reopened subscriptions', connectionValue='^订阅就绪$')
                 await window.action('diagnosticsTab')
                 await check('reopen waits for new module and video samples',
                     selfcheck_identity='就绪', selfcheck_modules='未收到', selfcheck_udp='未收到',
@@ -209,7 +209,7 @@ async def verify(configuration, evidence, window_width):
     clients = [row for row in packets if row.get('clientId') == '3']
     subscriptions = [tuple(pair) for row in clients if row['kind'] == 'subscribe' for pair in row['topics']]
     require(sorted(subscriptions) == sorted([(topic, 1) for topic in TOPICS] * connections),
-            'Expected exactly the nine QoS1 subscriptions for each receive session')
+            'Expected exactly the ten QoS1 subscriptions for each receive session')
     require(not any(row['kind'] == 'client-publish' for row in clients), 'Read-only client published business data')
     return {'checks': observations, 'captures': captures, 'connections': connections,
             'clientBusinessPublishes': 0, 'moduleWireOracle': 'literal field tags from communication PDF63-64',
