@@ -260,8 +260,8 @@ def create_app(args):
     @sio.event
     async def referee_command(sid, data):
         try:
-            await _apply_referee_command(sid, data)
-            return {"ok": True}
+            details = await _apply_referee_command(sid, data)
+            return {"ok": True, **details}
         except (TypeError, ValueError, OverflowError) as error:
             state_manager.log("WebConsole", str(error), type="error")
             return {"ok": False, "error": str(error)}
@@ -271,6 +271,7 @@ def create_app(args):
         处理来自 Web 控制台的裁判指令
         根据指令类型调用相应的组件方法
         """
+        details = {}
         cmd = data.get("command")
         print(f"收到指令: {cmd}, 数据: {data}")
         state_manager.log("WebConsole", f"Command: {cmd}", type="command")
@@ -315,12 +316,14 @@ def create_app(args):
                 )
                 if mqtt_publisher:
                     mqtt_publisher.publish_event(11, "")
-        elif cmd == "set_outpost_hp":
-            # 设置前哨站血量
-            state_manager.set_outpost_hp(data.get("hp"), data.get("team", "red"))
-        elif cmd == "adjust_outpost_hp":
-            # 增减前哨站血量（用于测试骤降检测）
-            state_manager.adjust_outpost_hp(data.get("team", "red"), data.get("delta", 0))
+        elif cmd in ("set_outpost_hp", "adjust_outpost_hp"):
+            if mqtt_publisher is None:
+                raise ValueError("MQTT 未启动，无法提交前哨站血量修改")
+            relative = cmd == "adjust_outpost_hp"
+            destroyed = mqtt_publisher.update_outpost_health(
+                data.get("team", "red"), data.get("delta" if relative else "hp"),
+                relative=relative, expected_round=data.get("expected_round"))
+            details["destroyed"] = destroyed
         elif cmd == "set_outpost_status":
             # 设置前哨战状态码
             state_manager.set_outpost_status(data.get("status", 1), data.get("team", "red"))
@@ -801,7 +804,7 @@ def create_app(args):
 
 
         await sio.emit("update", _build_console_state())
-
+        return details
 
     @sio.event
     async def common_command(sid, data):

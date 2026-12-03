@@ -320,7 +320,12 @@ QString validateEvent(const domain::EventData &value)
     QString reason;
     if (!value.event_id)
         reason = QStringLiteral("缺少事件编号 event_id");
-    else if (value.event_id == 3) {
+    else if (value.event_id == 2) {
+        if (!value.param)
+            reason = QStringLiteral("前哨站被摧毁事件缺少 param");
+        else if (!value.destroyedOutpostTeam())
+            reason = QStringLiteral("前哨站被摧毁事件 param 应为字符串 11 或 111");
+    } else if (value.event_id == 3) {
         if (!value.largeRuneResult())
             reason = QStringLiteral("大能量机关成功激活结果 param 应为灯臂数（5–10 的整数）,平均环数（1–10 的数值）");
     } else if (value.event_id == 4) {

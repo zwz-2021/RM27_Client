@@ -1,5 +1,34 @@
 # 模拟器与 Qt 客户端手动联测
 
+## 手测前哨站被摧毁通知（T-025）
+
+在项目根目录打开两个 PowerShell 窗口。模拟器可复用本机 MQTT Broker，使用项目提供的 Broker 时先启动 Docker Desktop。首次安装依赖时，先运行 `.\simulator\scripts\start.ps1 -Install`，待安装结束后再运行下方启动命令。
+
+第一个窗口启动红 3 模拟器。
+
+```powershell
+.\simulator\scripts\start.ps1 -CurrentRobotId 3
+```
+
+第二个窗口构建并启动步兵客户端。
+
+```powershell
+.\scripts\run.ps1 -Configuration Release -ConfigFile configs/infantry.example.json
+```
+
+1. 打开[模拟器网页](http://127.0.0.1:8000)，确认顶栏为红 3。Qt 工作台应显示“订阅就绪”和 ID 3。“最近一次前哨站被摧毁”在新会话显示“未收到”。
+2. 在网页前哨站血量区选红方，点“满血”后点“摧毁”。网页血量从 1000 变为 0，Qt 显示“红方前哨站被摧毁”。在零血量时再点“摧毁”，查看网页回执。切到蓝方，点“满血”和“摧毁”，Qt 应更新为“蓝方前哨站被摧毁”。
+3. 在网页“全局事件通知”选“红方前哨阵地”和“蓝方临时控制”，点“触发一次事件”。Qt 应同时保留蓝方前哨站被摧毁和红方阵地由蓝方临时控制两条记录。
+4. 在网页“局次与流程”切到另一局，点“应用局次”。这两行应回到“未收到”。关闭 Qt 窗口。若模拟器是本次启动的，运行 `.\simulator\scripts\stop.ps1`。
+
+要单独手测自动触发，可重新打开红 3 会话，在网页“一键赛事演示”选“快速演示 · 90 秒”，保留“血量变化”和“赛事事件”，点“一键开始”。进入比赛后段，蓝方前哨站归零，Qt 应显示“蓝方前哨站被摧毁”。默认实时速度跑完约 90 秒，也可在网页选择 2×。
+
+已有 Release 构建、Edge 和可供 Node 加载的 `playwright-core` 时，可用专项检查抓取实际报文，并核对重复点击、坏包、断线和换局。
+
+```powershell
+.\simulator\.venv\Scripts\python.exe tests/check_outpost_event.py --configuration Release --browser
+```
+
 ## 手测大能量机关成功激活结果（T-025）
 
 在仓库根目录打开两个 PowerShell 窗口。首次安装模拟器时先运行 `.\simulator\scripts\start.ps1 -Install`。若需使用项目提供的 MQTT Broker，先启动 Docker Desktop。

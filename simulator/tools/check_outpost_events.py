@@ -19,13 +19,18 @@ from simulator.server.rune_result import validate_rune_result
 from simulator.server.state_manager import StateManager
 from simulator.tools.smoke_test import run_smoke
 
+OUTPOST_WIRES = {
+    "red": bytes.fromhex("08 02 12 02 31 31"),
+    "blue": bytes.fromhex("08 02 12 03 31 31 31"),
+}
+
 
 def exercise_outpost_events(url, host, port, _videos):
     response = requests.get(url + "/api/health", timeout=3)
     response.raise_for_status()
     health = response.json()
     assert len(health["basicTopics"]) == 9 and "Event" not in health["basicTopics"]
-    assert health["triggeredTopics"] == {"Event": [3, 4, 5, 6, 7, 8]}
+    assert health["triggeredTopics"] == {"Event": [2, 3, 4, 5, 6, 7, 8]}
     ready = threading.Event()
     subscribed = threading.Event()
     events = queue.Queue()
@@ -53,6 +58,14 @@ def exercise_outpost_events(url, host, port, _videos):
         def trigger(**fields):
             return console.call("referee_command", {"command": "send_event", **fields}, timeout=5)
 
+        for team, param in (("red", "11"), ("blue", "111")):
+            result = trigger(event_id=2, param=param, expected_round=1)
+            assert result["ok"], result
+            assert events.get(timeout=4) == (OUTPOST_WIRES[team], 0, False)
+        for param in (None, 11, "", "011", "110", "11,111", " 11"):
+            result = trigger(event_id=2, param=param, expected_round=1)
+            assert not result["ok"] and "参数" in result["error"], param
+
         for event_id, params in ((5, "1234"), (7, "12"), (4, "12"), (6, "1234"), (8, "12")):
             for param in params:
                 result = trigger(event_id=event_id, param=param, expected_round=1)
@@ -70,9 +83,9 @@ def exercise_outpost_events(url, host, port, _videos):
                            {"param": 1}, {"param": "01"}, {"param": None}):
                 result = trigger(event_id=event_id, expected_round=1, **fields)
                 assert not result["ok"] and "参数" in result["error"], (event_id, fields)
-        for event_id in (4, 6, 7, 8):
+        for event_id in (2, 4, 6, 7, 8):
             for round_fields in ({}, {"expected_round": 2}, {"expected_round": True}, {"expected_round": "1"}):
-                result = trigger(event_id=event_id, param="2", **round_fields)
+                result = trigger(event_id=event_id, param="11" if event_id == 2 else "2", **round_fields)
                 assert not result["ok"] and "局次" in result["error"], (event_id, round_fields)
         for command in ("start_air_support", "trigger_air_support_countered"):
             result = console.call("referee_command", {"command": command, "team": "blue"}, timeout=5)
@@ -82,6 +95,7 @@ def exercise_outpost_events(url, host, port, _videos):
         assert state["lastEventCommand"] == {"event_id": 8, "param": "2"}
         legacy = console.call("referee_command", {"command": "trigger_hero_snipe"}, timeout=5)
         assert not legacy["ok"], legacy
+        check_outpost_health(console, url, events)
         check_rune_controls(console, url, events)
         check_paho_recovery(host, port, events)
 
@@ -101,6 +115,28 @@ def exercise_outpost_events(url, host, port, _videos):
             console.disconnect()
         peer.disconnect()
         peer.loop_stop()
+
+
+def check_outpost_health(console, url, events):
+    def change(team, command, **fields):
+        return console.call("referee_command", {"command": command, "team": team,
+                            "expected_round": 1, **fields}, timeout=5)
+
+    for team in OUTPOST_WIRES:
+        for fields in ({"hp": -1}, {"hp": 1001}, {"hp": None}, {"hp": True},
+                       {"hp": 0, "expected_round": 2}):
+            assert not change(team, "set_outpost_hp", **fields)["ok"]
+        state = requests.get(url + "/api/state", timeout=3).json()["globalUnitStatus"]
+        assert state[f"{team}_outpost_health"] == state["outpost_max_health"] == 1000
+        for cmd, fields, destroyed in (("set_outpost_hp", {"hp": 0}, True),
+                                       ("set_outpost_hp", {"hp": 0}, False),
+                                       ("adjust_outpost_hp", {"delta": -100}, False),
+                                       ("set_outpost_hp", {"hp": 500}, False),
+                                       ("adjust_outpost_hp", {"delta": -550}, True)):
+            reply = change(team, cmd, **fields)
+            assert reply == {"ok": True, "destroyed": destroyed}, reply
+            if destroyed:
+                assert events.get(timeout=4) == (OUTPOST_WIRES[team], 0, False)
 
 
 def check_rune_controls(console, url, events):
@@ -144,12 +180,19 @@ def check_rune_controls(console, url, events):
     assert command("reset_activate_rune", rune_type=2)["ok"]
     assert rune_state("blue")["rune_status"] == 1
 
-    # Exercise the real 10 Hz demo with just its event timeline enabled.
-    status = console.call("simulation_control", {"action": "start", "mode": "quick", "speed": 4,
-                          "features": {"positions": False, "hp": False, "events": True}}, timeout=5)
+    # Run the same 10 Hz event/HP timeline served to the web console.
+    status = console.call("simulation_control", {"action": "start", "mode": "quick", "speed": 4}, timeout=5)
     assert status["status"] == "running", status
+    assert all(status["features"].values()), status
     assert events.get(timeout=10) == (bytes.fromhex("08 04 12 01 31"), 0, False)
     assert rune_state("red")["rune_status"] == 3
+    assert events.get(timeout=18) == (OUTPOST_WIRES["blue"], 0, False)
+    snapshot = requests.get(url + "/api/state", timeout=3).json()
+    state = snapshot["globalUnitStatus"]
+    assert state["blue_outpost_health"] == 0 < state["red_outpost_health"] <= 1000
+    restore = command("set_outpost_hp", hp=500, expected_round=snapshot["gameStatus"]["current_round"])
+    assert restore == {"ok": True, "destroyed": False}, restore
+    assert events.get(timeout=3) == (OUTPOST_WIRES["blue"], 0, False)
     status = console.call("simulation_control", {"action": "stop"}, timeout=5)
     assert status["status"] == "stopped"
 
@@ -213,6 +256,7 @@ class ControlEventChecks(unittest.TestCase):
 
     def test_console_and_real_broker(self):
         incoming = []
+        radar = []
         fire_event = PluginManager.fire_event
 
         async def record(manager, event_name, **kwargs):
@@ -220,6 +264,8 @@ class ControlEventChecks(unittest.TestCase):
                 msg = kwargs.get("message")
                 if msg is not None and msg.topic == "Event":
                     incoming.append((bytes(msg.data), msg.qos, bool(msg.retain)))
+                if msg is not None and msg.topic == "RadarInfoToClient":
+                    radar.append(bytes(msg.data))
             return await fire_event(manager, event_name, **kwargs)
 
         with patch.object(PluginManager, "fire_event", record):
@@ -227,9 +273,108 @@ class ControlEventChecks(unittest.TestCase):
         expected = [(bytes((8, event_id, 18, 1, ord(param))), 0, False)
                     for event_id, params in ((5, "1234"), (7, "12"), (4, "12"), (6, "1234"), (8, "12"))
                     for param in params]
-        self.assertEqual(incoming, expected + [(bytes.fromhex(wire), 0, False) for wire in
+        direct = [(wire, 0, False) for wire in OUTPOST_WIRES.values()]
+        hp_changes = [packet for packet in direct for _ in range(2)]
+        self.assertEqual(radar, [], "网页演示触发了旧雷达报文")
+        self.assertEqual(incoming, direct + expected + hp_changes + [(bytes.fromhex(wire), 0, False) for wire in
                                                ("0803120631302c392e36", "0804120132", "0804120131",
-                                                "0804120131", "0808120132")])
+                                                "0804120131", "08021203313131", "08021203313131", "0808120132")])
+
+    def test_outpost_refused_publish_can_retry(self):
+        state = StateManager()
+        publisher = MQTTPublisher(state)
+        publisher.client = Mock()
+        def change(hp):
+            return publisher.update_outpost_health("blue", hp, relative=False, expected_round=1)
+
+        state.set_outpost_status(2, "blue")
+        self.assertFalse(change(500))
+        self.assertEqual(state.get_state()["globalUnitStatus"]["blue_outpost_status"], 2)
+        with self.assertRaisesRegex(ValueError, "MQTT 未连接"):
+            change(0)
+        publisher.connected = True
+        with self.assertRaisesRegex(ValueError, "正在同步"):
+            change(0)
+        publisher._published_round = 1
+        publisher._round_status_receipt = Mock()
+        publisher.client.publish.return_value.rc = mqtt.MQTT_ERR_NO_CONN
+        with self.assertRaisesRegex(ValueError, "MQTT 未接受"):
+            change(0)
+        self.assertEqual(state.get_state()["globalUnitStatus"]["blue_outpost_health"], 500)
+        self.assertEqual(state.get_events(), [])
+        publisher.client.publish.return_value.rc = mqtt.MQTT_ERR_SUCCESS
+        publisher.client.publish.reset_mock()
+        self.assertTrue(change(0))
+        self.assertEqual(state.get_state()["globalUnitStatus"]["blue_outpost_status"], 3)
+        self.assertFalse(change(0))
+        publisher._publish_pending_events()
+        publisher.client.publish.assert_called_once_with("Event", OUTPOST_WIRES["blue"], qos=0)
+        self.assertFalse(change(500))
+        self.assertEqual(state.get_state()["globalUnitStatus"]["blue_outpost_status"], 1)
+
+    def test_demo_outpost_transition(self):
+        for robot, events, hp, already_zero, offline, expected in (
+                (3, True, True, False, False, ["111"]), (103, True, True, False, False, ["11"]),
+                (3, True, True, False, True, ["111"]), (3, False, True, False, False, []),
+                (3, True, False, False, False, []), (3, True, True, True, False, [])):
+            with self.subTest(robot=robot, events=events, hp=hp, already_zero=already_zero, offline=offline):
+                state = StateManager()
+                state.select_robot(robot)
+                publisher = Mock()
+                engine = MatchSimulationEngine(state, mqtt_publisher=publisher, clock=lambda: 0)
+                engine.control("start", mode="quick", features={"positions": False, "hp": hp, "events": events})
+                engine.tick(now=68)
+                if already_zero:
+                    state.update_outpost_health("blue", 0, relative=False, expected_round=1, notify_destroyed=Mock())
+                if offline:
+                    publisher.publish_event.side_effect = ValueError("MQTT 未连接")
+                engine.tick(now=71)
+                publisher.publish_event.side_effect = None
+                engine.tick(now=72)
+                calls = [call for call in publisher.publish_event.call_args_list if call.args[0] == 2]
+                self.assertEqual([call.args[1] for call in calls], expected)
+                self.assertTrue(all(call.kwargs == {"expected_round": 1} for call in calls))
+                recent = engine.get_status()["recent_events"]
+                self.assertEqual([item["param"] for item in recent if item["event_id"] == 2], expected)
+
+    def test_default_demo_preserves_non_participating_robots(self):
+        state = StateManager()
+        engine = MatchSimulationEngine(state, clock=lambda: 0)
+        engine.control("start")
+        for robot_id in (4, 5, 104, 105):
+            index = state.robot_ids.index(robot_id)
+            state.set_robot_position(index, 9.0, 7.5, 123)
+            state.set_robot_hp(index, 141)
+        frame = engine.tick(now=71)
+        snapshot = state.get_state()
+        self.assertEqual([row["robot_id"] for row in frame["robots"]],
+                         [1, 3, 6, 7, 101, 103, 106, 107])
+        for row in frame["robots"]:
+            index = state.robot_ids.index(row["robot_id"])
+            self.assertEqual(row["index"], index)
+            self.assertEqual(row["hp"], snapshot["globalUnitStatus"]["robot_health"][index])
+            self.assertEqual(row["x"], snapshot["positions"][index]["x"])
+        for robot_id in (4, 5, 104, 105):
+            index = state.robot_ids.index(robot_id)
+            self.assertEqual(snapshot["globalUnitStatus"]["robot_health"][index], 141)
+            self.assertEqual(snapshot["positions"][index], {"x": 9.0, "y": 7.5, "angle": 123})
+
+    def test_demo_reports_new_zero_after_manual_restore(self):
+        for enabled in (True, False):
+            with self.subTest(events=enabled):
+                state = StateManager()
+                publisher = Mock()
+                engine = MatchSimulationEngine(state, mqtt_publisher=publisher, clock=lambda: 0)
+                engine.control("start", features={"events": enabled})
+                engine.tick(now=71)
+                self.assertEqual(state.get_state()["globalUnitStatus"]["blue_outpost_health"], 0)
+                state.update_outpost_health("blue", 500, relative=False, expected_round=1, notify_destroyed=Mock())
+                engine.tick(now=72)
+                engine.tick(now=73)
+                calls = [call for call in publisher.publish_event.call_args_list if call.args[0] == 2]
+                self.assertEqual([call.args for call in calls], [(2, "111")] * (2 if enabled else 0))
+                recent = [item["id"] for item in engine.get_status()["recent_events"] if item["event_id"] == 2]
+                self.assertEqual(len(set(recent)), 2 if enabled else 0)
 
     def test_result_retry_after_partial_publish(self):
         state = StateManager()

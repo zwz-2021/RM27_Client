@@ -18,6 +18,8 @@ class MatchSimulationEngine:
     OFFICIAL_BATTLE_DURATION_SEC = 420.0
     COUNTDOWN_DURATION_SEC = 5.0
     DEFAULT_SEED = 2026
+    # Slots used by the existing demo animation, independent of MQTT array order.
+    DEMO_ROBOT_IDS = (1, 3, 6, 7, 101, 103, 106, 107)
     DEFAULT_FEATURES = {
         "positions": True,
         "hp": True,
@@ -34,7 +36,6 @@ class MatchSimulationEngine:
         ("dart_hit", 0.48, 9, "", "己方飞镖命中对方前哨站"),
         ("enemy_kill", 0.62, 1, "", "己方空中机器人阵亡"),
         ("outpost_stopped", 0.68, 12, "", "对方前哨站停转"),
-        ("outpost_destroyed", 0.76, 2, "", "对方前哨站被摧毁"),
         ("base_under_attack", 0.84, 11, "", "己方基地遭到攻击"),
         ("armor_deployed", 0.92, 13, "", "对方基地护甲展开"),
     )
@@ -61,6 +62,7 @@ class MatchSimulationEngine:
         self._pause_reason = ""
         self._fired_events = set()
         self._recent_events = deque(maxlen=8)
+        self._robot_indices = [state_manager.robot_ids.index(rid) for rid in self.DEMO_ROBOT_IDS]
         self._path_profiles = self._make_path_profiles()
         self._last_stage = 0
         self._operator_team = self._current_operator_team()
@@ -99,7 +101,7 @@ class MatchSimulationEngine:
                 self._operator_team = self._current_operator_team()
                 self._status = "running"
                 self.state_manager.reset_match_simulation()
-                self._apply_current_frame(publish_radar=False)
+                self._apply_current_frame()
                 self._sync_status_to_state()
                 return self.get_status()
 
@@ -182,7 +184,7 @@ class MatchSimulationEngine:
                 self._status = "completed"
                 self._last_clock = None
 
-            frame = self._apply_current_frame(publish_radar=True)
+            frame = self._apply_current_frame()
             self._sync_status_to_state()
             return frame
 
@@ -253,7 +255,7 @@ class MatchSimulationEngine:
         if self._elapsed_sec >= self._duration_sec:
             self._status = "completed"
             self._last_clock = None
-            self._apply_current_frame(publish_radar=False)
+            self._apply_current_frame()
 
     def _timeline_state(self):
         if self._status == "idle" or (
@@ -284,7 +286,7 @@ class MatchSimulationEngine:
         )
         return 4, countdown, int(official_elapsed), "battle", battle_progress
 
-    def _apply_current_frame(self, publish_radar):
+    def _apply_current_frame(self):
         stage, countdown, stage_elapsed, phase, battle_progress = self._timeline_state()
         positions = self._build_positions(battle_progress)
         robot_health = self._build_robot_health(battle_progress)
@@ -293,50 +295,38 @@ class MatchSimulationEngine:
         status = self.get_status()
 
         if not self._features["positions"]:
-            positions = self.state_manager.get_positions()
+            current_positions = self.state_manager.get_positions()
+            positions = [current_positions[index] for index in self._robot_indices]
         if not self._features["hp"]:
-            robot_health = list(
-                self.state_manager.get_state()
-                .get("globalUnitStatus", {})
-                .get("robot_health", [600] * len(positions))
-            )
+            current_health = self.state_manager.get_state()["globalUnitStatus"]["robot_health"]
+            robot_health = [current_health[index] for index in self._robot_indices]
 
-        frame_round = self.state_manager.apply_match_simulation_frame(
+        frame_round, notifications = self.state_manager.apply_match_simulation_frame(
+            robot_indices=self._robot_indices,
             positions=positions if self._features["positions"] else None,
             robot_health=robot_health if self._features["hp"] else None,
             current_stage=stage,
             stage_countdown_sec=countdown,
             stage_elapsed_sec=stage_elapsed,
             events=events,
+            events_enabled=self._features["events"],
             structure_health=structure_health if self._features["hp"] else None,
             simulation_status=status,
         )
 
-        for event in events:
-            if event["key"] == "rune_activated" and self.mqtt_publisher is not None:
+        for event_id, param in notifications:
+            if event_id == 2:
+                team = "red" if param == "11" else "blue"
+                self._recent_events.append({
+                    "key": "outpost_destroyed", "id": f"outpost-{param}-{self._elapsed_sec}",
+                    "label": f"{self._team_label(team)}前哨站被摧毁", "event_id": 2, "param": param,
+                    "team": team, "target_team": team, "elapsed_sec": round(self._elapsed_sec, 3),
+                })
+            if self.mqtt_publisher is not None:
                 try:
-                    self.mqtt_publisher.publish_event(4, event["param"], expected_round=frame_round)
+                    self.mqtt_publisher.publish_event(event_id, param, expected_round=frame_round)
                 except ValueError as exc:
-                    # 演示继续推进，重连后不补发之前的激活通知。
-                    self.state_manager.log("MatchSimulation", f"机关通知未发送：{exc}", "error")
-
-        if (
-            publish_radar
-            and self._features["positions"]
-            and self.mqtt_publisher is not None
-            and positions
-        ):
-            # 该旧命名方法会序列化完整的 8 机器人 RadarInfoToClient 消息；
-            # 每个 tick 只调用一次，避免重复发送 8 份完整帧。
-            focus = positions[0]
-            self.mqtt_publisher.publish_radar_info_to_client(
-                robot_index=0,
-                x=focus["x"],
-                y=focus["y"],
-                angle=focus["angle"],
-                is_high_light=0,
-                periodic=True,
-            )
+                    self.state_manager.log("MatchSimulation", f"事件 {event_id} 未发送：{exc}", "error")
 
         frame = dict(status)
         frame["robots"] = self._build_robot_payload(positions, robot_health)
@@ -357,10 +347,6 @@ class MatchSimulationEngine:
                 continue
             self._fired_events.add(key)
             if not self._features["events"]:
-                continue
-            # Event 2 会直接让客户端进入前哨站已摧毁状态。关闭血量模拟时不发送，
-            # 避免事件开关绕过独立的血量功能开关。
-            if key == "outpost_destroyed" and not self._features["hp"]:
                 continue
             if key == "rune_activated" and self.state_manager.get_rune_status(self._operator_team)["rune_status"] == 3:
                 continue
@@ -439,12 +425,10 @@ class MatchSimulationEngine:
                 self._team_label(own_team),
                 self._team_label(enemy_team),
             )
-        elif key in ("outpost_stopped", "outpost_destroyed", "armor_deployed"):
+        elif key in ("outpost_stopped", "armor_deployed"):
             associated_team = enemy_team
             target_team = enemy_team
             resolved_label = resolved_label.replace("对方", self._team_label(enemy_team))
-            if key == "outpost_destroyed":
-                resolved_param = "111" if enemy_team == "blue" else "11"
         elif key == "base_under_attack":
             associated_team = own_team
             target_team = own_team
@@ -546,13 +530,14 @@ class MatchSimulationEngine:
         own_team = self._operator_team
         enemy_team = "red" if own_team == "blue" else "blue"
 
-        outpost_health = {"red": 1500, "blue": 1500}
+        full_hp = self.state_manager.OUTPOST_HP_MAX
+        outpost_health = {"red": full_hp, "blue": full_hp}
         outpost_status = {"red": 1, "blue": 1}
         base_health = {"red": 5000, "blue": 5000}
 
         if battle_progress > 0.48:
-            enemy_damage = int((battle_progress - 0.48) * (1500.0 / 0.28))
-            outpost_health[enemy_team] = max(0, 1500 - enemy_damage)
+            enemy_damage = int((battle_progress - 0.48) * (full_hp / 0.28))
+            outpost_health[enemy_team] = max(0, full_hp - enemy_damage)
         if battle_progress >= 0.76:
             outpost_health[enemy_team] = 0
             outpost_status[enemy_team] = 3
@@ -561,8 +546,8 @@ class MatchSimulationEngine:
 
         if battle_progress > 0.70:
             outpost_health[own_team] = max(
-                900,
-                1500 - int((battle_progress - 0.70) * 2000),
+                int(full_hp * 0.6),
+                full_hp - int((battle_progress - 0.70) * full_hp * (4 / 3)),
             )
         if battle_progress > 0.82:
             base_health[own_team] = max(
@@ -584,15 +569,14 @@ class MatchSimulationEngine:
         }
 
     def _build_robot_payload(self, positions, robot_health):
-        robot_ids = list(getattr(self.state_manager, "robot_ids", []))
         payload = []
         for index, pose in enumerate(positions):
-            robot_id = robot_ids[index] if index < len(robot_ids) else index
+            robot_id = self.DEMO_ROBOT_IDS[index]
             payload.append(
                 {
-                    "index": index,
+                    "index": self._robot_indices[index],
                     "robot_id": int(robot_id),
-                    "team": "red" if index < 4 else "blue",
+                    "team": "red" if robot_id < 100 else "blue",
                     "x": pose["x"],
                     "y": pose["y"],
                     "angle": pose["angle"],

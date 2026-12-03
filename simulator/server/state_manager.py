@@ -23,6 +23,7 @@ from datetime import datetime
 from .rune_result import rune_metrics
 
 class StateManager:
+    OUTPOST_HP_MAX = 1000  # RM27 比赛规则 §5.6.1
     BASE_HP_MAX = 5000
     BASE_HP_STEP = 50
     SCORE_MIN = 0
@@ -431,13 +432,13 @@ class StateManager:
             "blue_encryption_level": 1,
         }
 
-    @staticmethod
-    def _create_global_unit_status_state():
+    def _create_global_unit_status_state(self):
         return {
             "base_health": 5000,
             "base_status": 0,
             "base_shield": 1,
-            "outpost_health": 1500,
+            "outpost_max_health": self.OUTPOST_HP_MAX,
+            "outpost_health": self.OUTPOST_HP_MAX,
             "outpost_status": 1,
             # --- 分队伍数据 ---
             "red_base_health": 5000,
@@ -446,8 +447,8 @@ class StateManager:
             "blue_base_status": 0,
             "red_base_shield": 1,
             "blue_base_shield": 1,
-            "red_outpost_health": 1500,
-            "blue_outpost_health": 1500,
+            "red_outpost_health": self.OUTPOST_HP_MAX,
+            "blue_outpost_health": self.OUTPOST_HP_MAX,
             "red_outpost_status": 1,
             "blue_outpost_status": 1,
             "red_outpost_destroyed": False,
@@ -934,7 +935,7 @@ class StateManager:
         self.global_unit_status["base_health"] = 5000
         self.global_unit_status["base_status"] = 0
         self.global_unit_status["base_shield"] = 1
-        self.global_unit_status["outpost_health"] = 1500
+        self.global_unit_status["outpost_health"] = self.OUTPOST_HP_MAX
         self.global_unit_status["outpost_status"] = 1
         self.global_unit_status["red_base_health"] = 5000
         self.global_unit_status["blue_base_health"] = 5000
@@ -942,8 +943,8 @@ class StateManager:
         self.global_unit_status["blue_base_status"] = 0
         self.global_unit_status["red_base_shield"] = 1
         self.global_unit_status["blue_base_shield"] = 1
-        self.global_unit_status["red_outpost_health"] = 1500
-        self.global_unit_status["blue_outpost_health"] = 1500
+        self.global_unit_status["red_outpost_health"] = self.OUTPOST_HP_MAX
+        self.global_unit_status["blue_outpost_health"] = self.OUTPOST_HP_MAX
         self.global_unit_status["red_outpost_status"] = 1
         self.global_unit_status["blue_outpost_status"] = 1
         self.global_unit_status["red_outpost_destroyed"] = False
@@ -1755,62 +1756,39 @@ class StateManager:
                 self.global_unit_status["base_health"] = next_hp
                 self.log("Referee", f"Adjust Red Base HP: {current_hp} -> {next_hp} (delta={delta})")
 
-    def set_outpost_hp(self, hp, team=None):
+    def update_outpost_health(self, team, value, *, relative, expected_round, notify_destroyed):
         with self.lock:
-            # 记录旧血量用于事件判断
-            old_hp = None
-            if team == "blue":
-                old_hp = self.global_unit_status.get("blue_outpost_health", hp)
+            if team not in self.TEAM_NAMES:
+                raise ValueError("请选择红方或蓝方前哨站")
+            current_round = self.game_status["current_round"]
+            if expected_round is not None and (type(expected_round) is not int or expected_round != current_round):
+                raise ValueError("局次已变化，请核对后重新修改前哨站血量")
+            key = f"{team}_outpost_health"
+            previous = self.global_unit_status[key]
+            if relative:
+                if type(value) is not int:
+                    raise ValueError("前哨站血量增减值须为整数")
+                hp = max(0, min(self.OUTPOST_HP_MAX, previous + value))
             else:
-                old_hp = self.global_unit_status.get("red_outpost_health", hp)
-            if team == "blue":
-                self.global_unit_status["blue_outpost_health"] = hp
-                self.global_unit_status["blue_outpost_destroyed"] = hp <= 0
-                self.global_unit_status["blue_outpost_status"] = 3 if hp <= 0 else 1
-            else:
-                self.global_unit_status["red_outpost_health"] = hp
-                self.global_unit_status["red_outpost_destroyed"] = hp <= 0
-                self.global_unit_status["red_outpost_status"] = 3 if hp <= 0 else 1
-            self.global_unit_status["outpost_health"] = self.global_unit_status.get("red_outpost_health", hp)
-            self.global_unit_status["outpost_status"] = self.global_unit_status.get("red_outpost_status", 1)
-            self.log("Referee", f"Set Outpost HP ({team or 'red'}): {hp}")
-            try:
-                if int(old_hp) > 0 and int(hp) <= 0:
-                    target_id = 111 if team == "blue" else 11
-                    self.event_queue.append({
-                        "id": 2,
-                        "param": str(target_id)
-                    })
-                    self.log("Referee", f"Enqueue outpost destroyed event: target_id={target_id}")
-            except Exception:
-                pass
-
-    def adjust_outpost_hp(self, team, delta):
-        """按增减量调整前哨站血量，用于测试骤降检测等场景"""
-        with self.lock:
-            team_name = self._normalize_team(team)
-            if team_name == "blue":
-                current_hp = self.global_unit_status.get("blue_outpost_health", 1500)
-            else:
-                current_hp = self.global_unit_status.get("red_outpost_health", 1500)
-            next_hp = max(0, min(1500, int(current_hp) + int(delta)))
-            if team_name == "blue":
-                self.global_unit_status["blue_outpost_health"] = next_hp
-                self.global_unit_status["blue_outpost_destroyed"] = next_hp <= 0
-                self.global_unit_status["blue_outpost_status"] = 3 if next_hp <= 0 else 1
-                if int(current_hp) > 0 and next_hp <= 0:
-                    self.event_queue.append({"id": 2, "param": "111"})
-                    self.log("Referee", "Enqueue blue outpost destroyed event")
-            else:
-                self.global_unit_status["red_outpost_health"] = next_hp
-                self.global_unit_status["red_outpost_destroyed"] = next_hp <= 0
-                self.global_unit_status["red_outpost_status"] = 3 if next_hp <= 0 else 1
-                self.global_unit_status["outpost_health"] = next_hp
-                self.global_unit_status["outpost_status"] = self.global_unit_status["red_outpost_status"]
-                if int(current_hp) > 0 and next_hp <= 0:
-                    self.event_queue.append({"id": 2, "param": "11"})
-                    self.log("Referee", "Enqueue red outpost destroyed event")
-            self.log("Referee", f"Adjust Outpost HP ({team_name}): {current_hp} -> {next_hp} (delta={delta})")
+                hp = self._check_basic_uint(value, "前哨站血量", self.OUTPOST_HP_MAX)
+            destroyed = previous > 0 and hp == 0
+            if destroyed:
+                param = "11" if team == "red" else "111"
+                # Publish before committing the transition so a rejected edit can be retried.
+                notify_destroyed(param, current_round)
+                self.event_queue.append({"id": 2, "param": param})  # legacy UDP consumer
+            status_key = f"{team}_outpost_status"
+            if destroyed:
+                self.global_unit_status[status_key] = 3
+            elif previous == 0 and hp > 0:
+                self.global_unit_status[status_key] = 1
+            self.global_unit_status[key] = hp
+            self.global_unit_status[f"{team}_outpost_destroyed"] = hp == 0
+            if team == "red":
+                self.global_unit_status["outpost_health"] = hp
+                self.global_unit_status["outpost_status"] = self.global_unit_status[status_key]
+            self.log("Referee", f"Outpost HP ({team}): {previous} -> {hp}")
+            return destroyed
 
     def set_outpost_status(self, status, team=None):
         """设置前哨站状态码
@@ -2554,49 +2532,49 @@ class StateManager:
     def apply_match_simulation_frame(
         self,
         *,
+        robot_indices,
         positions,
         robot_health,
         current_stage,
         stage_countdown_sec,
         stage_elapsed_sec,
-        events=None,
+        events,
+        events_enabled,
         structure_health=None,
         simulation_status=None,
     ):
-        """原子应用演示帧，返回本帧事件所属的局次。"""
+        """原子应用演示帧，返回局次与本帧实际触发的 RM27 通知。"""
         with self.lock:
             if positions is not None:
-                if len(positions) != len(self.positions):
+                if len(positions) != len(robot_indices):
                     raise ValueError("simulation position count does not match robot count")
-                self.positions = [
-                    {
+                for index, position in zip(robot_indices, positions):
+                    self.positions[index] = {
                         "x": max(0.0, min(28.0, float(position.get("x", 0.0)))),
                         "y": max(0.0, min(15.0, float(position.get("y", 0.0)))),
                         "angle": float(position.get("angle", 0.0)) % 360.0,
                     }
-                    for position in positions
-                ]
 
             if robot_health is not None:
                 current_health = self.global_unit_status.get("robot_health", [])
-                if len(robot_health) != len(current_health):
+                if len(robot_health) != len(robot_indices):
                     raise ValueError("simulation HP count does not match robot count")
                 maximum_health = self.global_unit_status.get("robot_max_hp", [])
-                next_health = []
-                for index, value in enumerate(robot_health):
+                for index, value in zip(robot_indices, robot_health):
                     maximum = (
                         int(maximum_health[index])
                         if index < len(maximum_health)
                         else self._default_robot_max_hp
                     )
                     hp = max(0, min(maximum, int(value)))
-                    next_health.append(hp)
-                self.global_unit_status["robot_health"] = next_health
+                    current_health[index] = hp
 
+            notifications = []
+            destroyed_outposts = []
             structure = dict(structure_health or {})
             if structure:
-                red_outpost = max(0, int(structure.get("red_outpost_health", 1500)))
-                blue_outpost = max(0, int(structure.get("blue_outpost_health", 1500)))
+                red_outpost = max(0, int(structure.get("red_outpost_health", self.OUTPOST_HP_MAX)))
+                blue_outpost = max(0, int(structure.get("blue_outpost_health", self.OUTPOST_HP_MAX)))
                 red_base = max(0, int(structure.get("red_base_health", 5000)))
                 blue_base = max(0, int(structure.get("blue_base_health", 5000)))
                 red_outpost_status = max(
@@ -2617,6 +2595,9 @@ class StateManager:
                         )
                     ),
                 )
+                for team, hp in (("red", red_outpost), ("blue", blue_outpost)):
+                    if self.global_unit_status[f"{team}_outpost_health"] > 0 and hp == 0:
+                        destroyed_outposts.append(team)
                 if red_outpost <= 0:
                     red_outpost_status = 3
                 if blue_outpost <= 0:
@@ -2673,6 +2654,8 @@ class StateManager:
                         else ""
                     ),
                 }
+                if queued_event["key"] == "rune_activated":
+                    notifications.append((queued_event["id"], queued_event["param"]))
                 self.event_queue.append(queued_event)
                 event_key = queued_event["key"]
                 event_team = queued_event["team"] or self._current_team_name()
@@ -2703,10 +2686,14 @@ class StateManager:
                         self.global_unit_status[f"{target_team}_outpost_status"] = 2
                         if target_team == "red":
                             self.global_unit_status["outpost_status"] = 2
-                elif event_key == "outpost_destroyed":
-                    # 该状态转换由受血量开关控制的建筑帧负责，Event 通道不能
-                    # 绕过已关闭的血量模拟开关。
-                    pass
+
+            if events_enabled:
+                # A manual restore between frames can produce another positive-to-zero transition.
+                for team in destroyed_outposts:
+                    param = "11" if team == "red" else "111"
+                    notifications.append((2, param))
+                    self.event_queue.append({"id": 2, "param": param, "type": "match_simulation",
+                                             "key": "outpost_destroyed", "team": team, "target_team": team})
 
             if simulation_status is not None:
                 normalized_status = dict(simulation_status)
@@ -2731,7 +2718,7 @@ class StateManager:
                 self.pending_game_result_reason = "一键赛事演示完成"
                 self.pending_game_result_end_reason = 1
                 self._enqueue_game_result()
-            return self.game_status["current_round"]
+            return self.game_status["current_round"], notifications
 
     def set_robot_position(self, robot_index, x, y, angle=None):
         with self.lock:

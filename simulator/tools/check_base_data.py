@@ -200,6 +200,13 @@ class ConsoleEventChecks(unittest.IsolatedAsyncioTestCase):
             application = create_app(build_parser().parse_args([]))
             async with application.fastapi_app.router.lifespan_context(application.fastapi_app):
                 command = application.engineio_server.handlers["/"]["referee_command"]
+                with patch.object(application.engineio_server, "emit") as broadcast:
+                    reply = await command("offline-test", {"command": "set_outpost_hp", "team": "blue",
+                                                           "hp": 500, "expected_round": 1})
+                    self.assertEqual(reply, {"ok": True, "destroyed": False})
+                    broadcast.assert_awaited_once()
+                    name, snapshot = broadcast.await_args.args
+                    self.assertEqual((name, snapshot["globalUnitStatus"]["blue_outpost_health"]), ("update", 500))
                 result = await command("offline-test", {"command": "set_basic_robot_values", "robot_index": 0,
                                                          "health": 321, "heat": 12.5, "bullets": -7})
                 self.assertTrue(result["ok"], result)

@@ -47,13 +47,14 @@ from .rune_result import validate_rune_result
 
 
 TRIGGERED_EVENT_PARAMS = {
+    2: ("11", "111"),
     4: ("1", "2"),
     5: ("1", "2", "3", "4"),
     6: ("1", "2", "3", "4"),
     7: ("1", "2"),
     8: ("1", "2"),
 }
-TRIGGERED_EVENT_IDS = (3, *TRIGGERED_EVENT_PARAMS)
+TRIGGERED_EVENT_IDS = tuple(sorted((*TRIGGERED_EVENT_PARAMS, 3)))
 
 
 class MQTTPublisher:
@@ -1173,15 +1174,28 @@ class MQTTPublisher:
         return self._publish("Event", msg.SerializeToString())
 
     def _check_event_round(self, expected_round):
-        if not self.connected:
-            raise ValueError("MQTT 未连接，未发送事件")
         current_round = self.state_manager.get_state()["gameStatus"]["current_round"]
         if expected_round is not None and expected_round != current_round:
             raise ValueError("局次已变化，请核对后重新触发")
+        self._require_published_round(current_round)
+        return current_round
+
+    def _require_published_round(self, current_round):
+        if not self.connected:
+            raise ValueError("MQTT 未连接，未发送事件")
         if (self._published_round != current_round or self._round_status_receipt is None
                 or not self._round_status_receipt.is_published()):
             raise ValueError("正在同步新局比赛状态，请稍后重新触发")
-        return current_round
+
+    def update_outpost_health(self, team, value, *, relative, expected_round):
+        def notify_destroyed(param, current_round):
+            self._require_published_round(current_round)
+            self._send_event(2, param)
+
+        with self._status_publish_lock:
+            return self.state_manager.update_outpost_health(
+                team, value, relative=relative, expected_round=expected_round,
+                notify_destroyed=notify_destroyed)
 
     def _send_event(self, event_id, param):
         msg = base_pb.Event(event_id=event_id, param=param)
@@ -1484,7 +1498,7 @@ class MQTTPublisher:
 
         for event in self.state_manager.get_events():
             event_type = event.get("type")
-            if event_type == "robot_respawn_status" or event.get("key") == "rune_activated":
+            if event_type == "robot_respawn_status" or event.get("key") == "rune_activated" or event.get("id") == 2:
                 continue
 
             self.publish_event(int(event.get("id", 0)), str(event.get("param", event_type or "")))

@@ -227,6 +227,11 @@ void ClientSession::acceptEvent(const domain::EventData &event, qint64 receivedA
 {
     // Triggered reports describe an occurrence and have no periodic expiry.
     basicState_.event = {event, false, receivedAtMs};
+    if (const auto team = event.destroyedOutpostTeam()) {
+        basicState_.lastDestroyedOutpost = team;
+        clearEventDiagnostic();
+        return;
+    }
     if (const auto result = event.largeRuneResult()) {
         basicState_.lastLargeRuneResult = result;
         clearEventDiagnostic();

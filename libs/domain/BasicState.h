@@ -22,6 +22,7 @@ struct BasicState {
     BasicSample<RobotRespawnData> robotRespawn;
     BasicSample<GlobalSpecialMechanismData> globalSpecialMechanism;
     BasicSample<EventData> event;
+    std::optional<Team> lastDestroyedOutpost;
     std::optional<EventData> lastOutpostEvent;
     std::optional<EventData> lastBaseEvent;
     std::optional<RuneSize> lastActivatedRune;
@@ -30,6 +31,7 @@ struct BasicState {
     void clearEvents()
     {
         event = {};
+        lastDestroyedOutpost.reset();
         lastOutpostEvent.reset();
         lastBaseEvent.reset();
         lastActivatedRune.reset();

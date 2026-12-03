@@ -150,6 +150,15 @@ struct EventData {
     std::optional<std::int32_t> event_id;
     std::optional<std::string> param;
 
+    std::optional<Team> destroyedOutpostTeam() const
+    {
+        if (event_id == 2) {
+            if (param == "11") return Team::Red;
+            if (param == "111") return Team::Blue;
+        }
+        return std::nullopt;
+    }
+
     std::optional<LargeRuneResult> largeRuneResult() const;
 
     std::optional<RuneSize> activatedRune() const

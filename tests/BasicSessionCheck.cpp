@@ -159,15 +159,17 @@ static void checkEvents()
     session.configureIdentity(3, "test", domain::OperatorSeat::Infantry);
     session.start();
     const domain::EventData red{5, "1"}, blue{6, "4"};
+    const domain::EventData redDestroyed{2, "11"}, blueDestroyed{2, "111"};
     const domain::EventData redBase{7, "2"}, blueBase{8, "1"};
     const domain::EventData smallRune{4, "1"}, largeRune{4, "2"};
     const domain::EventData runeResult{3, "10,9.6"};
     const auto &state = session.basicState();
     const auto eventsCleared = [&] {
-        return !state.event.value && !state.lastOutpostEvent && !state.lastBaseEvent
+        return !state.event.value && !state.lastDestroyedOutpost && !state.lastOutpostEvent && !state.lastBaseEvent
                && !state.lastActivatedRune && !state.lastLargeRuneResult;
     };
     const auto sendAll = [&] {
+        source.send(redDestroyed);
         source.send(red);
         source.send(redBase);
         source.send(smallRune);
@@ -184,6 +186,13 @@ static void checkEvents()
     source.send(red, 5000);
     require(state.lastOutpostEvent && state.lastOutpostEvent->positionControl() == domain::PositionControl::RedTemporary
             && state.event.value && !state.event.stale, "triggered report treated as periodic");
+    domain::GlobalUnitData units;
+    units.outpost_R_health = 0;
+    source.send(units);
+    require(!state.lastDestroyedOutpost, "health or position control fabricated an outpost destruction");
+    source.send(redDestroyed, 5000);
+    require(state.lastDestroyedOutpost == domain::Team::Red && !state.event.stale
+            && state.lastOutpostEvent->event_id == 5, "outpost destruction expired or replaced position control");
     source.send(redBase, 5000);
     require(state.lastBaseEvent && state.lastBaseEvent->positionControl() == domain::PositionControl::BlueTemporary
             && !state.event.stale && state.lastOutpostEvent->event_id == 5, "base trigger replaced the outpost");
@@ -204,7 +213,12 @@ static void checkEvents()
     source.send(blue);
     source.send(blue);
     require(state.lastOutpostEvent->event_id == 6 && state.lastOutpostEvent->positionControl() == domain::PositionControl::BlueFull
-            && state.lastBaseEvent->event_id == 7, "outpost trigger replaced the base");
+            && state.lastBaseEvent->event_id == 7 && state.lastDestroyedOutpost == domain::Team::Red,
+            "outpost control replaced a different notification");
+    source.send(blueDestroyed);
+    source.send(blueDestroyed);
+    require(state.lastDestroyedOutpost == domain::Team::Blue && state.lastOutpostEvent->event_id == 6,
+            "repeated blue destruction changed another notification");
     source.send(blueBase);
     source.send(blueBase);
     require(state.lastBaseEvent->event_id == 8 && state.lastBaseEvent->positionControl() == domain::PositionControl::BlueFull
@@ -223,7 +237,11 @@ static void checkEvents()
     source.send(domain::EventData{10, std::nullopt});
     require(state.event.value->event_id == 10 && state.lastOutpostEvent->event_id == 6
             && state.lastBaseEvent->event_id == 8 && state.lastActivatedRune == domain::RuneSize::Large
+            && state.lastDestroyedOutpost == domain::Team::Blue
             && session.diagnostic().contains("尚未展示"), "unimplemented event overwrote a notification");
+    source.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：缺少参数"));
+    source.send(blueDestroyed);
+    require(session.diagnostic().isEmpty(), "valid outpost destruction retained an event diagnostic");
     source.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：缺少参数"));
     source.send(runeResult);
     require(session.diagnostic().isEmpty(), "corrected event retained prior event diagnostic");
@@ -233,7 +251,7 @@ static void checkEvents()
     source.send(domain::GameData{});
     game.current_round = 0;
     source.send(game);
-    require(state.lastOutpostEvent && state.lastBaseEvent && state.lastActivatedRune && state.lastLargeRuneResult,
+    require(state.lastDestroyedOutpost && state.lastOutpostEvent && state.lastBaseEvent && state.lastActivatedRune && state.lastLargeRuneResult,
             "partial round report erased event");
     game.current_round = 2;
     source.send(game);

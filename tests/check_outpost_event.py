@@ -1,4 +1,4 @@
-"""AT-025: verify rune results, activations, outpost and base notifications in a production Qt window."""
+"""AT-025: verify outpost destruction, rune and control notifications in a production Qt window."""
 import argparse
 import asyncio
 from contextlib import AsyncExitStack
@@ -19,18 +19,22 @@ from check_udp_receive import exclusive_udp, open_window
 
 
 # Independent literal samples from communication §2.2.7 (fields 1 and 2).
+RED_OUTPOST = (2, "11", "080212023131", "红方前哨站被摧毁")
+BLUE_OUTPOST = (2, "111", "08021203313131", "蓝方前哨站被摧毁")
 SMALL_RUNE = (4, "1", "0804120131", "小能量机关已激活")
 LARGE_RUNE = (4, "2", "0804120132", "大能量机关已激活")
 RUNE_RESULT = (3, "7,8.25", "08031206372c382e3235", "激活灯臂数 7 · 平均环数 8.25")
 ROUND_TWO_RESULT = (3, "10,9.6", "0803120631302c392e36", "激活灯臂数 10 · 平均环数 9.6")
-EVENT_ROW = {3: "runeResult", 4: "rune", 5: "outpost", 6: "outpost", 7: "base", 8: "base"}
+EVENT_ROW = {2: "destroyedOutpost", 3: "runeResult", 4: "rune", 5: "outpost", 6: "outpost", 7: "base", 8: "base"}
 CASES = [
     (5, "1", "0805120131", "红方前哨阵地 · 红方临时控制"),
     (7, "1", "0807120131", "红方基地阵地 · 红方完全控制"),
+    RED_OUTPOST,
     SMALL_RUNE,
     (6, "2", "0806120132", "蓝方前哨阵地 · 红方完全控制"),
     (8, "1", "0808120131", "蓝方基地阵地 · 蓝方完全控制"),
     (5, "3", "0805120133", "红方前哨阵地 · 蓝方临时控制"),
+    BLUE_OUTPOST,
     LARGE_RUNE,
     (7, "2", "0807120132", "红方基地阵地 · 蓝方临时控制"),
     (6, "4", "0806120134", "蓝方前哨阵地 · 蓝方完全控制"),
@@ -48,7 +52,7 @@ async def verify(configuration, evidence, browser):
         mqtt = broker._servers["default"].instance.sockets[0].getsockname()[1]
         packets = broker.plugins_manager.get_plugin("RecoveryPacketLog").packets
         stack.callback(json_file, evidence / "broker.json", packets)
-        url, command, _ = await stack.enter_async_context(console_service(mqtt))
+        url, command, state = await stack.enter_async_context(console_service(mqtt))
         await command("set_current_robot", robot_id=3)
         with exclusive_udp(0) as reservation:
             udp = reservation.getsockname()[1]
@@ -63,7 +67,7 @@ async def verify(configuration, evidence, browser):
 
         def event_rows():
             rows = {}
-            for row in ("runeResult", "rune", "outpost", "base"):
+            for row in ("destroyedOutpost", "runeResult", "rune", "outpost", "base"):
                 rows[row + "EventStatus"] = "已收到" if row in latest else "未收到"
                 rows[row + "EventSummary"] = re.escape(latest[row]) + "$" if row in latest else "^$"
             return rows
@@ -85,6 +89,26 @@ async def verify(configuration, evidence, browser):
 
         def event_publications(first):
             return [p for p in packets[first:] if p["kind"] == "client-publish" and p["topic"] == "Event"]
+
+        hp_checks = []
+
+        async def outpost_hp(team, hp, expected):
+            first = len(packets)
+            if browser:
+                await submit_form(url, evidence, {"team": team, "hp": hp, "event": expected is not None},
+                                  form="outpost-hp")
+            else:
+                await command("set_outpost_hp", team=team, hp=hp, expected_round=1)
+            require((await state())["globalUnitStatus"][team + "_outpost_health"] == hp,
+                    f"Simulator did not apply {team} outpost HP {hp}")
+            if expected:
+                _, _, wire, label = expected
+                await until_packets(packets, first, "Event", lambda payload: payload == wire)
+                latest["destroyedOutpost"] = label
+            await window.observe(f"{team} outpost HP {hp}", **event_rows())
+            sent = event_publications(first)
+            require(len(sent) == int(expected is not None), f"Unexpected publications for {team} HP {hp}: {sent}")
+            hp_checks.append({"team": team, "hp": hp, "events": len(sent)})
 
         async def rune_panel(action, size, expected, *, rings=8.25):
             first = len(packets)
@@ -112,18 +136,29 @@ async def verify(configuration, evidence, browser):
         await observe_empty("connected with no event")
         for case in CASES:
             await trigger(case, use_form=browser)
+        await outpost_hp("red", 0, RED_OUTPOST)
+        await outpost_hp("red", 0, None)
+        await outpost_hp("red", 1000, None)
+        await outpost_hp("blue", 0, BLUE_OUTPOST)
+        await outpost_hp("red", 0, RED_OUTPOST)
         await rune_panel("edit", 2, [])
         await rune_panel("finish", 2, [RUNE_RESULT, LARGE_RUNE])
         await rune_panel("repeat", 2, [])
         await rune_panel("finish", 1, [SMALL_RUNE])
         await rune_panel("invalid", 2, [], rings="10.00000000000000001")
         await asyncio.sleep(3.5)
-        await window.observe("all four notifications stay visible without periodic refresh", **event_rows())
+        await window.observe("all five notifications stay visible without periodic refresh", **event_rows())
         publications = event_publications(0)
-        require(len(publications) == len(CASES) + 3 and all(p["qos"] == 0 and not p["retain"] for p in publications),
+        expected_count = len(CASES) + sum(check["events"] for check in hp_checks) + 3
+        require(len(publications) == expected_count and all(p["qos"] == 0 and not p["retain"] for p in publications),
                 f"Unexpected publish count, QoS or retain: {publications}")
-        # Verify the diagnosis for each bad payload while all four valid rows remain visible.
-        for wire, diagnostic in (("0803", "Event.*坏包.*大能量机关成功激活结果.*param"),
+        # Verify each diagnosis while preserving the latest valid result in every row.
+        for wire, diagnostic in (("0802", "Event.*坏包.*前哨站被摧毁事件缺少 param"),
+                                 ("08021200", 'Event.*坏包.*""'),
+                                 ("080212023130", 'Event.*坏包.*"10"'),
+                                 ("08021203303131", 'Event.*坏包.*"011"'),
+                                 ("0802120231", "Event.*坏包.*Protobuf"),
+                                 ("0803", "Event.*坏包.*大能量机关成功激活结果.*param"),
                                  ("08031202372c", 'Event.*坏包.*"7,"'),
                                  ("08031205372c4e614e", 'Event.*坏包.*"7,NaN"'),
                                  ("08031208372c31302e303031", 'Event.*坏包.*"7,10\\.001"'),
@@ -143,8 +178,17 @@ async def verify(configuration, evidence, browser):
                                  ("0863120178", "Event 99.*未知.*x")):
             await broker.internal_message_broadcast("Event", bytes.fromhex(wire), qos=1)
             await window.observe("diagnostic for " + wire, diagnosticLabel=diagnostic, **event_rows())
-        await command("set_round_config", current_round=2, total_rounds=3)
-        await observe_empty("new round clears all four notifications")
+        if browser:
+            # An already destroyed outpost produces a receipt but no notification.
+            # Keeping this tab open also verifies the old receipt clears on the round change.
+            first = len(packets)
+            await submit_form(url, evidence, {"team": "red", "hp": 0, "event": False, "nextRound": 2},
+                              form="outpost-hp")
+            require(not event_publications(first), "Repeating zero HP or changing round published an Event")
+        else:
+            await command("set_round_config", current_round=2, total_rounds=3)
+        await observe_empty("new round clears all five notifications")
+        await trigger(BLUE_OUTPOST, round_number=2)
         await trigger(CASES[0], round_number=2)
         await trigger(CASES[1], round_number=2)
         await trigger(SMALL_RUNE, round_number=2)
@@ -154,6 +198,7 @@ async def verify(configuration, evidence, browser):
         # Drop only the test window's TCP connection. Keep the simulator and listener running.
         await broker._sessions["3"][1].writer.close()
         await observe_empty("automatic reconnect does not replay old notifications")
+        await trigger(RED_OUTPOST, round_number=2)
         await trigger(LARGE_RUNE, round_number=2)
         await trigger(CASES[-1], round_number=2)
         await trigger(CASES[-2], round_number=2)
@@ -162,7 +207,8 @@ async def verify(configuration, evidence, browser):
         await window.observe("result after reconnect", **event_rows())
         await window.action("stopButton")
         await window.observe("manual stop clears all notifications", connectionValue="已停止",
-                             outpostEventSummary="^$", baseEventSummary="^$", runeEventSummary="^$",
+                             destroyedOutpostEventSummary="^$", outpostEventSummary="^$",
+                             baseEventSummary="^$", runeEventSummary="^$",
                              runeResultEventSummary="^$")
         await window.action("startButton")
         await observe_empty("manual restart waits for a new event")
@@ -174,7 +220,8 @@ async def verify(configuration, evidence, browser):
     require(not any(p["kind"] == "client-publish" for p in client), "Read-only client published")
     with exclusive_udp(udp):
         pass
-    return {"eventFormActions": len(CASES), "runePanelActions": ["edit-large", "finish-large", "repeat-large",
+    return {"eventFormActions": len(CASES), "outpostHpChecks": hp_checks,
+            "runePanelActions": ["edit-large", "finish-large", "repeat-large",
                                                                 "finish-small", "invalid-large-precision"],
             "publishedEventsBeforeSilence": len(publications),
             "observedNotifications": [{"eventId": c[0], "param": c[1], "wireHex": c[2], "shown": c[3]}
@@ -195,7 +242,7 @@ if __name__ == "__main__":
     try:
         result.update(asyncio.run(verify(args.configuration, evidence, args.browser)))
         result["passed"] = True
-        print("PASS: large-rune results, activations, outpost and base notifications, wire capture and production Qt session transitions.")
+        print("PASS: outpost destruction, rune and control notifications, wire capture and production Qt session transitions.")
     except Exception:
         result["error"] = traceback.format_exc()
         print(result["error"], file=sys.stderr)

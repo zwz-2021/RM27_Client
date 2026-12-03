@@ -39,6 +39,7 @@ if (!hasSocketIo || !hasVue) {
         statusRobotId: 1,
         baseTeam: 'red',
         outpostTeam: 'red',
+        outpostHealthFeedback: '',
         runeTeam: 'red',
         runeType: 1,
         dartGateTeam: 'red',
@@ -78,7 +79,8 @@ if (!hasSocketIo || !hasVue) {
             robot_heat: Array(12).fill(0),
             robot_power: Array(12).fill(0),
             base_health: 5000,
-            outpost_health: 1500,
+            outpost_max_health: 1000,
+            outpost_health: 1000,
             base_status: 0,
             base_shield: 1000
         },
@@ -599,6 +601,7 @@ if (!hasSocketIo || !hasVue) {
             this.resetRespawnForm('与模拟器断开，复活状态暂不可保存');
             this.resetMechanismForm(null, '与模拟器断开，机制计时暂不可保存');
             this.controlEventBusy = false;
+            this.outpostHealthFeedback = '与模拟器断开，暂不能修改前哨站血量';
             this.controlEventFeedback = '与模拟器断开，暂不能触发事件';
             this.isEditingRuneMetrics = false;
             this.runeFinishFeedback = this.controlEventFeedback;
@@ -624,6 +627,7 @@ if (!hasSocketIo || !hasVue) {
             const nextGameStatus = Object.assign({}, this.gameStatus, data.gameStatus || {});
             if (nextGameStatus.current_round !== this.gameStatus.current_round) {
                 this.controlEventFeedback = '';
+                this.outpostHealthFeedback = '';
                 this.runeFinishFeedback = '';
                 this.isEditingRuneMetrics = false;
             }
@@ -1083,7 +1087,7 @@ if (!hasSocketIo || !hasVue) {
                 }
             }
             return {
-                key: String(value.key ?? value.id ?? value.event_id ?? `event-${index}-${message}`),
+                key: String(value.id ?? value.key ?? value.event_id ?? `event-${index}-${message}`),
                 message: String(message),
                 timeLabel
             };
@@ -2051,11 +2055,9 @@ if (!hasSocketIo || !hasVue) {
                 shield: this.getBaseShield(team)
             }, overrides));
         },
-        setOutpostHp(hp) {
-            this.sendCommand('set_outpost_hp', { hp: hp, team: this.outpostTeam });
-        },
-        adjustOutpostHp(delta) {
-            this.sendCommand('adjust_outpost_hp', { team: this.outpostTeam, delta: delta });
+        submitOutpostHp(command, fields) {
+            this.submitEvent({ command, team: this.outpostTeam, ...fields }, 'outpostHealthFeedback',
+                reply => reply.destroyed ? '血量已归零，已提交事件 2' : '血量已设置，未触发事件');
         },
         setOutpostStatus(status) {
             this.sendCommand('set_outpost_status', { status: status, team: this.outpostTeam });
@@ -2185,18 +2187,19 @@ if (!hasSocketIo || !hasVue) {
                     if (socket.id !== connection) return;
                     this.controlEventBusy = false;
                     if (this.gameStatus.current_round !== round) return;
+                    if (feedback === 'outpostHealthFeedback' && payload.team !== this.outpostTeam) return;
                     if (payload.command === 'finish_activate_rune' &&
                         (payload.team !== this.runeTeam || payload.rune_type !== this.runeType)) return;
                     if (error || !reply?.ok) {
                         this[feedback] = error ? '回执超时，请先查看客户端是否收到事件' : reply?.error || '事件提交失败';
                         return;
                     }
-                    this[feedback] = success;
+                    this[feedback] = typeof success === 'function' ? success(reply) : success;
                 });
         },
         sendEvent(eventId = null, param = null) {
             const resolvedEventId = eventId === null ? this.eventCommand.event_id : eventId;
-            if ([3, 4, 5, 6, 7, 8].includes(Number(resolvedEventId))) return;
+            if ([2, 3, 4, 5, 6, 7, 8].includes(Number(resolvedEventId))) return;
             const resolvedParam = param === null ? this.eventCommand.param : param;
             this.eventCommand.event_id = Number(resolvedEventId);
             this.eventCommand.param = String(resolvedParam ?? '');
@@ -2792,6 +2795,7 @@ if (!hasSocketIo || !hasVue) {
     },
     computed: {
         controlEventLabels() {
+            if (this.controlEventId === 2) return [];
             if (this.controlEventId === 4) return ['小能量机关', '大能量机关'];
             if (this.controlEventId === 7) return ['红方完全控制', '蓝方临时控制'];
             if (this.controlEventId === 8) return ['蓝方完全控制', '红方临时控制'];

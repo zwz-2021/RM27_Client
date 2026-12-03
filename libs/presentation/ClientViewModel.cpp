@@ -564,6 +564,19 @@ static QString positionEventSummary(const std::optional<domain::EventData> &even
     return QStringLiteral("%1 · %2").arg(positions.at(*event->event_id - 5), description);
 }
 
+QString ClientViewModel::destroyedOutpostEventStatus() const
+{
+    const auto &state = session_.basicState();
+    return eventStatus(state, state.lastDestroyedOutpost.has_value());
+}
+
+QString ClientViewModel::destroyedOutpostEventSummary() const
+{
+    const auto team = session_.basicState().lastDestroyedOutpost;
+    if (!team) return {};
+    return *team == domain::Team::Red ? QStringLiteral("红方前哨站被摧毁") : QStringLiteral("蓝方前哨站被摧毁");
+}
+
 QString ClientViewModel::outpostEventStatus() const
 {
     const auto &state = session_.basicState();
@@ -783,6 +796,8 @@ QVariantMap ClientViewModel::basicEvidence() const
             {QStringLiteral("economy"), economyText()}, {QStringLiteral("logistics"), logisticsSummary()},
             {QStringLiteral("units"), unitsSummary()}, {QStringLiteral("topics"), topicStates()},
             {QStringLiteral("mechanismStatus"), mechanismStatusText()}, {QStringLiteral("mechanismSummary"), mechanismSummary()},
+            {QStringLiteral("destroyedOutpostEventStatus"), destroyedOutpostEventStatus()},
+            {QStringLiteral("destroyedOutpostEventSummary"), destroyedOutpostEventSummary()},
             {QStringLiteral("outpostEventStatus"), outpostEventStatus()}, {QStringLiteral("outpostEventSummary"), outpostEventSummary()},
             {QStringLiteral("baseEventStatus"), baseEventStatus()}, {QStringLiteral("baseEventSummary"), baseEventSummary()},
             {QStringLiteral("runeEventStatus"), runeEventStatus()}, {QStringLiteral("runeEventSummary"), runeEventSummary()},

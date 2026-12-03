@@ -2,6 +2,23 @@
 const assert = require("node:assert/strict");
 const { chromium } = require("playwright-core");
 
+async function operateOutpostHp(page, values, capture) {
+    const card = page.locator("#outpost-health");
+    await card.getByLabel(values.team === "red" ? "红方" : "蓝方", { exact: true }).check();
+    await card.getByRole("button", { name: values.hp === 0 ? "摧毁" : "满血", exact: true }).click();
+    await card.getByRole("status").filter({ hasText: values.event ? "已提交事件 2" : "未触发事件" }).waitFor();
+    await card.locator(".hp-text").filter({ hasText: new RegExp(`^\\s*${values.hp} / 1000\\s*$`) }).waitFor();
+    await card.screenshot({ path: capture.replace(/\.png$/, `-outpost-${values.team}-${values.hp}-${values.event}.png`) });
+    if (values.nextRound) {
+        const rounds = page.locator(".score-control-card").filter({ has: page.getByRole("heading", { name: "局次与流程" }) });
+        await rounds.getByRole("spinbutton").nth(0).fill(String(values.nextRound));
+        await rounds.getByRole("spinbutton").nth(1).fill("3");
+        await rounds.getByRole("button", { name: "应用局次" }).click();
+        await page.locator(".scoreboard-meta").getByText(`第 ${values.nextRound} / 3 局`).waitFor();
+        await card.getByRole("status").filter({ hasText: /^\s*$/ }).waitFor({ state: "attached" });
+    }
+}
+
 async function operateRune(page, values, capture) {
     const card = page.locator(".rune-panel");
     await card.getByLabel(values.size === 1 ? "小能量机关" : "大能量机关", { exact: true }).check();
@@ -33,7 +50,8 @@ async function operateRune(page, values, capture) {
 async function run() {
     const [url, form, capture, fields, mode] = process.argv.slice(2);
     const section = { injury: "#robot-injury-stat", respawn: "#robot-respawn-status",
-        mechanism: "#global-special-mechanism", "outpost-event": "#outpost-event-id", rune: ".rune-panel" }[form];
+        mechanism: "#global-special-mechanism", "outpost-event": "#outpost-event-id",
+        "outpost-hp": "#outpost-health", rune: ".rune-panel" }[form];
     assert.ok(section, "Unknown form " + form);
     const browser = await chromium.launch({ channel: "msedge" });
     let page;
@@ -43,8 +61,10 @@ async function run() {
         page.on("pageerror", error => errors.push(error.message));
         await page.goto(url);
         await page.locator(".connection.active").waitFor();
-        if (form === "rune") {
-            await operateRune(page, JSON.parse(fields), capture);
+        const values = JSON.parse(fields);
+        if (form === "rune" || form === "outpost-hp") {
+            if (form === "rune") await operateRune(page, values, capture);
+            else await operateOutpostHp(page, values, capture);
             assert.deepEqual(errors, []);
             return;
         }
@@ -52,8 +72,7 @@ async function run() {
         if (form === "injury" || form === "respawn") {
             await page.locator(section + " .hint").filter({ hasText: "当前机器人 3" }).waitFor();
         }
-        const values = JSON.parse(fields);
-        if (form === "outpost-event" && [4, 7, 8].includes(values.id)) {
+        if (form === "outpost-event" && [2, 4, 7, 8].includes(values.id)) {
             // Switching from an outpost must discard a choice absent from the new event.
             await page.locator("#outpost-event-id").selectOption("6");
             await page.locator("#outpost-event-param").selectOption("4");
@@ -69,7 +88,9 @@ async function run() {
                     const eventChoices = { 4: ["小能量机关", "大能量机关"],
                         7: ["红方完全控制", "蓝方临时控制"], 8: ["蓝方完全控制", "红方临时控制"] };
                     const allowed = eventChoices[value] || ["红方临时控制", "红方完全控制", "蓝方临时控制", "蓝方完全控制"];
-                    assert.deepEqual(options, allowed.map((label, i) => [String(i + 1), label]));
+                    const expected = value === 2 ? [["11", "红方前哨站"], ["111", "蓝方前哨站"]] :
+                        allowed.map((label, i) => [String(i + 1), label]);
+                    assert.deepEqual(options, expected);
                     const selected = await controls.inputValue();
                     assert.ok(options.some(([param]) => param === selected), "Selected control is valid after switching");
                 }

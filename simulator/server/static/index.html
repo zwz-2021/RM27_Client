@@ -45,7 +45,7 @@
                 <h2>第 1 步：2027 基础数据准备</h2>
                 <p v-if="baseInputError" role="alert" class="base-input-error">{{ baseInputError }}</p>
                 <p>比赛阶段与秒数、机器人编号、血量、热量、允许发弹量、经济、模块状态、受伤统计、复活状态和全局机制计时通过九类 MQTT 消息发布。客户端使用 simulation 模式接收，机器人编号须与顶部选择一致。受伤统计、复活状态和机制计时在保存对应表单后按 1 Hz 发布。</p>
-                <p>前哨和基地阵地的控制变化由下方表单单次触发。每次提交向客户端发送一条 Event 消息。</p>
+                <p>前哨站被摧毁、机关已激活及阵地控制变化可由下方表单单次触发。每次提交向客户端发送一条 Event 消息。</p>
                 <p class="hint">全局血量报文按己方 1/3/4/7、对方 1/3/4/7 排列；5/6 号的血量可在其自身动态状态中发送。全局发弹量按 P-002 的己方 1/2（保留为 0）/3/4/6/7 六项排列。</p>
                 <div class="score-control-grid">
                     <div class="score-control-card">
@@ -191,7 +191,8 @@
                         <h4>全局事件通知</h4>
                         <div class="control-line">
                             <label for="outpost-event-id">事件</label>
-                            <select id="outpost-event-id" v-model.number="controlEventId" :disabled="controlEventBusy" @change="controlEventParam = '1'">
+                            <select id="outpost-event-id" v-model.number="controlEventId" :disabled="controlEventBusy" @change="controlEventParam = controlEventId === 2 ? '11' : '1'">
+                                <option :value="2">前哨站被摧毁</option>
                                 <option :value="4">能量机关已激活</option>
                                 <option :value="5">红方前哨阵地</option>
                                 <option :value="6">蓝方前哨阵地</option>
@@ -200,8 +201,12 @@
                             </select>
                         </div>
                         <div class="control-line">
-                            <label for="outpost-event-param">{{ controlEventId === 4 ? '机关大小' : '变更后的控制状态' }}</label>
+                            <label for="outpost-event-param">{{ controlEventId === 2 ? '被摧毁的前哨站' : controlEventId === 4 ? '机关大小' : '变更后的控制状态' }}</label>
                             <select id="outpost-event-param" v-model="controlEventParam" :disabled="controlEventBusy">
+                                <template v-if="controlEventId === 2">
+                                    <option value="11">红方前哨站</option>
+                                    <option value="111">蓝方前哨站</option>
+                                </template>
                                 <option v-for="(label, index) in controlEventLabels" :key="index" :value="String(index + 1)">{{ label }}</option>
                             </select>
                         </div>
@@ -319,7 +324,7 @@
                             </select>
                         </label>
                         <div class="simulation-feature-switches">
-                            <label><input type="checkbox" v-model="simulationConfig.features.positions" @change="onSimulationConfigChanged"> 位置移动</label>
+                            <label><input type="checkbox" v-model="simulationConfig.features.positions" @change="onSimulationConfigChanged"> 网页位置动画</label>
                             <label><input type="checkbox" v-model="simulationConfig.features.hp" @change="onSimulationConfigChanged"> 血量变化</label>
                             <label><input type="checkbox" v-model="simulationConfig.features.events" @change="onSimulationConfigChanged"> 赛事事件</label>
                         </div>
@@ -535,30 +540,31 @@
                             <button @click="setBaseProtocolState(baseTeam, { status: 2 ,shield:0})">无敌解除 护甲展开</button>
                         </div>
                     </div>
-                    <div class="unit-card">
-                        <h4>前哨战血量</h4>
+                    <div id="outpost-health" class="unit-card">
+                        <h4>前哨站血量</h4>
                         <div class="team-selector">
-                            <label><input type="radio" value="red" v-model="outpostTeam"> 红方</label>
-                            <label><input type="radio" value="blue" v-model="outpostTeam"> 蓝方</label>
+                            <label><input type="radio" value="red" v-model="outpostTeam" @change="outpostHealthFeedback = ''"> 红方</label>
+                            <label><input type="radio" value="blue" v-model="outpostTeam" @change="outpostHealthFeedback = ''"> 蓝方</label>
                         </div>
                         <div class="hp-bar">
-                            <div class="fill" :style="{ width: (getOutpostHp(outpostTeam) / 1500 * 100) + '%' }"></div>
+                            <div class="fill" :style="{ width: (getOutpostHp(outpostTeam) / globalUnitStatus.outpost_max_health * 100) + '%' }"></div>
                         </div>
-                        <div class="hp-text">{{ getOutpostHp(outpostTeam) }} / 1500</div>
+                        <div class="hp-text">{{ getOutpostHp(outpostTeam) }} / {{ globalUnitStatus.outpost_max_health }}</div>
 
                         <div class="actions">
-                            <button @click="adjustOutpostHp(-50)">-50</button>
-                            <button @click="adjustOutpostHp(-100)">-100</button>
-                            <button @click="adjustOutpostHp(-200)">-200</button>
-                            <button @click="adjustOutpostHp(-300)">-300</button>
+                            <button @click="submitOutpostHp('adjust_outpost_hp', { delta: -50 })" :disabled="!connected || controlEventBusy">-50</button>
+                            <button @click="submitOutpostHp('adjust_outpost_hp', { delta: -100 })" :disabled="!connected || controlEventBusy">-100</button>
+                            <button @click="submitOutpostHp('adjust_outpost_hp', { delta: -200 })" :disabled="!connected || controlEventBusy">-200</button>
+                            <button @click="submitOutpostHp('adjust_outpost_hp', { delta: -300 })" :disabled="!connected || controlEventBusy">-300</button>
                         </div>
                         <div class="actions">
-                            <button @click="setOutpostHp(1500)">满血</button>
-                            <button @click="setOutpostHp(750)">半血</button>
-                            <button @click="setOutpostHp(0)">摧毁</button>
+                            <button @click="submitOutpostHp('set_outpost_hp', { hp: globalUnitStatus.outpost_max_health })" :disabled="!connected || controlEventBusy">满血</button>
+                            <button @click="submitOutpostHp('set_outpost_hp', { hp: globalUnitStatus.outpost_max_health / 2 })" :disabled="!connected || controlEventBusy">半血</button>
+                            <button @click="submitOutpostHp('set_outpost_hp', { hp: 0 })" :disabled="!connected || controlEventBusy">摧毁</button>
                         </div>
+                        <p role="status" class="hint">{{ outpostHealthFeedback }}</p>
                         <div class="control-line">
-                            <label>前哨战状态设置</label>
+                            <label>前哨站状态设置</label>
                             <input type="number" v-model.number="outpostStatusForm.status" min="0" max="5" @focus="isEditingOutpostStatusForm=true" @blur="isEditingOutpostStatusForm=false">
                         </div>
                         <div class="actions">
@@ -1104,13 +1110,13 @@
                         <input v-model="eventCommand.param" placeholder="字符串参数，例如 Event 15 填 0~8" @focus="isEditingEventCommand=true" @blur="isEditingEventCommand=false">
                     </div>
                     <div class="actions">
-                        <button id="legacy-event-send" @click="sendEvent()" :disabled="[3, 4, 5, 6, 7, 8].includes(Number(eventCommand.event_id))">发送事件</button>
+                        <button id="legacy-event-send" @click="sendEvent()" :disabled="[2, 3, 4, 5, 6, 7, 8].includes(Number(eventCommand.event_id))">发送事件</button>
                         <button @click="sendEvent(14, '')">Event 14 对方请求四级装配</button>
                         <button @click="sendEvent(15, '0')">Event 15 成功</button>
                         <button @click="sendEvent(15, '7')">Event 15 未检测到能量单元</button>
                     </div>
                     <p v-if="Number(eventCommand.event_id) === 3" class="hint">事件 3 请在<a href="#rune-control">能量机关控制区</a>填写大机关结果并完成激活。</p>
-                    <p v-if="[4, 5, 6, 7, 8].includes(Number(eventCommand.event_id))" class="hint">事件 4 至 8 请在<a href="#outpost-control-event">全局事件通知</a>表单中触发。</p>
+                    <p v-if="[2, 4, 5, 6, 7, 8].includes(Number(eventCommand.event_id))" class="hint">事件 2、4 至 8 请在<a href="#outpost-control-event">全局事件通知</a>表单中触发。</p>
                 </div>
             </section>
 

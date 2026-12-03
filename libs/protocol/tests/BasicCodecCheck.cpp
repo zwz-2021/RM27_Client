@@ -175,6 +175,20 @@ void checkEvents()
     const auto *contract = protocol::contractFor(topic);
     check(contract && contract->frequencyHz == 0 && contract->maximumQos == 1, "Event is triggered, QoS <= 1");
 
+    // §2.2.7: the destroyed outpost ID is an absolute ID encoded as text.
+    const struct OutpostFixture { const char *hex; const char *param; domain::Team team; } outposts[] = {
+        {"080212023131", "11", domain::Team::Red},
+        {"08021203313131", "111", domain::Team::Blue},
+    };
+    for (const auto &fixture : outposts) {
+        const auto event = decoded<domain::EventData>("Event", fixture.hex);
+        check(event.event_id == 2 && event.param == fixture.param && event.destroyedOutpostTeam() == fixture.team
+              && !event.positionControl(), "destroyed outpost decoded as its absolute team");
+        const auto encoded = protocol::encode(event);
+        check(encoded.topic == topic && encoded.payload == QByteArray::fromHex(fixture.hex),
+              "outpost destruction encoding matches fixed bytes");
+    }
+
     // §2.2.7 supplies "10,9.6"; the remaining fixed bytes exercise scoring boundaries.
     const struct ResultFixture { const char *hex; const char *param; unsigned arms; const char *rings; } results[] = {
         {"0803120631302c392e36", "10,9.6", 10, "9.6"},
@@ -233,7 +247,9 @@ void checkEvents()
         const auto encoded = protocol::encode(event);
         check(encoded.topic == topic && encoded.payload == bytes, "position event encoding matches fixed bytes");
     }
-    for (auto hex : {"", "120134", "0805", "08061200", "0805120130", "0806120135",
+    for (auto hex : {"", "120134", "0802", "08021200", "080212023130", "08021203313130",
+                     "08021203303131", "08021203313120", "0802120531312c3131", "0802100b", "080212033131",
+                     "0805", "08061200", "0805120130", "0806120135",
                      "080612023031", "080512023120", "08051203312c32", "08051003", "0806120231",
                      "0807", "0808", "08071200", "0808120130", "0807120133", "0808120134",
                      "080712023031", "080812023220", "08071002", "0808120232",

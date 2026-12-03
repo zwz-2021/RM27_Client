@@ -340,6 +340,23 @@ ScrollView {
         spacing: 10
         Label {
           Layout.fillWidth: true
+          objectName: "destroyedOutpostEventStatus"
+          Accessible.id: objectName
+          text: "最近一次前哨站被摧毁 · " + root.viewModel.destroyedOutpostEventStatus
+          font.bold: true
+          wrapMode: Text.Wrap
+        }
+        Label {
+          Layout.fillWidth: true
+          objectName: "destroyedOutpostEventSummary"
+          Accessible.id: objectName
+          visible: text.length > 0
+          text: root.viewModel.destroyedOutpostEventSummary
+          textFormat: Text.PlainText
+          wrapMode: Text.Wrap
+        }
+        Label {
+          Layout.fillWidth: true
           objectName: "outpostEventStatus"
           Accessible.id: objectName
           text: "最近一次前哨阵地控制变化 · " + root.viewModel.outpostEventStatus
