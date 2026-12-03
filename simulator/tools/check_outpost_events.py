@@ -13,6 +13,7 @@ import paho.mqtt.client as mqtt
 import requests
 import socketio
 
+from simulator.server.match_simulation_engine import MatchSimulationEngine
 from simulator.server.mqtt_publisher import MQTTPublisher
 from simulator.server.state_manager import StateManager
 from simulator.tools.smoke_test import run_smoke
@@ -23,7 +24,7 @@ def exercise_outpost_events(url, host, port, _videos):
     response.raise_for_status()
     health = response.json()
     assert len(health["basicTopics"]) == 9 and "Event" not in health["basicTopics"]
-    assert health["triggeredTopics"] == {"Event": [5, 6]}
+    assert health["triggeredTopics"] == {"Event": [5, 6, 7, 8]}
     ready = threading.Event()
     subscribed = threading.Event()
     events = queue.Queue()
@@ -51,8 +52,8 @@ def exercise_outpost_events(url, host, port, _videos):
         def trigger(**fields):
             return console.call("referee_command", {"command": "send_event", **fields}, timeout=5)
 
-        for event_id in (5, 6):
-            for param in ("1", "2", "3", "4"):
+        for event_id, params in ((5, "1234"), (7, "12"), (6, "1234"), (8, "12")):
+            for param in params:
                 result = trigger(event_id=event_id, param=param, expected_round=1)
                 assert result["ok"], result
                 wire = bytes((0x08, event_id, 0x12, 0x01, ord(param)))
@@ -63,9 +64,21 @@ def exercise_outpost_events(url, host, port, _videos):
                     {"param": "3", "expected_round": 2}):
             result = trigger(**{"event_id": 5, "expected_round": 1, **bad})
             assert not result["ok"] and result["error"], bad
-        for round_fields in ({}, {"expected_round": True}, {"expected_round": "1"}):
-            result = trigger(event_id=6, param="2", **round_fields)
-            assert not result["ok"] and "局次" in result["error"], round_fields
+        for event_id in (7, 8):
+            for fields in ({}, {"param": ""}, {"param": "3"}, {"param": "4"},
+                           {"param": 1}, {"param": "01"}, {"param": None}):
+                result = trigger(event_id=event_id, expected_round=1, **fields)
+                assert not result["ok"] and "参数" in result["error"], (event_id, fields)
+        for event_id in (6, 7, 8):
+            for round_fields in ({}, {"expected_round": 2}, {"expected_round": True}, {"expected_round": "1"}):
+                result = trigger(event_id=event_id, param="2", **round_fields)
+                assert not result["ok"] and "局次" in result["error"], (event_id, round_fields)
+        for command in ("start_air_support", "trigger_air_support_countered"):
+            result = console.call("referee_command", {"command": command, "team": "blue"}, timeout=5)
+            assert result["ok"], result
+        state = requests.get(url + "/api/state", timeout=3).json()
+        assert state["airSupport"]["blue_shooter_status"] == 2
+        assert state["lastEventCommand"] == {"event_id": 8, "param": "2"}
         legacy = console.call("referee_command", {"command": "trigger_hero_snipe"}, timeout=5)
         assert not legacy["ok"], legacy
         check_paho_recovery(host, port, events)
@@ -111,7 +124,7 @@ def check_paho_recovery(host, port, events):
         # callback, with a real Paho client that already has no socket.
         publisher.connected = True
         with check.assertRaisesRegex(ValueError, "MQTT 未接受"):
-            publisher.publish_event(5, "3")
+            publisher.publish_event(7, "2")
         state.set_round_config(current_round=2)
         refused = publisher._publish_game_status(state.get_state())
         assert refused.rc == mqtt.MQTT_ERR_NO_CONN and publisher._published_round is None
@@ -124,19 +137,19 @@ def check_paho_recovery(host, port, events):
         receipt = publisher._publish_game_status(state.get_state())
         assert receipt.rc == mqtt.MQTT_ERR_SUCCESS and not receipt.is_published()
         with check.assertRaisesRegex(ValueError, "正在同步"):
-            publisher.publish_event(6, "1")
+            publisher.publish_event(8, "1")
         pump_until(lambda: blocker.is_published() and receipt.is_published())
         # Later periodic updates in this round do not block new events again.
         later = publisher._publish_game_status(state.get_state())
         assert not later.is_published()
-        fresh = publisher.publish_event(6, "4")
+        fresh = publisher.publish_event(8, "2")
         pump_until(lambda: fresh.is_published() and later.is_published())
-        assert events.get(timeout=5) == (bytes.fromhex("08 06 12 01 34"), 0, False)
+        assert events.get(timeout=5) == (bytes.fromhex("08 08 12 01 32"), 0, False)
     finally:
         publisher.disconnect()
 
 
-class OutpostEventChecks(unittest.TestCase):
+class ControlEventChecks(unittest.TestCase):
     def test_console_and_real_broker(self):
         incoming = []
         fire_event = PluginManager.fire_event
@@ -151,8 +164,22 @@ class OutpostEventChecks(unittest.TestCase):
         with patch.object(PluginManager, "fire_event", record):
             asyncio.run(run_smoke(exercise=exercise_outpost_events))
         expected = [(bytes((8, event_id, 18, 1, ord(param))), 0, False)
-                    for event_id in (5, 6) for param in "1234"]
-        self.assertEqual(incoming, expected + [(bytes.fromhex("0806120134"), 0, False)])
+                    for event_id, params in ((5, "1234"), (7, "12"), (6, "1234"), (8, "12"))
+                    for param in params]
+        self.assertEqual(incoming, expected + [(bytes.fromhex("0808120132"), 0, False)])
+
+    def test_automatic_air_support_only_updates_local_state(self):
+        state = StateManager()
+        engine = MatchSimulationEngine(state, clock=lambda: 0)
+        engine.control("start", mode="quick", features={"positions": False, "hp": False})
+        engine.tick(now=30)
+        self.assertEqual(state.get_state()["airSupport"]["active_team"], "blue")
+        recent = engine.get_status()["recent_events"]
+        self.assertIsNone(next(event["event_id"] for event in recent if event["key"] == "air_support"))
+        published = [event["id"] for event in state.get_events()]
+        self.assertIn(4, published)
+        self.assertNotIn(7, published)
+        self.assertNotIn(8, published)
 
     def test_unavailable_broker_and_round_transition(self):
         state = StateManager()

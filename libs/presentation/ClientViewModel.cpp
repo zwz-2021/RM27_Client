@@ -539,22 +539,50 @@ QString ClientViewModel::moduleStatusText() const
     return status(session_.basicState().robotModule);
 }
 
+static QString positionEventStatus(const domain::BasicState &state, const std::optional<domain::EventData> &event)
+{
+    if (event) return QStringLiteral("已收到");
+    return fresh(state.robotStatic) ? QStringLiteral("未收到") : QStringLiteral("等待本机器人身份");
+}
+
+static QString positionEventSummary(const std::optional<domain::EventData> &event)
+{
+    if (!event) return {};
+    const auto control = event->positionControl();
+    if (!control) return {};
+    static const std::array<QString, 4> positions{
+        QStringLiteral("红方前哨阵地"), QStringLiteral("蓝方前哨阵地"),
+        QStringLiteral("红方基地阵地"), QStringLiteral("蓝方基地阵地")};
+    QString description;
+    switch (*control) {
+    case domain::PositionControl::RedTemporary: description = QStringLiteral("红方临时控制"); break;
+    case domain::PositionControl::RedFull: description = QStringLiteral("红方完全控制"); break;
+    case domain::PositionControl::BlueTemporary: description = QStringLiteral("蓝方临时控制"); break;
+    case domain::PositionControl::BlueFull: description = QStringLiteral("蓝方完全控制"); break;
+    }
+    return QStringLiteral("%1 · %2").arg(positions.at(*event->event_id - 5), description);
+}
+
 QString ClientViewModel::outpostEventStatus() const
 {
     const auto &state = session_.basicState();
-    if (state.lastOutpostEvent) return QStringLiteral("已收到");
-    return fresh(state.robotStatic) ? QStringLiteral("未收到") : QStringLiteral("等待本机器人身份");
+    return positionEventStatus(state, state.lastOutpostEvent);
 }
 
 QString ClientViewModel::outpostEventSummary() const
 {
-    const auto &event = session_.basicState().lastOutpostEvent;
-    if (!event) return {};
-    static const std::array<QString, 4> controls{
-        QStringLiteral("红方临时控制"), QStringLiteral("红方完全控制"),
-        QStringLiteral("蓝方临时控制"), QStringLiteral("蓝方完全控制")};
-    const auto outpost = event->event_id == 5 ? QStringLiteral("红方前哨阵地") : QStringLiteral("蓝方前哨阵地");
-    return QStringLiteral("%1 · %2").arg(outpost, controls.at(*event->outpostControl() - 1));
+    return positionEventSummary(session_.basicState().lastOutpostEvent);
+}
+
+QString ClientViewModel::baseEventStatus() const
+{
+    const auto &state = session_.basicState();
+    return positionEventStatus(state, state.lastBaseEvent);
+}
+
+QString ClientViewModel::baseEventSummary() const
+{
+    return positionEventSummary(session_.basicState().lastBaseEvent);
 }
 
 QString ClientViewModel::injuryStatusText() const
@@ -724,6 +752,7 @@ QVariantMap ClientViewModel::basicEvidence() const
             {QStringLiteral("units"), unitsSummary()}, {QStringLiteral("topics"), topicStates()},
             {QStringLiteral("mechanismStatus"), mechanismStatusText()}, {QStringLiteral("mechanismSummary"), mechanismSummary()},
             {QStringLiteral("outpostEventStatus"), outpostEventStatus()}, {QStringLiteral("outpostEventSummary"), outpostEventSummary()},
+            {QStringLiteral("baseEventStatus"), baseEventStatus()}, {QStringLiteral("baseEventSummary"), baseEventSummary()},
             {QStringLiteral("diagnostic"), diagnosticText()},
             {QStringLiteral("injuryStatus"), injuryStatusText()}, {QStringLiteral("injurySummary"), injurySummary()},
             {QStringLiteral("respawnStatus"), respawnStatusText()}, {QStringLiteral("respawnSummary"), respawnSummary()},

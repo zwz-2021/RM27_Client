@@ -9,7 +9,7 @@
     <script src="/vendor/socket.io.min.js" defer></script>
     <script src="/vendor/vue.min.js" defer></script>
     <script src="/map_geometry.js?v=20260809_01" defer></script>
-    <script src="/app.js?v=20261203_outpost_event" defer></script>
+    <script src="/app.js?v=20261203_base_event" defer></script>
 </head>
 
 <body>
@@ -45,7 +45,7 @@
                 <h2>第 1 步：2027 基础数据准备</h2>
                 <p v-if="baseInputError" role="alert" class="base-input-error">{{ baseInputError }}</p>
                 <p>比赛阶段与秒数、机器人编号、血量、热量、允许发弹量、经济、模块状态、受伤统计、复活状态和全局机制计时通过九类 MQTT 消息发布。客户端使用 simulation 模式接收，机器人编号须与顶部选择一致。受伤统计、复活状态和机制计时在保存对应表单后按 1 Hz 发布。</p>
-                <p>前哨阵地控制变化由下方表单单次触发。每次提交向客户端发送一条 Event 消息。</p>
+                <p>前哨和基地阵地的控制变化由下方表单单次触发。每次提交向客户端发送一条 Event 消息。</p>
                 <p class="hint">全局血量报文按己方 1/3/4/7、对方 1/3/4/7 排列；5/6 号的血量可在其自身动态状态中发送。全局发弹量按 P-002 的己方 1/2（保留为 0）/3/4/6/7 六项排列。</p>
                 <div class="score-control-grid">
                     <div class="score-control-card">
@@ -188,25 +188,24 @@
                         <p id="mechanism-feedback" role="status" class="hint">{{ mechanismFeedback }}</p>
                     </div>
                     <div id="outpost-control-event" class="score-control-card robot-status-card">
-                        <h4>前哨阵地控制变化</h4>
+                        <h4>前哨与基地阵地控制变化</h4>
                         <div class="control-line">
                             <label for="outpost-event-id">阵地</label>
-                            <select id="outpost-event-id" v-model.number="outpostEventId">
+                            <select id="outpost-event-id" v-model.number="controlEventId" :disabled="controlEventBusy" @change="controlEventParam = '1'">
                                 <option :value="5">红方前哨阵地</option>
                                 <option :value="6">蓝方前哨阵地</option>
+                                <option :value="7">红方基地阵地</option>
+                                <option :value="8">蓝方基地阵地</option>
                             </select>
                         </div>
                         <div class="control-line">
                             <label for="outpost-event-param">变更后的控制状态</label>
-                            <select id="outpost-event-param" v-model="outpostEventParam">
-                                <option value="1">红方临时控制</option>
-                                <option value="2">红方完全控制</option>
-                                <option value="3">蓝方临时控制</option>
-                                <option value="4">蓝方完全控制</option>
+                            <select id="outpost-event-param" v-model="controlEventParam" :disabled="controlEventBusy">
+                                <option v-for="(label, index) in controlEventLabels" :key="index" :value="String(index + 1)">{{ label }}</option>
                             </select>
                         </div>
-                        <div class="actions"><button id="outpost-event-send" @click="sendOutpostEvent" :disabled="!connected || outpostEventBusy">触发一次事件</button></div>
-                        <p id="outpost-event-feedback" role="status" class="hint">{{ outpostEventFeedback }}</p>
+                        <div class="actions"><button id="outpost-event-send" @click="sendControlEvent" :disabled="!connected || controlEventBusy">触发一次事件</button></div>
+                        <p id="outpost-event-feedback" role="status" class="hint">{{ controlEventFeedback }}</p>
                     </div>
                 </div>
             </section>
@@ -1102,12 +1101,12 @@
                         <input v-model="eventCommand.param" placeholder="字符串参数，例如 Event 15 填 0~8" @focus="isEditingEventCommand=true" @blur="isEditingEventCommand=false">
                     </div>
                     <div class="actions">
-                        <button id="legacy-event-send" @click="sendEvent()" :disabled="[5, 6].includes(Number(eventCommand.event_id))">发送事件</button>
+                        <button id="legacy-event-send" @click="sendEvent()" :disabled="[5, 6, 7, 8].includes(Number(eventCommand.event_id))">发送事件</button>
                         <button @click="sendEvent(14, '')">Event 14 对方请求四级装配</button>
                         <button @click="sendEvent(15, '0')">Event 15 成功</button>
                         <button @click="sendEvent(15, '7')">Event 15 未检测到能量单元</button>
                     </div>
-                    <p v-if="[5, 6].includes(Number(eventCommand.event_id))" class="hint">事件 5、6 请在<a href="#outpost-control-event">前哨阵地控制变化</a>表单中触发。</p>
+                    <p v-if="[5, 6, 7, 8].includes(Number(eventCommand.event_id))" class="hint">事件 5 至 8 请在<a href="#outpost-control-event">前哨与基地阵地控制变化</a>表单中触发。</p>
                 </div>
             </section>
 

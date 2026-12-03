@@ -138,17 +138,31 @@ struct GlobalSpecialMechanismData {
     std::vector<MechanismTimer> timers;
 };
 
+enum class PositionControl { RedTemporary, RedFull, BlueTemporary, BlueFull };
+
 struct EventData {
     std::optional<std::int32_t> event_id;
     std::optional<std::string> param;
 
     bool isOutpostChange() const { return event_id == 5 || event_id == 6; }
-    std::optional<unsigned> outpostControl() const
+    bool isBaseChange() const { return event_id == 7 || event_id == 8; }
+    std::optional<PositionControl> positionControl() const
     {
-        if (!isOutpostChange() || !param || param->size() != 1) return std::nullopt;
-        const char value = param->front();
-        if (value < '1' || value > '4') return std::nullopt;
-        return static_cast<unsigned>(value - '0');
+        if (!param || param->size() != 1) return std::nullopt;
+        if (isOutpostChange()) {
+            switch (param->front()) {
+            case '1': return PositionControl::RedTemporary;
+            case '2': return PositionControl::RedFull;
+            case '3': return PositionControl::BlueTemporary;
+            case '4': return PositionControl::BlueFull;
+            }
+        } else if (isBaseChange()) {
+            switch (param->front()) {
+            case '1': return event_id == 7 ? PositionControl::RedFull : PositionControl::BlueFull;
+            case '2': return event_id == 7 ? PositionControl::BlueTemporary : PositionControl::RedTemporary;
+            }
+        }
+        return std::nullopt;
     }
 };
 

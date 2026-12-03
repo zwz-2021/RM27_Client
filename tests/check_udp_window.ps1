@@ -10,6 +10,42 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'qt_window_helpers.ps1')
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+
+function Write-WindowSnapshot {
+    $view = @{}
+    $controls = Get-Controls
+    foreach ($id in @('connectionValue', 'seatLabel', 'identityValue', 'healthValue',
+                       'udpBindingLabel', 'udpCountersLabel', 'udpHeaderLabel', 'udpPacketAgeLabel', 'udpPacketRateLabel',
+                       'udpFrameRateLabel', 'udpAssemblyLabel', 'udpLastFrameLabel', 'videoDecodeLabel', 'videoDecodeRateLabel',
+                       'videoPresentationRateLabel', 'videoPreviewStatus')) {
+        if ($controls.ContainsKey($id)) { $view[$id] = $controls[$id].Current.Name }
+    }
+    foreach ($id in $controls.Keys) {
+        if ($id -like 'module_*' -or $id -like 'selfcheck_*' -or
+            $id -in @('moduleStatus', 'moduleSummary', 'diagnosticLabel', 'selfCheckSummary',
+                      'injuryStatus', 'injurySummary', 'respawnStatus', 'respawnSummary', 'respawnLife',
+                      'mechanismStatus', 'mechanismSummary', 'outpostEventStatus', 'outpostEventSummary',
+                      'baseEventStatus', 'baseEventSummary')) {
+            $view[$id] = $controls[$id].Current.Name
+        }
+    }
+    if ($controls.ContainsKey('snapshotSaveFeedback')) {
+        $feedback = $controls['snapshotSaveFeedback']
+        $pattern = $null
+        if ($feedback.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) {
+            $view['snapshotSaveFeedback'] = $pattern.Current.Value
+        } elseif ($feedback.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$pattern)) {
+            $view['snapshotSaveFeedback'] = $pattern.DocumentRange.GetText(-1)
+        } else {
+            $view['snapshotSaveFeedback'] = $feedback.Current.Name
+        }
+    }
+    if ($controls.ContainsKey('saveDiagnosticSnapshotButton')) {
+        $view['snapshotSaveEnabled'] = $controls['saveDiagnosticSnapshotButton'].Current.IsEnabled
+    }
+    [Console]::WriteLine((ConvertTo-Json $view -Compress))
+}
+
 $directory = Split-Path -Parent $ConfigFile
 $closed = Invoke-ProductWindow $ConfigFile $WindowTitle $Configuration $directory {
     param($client)
@@ -17,37 +53,18 @@ $closed = Invoke-ProductWindow $ConfigFile $WindowTitle $Configuration $director
     while ($null -ne ($action = [Console]::ReadLine())) {
         switch ($action) {
             'snapshot' {
-                $view = @{}
-                $controls = Get-Controls
-                foreach ($id in @('connectionValue', 'seatLabel', 'identityValue', 'healthValue',
-                                   'udpBindingLabel', 'udpCountersLabel', 'udpHeaderLabel', 'udpPacketAgeLabel', 'udpPacketRateLabel',
-                                   'udpFrameRateLabel', 'udpAssemblyLabel', 'udpLastFrameLabel', 'videoDecodeLabel', 'videoDecodeRateLabel',
-                                   'videoPresentationRateLabel', 'videoPreviewStatus')) {
-                    if ($controls.ContainsKey($id)) { $view[$id] = $controls[$id].Current.Name }
-                }
-                foreach ($id in $controls.Keys) {
-                    if ($id -like 'module_*' -or $id -like 'selfcheck_*' -or
-                        $id -in @('moduleStatus', 'moduleSummary', 'diagnosticLabel', 'selfCheckSummary',
-                                  'injuryStatus', 'injurySummary', 'respawnStatus', 'respawnSummary', 'respawnLife',
-                                  'mechanismStatus', 'mechanismSummary', 'outpostEventStatus', 'outpostEventSummary')) {
-                        $view[$id] = $controls[$id].Current.Name
+                $reading = [Diagnostics.Stopwatch]::StartNew()
+                while ($true) {
+                    try {
+                        Write-WindowSnapshot
+                        break
+                    } catch [System.Windows.Automation.ElementNotAvailableException] {
+                        # Qt may replace a delegate while UI Automation enumerates it or reads its Name.
+                        # Retry only this read, within the caller's 12-second observation window.
+                        if ($client.HasExited -or $reading.Elapsed.TotalSeconds -ge 12) { throw }
+                        Start-Sleep -Milliseconds 50
                     }
                 }
-                if ($controls.ContainsKey('snapshotSaveFeedback')) {
-                    $feedback = $controls['snapshotSaveFeedback']
-                    $pattern = $null
-                    if ($feedback.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) {
-                        $view['snapshotSaveFeedback'] = $pattern.Current.Value
-                    } elseif ($feedback.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$pattern)) {
-                        $view['snapshotSaveFeedback'] = $pattern.DocumentRange.GetText(-1)
-                    } else {
-                        $view['snapshotSaveFeedback'] = $feedback.Current.Name
-                    }
-                }
-                if ($controls.ContainsKey('saveDiagnosticSnapshotButton')) {
-                    $view['snapshotSaveEnabled'] = $controls['saveDiagnosticSnapshotButton'].Current.IsEnabled
-                }
-                [Console]::WriteLine((ConvertTo-Json $view -Compress))
             }
             { $_ -in @('capturePreview', 'captureDiagnostics', 'captureDecodeRate') } {
                 if (-not (Get-Command Save-PreviewCapture -ErrorAction SilentlyContinue)) {

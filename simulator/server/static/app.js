@@ -182,10 +182,10 @@ if (!hasSocketIo || !hasVue) {
         mechanismPublishing: true,
         mechanismRequestedPublishing: null,
         mechanismFeedback: '',
-        outpostEventId: 5,
-        outpostEventParam: '1',
-        outpostEventBusy: false,
-        outpostEventFeedback: '',
+        controlEventId: 5,
+        controlEventParam: '1',
+        controlEventBusy: false,
+        controlEventFeedback: '',
         robotInjuryFields: [
             { key: 'total_damage', label: '本次存活累计受伤' },
             { key: 'collision_damage', label: '撞击伤害' },
@@ -580,7 +580,7 @@ if (!hasSocketIo || !hasVue) {
 
         socket.on('connect', () => {
             this.connected = true;
-            this.outpostEventFeedback = '';
+            this.controlEventFeedback = '';
             this.simulationUiMessage = '';
             this.initCanvas();
             this.initPathPlanCanvas();
@@ -596,8 +596,8 @@ if (!hasSocketIo || !hasVue) {
             this.robotInjuryFeedback = '与模拟器断开，伤害统计暂不可保存';
             this.resetRespawnForm('与模拟器断开，复活状态暂不可保存');
             this.resetMechanismForm(null, '与模拟器断开，机制计时暂不可保存');
-            this.outpostEventBusy = false;
-            this.outpostEventFeedback = '与模拟器断开，暂不能触发事件';
+            this.controlEventBusy = false;
+            this.controlEventFeedback = '与模拟器断开，暂不能触发事件';
             this.simulationUiMessage = '与仿真服务的连接已断开，赛事控制暂不可用';
         });
 
@@ -619,7 +619,7 @@ if (!hasSocketIo || !hasVue) {
 
             const nextGameStatus = Object.assign({}, this.gameStatus, data.gameStatus || {});
             if (nextGameStatus.current_round !== this.gameStatus.current_round) {
-                this.outpostEventFeedback = '';
+                this.controlEventFeedback = '';
             }
             this.gameStatus = nextGameStatus;
             // Load the current fixture once; subsequent updates preserve drafts.
@@ -2160,29 +2160,29 @@ if (!hasSocketIo || !hasVue) {
             // 始终发送到后端以保证 state_manager 能接收到并更新状态
             this.sendCommand('set_deploy_mode_status', { team, status: normalized });
         },
-        sendOutpostEvent() {
-            if (!socket.connected || this.outpostEventBusy) return;
+        sendControlEvent() {
+            if (!socket.connected || this.controlEventBusy) return;
             const connection = socket.id;
             const round = this.gameStatus.current_round;
-            const eventId = this.outpostEventId;
-            const param = this.outpostEventParam;
-            this.outpostEventBusy = true;
-            this.outpostEventFeedback = '正在提交…';
+            const eventId = this.controlEventId;
+            const param = this.controlEventParam;
+            this.controlEventBusy = true;
+            this.controlEventFeedback = '正在提交…';
             socket.volatile.timeout(5000).emit('referee_command',
                 { command: 'send_event', event_id: eventId, param, expected_round: round }, (error, reply) => {
                     if (socket.id !== connection) return;
-                    this.outpostEventBusy = false;
+                    this.controlEventBusy = false;
                     if (this.gameStatus.current_round !== round) return;
                     if (error || !reply?.ok) {
-                        this.outpostEventFeedback = error ? '回执超时，请先查看客户端是否收到事件' : reply?.error || '事件提交失败';
+                        this.controlEventFeedback = error ? '回执超时，请先查看客户端是否收到事件' : reply?.error || '事件提交失败';
                         return;
                     }
-                    this.outpostEventFeedback = `已提交第 ${round} 局事件 ${eventId}，参数 ${param}`;
+                    this.controlEventFeedback = `已提交第 ${round} 局事件 ${eventId}，参数 ${param}`;
                 });
         },
         sendEvent(eventId = null, param = null) {
             const resolvedEventId = eventId === null ? this.eventCommand.event_id : eventId;
-            if ([5, 6].includes(Number(resolvedEventId))) return;
+            if ([5, 6, 7, 8].includes(Number(resolvedEventId))) return;
             const resolvedParam = param === null ? this.eventCommand.param : param;
             this.eventCommand.event_id = Number(resolvedEventId);
             this.eventCommand.param = String(resolvedParam ?? '');
@@ -2777,6 +2777,11 @@ if (!hasSocketIo || !hasVue) {
         }
     },
     computed: {
+        controlEventLabels() {
+            if (this.controlEventId === 7) return ['红方完全控制', '蓝方临时控制'];
+            if (this.controlEventId === 8) return ['蓝方完全控制', '红方临时控制'];
+            return ['红方临时控制', '红方完全控制', '蓝方临时控制', '蓝方完全控制'];
+        },
         simulationState() {
             return this.normalizeSimulationState(this.simulationStatus.state, this.simulationStatus);
         },

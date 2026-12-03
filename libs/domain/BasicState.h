@@ -23,6 +23,7 @@ struct BasicState {
     BasicSample<GlobalSpecialMechanismData> globalSpecialMechanism;
     BasicSample<EventData> event;
     std::optional<EventData> lastOutpostEvent;
+    std::optional<EventData> lastBaseEvent;
 };
 
 } // namespace rm27::domain

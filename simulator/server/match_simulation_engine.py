@@ -30,7 +30,7 @@ class MatchSimulationEngine:
     EVENT_TIMELINE = (
         ("rune_metrics", 0.08, 3, "4,7.2", "己方完成能量机关识别"),
         ("rune_activated", 0.12, 4, "1", "己方激活小能量机关"),
-        ("air_support", 0.22, 7, "", "对方空中支援入场"),
+        ("air_support", 0.22, None, "", "对方空中支援入场"),
         ("own_kill", 0.34, 1, "", "己方英雄击毁对方步兵"),
         ("dart_hit", 0.48, 9, "", "己方飞镖命中对方前哨站"),
         ("enemy_kill", 0.62, 1, "", "己方空中机器人阵亡"),
@@ -445,7 +445,7 @@ class MatchSimulationEngine:
             target_team = associated_team
 
         return {
-            "event_id": int(event_id),
+            "event_id": event_id,
             "param": resolved_param,
             "label": resolved_label,
             "team": associated_team,

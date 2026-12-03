@@ -19,10 +19,26 @@ async function run() {
         if (form === "injury" || form === "respawn") {
             await page.locator(section + " .hint").filter({ hasText: "当前机器人 3" }).waitFor();
         }
-        for (const [name, value] of Object.entries(JSON.parse(fields))) {
+        const values = JSON.parse(fields);
+        if (form === "outpost-event" && values.id >= 7) {
+            // Start from a control that is legal for an outpost but illegal at either base.
+            await page.locator("#outpost-event-id").selectOption("6");
+            await page.locator("#outpost-event-param").selectOption("4");
+        }
+        for (const [name, value] of Object.entries(values)) {
             const field = page.locator("#" + form + "-" + name);
             if (await field.evaluate(element => element.tagName === "SELECT")) {
                 await field.selectOption(String(value));
+                if (form === "outpost-event" && name === "id") {
+                    const controls = page.locator("#outpost-event-param");
+                    const options = await controls.evaluate(select =>
+                        Array.from(select.options, option => [option.value, option.text.trim()]));
+                    const baseControls = { 7: ["红方完全控制", "蓝方临时控制"], 8: ["蓝方完全控制", "红方临时控制"] };
+                    const allowed = baseControls[value] || ["红方临时控制", "红方完全控制", "蓝方临时控制", "蓝方完全控制"];
+                    assert.deepEqual(options, allowed.map((label, i) => [String(i + 1), label]));
+                    const selected = await controls.inputValue();
+                    assert.ok(options.some(([param]) => param === selected), "Selected control is valid after switching");
+                }
             } else {
                 await field.fill(String(value));
             }
@@ -31,8 +47,9 @@ async function run() {
         const feedback = page.locator("#" + form + "-feedback");
         await save.click();
         if (form === "outpost-event") {
-            await feedback.filter({ hasText: "已提交" }).waitFor();
-            await feedback.screenshot({ path: capture });
+            await feedback.filter({ hasText: new RegExp(`已提交.*事件 ${values.id}，参数 ${values.param}$`) }).waitFor();
+            const card = page.locator("#outpost-control-event");
+            await card.screenshot({ path: capture.replace(/\.png$/, `-${values.id}-${values.param}.png`) });
             assert.deepEqual(errors, []);
             return;
         }

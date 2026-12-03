@@ -45,6 +45,14 @@ from ..protocol import robomaster_pb2 as pb
 from ..protocol import rm27_base_pb2 as base_pb
 
 
+CONTROL_EVENT_PARAMS = {
+    5: ("1", "2", "3", "4"),
+    6: ("1", "2", "3", "4"),
+    7: ("1", "2"),
+    8: ("1", "2"),
+}
+
+
 class MQTTPublisher:
     """
     MQTT 数据发布器
@@ -1148,12 +1156,13 @@ class MQTTPublisher:
         return self._publish_robot_module_status(source)
 
     def publish_event(self, event_id: int, param: str = "", *, expected_round=None):
-        if event_id in (5, 6):
-            if param not in ("1", "2", "3", "4"):
-                raise ValueError("前哨阵地控制参数须为字符串 1、2、3 或 4")
+        if event_id in CONTROL_EVENT_PARAMS:
+            allowed = CONTROL_EVENT_PARAMS[event_id]
+            if param not in allowed:
+                raise ValueError(f"事件 {event_id} 的阵地控制参数须为字符串：{'、'.join(allowed)}")
             with self._status_publish_lock:
                 if not self.connected:
-                    raise ValueError("MQTT 未连接，未发送前哨阵地事件")
+                    raise ValueError("MQTT 未连接，未发送阵地控制事件")
                 current_round = self.state_manager.get_state()["gameStatus"]["current_round"]
                 if expected_round is not None and expected_round != current_round:
                     raise ValueError("局次已变化，请核对后重新触发")
@@ -1164,7 +1173,7 @@ class MQTTPublisher:
                 # QoS 0 avoids replaying a failed click after Paho reconnects.
                 result = self._publish("Event", msg.SerializeToString(), qos=0)
                 if result is None or result.rc != mqtt.MQTT_ERR_SUCCESS:
-                    raise ValueError("MQTT 未接受前哨阵地事件，请检查连接")
+                    raise ValueError("MQTT 未接受阵地控制事件，请检查连接")
                 return result
 
         # Other IDs retain their legacy simulator implementation until migrated.

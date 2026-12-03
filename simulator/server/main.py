@@ -92,7 +92,7 @@ def main(argv=None):
     try:
         check_environment()
         print("RM27 MQTT 默认周期发布六类基础消息。保存样本后，受伤统计、复活状态和全局机制计时按 1 Hz 发布。")
-        print("前哨阵地控制变化（Event 5、6）由模拟器网页单次触发。")
+        print("前哨和基地阵地控制变化（Event 5 至 8）由模拟器网页单次触发。")
         if args.check:
             print("Simulator dependency and asset check passed; no listeners or workers started.")
             print(f"FFmpeg: {shutil.which('ffmpeg') or 'not found (required for video)'}")

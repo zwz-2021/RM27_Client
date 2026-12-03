@@ -355,6 +355,23 @@ ScrollView {
           textFormat: Text.PlainText
           wrapMode: Text.Wrap
         }
+        Label {
+          Layout.fillWidth: true
+          objectName: "baseEventStatus"
+          Accessible.id: objectName
+          text: "最近一次基地阵地控制变化 · " + root.viewModel.baseEventStatus
+          font.bold: true
+          wrapMode: Text.Wrap
+        }
+        Label {
+          Layout.fillWidth: true
+          objectName: "baseEventSummary"
+          Accessible.id: objectName
+          visible: text.length > 0
+          text: root.viewModel.baseEventSummary
+          textFormat: Text.PlainText
+          wrapMode: Text.Wrap
+        }
       }
     }
 

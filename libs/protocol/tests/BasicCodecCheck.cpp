@@ -169,28 +169,36 @@ QString staticRoleName(const domain::RobotStaticData &message)
     return QStringLiteral("未知");
 }
 
-void checkOutpostEvents()
+void checkPositionEvents()
 {
     const auto topic = QStringLiteral("Event");
     const auto *contract = protocol::contractFor(topic);
     check(contract && contract->frequencyHz == 0 && contract->maximumQos == 1, "Event is triggered, QoS <= 1");
 
     // Independent §2.2.7 wire samples. Field 2 carries an ASCII digit as text.
-    for (int id : {5, 6}) {
-        for (unsigned control = 1; control <= 4; ++control) {
-            QByteArray bytes = QByteArray::fromHex("0805120131");
-            bytes[1] = static_cast<char>(id);
-            bytes[4] = static_cast<char>('0' + control);
-            const auto parsed = protocol::decode(topic, bytes);
-            check(parsed.message.has_value(), "outpost fixture decodes");
-            const auto &event = std::get<domain::EventData>(*parsed.message);
-            check(event.event_id == id && event.outpostControl() == control, "outpost and control are independent");
-            const auto encoded = protocol::encode(event);
-            check(encoded.topic == topic && encoded.payload == bytes, "outpost encoding matches fixed bytes");
-        }
+    using Control = domain::PositionControl;
+    const struct Fixture { const char *hex; int id; const char *param; Control control; } fixtures[] = {
+        {"0805120131", 5, "1", Control::RedTemporary}, {"0806120131", 6, "1", Control::RedTemporary},
+        {"0805120132", 5, "2", Control::RedFull},      {"0806120132", 6, "2", Control::RedFull},
+        {"0805120133", 5, "3", Control::BlueTemporary},{"0806120133", 6, "3", Control::BlueTemporary},
+        {"0805120134", 5, "4", Control::BlueFull},     {"0806120134", 6, "4", Control::BlueFull},
+        {"0807120131", 7, "1", Control::RedFull},      {"0808120131", 8, "1", Control::BlueFull},
+        {"0807120132", 7, "2", Control::BlueTemporary},{"0808120132", 8, "2", Control::RedTemporary},
+    };
+    for (const auto &fixture : fixtures) {
+        const auto bytes = QByteArray::fromHex(fixture.hex);
+        const auto parsed = protocol::decode(topic, bytes);
+        check(parsed.message.has_value(), "position fixture decodes");
+        const auto &event = std::get<domain::EventData>(*parsed.message);
+        check(event.event_id == fixture.id && event.param == fixture.param
+              && event.positionControl() == fixture.control, "position and control match event-specific table");
+        const auto encoded = protocol::encode(event);
+        check(encoded.topic == topic && encoded.payload == bytes, "position event encoding matches fixed bytes");
     }
     for (auto hex : {"", "120134", "0805", "08061200", "0805120130", "0806120135",
-                     "080612023031", "080512023120", "08051203312c32", "08051003", "0806120231"}) {
+                     "080612023031", "080512023120", "08051203312c32", "08051003", "0806120231",
+                     "0807", "0808", "08071200", "0808120130", "0807120133", "0808120134",
+                     "080712023031", "080812023220", "08071002", "0808120232"}) {
         const auto rejected = protocol::decode(topic, QByteArray::fromHex(hex));
         check(!rejected.message && !rejected.error.isEmpty(), "reject missing, invalid or truncated event fields");
     }
@@ -200,14 +208,14 @@ void checkOutpostEvents()
     check(oversized.error.contains(QStringLiteral("已截断")) && oversized.error.contains(QStringLiteral("10000"))
           && oversized.error.size() < 200, "bound invalid parameter preview");
     const auto unknown = decoded<domain::EventData>("Event", "08ffffffffffffffffff011203312c32");
-    check(unknown.event_id == -1 && unknown.param == "1,2" && !unknown.outpostControl(), "retain signed unknown event and original parameter");
+    check(unknown.event_id == -1 && unknown.param == "1,2" && !unknown.positionControl(), "retain signed unknown event and original parameter");
     const auto noParam = decoded<domain::EventData>("Event", "080a");
-    check(!noParam.param && !noParam.outpostControl(), "another event may omit its parameter");
+    check(!noParam.param && !noParam.positionControl(), "another event may omit its parameter");
 }
 
 void selfTest()
 {
-    checkOutpostEvents();
+    checkPositionEvents();
     // Hand-calculated wire bytes, independently checked against the PDF.
     const auto game = decoded<domain::GameData>("GameStatus", "280430c1023806400048ff0150ff01");
     check(game.current_stage == 4 && game.stage_countdown_sec == 321, "stage/countdown field numbers");

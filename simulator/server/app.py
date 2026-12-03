@@ -37,7 +37,7 @@ from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from .mqtt_publisher import MQTTPublisher
+from .mqtt_publisher import CONTROL_EVENT_PARAMS, MQTTPublisher
 from .match_simulation_engine import MatchSimulationEngine
 from .state_manager import StateManager
 from .udp_receiver import UDPReceiver
@@ -549,11 +549,11 @@ def create_app(args):
         elif cmd == "send_event":
             event_id = int(str(data.get("event_id", "")))
             param = data.get("param", "")
-            if event_id in (5, 6) and type(data.get("expected_round")) is not int:
-                raise ValueError("请使用前哨阵地表单并提交当前局次")
+            if event_id in CONTROL_EVENT_PARAMS and type(data.get("expected_round")) is not int:
+                raise ValueError("请使用阵地控制变化表单并提交当前局次")
             if mqtt_publisher is None:
                 raise ValueError("MQTT 未启动，无法发送事件")
-            mqtt_publisher.publish_event(event_id, param if event_id in (5, 6) else str(param),
+            mqtt_publisher.publish_event(event_id, param if event_id in CONTROL_EVENT_PARAMS else str(param),
                                          expected_round=data.get("expected_round"))
             state_manager.set_last_event_command(event_id, param)
             state_manager.log_event_publish(event_id, param)
@@ -768,12 +768,7 @@ def create_app(args):
             state_manager.set_outpost_status(2, team)
         elif cmd == "trigger_air_support_countered":
             team = str(data.get("team", "red")).strip().lower()
-            state_manager.log("Referee", f"{team.upper()} air support countered event sent")
-            did_counter = state_manager.counter_air_support(team)
-            team = _normalize_team_name(data.get("team", "red"))
-            if did_counter and team != _current_operator_team():
-                if mqtt_publisher:
-                    mqtt_publisher.publish_event(8, "1")
+            state_manager.counter_air_support(team)
 
         elif cmd == "trigger_hero_snipe":
             raise ValueError("旧版狙击事件已停用，RM27 事件 5、6 表示前哨阵地控制变化")
@@ -797,10 +792,6 @@ def create_app(args):
                 data.get("mode", "free"),
                 data.get("duration_sec"),
             )
-            if mqtt_publisher:
-                # 对方空中支援才发送7
-                if team != _current_operator_team():
-                    mqtt_publisher.publish_event(7, "")
         elif cmd == "set_air_support_duration":
             team = str(data.get("team", "red")).strip().lower()
             state_manager.set_air_support_duration(team, data.get("duration_sec", 30))
@@ -964,7 +955,7 @@ def create_app(args):
             "basicTopics": ["GameStatus", "GlobalUnitStatus", "GlobalLogisticsStatus",
                             "RobotStaticStatus", "RobotDynamicStatus", "RobotModuleStatus",
                             "RobotInjuryStat", "RobotRespawnStatus", "GlobalSpecialMechanism"],
-            "triggeredTopics": {"Event": [5, 6]},
+            "triggeredTopics": {"Event": list(CONTROL_EVENT_PARAMS)},
             "instanceId": os.getenv("RM_SIM_INSTANCE_ID", ""),
             "mqttConnected": bool(mqtt_publisher and mqtt_publisher.connected),
             "currentRobotId": state_manager.current_robot_id,

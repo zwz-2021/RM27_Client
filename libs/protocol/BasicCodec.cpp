@@ -323,8 +323,13 @@ QString validateEvent(const domain::EventData &value)
     else if (value.isOutpostChange()) {
         if (!value.param)
             reason = QStringLiteral("前哨阵地事件缺少 param");
-        else if (!value.outpostControl())
+        else if (!value.positionControl())
             reason = QStringLiteral("前哨阵地事件 param 应为字符串 1、2、3 或 4");
+    } else if (value.isBaseChange()) {
+        if (!value.param)
+            reason = QStringLiteral("基地阵地事件缺少 param");
+        else if (!value.positionControl())
+            reason = QStringLiteral("基地阵地事件 param 应为字符串 1 或 2");
     }
     if (reason.isEmpty()) return {};
 

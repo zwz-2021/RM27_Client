@@ -2607,6 +2607,13 @@ class StateManager:
 
             for event in events or []:
                 event_team_value = str(event.get("team", "")).strip()
+                if event.get("key") == "air_support":
+                    # 旧演示只更新本地空中支援状态。RM27 的 7、8 号事件专用于基地。
+                    team = self._normalize_team(event_team_value) if event_team_value else self._current_team_name()
+                    self.air_support[f"{team}_status"] = 1
+                    self.air_support[f"{team}_left_time"] = 30
+                    self.air_support["active_team"] = team
+                    continue
                 target_team_value = str(event.get("target_team", "")).strip()
                 queued_event = {
                     "id": max(
@@ -2642,10 +2649,6 @@ class StateManager:
                     rune_state = self.referee_info_by_team[event_team]
                     rune_state["rune_status"] = 2
                     self.referee_info = dict(rune_state)
-                elif event_key == "air_support":
-                    self.air_support[f"{event_team}_status"] = 1
-                    self.air_support[f"{event_team}_left_time"] = 30
-                    self.air_support["active_team"] = event_team
                 elif event_key == "dart_hit":
                     self.active_dart_team = event_team
                     self.dart_status_by_team[event_team]["target_id"] = 1
