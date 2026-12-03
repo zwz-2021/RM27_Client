@@ -257,6 +257,45 @@ ScrollView {
       }
     }
 
+    Frame {
+      Layout.fillWidth: true
+      visible: !root.viewModel.preview && root.viewModel.infantrySeat
+      padding: 20
+      ColumnLayout {
+        anchors.fill: parent
+        spacing: 10
+        Label {
+          Layout.fillWidth: true
+          objectName: "respawnStatus"
+          Accessible.id: objectName
+          text: "复活状态 · " + root.viewModel.respawnStatusText
+          font.bold: true
+          wrapMode: Text.Wrap
+        }
+        Label {
+          Layout.fillWidth: true
+          objectName: "respawnSummary"
+          Accessible.id: objectName
+          visible: text.length > 0
+          text: root.viewModel.respawnSummary
+          wrapMode: Text.Wrap
+        }
+        ProgressBar {
+          Layout.fillWidth: true
+          Accessible.name: "复活读条"
+          visible: root.viewModel.respawnProgressRatio >= 0
+          value: Math.min(1, Math.max(0, root.viewModel.respawnProgressRatio))
+        }
+        Label {
+          Layout.fillWidth: true
+          objectName: "respawnLife"
+          Accessible.id: objectName
+          text: root.viewModel.respawnLife
+          wrapMode: Text.Wrap
+        }
+      }
+    }
+
     InfoCard {
       Layout.fillWidth: true
       visible: !root.viewModel.preview
@@ -292,7 +331,7 @@ ScrollView {
         }
         Label {
           Layout.fillWidth: true
-          text: root.viewModel.infantrySeat ? "图传 UDP 收包计数可在“运行信息”查看。" : "当前显示七类消息的接收状态。"
+          text: root.viewModel.infantrySeat ? "图传 UDP 收包计数可在“运行信息”查看。" : "当前显示八类消息的接收状态。"
           color: "#748096"
           wrapMode: Text.Wrap
         }

@@ -63,6 +63,10 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString unitsSummary READ unitsSummary NOTIFY basicStateChanged)
     Q_PROPERTY(QString injuryStatusText READ injuryStatusText NOTIFY basicStateChanged)
     Q_PROPERTY(QString injurySummary READ injurySummary NOTIFY basicStateChanged)
+    Q_PROPERTY(QString respawnStatusText READ respawnStatusText NOTIFY basicStateChanged)
+    Q_PROPERTY(QString respawnSummary READ respawnSummary NOTIFY basicStateChanged)
+    Q_PROPERTY(QString respawnLife READ respawnLife NOTIFY basicStateChanged)
+    Q_PROPERTY(double respawnProgressRatio READ respawnProgressRatio NOTIFY basicStateChanged)
     Q_PROPERTY(QString moduleStatusText READ moduleStatusText NOTIFY basicStateChanged)
     Q_PROPERTY(QString moduleSummary READ moduleSummary NOTIFY basicStateChanged)
     Q_PROPERTY(QVariantList moduleRows READ moduleRows NOTIFY basicStateChanged)
@@ -127,6 +131,10 @@ public:
     QString unitsSummary() const;
     QString injuryStatusText() const;
     QString injurySummary() const;
+    QString respawnStatusText() const;
+    QString respawnSummary() const;
+    QString respawnLife() const;
+    double respawnProgressRatio() const;
     QString moduleStatusText() const;
     QString moduleSummary() const;
     QVariantList moduleRows() const;

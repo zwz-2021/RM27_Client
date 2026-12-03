@@ -63,6 +63,11 @@ CONTRACT = {
         ("offline_damage", 7, "uint32"), ("penalty_damage", 8, "uint32"),
         ("server_kill_damage", 9, "uint32"), ("killer_id", 10, "uint32"),
     ],
+    "RobotRespawnStatus": [
+        ("is_pending_respawn", 1, "bool"), ("total_respawn_progress", 2, "uint32"),
+        ("current_respawn_progress", 3, "uint32"), ("can_free_respawn", 4, "bool"),
+        ("gold_cost_for_respawn", 5, "uint32"), ("can_pay_for_respawn", 6, "bool"),
+    ],
 }
 
 
@@ -134,6 +139,9 @@ def main():
             "RobotDynamicStatus": {"current_health": 321, "current_heat": 12.5,
                                    "remaining_ammo": 4294967295, "reserved": 0},
             "RobotInjuryStat": {"total_damage": 4294967295, "penalty_damage": 23, "killer_id": 0},
+            "RobotRespawnStatus": {"is_pending_respawn": True, "total_respawn_progress": 10,
+                                   "current_respawn_progress": 3, "can_free_respawn": False,
+                                   "gold_cost_for_respawn": 42, "can_pay_for_respawn": True},
         }
         for topic, expected in cpp_expected.items():
             message = getattr(pb, topic)()
@@ -189,7 +197,8 @@ def main():
                 require(decoded["robot_id"] == robot_id and decoded["robot_type"] == robot_id % 100
                         and decoded["role"] == roles[robot_id % 100],
                         f"simulator -> C++ static role for robot {robot_id}")
-    print("PASS: five base PDF contracts and RobotInjuryStat, Python -> C++ all fields/missing/zero, C++ -> Python fixtures; no MQTT.")
+    print("PASS: five base PDF contracts, RobotInjuryStat and RobotRespawnStatus; "
+          "Python -> C++ all fields/missing/zero, C++ -> Python fixtures; no MQTT.")
     print("PASS: P-003 static roles, red/blue precedence, missing/zero/unknown values; no MQTT.")
     print("PASS: actual simulator payload -> C++ roles for all 12 step-1 robots; no MQTT.")
     return 0

@@ -60,6 +60,17 @@ template<class T> const T *fresh(const domain::BasicSample<T> &sample)
     return sample.value && !sample.stale ? &*sample.value : nullptr;
 }
 
+const domain::RobotRespawnData *freshRespawn(const domain::BasicState &state)
+{
+    return fresh(state.robotStatic) ? fresh(state.robotRespawn) : nullptr;
+}
+
+template<class T> QString robotSampleStatus(const domain::BasicState &state, const domain::BasicSample<T> &sample)
+{
+    if (!sample.stale && !fresh(state.robotStatic)) return QStringLiteral("等待本机器人身份");
+    return status(sample);
+}
+
 template<class T> QString unavailable(const domain::BasicSample<T> &sample)
 {
     return sample.stale ? QStringLiteral("数据已过期，等待新的报文。")
@@ -291,7 +302,7 @@ QString ClientViewModel::connectionText() const
     case domain::ConnectionState::Connecting: return QStringLiteral("连接中");
     case domain::ConnectionState::Subscribing: return QStringLiteral("Broker 已连接 · 正在订阅");
     case domain::ConnectionState::Connected:
-        return preview() ? QStringLiteral("预览运行中") : QStringLiteral("七类订阅就绪");
+        return preview() ? QStringLiteral("预览运行中") : QStringLiteral("八类订阅就绪");
     case domain::ConnectionState::RetryWaiting: return QStringLiteral("等待重连");
     case domain::ConnectionState::Unavailable: return QStringLiteral("连接不可用");
     }
@@ -498,9 +509,7 @@ QString ClientViewModel::moduleStatusText() const
 QString ClientViewModel::injuryStatusText() const
 {
     const auto &state = session_.basicState();
-    if (state.robotInjury.stale) return status(state.robotInjury);
-    if (!fresh(state.robotStatic)) return QStringLiteral("等待本机器人身份");
-    return status(state.robotInjury);
+    return robotSampleStatus(state, state.robotInjury);
 }
 
 QString ClientViewModel::injurySummary() const
@@ -518,6 +527,41 @@ QString ClientViewModel::injurySummary() const
             .arg(number(data->module_offline_damage), number(data->offline_damage),
                  number(data->penalty_damage), number(data->server_kill_damage))
     }.join(QLatin1Char('\n'));
+}
+
+QString ClientViewModel::respawnStatusText() const
+{
+    const auto &state = session_.basicState();
+    return robotSampleStatus(state, state.robotRespawn);
+}
+
+QString ClientViewModel::respawnSummary() const
+{
+    const auto *data = freshRespawn(session_.basicState());
+    if (!data) return {};
+    return QStringLiteral("待复活 %1  ·  读条进度 %2 / %3\n免费复活 %4  ·  付费复活 %5  ·  所需金币 %6")
+        .arg(number(data->is_pending_respawn), number(data->current_respawn_progress),
+             number(data->total_respawn_progress), number(data->can_free_respawn),
+             number(data->can_pay_for_respawn), number(data->gold_cost_for_respawn));
+}
+
+double ClientViewModel::respawnProgressRatio() const
+{
+    const auto *data = freshRespawn(session_.basicState());
+    if (!data || !data->current_respawn_progress || data->total_respawn_progress.value_or(0) == 0)
+        return -1;
+    return static_cast<double>(*data->current_respawn_progress) / *data->total_respawn_progress;
+}
+
+QString ClientViewModel::respawnLife() const
+{
+    const auto *identity = fresh(session_.basicState().robotStatic);
+    if (!identity) return QStringLiteral("等待本机器人静态状态");
+    QString detail = QStringLiteral("静态存活状态：") + enumeration(identity->alive_state,
+        {QStringLiteral("未知"), QStringLiteral("存活"), QStringLiteral("战亡")});
+    if (identity->alive_state != 1 && respawnProgressRatio() >= 1)
+        detail += QStringLiteral("  ·  读条已满，等待静态状态确认存活");
+    return detail;
 }
 
 QString ClientViewModel::moduleSummary() const
@@ -612,7 +656,8 @@ QVariantList ClientViewModel::topicStates() const
             topicEntry(QStringLiteral("RobotStaticStatus"), state.robotStatic),
             topicEntry(QStringLiteral("RobotDynamicStatus"), state.robotDynamic),
             topicEntry(QStringLiteral("RobotModuleStatus"), state.robotModule),
-            topicEntry(QStringLiteral("RobotInjuryStat"), state.robotInjury)};
+            topicEntry(QStringLiteral("RobotInjuryStat"), state.robotInjury),
+            topicEntry(QStringLiteral("RobotRespawnStatus"), state.robotRespawn)};
 }
 
 QVariantMap ClientViewModel::basicEvidence() const
@@ -626,6 +671,8 @@ QVariantMap ClientViewModel::basicEvidence() const
             {QStringLiteral("units"), unitsSummary()}, {QStringLiteral("topics"), topicStates()},
             {QStringLiteral("diagnostic"), diagnosticText()},
             {QStringLiteral("injuryStatus"), injuryStatusText()}, {QStringLiteral("injurySummary"), injurySummary()},
+            {QStringLiteral("respawnStatus"), respawnStatusText()}, {QStringLiteral("respawnSummary"), respawnSummary()},
+            {QStringLiteral("respawnLife"), respawnLife()},
             {QStringLiteral("moduleStatus"), moduleStatusText()},
             {QStringLiteral("modulesSummary"), moduleSummary()}, {QStringLiteral("moduleRows"), moduleRows()},
             {QStringLiteral("selfCheck"), selfCheckRows()}, {QStringLiteral("selfCheckSummary"), selfCheckSummary()}};

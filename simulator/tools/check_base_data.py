@@ -165,8 +165,9 @@ class BaseDataChecks(unittest.TestCase):
         self.publisher._publish_robot_dynamic_status(self.state.get_state())
         self.assertEqual(self.decode("RobotDynamicStatus").current_heat, maximum)
 
-    def test_periodic_workers_publish_only_seven_migrated_topics(self):
+    def test_periodic_workers_publish_only_eight_migrated_topics(self):
         self.state.set_robot_injury_stat(self.state.current_robot_id, total_damage=0)
+        self.state.set_robot_respawn_status(self.state.current_robot_id, gold_cost_for_respawn=0)
         counts = Counter()
         self.publisher._publish = lambda topic, payload, qos=1: counts.update([topic])
         self.publisher.connect = lambda: setattr(self.publisher, "connected", True) or True
@@ -176,7 +177,9 @@ class BaseDataChecks(unittest.TestCase):
             time.sleep(1.15)
         finally:
             self.publisher.stop()
-        self.assertEqual(set(counts), {"GameStatus", "GlobalUnitStatus", "GlobalLogisticsStatus", "RobotStaticStatus", "RobotDynamicStatus", "RobotModuleStatus", "RobotInjuryStat"})
+        self.assertEqual(set(counts), {"GameStatus", "GlobalUnitStatus", "GlobalLogisticsStatus",
+                                     "RobotStaticStatus", "RobotDynamicStatus", "RobotModuleStatus",
+                                     "RobotInjuryStat", "RobotRespawnStatus"})
         self.assertTrue(5 <= counts["GameStatus"] <= 8, counts)
         self.assertTrue(9 <= counts["RobotDynamicStatus"] <= 15, counts)
         self.assertTrue(1 <= counts["GlobalUnitStatus"] <= 3, counts)

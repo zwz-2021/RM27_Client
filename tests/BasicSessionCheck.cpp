@@ -99,6 +99,73 @@ static void checkInjuryLifetime()
     require(!sample.value, "session restart retained injury statistics");
 }
 
+static void checkRespawnStatus()
+{
+    Source source;
+    application::ClientSession session(source);
+    session.configureIdentity(3, "test", domain::OperatorSeat::Infantry);
+    session.start();
+    const auto &sample = session.basicState().robotRespawn;
+    domain::RobotRespawnData report;
+    report.is_pending_respawn = true;
+    report.total_respawn_progress = 10;
+    report.current_respawn_progress = 10;
+    report.can_free_respawn = true;
+    report.gold_cost_for_respawn = 0;
+    report.can_pay_for_respawn = false;
+    domain::RobotStaticData identity;
+    identity.robot_id = 3;
+    identity.alive_state = 2;
+    source.send(report);
+    require(!sample.value, "respawn accepted before static identity");
+    source.send(identity, 3000);
+    source.send(report);
+    require(!sample.value, "stale identity bound a respawn report");
+    source.send(identity);
+    source.send(report, 3000);
+    require(sample.stale, "queued old respawn was treated as fresh");
+    source.send(report);
+    require(sample.value && !sample.stale && sample.value->gold_cost_for_respawn == 0
+            && sample.value->can_pay_for_respawn == false
+            && session.basicState().robotStatic.value->alive_state == 2,
+            "complete progress changed life state or lost explicit zero");
+    source.send(domain::RobotRespawnData{});
+    require(sample.value && !sample.value->can_pay_for_respawn && !sample.value->total_respawn_progress,
+            "empty respawn did not replace previous values");
+    source.send(report);
+    identity.alive_state.reset();
+    source.send(identity);
+    require(sample.value && !session.basicState().robotStatic.value->alive_state,
+            "missing life state falsely confirmed a respawn");
+    identity.alive_state = 1;
+    source.send(identity);
+    require(!sample.value, "observed return to life retained old respawn data");
+    domain::GameData game;
+    game.current_round = 1;
+    source.send(game);
+    source.send(report);
+    game.current_round = 2;
+    source.send(game);
+    require(!sample.value, "round change retained respawn data");
+    source.send(report);
+    identity.robot_id = 103;
+    source.send(identity);
+    source.send(report);
+    require(!sample.value, "mismatched identity retained respawn data");
+    identity.robot_id = 3;
+    source.send(identity);
+    source.send(report);
+    source.connectionChanged(domain::ConnectionState::RetryWaiting, "lost");
+    source.connectionChanged(domain::ConnectionState::Connected, "reconnected");
+    source.send(report);
+    require(!sample.value, "reconnect reused the old respawn sample or identity");
+    source.send(identity);
+    source.send(report);
+    session.stop();
+    session.start();
+    require(!sample.value, "session restart retained respawn data");
+}
+
 static void checkReadOnlySeat()
 {
     using domain::ConnectionState;
@@ -148,6 +215,7 @@ int main(int argc, char **argv)
     try {
         checkReadOnlySeat();
         checkInjuryLifetime();
+        checkRespawnStatus();
         Source source;
         application::ClientSession session(source);
         session.configureIdentity(103, "test");

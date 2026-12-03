@@ -200,6 +200,21 @@ if (!hasSocketIo || !hasVue) {
         robotInjuryPublishing: true,
         injuryFormGeneration: null,
         robotInjuryFeedback: '',
+        respawnFields: [
+            { key: 'is_pending_respawn', label: '待复活', boolean: true },
+            { key: 'total_respawn_progress', label: '所需总读条' },
+            { key: 'current_respawn_progress', label: '当前读条进度' },
+            { key: 'can_free_respawn', label: '可以免费复活', boolean: true },
+            { key: 'gold_cost_for_respawn', label: '所需金币' },
+            { key: 'can_pay_for_respawn', label: '允许花费金币复活', boolean: true }
+        ],
+        respawnForm: {},
+        respawnDirty: false,
+        respawnBusy: false,
+        respawnRequestId: 0,
+        respawnPublishing: true,
+        respawnRequestedPublishing: null,
+        respawnFeedback: '',
         robotPerformanceSelectionSync: {
             shooter: 1,
             chassis: 1,
@@ -578,6 +593,7 @@ if (!hasSocketIo || !hasVue) {
             this.robotInjuryDirty = false;
             this.injuryFormGeneration = null;
             this.robotInjuryFeedback = '与模拟器断开，伤害统计暂不可保存';
+            this.resetRespawnForm('与模拟器断开，复活状态暂不可保存');
             this.simulationUiMessage = '与仿真服务的连接已断开，赛事控制暂不可用';
         });
 
@@ -670,8 +686,15 @@ if (!hasSocketIo || !hasVue) {
                 this.injuryFormGeneration = data.injuryFormGeneration;
                 this.robotInjuryDirty = false;
                 this.robotInjuryFeedback = '';
+                this.resetRespawnForm('');
             }
             this.robotInjuryPublishing = data.robotInjuryPublishing;
+            this.respawnPublishing = data.robotRespawnPublishing;
+            if (!this.respawnDirty) {
+                const fixture = (data.robotRespawnStatuses || {})[this.statusRobotId] || {};
+                this.respawnForm = Object.fromEntries(this.respawnFields.map(({ key }) =>
+                    [key, fixture[key] == null ? '' : String(fixture[key])]));
+            }
             if (!this.robotInjuryDirty) {
                 const fixture = (data.robotInjuryStats || {})[this.statusRobotId] || {};
                 this.robotInjuryForm = Object.fromEntries(this.robotInjuryFields.map(field =>
@@ -1560,6 +1583,50 @@ if (!hasSocketIo || !hasVue) {
             this.specialMechanismForm.ally_fortress_sec = 0;
             this.specialMechanismForm.enemy_fortress_sec = 0;
             this.setGlobalSpecialMechanism();
+        },
+        resetRespawnForm(feedback) {
+            this.respawnRequestId++;
+            this.respawnBusy = false;
+            this.respawnDirty = false;
+            this.respawnForm = {};
+            this.respawnRequestedPublishing = null;
+            this.respawnFeedback = feedback;
+        },
+        saveRespawnStatus() {
+            const payload = { robot_id: this.statusRobotId, expected_generation: this.injuryFormGeneration };
+            for (const { key, label, boolean } of this.respawnFields) {
+                const raw = this.respawnForm[key];
+                if (raw == null || raw === '') continue;
+                if (boolean) {
+                    payload[key] = raw === 'true';
+                } else {
+                    if (!/^\d+$/.test(raw) || Number(raw) > 4294967295) {
+                        this.respawnFeedback = label + '应为 0 到 4294967295 的整数，也可以留空';
+                        return;
+                    }
+                    payload[key] = Number(raw);
+                }
+            }
+            this.sendRespawnCommand('set_robot_respawn_status', payload);
+        },
+        sendRespawnCommand(command, payload) {
+            if (!this.connected || this.respawnBusy || this.injuryFormGeneration == null) return;
+            this.respawnBusy = true;
+            this.respawnFeedback = '正在保存…';
+            if (command === 'set_robot_respawn_publishing') this.respawnRequestedPublishing = payload.enabled;
+            const requestId = ++this.respawnRequestId;
+            socket.timeout(5000).emit('referee_command', { command, ...payload }, (error, reply) => {
+                if (requestId !== this.respawnRequestId) return;
+                this.respawnBusy = false;
+                this.respawnRequestedPublishing = null;
+                if (error || !reply || !reply.ok) {
+                    this.respawnFeedback = error ? '保存超时，请检查连接后重试' : (reply && reply.error) || '保存失败';
+                    return;
+                }
+                if (command === 'set_robot_respawn_status') this.respawnDirty = false;
+                const enabled = command === 'set_robot_respawn_publishing' ? payload.enabled : this.respawnPublishing;
+                this.respawnFeedback = enabled ? '已保存，有样本时按 1 Hz 发布' : '已保存，复活状态周期发布已暂停';
+            });
         },
         sendRobotInjuryStat() {
             const payload = { robot_id: this.statusRobotId, expected_generation: this.injuryFormGeneration };

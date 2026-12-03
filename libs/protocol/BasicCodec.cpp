@@ -7,10 +7,11 @@
 
 namespace rm27::protocol {
 namespace {
-constexpr std::array<TopicContract, 7> contracts{{
+constexpr std::array<TopicContract, 8> contracts{{
     {"GameStatus", 5, 1}, {"GlobalUnitStatus", 1, 1},
     {"GlobalLogisticsStatus", 1, 1}, {"RobotStaticStatus", 1, 1},
-    {"RobotDynamicStatus", 10, 1}, {"RobotModuleStatus", 1, 1}, {"RobotInjuryStat", 1, 1}
+    {"RobotDynamicStatus", 10, 1}, {"RobotModuleStatus", 1, 1}, {"RobotInjuryStat", 1, 1},
+    {"RobotRespawnStatus", 1, 1}
 }};
 
 domain::GameData fromWire(const wire::GameStatus &source)
@@ -253,6 +254,30 @@ wire::RobotInjuryStat toWire(const domain::RobotInjuryData &source)
     return result;
 }
 
+domain::RobotRespawnData fromWire(const wire::RobotRespawnStatus &source)
+{
+    domain::RobotRespawnData result;
+    if (source.has_is_pending_respawn()) result.is_pending_respawn = source.is_pending_respawn();
+    if (source.has_total_respawn_progress()) result.total_respawn_progress = source.total_respawn_progress();
+    if (source.has_current_respawn_progress()) result.current_respawn_progress = source.current_respawn_progress();
+    if (source.has_can_free_respawn()) result.can_free_respawn = source.can_free_respawn();
+    if (source.has_gold_cost_for_respawn()) result.gold_cost_for_respawn = source.gold_cost_for_respawn();
+    if (source.has_can_pay_for_respawn()) result.can_pay_for_respawn = source.can_pay_for_respawn();
+    return result;
+}
+
+wire::RobotRespawnStatus toWire(const domain::RobotRespawnData &source)
+{
+    wire::RobotRespawnStatus result;
+    if (source.is_pending_respawn) result.set_is_pending_respawn(*source.is_pending_respawn);
+    if (source.total_respawn_progress) result.set_total_respawn_progress(*source.total_respawn_progress);
+    if (source.current_respawn_progress) result.set_current_respawn_progress(*source.current_respawn_progress);
+    if (source.can_free_respawn) result.set_can_free_respawn(*source.can_free_respawn);
+    if (source.gold_cost_for_respawn) result.set_gold_cost_for_respawn(*source.gold_cost_for_respawn);
+    if (source.can_pay_for_respawn) result.set_can_pay_for_respawn(*source.can_pay_for_respawn);
+    return result;
+}
+
 QString validate(const domain::BasicMessage &message)
 {
     return std::visit([](const auto &value) -> QString {
@@ -317,6 +342,7 @@ DecodeResult decode(const QString &topic, const QByteArray &payload)
     if (topic == QLatin1String("RobotDynamicStatus")) return parse<wire::RobotDynamicStatus>(payload);
     if (topic == QLatin1String("RobotModuleStatus")) return parse<wire::RobotModuleStatus>(payload);
     if (topic == QLatin1String("RobotInjuryStat")) return parse<wire::RobotInjuryStat>(payload);
+    if (topic == QLatin1String("RobotRespawnStatus")) return parse<wire::RobotRespawnStatus>(payload);
     return {std::nullopt, QStringLiteral("未找到解析器。")};
 }
 
@@ -338,6 +364,7 @@ EncodeResult encode(const domain::BasicMessage &message)
         if constexpr (std::is_same_v<T, domain::RobotDynamicData>) topic = QStringLiteral("RobotDynamicStatus");
         if constexpr (std::is_same_v<T, domain::RobotModuleData>) topic = QStringLiteral("RobotModuleStatus");
         if constexpr (std::is_same_v<T, domain::RobotInjuryData>) topic = QStringLiteral("RobotInjuryStat");
+        if constexpr (std::is_same_v<T, domain::RobotRespawnData>) topic = QStringLiteral("RobotRespawnStatus");
         return {topic, QByteArray(bytes.data(), static_cast<qsizetype>(bytes.size())), {}};
     }, message);
 }

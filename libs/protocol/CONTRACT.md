@@ -4,6 +4,12 @@
 - [协议问题和用户指定的特殊处理](../../docs/planning/09_Open_Questions.md)
 - [第 1 步基础数据契约的历史核对](../../docs/planning/history/basic-data-contract.md)
 
+## RobotRespawnStatus（2026-12-03）
+
+通信协议第 48 页表 2-1 指定服务器向自定义终端发送，1 Hz、最高 QoS 1。第 60 页 §2.2.9 的六项均可独立缺省。按字段编号，1、4、6 是布尔值，分别表示待复活、可免费复活、可付费复活。2、3、5 是 uint32，分别表示总读条、当前进度、所需金币。消息没有机器人 ID、数组或固定字节长度。字段缺失、显式 false 和数值 0 分别保留。
+
+规则 §5.3.2 说明每秒推进量可能变化。界面按收到的进度值显示，等待同一机器人的新鲜静态消息确认存活。步兵席只订阅本 Topic。手测见[复活状态联测步骤](../../simulator/scripts/README.md#手测步兵复活状态t-023)。
+
 ## RobotInjuryStat（2026-12-02）
 
 固定通信 PDF 第 48 页表 2-1 规定，服务器每秒向自定义终端发送一次 `RobotInjuryStat`，最高 QoS 为 1。第 59 页 §2.2.8 定义每次存活期间的累计受伤统计。字段均为可单独缺省的 `uint32`。逐项编号和含义见[协议矩阵](../../docs/planning/03_Protocol_Coverage.md#08-robotinjurystat)。

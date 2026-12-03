@@ -458,6 +458,14 @@ def create_app(args):
             state_manager.set_robot_injury_stat(
                 data.get("robot_id"), expected_generation=data.get("expected_generation"), **fields
             )
+        elif cmd == "set_robot_respawn_status":
+            fields = {k: v for k, v in data.items()
+                      if k not in ("command", "robot_id", "expected_generation")}
+            state_manager.set_robot_respawn_status(
+                data.get("robot_id"), expected_generation=data.get("expected_generation"), **fields
+            )
+        elif cmd == "set_robot_respawn_publishing":
+            state_manager.set_robot_respawn_publishing(data.get("enabled"))
         elif cmd == "set_robot_injury_publishing":
             state_manager.set_robot_injury_publishing(data.get("enabled"))
 
@@ -961,7 +969,7 @@ def create_app(args):
             "status": "ok", "protocol": "rm27-base-v1.0.0+legacy-tools",
             "basicTopics": ["GameStatus", "GlobalUnitStatus", "GlobalLogisticsStatus",
                             "RobotStaticStatus", "RobotDynamicStatus", "RobotModuleStatus",
-                            "RobotInjuryStat"],
+                            "RobotInjuryStat", "RobotRespawnStatus"],
             "instanceId": os.getenv("RM_SIM_INSTANCE_ID", ""),
             "mqttConnected": bool(mqtt_publisher and mqtt_publisher.connected),
             "currentRobotId": state_manager.current_robot_id,

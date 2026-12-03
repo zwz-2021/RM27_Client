@@ -64,7 +64,7 @@ function Stop-Receiving {
 function Wait-Receiving([int]$Robot, [string]$Health, [string]$Seat) {
     Wait-View "receive as $Robot, HP $Health and read-only seat" {
         param($v)
-        $v.connectionValue -eq '七类订阅就绪' -and $v.seatLabel -eq $Seat -and
+        $v.connectionValue -eq '八类订阅就绪' -and $v.seatLabel -eq $Seat -and
         $v.identityValue -match "\b$Robot\b" -and $v.healthValue -eq $Health -and
         -not $v.receiverRobotBox -and -not $v.saveReceiverButton
     }

@@ -126,6 +126,14 @@ QJsonObject toJson(const domain::BasicMessage &message)
             if (value.main_controller) result.insert(QStringLiteral("main_controller"), static_cast<double>(*value.main_controller));
             if (value.modular_42mm) result.insert(QStringLiteral("modular_42mm"), static_cast<double>(*value.modular_42mm));
         }
+        if constexpr (std::is_same_v<T, domain::RobotRespawnData>) {
+            if (value.is_pending_respawn) result.insert(QStringLiteral("is_pending_respawn"), *value.is_pending_respawn);
+            if (value.total_respawn_progress) result.insert(QStringLiteral("total_respawn_progress"), qint64(*value.total_respawn_progress));
+            if (value.current_respawn_progress) result.insert(QStringLiteral("current_respawn_progress"), qint64(*value.current_respawn_progress));
+            if (value.can_free_respawn) result.insert(QStringLiteral("can_free_respawn"), *value.can_free_respawn);
+            if (value.gold_cost_for_respawn) result.insert(QStringLiteral("gold_cost_for_respawn"), qint64(*value.gold_cost_for_respawn));
+            if (value.can_pay_for_respawn) result.insert(QStringLiteral("can_pay_for_respawn"), *value.can_pay_for_respawn);
+        }
         return result;
     }, message);
 }
@@ -168,7 +176,7 @@ void selfTest()
           "zero economy presence and full uint64 precision");
 
     for (auto topic : {"GameStatus", "GlobalUnitStatus", "GlobalLogisticsStatus", "RobotStaticStatus",
-                       "RobotDynamicStatus", "RobotModuleStatus", "RobotInjuryStat"}) {
+                       "RobotDynamicStatus", "RobotModuleStatus", "RobotInjuryStat", "RobotRespawnStatus"}) {
         const auto empty = protocol::decode(QString::fromLatin1(topic), {});
         check(empty.message.has_value(), "empty protobuf is valid but unknown");
         const auto encoded = protocol::encode(*empty.message);
@@ -200,6 +208,24 @@ void selfTest()
     check(!protocol::decode(QStringLiteral("RobotInjuryStat"), QByteArray::fromHex("08075080")).message,
           "incomplete killer varint rejects the entire injury sample");
     check(protocol::contractFor(QStringLiteral("RobotInjuryStat"))->frequencyHz == 1, "injury statistics at 1 Hz");
+
+    // §2.2.9. Independently calculated bytes include a present false and a multi-byte gold cost.
+    const char respawnBytes[] = "0801100a1803200028ac023001";
+    const auto respawn = decoded<domain::RobotRespawnData>("RobotRespawnStatus", respawnBytes);
+    check(respawn.is_pending_respawn == true && respawn.total_respawn_progress == 10
+          && respawn.current_respawn_progress == 3 && respawn.can_free_respawn == false
+          && respawn.gold_cost_for_respawn == 300 && respawn.can_pay_for_respawn == true,
+          "six optional respawn fields in protocol order");
+    const auto respawnEncoded = protocol::encode(respawn);
+    check(respawnEncoded.topic == QStringLiteral("RobotRespawnStatus") && respawnEncoded.error.isEmpty()
+          && respawnEncoded.payload == QByteArray::fromHex(respawnBytes), "respawn fixed bytes encode");
+    const auto partial = decoded<domain::RobotRespawnData>("RobotRespawnStatus", "100018ffffffff0f3000980601");
+    check(partial.total_respawn_progress == 0 && partial.current_respawn_progress == 0xffffffffu
+          && partial.can_pay_for_respawn == false && !partial.can_free_respawn
+          && !partial.gold_cost_for_respawn && !partial.is_pending_respawn, "respawn zeros, maximum and missing fields");
+    check(!protocol::decode(QStringLiteral("RobotRespawnStatus"), QByteArray::fromHex("08012880")).message,
+          "truncated respawn discarded as a whole");
+    check(protocol::contractFor(QStringLiteral("RobotRespawnStatus"))->frequencyHz == 1, "respawn at 1 Hz");
 
     const auto module = decoded<domain::RobotModuleData>("RobotModuleStatus", "08001001180220002801300238004001480250005801");
     check(module.power_manager == 0 && module.rfid == 1 && module.light_strip == 2
@@ -326,7 +352,14 @@ void emitFixtures(const QString &directory)
     injury.total_damage = std::numeric_limits<std::uint32_t>::max();
     injury.penalty_damage = 23;
     injury.killer_id = 0;
-    for (const domain::BasicMessage &message : std::vector<domain::BasicMessage>{game,unit,logistics,stat,dynamic,injury}) {
+    domain::RobotRespawnData respawn;
+    respawn.is_pending_respawn = true;
+    respawn.total_respawn_progress = 10;
+    respawn.current_respawn_progress = 3;
+    respawn.can_free_respawn = false;
+    respawn.gold_cost_for_respawn = 42;
+    respawn.can_pay_for_respawn = true;
+    for (const domain::BasicMessage &message : std::vector<domain::BasicMessage>{game,unit,logistics,stat,dynamic,injury,respawn}) {
         const auto encoded = protocol::encode(message);
         check(encoded.error.isEmpty(), "encode C++ fixture");
         QFile file(dir.filePath(encoded.topic + QStringLiteral(".bin")));

@@ -22,12 +22,12 @@ struct ReceiveTopic {
     const char *queueLabel = nullptr;
 };
 // Preserve ordered game and static packets so an intervening round, identity
-// or life transition cannot disappear. Keep injury reports ordered as well:
+// or life transition cannot disappear. Keep injury and respawn reports ordered:
 // an invalid report immediately after a valid one must leave that value usable.
-constexpr std::array<ReceiveTopic, 7> topics{{
+constexpr std::array<ReceiveTopic, 8> topics{{
     {"GameStatus", 32, "比赛状态"}, {"GlobalUnitStatus"}, {"GlobalLogisticsStatus"},
     {"RobotStaticStatus", 8, "静态身份"}, {"RobotDynamicStatus"}, {"RobotModuleStatus"},
-    {"RobotInjuryStat", 8, "受伤统计"}
+    {"RobotInjuryStat", 8, "受伤统计"}, {"RobotRespawnStatus", 8, "复活状态"}
 }};
 constexpr int maximumPayload = 1024 * 1024;
 // Local retry policy, measured from the end of each failed attempt.

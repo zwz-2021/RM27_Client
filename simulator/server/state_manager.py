@@ -47,6 +47,10 @@ class StateManager:
         "offline_damage", "penalty_damage", "server_kill_damage", "killer_id",
     )
 
+    # Fixed 2027 communication protocol §2.2.9, PDF 60 (printed 59).
+    RESPAWN_BOOL_FIELDS = {"is_pending_respawn", "can_free_respawn", "can_pay_for_respawn"}
+    RESPAWN_UINT_FIELDS = {"total_respawn_progress", "current_respawn_progress", "gold_cost_for_respawn"}
+
     def __init__(self):
         self.lock = threading.Lock()
         self.running = False
@@ -195,10 +199,12 @@ class StateManager:
         self.robot_module_status = self.robot_module_by_id[1]
 
         # Absent robot = no fixture yet. An explicitly saved {} is an empty packet.
+        self.robot_respawn_statuses = {}
+        self.robot_respawn_publishing = True
         self.robot_injury_stats = {}
         self.robot_injury_publishing = True
-        self.injury_dead_robots = set()
-        self.injury_form_generation = 0  # Local console draft guard, never sent on MQTT.
+        self.dead_fixture_robots = set()
+        self.life_form_generation = 0  # Local console draft guard, never sent on MQTT.
 
         # 黄牌统计状态
         self.last_yellow_ts = {rid: 0.0 for rid in self.robot_ids}
@@ -1002,7 +1008,7 @@ class StateManager:
         self.last_sentry_ctrl_result["command_id"] = 0
         self.last_sentry_ctrl_result["result_code"] = 0
         self.sentry_ctrl_result_queue.clear()
-        self._reset_injury_stats_locked()
+        self._reset_life_fixtures_locked()
         self.dart_status_by_team = {
             team_name: self._create_dart_status() for team_name in self.TEAM_NAMES
         }
@@ -1160,15 +1166,17 @@ class StateManager:
                 ),
             }
 
-    def _reset_injury_stats_locked(self, robot_id=None):
+    def _reset_life_fixtures_locked(self, robot_id=None):
         if robot_id is None:
+            self.robot_respawn_statuses.clear()
             self.robot_injury_stats.clear()
-            self.injury_dead_robots.clear()
+            self.dead_fixture_robots.clear()
         else:
+            self.robot_respawn_statuses.pop(robot_id, None)
             self.robot_injury_stats.pop(robot_id, None)
-            self.injury_dead_robots.discard(robot_id)
+            self.dead_fixture_robots.discard(robot_id)
         if robot_id is None or robot_id == self.current_robot_id:
-            self.injury_form_generation += 1
+            self.life_form_generation += 1
 
     def set_robot_injury_stat(self, robot_ref, *, expected_generation=None, **fields):
         robot_id = self._check_basic_uint(robot_ref, "robot_id")
@@ -1177,13 +1185,40 @@ class StateManager:
             raise ValueError(f"RobotInjuryStat 未定义字段：{', '.join(sorted(unknown))}")
         stats = {key: self._check_basic_uint(value, key)
                  for key, value in fields.items() if value is not None}
+        self._save_life_fixture(robot_id, expected_generation, self.robot_injury_stats, "RobotInjuryStat", stats)
+
+    def _save_life_fixture(self, robot_id, generation, fixtures, topic, sample):
         with self.lock:
             if robot_id != self.current_robot_id:
-                raise ValueError("当前机器人已切换，请重新填写伤害统计")
-            if expected_generation is not None and expected_generation != self.injury_form_generation:
-                raise ValueError("机器人、存活状态或局次已变化，请重新填写伤害统计")
-            self.robot_injury_stats[robot_id] = stats
-            self.log("Referee", f"Set RobotInjuryStat: robot_id={robot_id}, stats={stats}")
+                raise ValueError("当前机器人已切换，请重新填写")
+            if generation is not None and generation != self.life_form_generation:
+                raise ValueError("机器人、存活状态或局次已变化，请重新填写")
+            fixtures[robot_id] = sample
+            self.log("Referee", f"Set {topic}: robot_id={robot_id}, fields={sample}")
+
+    def set_robot_respawn_status(self, robot_ref, *, expected_generation=None, **fields):
+        robot_id = self._check_basic_uint(robot_ref, "robot_id")
+        unknown = fields.keys() - self.RESPAWN_BOOL_FIELDS - self.RESPAWN_UINT_FIELDS
+        if unknown:
+            raise ValueError(f"RobotRespawnStatus 未定义字段：{', '.join(sorted(unknown))}")
+        sample = {}
+        for key, value in fields.items():
+            if value is None:
+                continue
+            if key in self.RESPAWN_BOOL_FIELDS:
+                if not isinstance(value, bool):
+                    raise ValueError(f"{key} 必须是布尔值")
+                sample[key] = value
+            else:
+                sample[key] = self._check_basic_uint(value, key)
+        self._save_life_fixture(robot_id, expected_generation, self.robot_respawn_statuses,
+                                "RobotRespawnStatus", sample)
+
+    def set_robot_respawn_publishing(self, enabled):
+        if not isinstance(enabled, bool):
+            raise ValueError("复活状态周期发布开关必须是布尔值")
+        with self.lock:
+            self.robot_respawn_publishing = enabled
 
     def get_robot_injury_stat(self, robot_id):
         with self.lock:
@@ -1282,7 +1317,7 @@ class StateManager:
             raise ValueError("当前基础数据支持的机器人编号中不存在此编号")
         with self.lock:
             if self.current_robot_id != rid:
-                self.injury_form_generation += 1
+                self.life_form_generation += 1
             self.current_robot_id = rid
             self.robot_module_status = self.robot_module_by_id[rid]
             self._sync_basic_robot_locked()
@@ -1373,9 +1408,9 @@ class StateManager:
                 source.get("max_chassis_energy", normalized["max_chassis_energy"]), 120
             )
             if normalized["alive_state"] == 2:
-                self.injury_dead_robots.add(current_robot_id)
-            elif normalized["alive_state"] == 1 and current_robot_id in self.injury_dead_robots:
-                self._reset_injury_stats_locked(current_robot_id)
+                self.dead_fixture_robots.add(current_robot_id)
+            elif normalized["alive_state"] == 1 and current_robot_id in self.dead_fixture_robots:
+                self._reset_life_fixtures_locked(current_robot_id)
             self.robot_static_status = normalized
             self.robot_static_by_id[current_robot_id] = normalized
             index = self.robot_ids.index(current_robot_id)
@@ -1868,7 +1903,7 @@ class StateManager:
             else:
                 next_round = max(1, min(int(current_round), next_total))
             if next_round != previous_round:
-                self._reset_injury_stats_locked()
+                self._reset_life_fixtures_locked()
             self.game_status["current_round"] = next_round
 
             self.log(
@@ -2973,8 +3008,12 @@ class StateManager:
                         self.global_special_mechanism["mechanism_time_sec"]
                     ),
                 },
+                "robotRespawnPublishing": self.robot_respawn_publishing,
+                "robotRespawnStatuses": {
+                    rid: dict(sample) for rid, sample in self.robot_respawn_statuses.items()
+                },
                 "robotInjuryPublishing": self.robot_injury_publishing,
-                "injuryFormGeneration": self.injury_form_generation,
+                "injuryFormGeneration": self.life_form_generation,
                 "robotInjuryStats": {
                     rid: dict(stats) for rid, stats in self.robot_injury_stats.items()
                 },

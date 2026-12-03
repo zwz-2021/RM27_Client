@@ -113,9 +113,7 @@ class MQTTPublisher:
         self._stopping = False
         # 当前机器人 ID 决定下行视角与“我的机器人”数据来源
         self.current_robot_id: Optional[int] = int(current_robot_id or 1)
-        self._last_respawn_target_robot_id: Optional[int] = None
-        self._last_respawn_snapshot = None
-        # Keep anonymous injury packets ordered with their sampled identity and round.
+        # Keep anonymous per-robot packets ordered with their sampled identity and round.
         self._status_publish_lock = threading.Lock()
         self._published_round = None
         self._publish_log_context = threading.local()
@@ -664,9 +662,11 @@ class MQTTPublisher:
                     with self._status_publish_lock, self._periodic_publish_log_scope():
                         state = self.state_manager.get_state()
                         self._publish_robot_static_status(state)
-                        if (state["robotInjuryPublishing"]
-                                and state["gameStatus"]["current_round"] == self._published_round):
-                            self._publish_robot_injury_stat(state)
+                        if state["gameStatus"]["current_round"] == self._published_round:
+                            if state["robotInjuryPublishing"]:
+                                self._publish_robot_injury_stat(state)
+                            if state["robotRespawnPublishing"]:
+                                self._publish_robot_respawn_status(state)
                         if state.get("robotModulePublishing", True):
                             self._publish_robot_module_status(state)
                         self._publish_global_unit_status(state)
@@ -903,6 +903,12 @@ class MQTTPublisher:
         msg = base_pb.RobotInjuryStat(**stats)
         self._publish("RobotInjuryStat", msg.SerializeToString())
 
+    def _publish_robot_respawn_status(self, state: dict):
+        fixture = state["robotRespawnStatuses"].get(state["currentRobotId"])
+        if fixture is not None:
+            msg = base_pb.RobotRespawnStatus(**fixture)
+            self._publish("RobotRespawnStatus", msg.SerializeToString())
+
     def _publish_robot_position(self, state: dict):
         if pb is None:
             return
@@ -964,71 +970,6 @@ class MQTTPublisher:
 
     def _current_team_name(self) -> str:
         return "blue" if int(self.current_robot_id or 1) >= 100 else "red"
-
-    def _effective_current_robot_id(self) -> int:
-        try:
-            state_robot_id = int(
-                getattr(self.state_manager, "current_robot_id", self.current_robot_id) or self.current_robot_id or 1
-            )
-        except Exception:
-            state_robot_id = int(self.current_robot_id or 1)
-        self.current_robot_id = state_robot_id
-        return state_robot_id
-
-    @staticmethod
-    def _respawn_publish_snapshot(info: dict):
-        return (
-            bool(info.get("is_pending", False)),
-            bool(info.get("is_dead", False)),
-            int(info.get("total_progress", 0) or 0),
-            int(info.get("current_progress", 0) or 0),
-            bool(info.get("can_free", False)),
-            int(info.get("gold_cost", 0) or 0),
-            bool(info.get("can_pay", False)),
-        )
-
-    def _publish_current_robot_respawn_status(self, state: dict) -> bool:
-        target_robot_id = self._effective_current_robot_id()
-        if target_robot_id != self._last_respawn_target_robot_id:
-            self._last_respawn_target_robot_id = target_robot_id
-            self._last_respawn_snapshot = None
-
-        respawn_info = state.get("respawnInfo", {})
-        info = respawn_info.get(target_robot_id)
-        if info is None:
-            info = respawn_info.get(str(target_robot_id))
-        if not isinstance(info, dict):
-            self._last_respawn_snapshot = None
-            return False
-
-        total = int(info.get("total_progress", 0) or 0)
-        current = int(info.get("current_progress", 0) or 0)
-        should_publish = bool(
-            info.get("is_pending")
-            or info.get("is_dead")
-            or (total > 0 and current >= total)
-        )
-        if not should_publish:
-            self._last_respawn_snapshot = None
-            return False
-
-        snapshot = self._respawn_publish_snapshot(info)
-        if snapshot == self._last_respawn_snapshot:
-            return False
-
-        robot_index = None
-        for idx, robot_id in enumerate(state.get("robotIds", [])):
-            if str(robot_id) == str(target_robot_id):
-                robot_index = idx
-                break
-
-        print(
-            "MQTTPublisher: respawn publish check "
-            f"target_robot_id={target_robot_id} idx={robot_index} info={info}"
-        )
-        self._publish_robot_respawn_status(target_robot_id, robot_index, info)
-        self._last_respawn_snapshot = snapshot
-        return True
 
     @staticmethod
     def _global_unit_protocol_robot_ids(team_name: str):
@@ -1559,61 +1500,6 @@ class MQTTPublisher:
                 f"total_penalty_num={msg.total_penalty_num}"
             )
 
-
-    def _publish_robot_respawn_status(self, robot_id, robot_index, info: dict):
-        """
-        发布单个机器人复活状态（MQTT）。
-
-        向"RobotRespawnStatus"话题发布，
-        仅当目标 robot_id 等于当前选择的机器人时才发布。
-        """
-        try:
-            # 没有 robot_id 就无法定向，直接跳过
-            if robot_id is None:
-                print(
-                    "MQTTPublisher: skip RobotRespawnStatus publish because robot_id is None"
-                )
-                return
-
-            # 仅向当前模拟器选中的机器人视角发布对应的复活状态。
-            target_robot_id = self._effective_current_robot_id()
-            if int(robot_id) != int(target_robot_id):
-                return
-
-            topic = "RobotRespawnStatus"
-
-            if pb is None:
-                print(
-                    f"MQTTPublisher: Protobuf not available, cannot publish RobotRespawnStatus for robot_id={robot_id}"
-                )
-            else:
-                msg = pb.RobotRespawnStatus()
-                msg.is_pending_respawn = bool(info.get("is_pending", False))
-                try:
-                    msg.total_respawn_progress = int(info.get("total_progress", 0))
-                except Exception:
-                    msg.total_respawn_progress = 0
-                try:
-                    msg.current_respawn_progress = int(info.get("current_progress", 0))
-                except Exception:
-                    msg.current_respawn_progress = 0
-                msg.can_free_respawn = bool(info.get("can_free", False))
-                try:
-                    msg.gold_cost_for_respawn = int(
-                        info.get(
-                            "gold_cost",
-                            getattr(
-                                self.state_manager, "_default_respawn_gold_cost", 100
-                            ),
-                        )
-                    )
-                except Exception:
-                    msg.gold_cost_for_respawn = 0
-                msg.can_pay_for_respawn = bool(info.get("can_pay"))
-
-                self._publish(topic, msg.SerializeToString())
-        except Exception as e:
-            print(f"MQTTPublisher: 发布 RobotRespawnStatus 失败 - {e}")
 
     def publish_radar_info_to_client(
         self,

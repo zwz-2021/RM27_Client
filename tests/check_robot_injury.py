@@ -39,9 +39,9 @@ async def until_packets(packets, start, topic, matches, count=1):
             await asyncio.sleep(.05)
 
 
-async def submit_form(url, evidence, values, check_invalid=False):
+async def submit_form(url, evidence, values, check_invalid=False, *, form="injury"):
     process = await asyncio.create_subprocess_exec(
-        "node", str(ROOT / "tests" / "injury_form.cjs"), url, str(evidence / "web.png"),
+        "node", str(ROOT / "tests" / "robot_status_form.cjs"), url, form, str(evidence / "web.png"),
         json.dumps(values), "sparse" if check_invalid else "full")
     require(await process.wait() == 0, "Browser form check failed")
 
@@ -92,7 +92,7 @@ async def verify(configuration, evidence, browser_form):
         await window.observe("truncated payload keeps the last accepted fields",
                              diagnosticLabel="RobotInjuryStat.*坏包", injurySummary=sparse)
         await window.observe("only the paused statistics expire", injuryStatus="过期", injurySummary="^$",
-                             connectionValue="^七类订阅就绪$", identityValue="ID 3 ·")
+                             connectionValue="^八类订阅就绪$", identityValue="ID 3 ·")
         await command("set_robot_injury_publishing", enabled=True)
         await window.observe("new sample recovers from staleness", injuryStatus="已收到", injurySummary=sparse)
 
@@ -126,7 +126,7 @@ async def verify(configuration, evidence, browser_form):
         await window.action("stopButton")
         await window.observe("stop clears statistics", connectionValue="已停止", injurySummary="^$")
         await window.action("startButton")
-        await window.observe("new session awaits new statistics", connectionValue="七类订阅就绪",
+        await window.observe("new session awaits new statistics", connectionValue="八类订阅就绪",
                              identityValue="ID 3 ·", injuryStatus="未收到", injurySummary="^$")
         await command("set_robot_injury_publishing", enabled=True)
         await window.observe("new session accepts a fresh sample", injurySummary="累计受伤 9 ")

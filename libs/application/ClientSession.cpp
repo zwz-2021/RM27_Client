@@ -165,6 +165,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
             if (data.current_round && *data.current_round > 0) {
                 if (lastKnownRound_ && lastKnownRound_ != data.current_round) {
                     basicState_.robotInjury = {};
+                    basicState_.robotRespawn = {};
                     observedDead_ = false;
                 }
                 lastKnownRound_ = data.current_round;
@@ -181,6 +182,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
                 basicState_.robotDynamic = {};
                 basicState_.robotModule = {};
                 basicState_.robotInjury = {};
+                basicState_.robotRespawn = {};
                 observedDead_ = false;
                 basicState_.robotStatic = {};
                 setDiagnostic(QStringLiteral("静态身份未提供或不匹配：配置机器人 %1，收到 %2；等待身份一致的数据。")
@@ -191,6 +193,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
                 if (data.alive_state == 2) observedDead_ = true;
                 if (data.alive_state == 1 && observedDead_) {
                     basicState_.robotInjury = {};
+                    basicState_.robotRespawn = {};
                     observedDead_ = false;
                 }
                 save(basicState_.robotStatic);
@@ -202,6 +205,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
             if constexpr (std::is_same_v<T, domain::RobotDynamicData>) save(basicState_.robotDynamic);
             if constexpr (std::is_same_v<T, domain::RobotModuleData>) save(basicState_.robotModule);
             if constexpr (std::is_same_v<T, domain::RobotInjuryData>) save(basicState_.robotInjury);
+            if constexpr (std::is_same_v<T, domain::RobotRespawnData>) save(basicState_.robotRespawn);
         }
     }, message);
     emit basicStateChanged();
@@ -224,6 +228,7 @@ void ClientSession::refreshFreshness()
     refresh(basicState_.robotDynamic, 1000);
     refresh(basicState_.robotModule, 3000);
     refresh(basicState_.robotInjury, 3000);
+    refresh(basicState_.robotRespawn, 3000);
     if (changed) emit basicStateChanged();
 }
 

@@ -19,6 +19,7 @@ struct BasicState {
     BasicSample<RobotDynamicData> robotDynamic;
     BasicSample<RobotModuleData> robotModule;
     BasicSample<RobotInjuryData> robotInjury;
+    BasicSample<RobotRespawnData> robotRespawn;
 };
 
 } // namespace rm27::domain

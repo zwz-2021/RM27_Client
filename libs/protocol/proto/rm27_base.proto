@@ -59,6 +59,16 @@ message RobotInjuryStat {
   optional uint32 killer_id = 10;
 }
 
+// 2.2.9. The protocol reports current and total progress.
+message RobotRespawnStatus {
+  optional bool is_pending_respawn = 1;
+  optional uint32 total_respawn_progress = 2;
+  optional uint32 current_respawn_progress = 3;
+  optional bool can_free_respawn = 4;
+  optional uint32 gold_cost_for_respawn = 5;
+  optional bool can_pay_for_respawn = 6;
+}
+
 message RobotStaticStatus {
   optional uint32 connection_state = 1;
   optional uint32 field_state = 2;

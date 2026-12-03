@@ -128,8 +128,17 @@ struct RobotInjuryData {
     std::optional<std::uint32_t> server_kill_damage, killer_id;
 };
 
+struct RobotRespawnData {
+    std::optional<bool> is_pending_respawn;
+    std::optional<std::uint32_t> total_respawn_progress, current_respawn_progress;
+    std::optional<bool> can_free_respawn;
+    std::optional<std::uint32_t> gold_cost_for_respawn;
+    std::optional<bool> can_pay_for_respawn;
+};
+
 using BasicMessage = std::variant<GameData, GlobalUnitData, LogisticsData,
-                                  RobotStaticData, RobotDynamicData, RobotModuleData, RobotInjuryData>;
+                                  RobotStaticData, RobotDynamicData, RobotModuleData,
+                                  RobotInjuryData, RobotRespawnData>;
 
 // Relative slots; blue IDs = red IDs + 100. Health includes both teams.
 inline constexpr std::array<int, 8> healthSlots{1, 3, 4, 7, 101, 103, 104, 107};
