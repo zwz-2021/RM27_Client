@@ -2,6 +2,7 @@ add_library(rm27_domain STATIC
     RunMode.cpp
     RunMode.h
     ClientSnapshot.h
+    BasicData.cpp
     BasicData.h
     ConnectionState.h
     OperatorSeat.h

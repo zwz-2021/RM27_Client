@@ -2,10 +2,38 @@
 const assert = require("node:assert/strict");
 const { chromium } = require("playwright-core");
 
+async function operateRune(page, values, capture) {
+    const card = page.locator(".rune-panel");
+    await card.getByLabel(values.size === 1 ? "小能量机关" : "大能量机关", { exact: true }).check();
+    if (values.action !== "repeat") {
+        if (["edit", "invalid"].includes(values.action) || values.size === 1) {
+            await card.getByRole("button", { name: "能量机关激活", exact: true }).click();
+        }
+        await card.locator(".rune-status-badge").filter({ hasText: "正在激活" }).waitFor();
+        if (values.size === 2) {
+            await card.locator("#rune-activated-arms").fill(String(values.arms));
+            const rings = card.locator("#rune-average-rings");
+            await rings.fill(String(values.rings));
+            if (values.action === "edit") await rings.blur();
+            else assert.ok(await rings.evaluate(input => input === document.activeElement));
+            assert.equal(await rings.inputValue(), String(values.rings));
+        }
+    }
+    if (values.action !== "edit") {
+        await card.getByRole("button", { name: "能量机关完成激活", exact: true }).click();
+        const feedback = {
+            repeat: "机关已处于已激活状态", invalid: "平均环数须为 1 到 10 的数值",
+            finish: values.size === 1 ? "已完成激活并提交事件 4" : "已完成激活并提交事件 3、4",
+        }[values.action];
+        await card.getByRole("status").filter({ hasText: feedback }).waitFor();
+    }
+    await card.screenshot({ path: capture.replace(/\.png$/, `-rune-${values.size}-${values.action}.png`) });
+}
+
 async function run() {
     const [url, form, capture, fields, mode] = process.argv.slice(2);
     const section = { injury: "#robot-injury-stat", respawn: "#robot-respawn-status",
-        mechanism: "#global-special-mechanism", "outpost-event": "#outpost-event-id" }[form];
+        mechanism: "#global-special-mechanism", "outpost-event": "#outpost-event-id", rune: ".rune-panel" }[form];
     assert.ok(section, "Unknown form " + form);
     const browser = await chromium.launch({ channel: "msedge" });
     let page;
@@ -15,6 +43,11 @@ async function run() {
         page.on("pageerror", error => errors.push(error.message));
         await page.goto(url);
         await page.locator(".connection.active").waitFor();
+        if (form === "rune") {
+            await operateRune(page, JSON.parse(fields), capture);
+            assert.deepEqual(errors, []);
+            return;
+        }
         if (form !== "outpost-event") await page.locator(".robot-selector select").selectOption("3");
         if (form === "injury" || form === "respawn") {
             await page.locator(section + " .hint").filter({ hasText: "当前机器人 3" }).waitFor();

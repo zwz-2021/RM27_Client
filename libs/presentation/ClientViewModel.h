@@ -69,6 +69,8 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString baseEventSummary READ baseEventSummary NOTIFY basicStateChanged)
     Q_PROPERTY(QString runeEventStatus READ runeEventStatus NOTIFY basicStateChanged)
     Q_PROPERTY(QString runeEventSummary READ runeEventSummary NOTIFY basicStateChanged)
+    Q_PROPERTY(QString runeResultEventStatus READ runeResultEventStatus NOTIFY basicStateChanged)
+    Q_PROPERTY(QString runeResultEventSummary READ runeResultEventSummary NOTIFY basicStateChanged)
     Q_PROPERTY(QString injuryStatusText READ injuryStatusText NOTIFY basicStateChanged)
     Q_PROPERTY(QString injurySummary READ injurySummary NOTIFY basicStateChanged)
     Q_PROPERTY(QString respawnStatusText READ respawnStatusText NOTIFY basicStateChanged)
@@ -145,6 +147,8 @@ public:
     QString baseEventSummary() const;
     QString runeEventStatus() const;
     QString runeEventSummary() const;
+    QString runeResultEventStatus() const;
+    QString runeResultEventSummary() const;
     QString injuryStatusText() const;
     QString injurySummary() const;
     QString respawnStatusText() const;

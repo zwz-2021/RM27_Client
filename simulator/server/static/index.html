@@ -572,14 +572,14 @@
             <div class="workbench-grid">
                 <section class="panel referee-info">
                     <h3>裁判信息面板</h3>
-                    <div class="rune-panel">
+                    <div id="rune-control" class="rune-panel">
                         <div class="rune-panel-header">
                             <div>
                                 <h4>能量机关控制区</h4>
                             </div>
                             <div class="team-selector">
-                                <label><input type="radio" value="red" v-model="runeTeam" @change="syncRuneMetricsDraft"> 红方</label>
-                                <label><input type="radio" value="blue" v-model="runeTeam" @change="syncRuneMetricsDraft"> 蓝方</label>
+                                <label><input type="radio" value="red" v-model="runeTeam" @change="changeRuneSelection"> 红方</label>
+                                <label><input type="radio" value="blue" v-model="runeTeam" @change="changeRuneSelection"> 蓝方</label>
                             </div>
                             <span class="rune-status-badge" :class="'status-' + getRuneInfo(runeTeam).rune_status">
                                 {{ getRuneStatusName(getRuneInfo(runeTeam).rune_status) }}
@@ -590,26 +590,27 @@
                             <strong>{{ getRuneInfo(runeTeam).last_rune_activation || '-' }}</strong>
                             <div class="rune-type-selector">
                                 <span class="label">机关大小</span>
-                                <label><input type="radio" :value="1" v-model.number="runeType"> 小能量机关</label>
-                                <label><input type="radio" :value="2" v-model.number="runeType"> 大能量机关</label>
+                                <label><input type="radio" :value="1" v-model.number="runeType" @change="changeRuneSelection"> 小能量机关</label>
+                                <label><input type="radio" :value="2" v-model.number="runeType" @change="changeRuneSelection"> 大能量机关</label>
                             </div>
                             <strong>{{ getRunePhaseName() }}</strong>
                             <div v-if="getRuneInfo(runeTeam).rune_status === 2 && runeType === 2" class="rune-inputs">
                                 <label>
                                     已激活灯臂数
-                                    <input type="number" min="0" max="5"
-                                        v-model.number="runeInputs.activated_arms"
+                                    <input id="rune-activated-arms" type="number" min="0" max="10" step="1"
+                                        :value="runeInputs.activated_arms" @input="runeInputs.activated_arms = $event.target.value"
                                         @focus="startEditRuneMetrics"
                                         @blur="finishEditRuneMetrics">
                                 </label>
                                 <label>
                                     平均环数
-                                    <input type="number" min="0"
-                                        v-model.number="runeInputs.average_rings"
+                                    <input id="rune-average-rings" type="number" min="0" max="10" step="any"
+                                        :value="runeInputs.average_rings" @input="runeInputs.average_rings = $event.target.value"
                                         @focus="startEditRuneMetrics"
                                         @blur="finishEditRuneMetrics">
                                 </label>
                             </div>
+                            <p v-if="getRuneInfo(runeTeam).rune_status === 2 && runeType === 2" class="hint">完成激活时填写 5–10 个灯臂和 1–10 环的平均值。</p>
                             <div class="actions rune-actions">
                                 <button class="primary" @click="activateRune()">能量机关激活</button>
                                 <button class="primary" @click="finishactivateRune()" :disabled="!connected || controlEventBusy">能量机关完成激活</button>
@@ -1103,11 +1104,12 @@
                         <input v-model="eventCommand.param" placeholder="字符串参数，例如 Event 15 填 0~8" @focus="isEditingEventCommand=true" @blur="isEditingEventCommand=false">
                     </div>
                     <div class="actions">
-                        <button id="legacy-event-send" @click="sendEvent()" :disabled="[4, 5, 6, 7, 8].includes(Number(eventCommand.event_id))">发送事件</button>
+                        <button id="legacy-event-send" @click="sendEvent()" :disabled="[3, 4, 5, 6, 7, 8].includes(Number(eventCommand.event_id))">发送事件</button>
                         <button @click="sendEvent(14, '')">Event 14 对方请求四级装配</button>
                         <button @click="sendEvent(15, '0')">Event 15 成功</button>
                         <button @click="sendEvent(15, '7')">Event 15 未检测到能量单元</button>
                     </div>
+                    <p v-if="Number(eventCommand.event_id) === 3" class="hint">事件 3 请在<a href="#rune-control">能量机关控制区</a>填写大机关结果并完成激活。</p>
                     <p v-if="[4, 5, 6, 7, 8].includes(Number(eventCommand.event_id))" class="hint">事件 4 至 8 请在<a href="#outpost-control-event">全局事件通知</a>表单中触发。</p>
                 </div>
             </section>

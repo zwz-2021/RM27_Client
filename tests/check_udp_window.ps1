@@ -25,7 +25,8 @@ function Write-WindowSnapshot {
             $id -in @('moduleStatus', 'moduleSummary', 'diagnosticLabel', 'selfCheckSummary',
                       'injuryStatus', 'injurySummary', 'respawnStatus', 'respawnSummary', 'respawnLife',
                       'mechanismStatus', 'mechanismSummary', 'outpostEventStatus', 'outpostEventSummary',
-                      'baseEventStatus', 'baseEventSummary', 'runeEventStatus', 'runeEventSummary')) {
+                      'baseEventStatus', 'baseEventSummary', 'runeEventStatus', 'runeEventSummary',
+                      'runeResultEventStatus', 'runeResultEventSummary')) {
             $view[$id] = $controls[$id].Current.Name
         }
     }
@@ -58,7 +59,7 @@ $closed = Invoke-ProductWindow $ConfigFile $WindowTitle $Configuration $director
                     try {
                         Write-WindowSnapshot
                         break
-                    } catch [System.Windows.Automation.ElementNotAvailableException] {
+                    } catch [System.Windows.Automation.ElementNotAvailableException], [Runtime.InteropServices.COMException] {
                         # Qt may replace a delegate while UI Automation enumerates it or reads its Name.
                         # Retry only this read, within the caller's 12-second observation window.
                         if ($client.HasExited -or $reading.Elapsed.TotalSeconds -ge 12) { throw }

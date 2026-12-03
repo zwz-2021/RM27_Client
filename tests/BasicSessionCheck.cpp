@@ -161,14 +161,17 @@ static void checkEvents()
     const domain::EventData red{5, "1"}, blue{6, "4"};
     const domain::EventData redBase{7, "2"}, blueBase{8, "1"};
     const domain::EventData smallRune{4, "1"}, largeRune{4, "2"};
+    const domain::EventData runeResult{3, "10,9.6"};
     const auto &state = session.basicState();
     const auto eventsCleared = [&] {
-        return !state.event.value && !state.lastOutpostEvent && !state.lastBaseEvent && !state.lastActivatedRune;
+        return !state.event.value && !state.lastOutpostEvent && !state.lastBaseEvent
+               && !state.lastActivatedRune && !state.lastLargeRuneResult;
     };
     const auto sendAll = [&] {
         source.send(red);
         source.send(redBase);
         source.send(smallRune);
+        source.send(runeResult);
     };
     sendAll();
     require(eventsCleared(), "event accepted before identity");
@@ -188,6 +191,16 @@ static void checkEvents()
     require(state.lastActivatedRune == domain::RuneSize::Small && state.event.value->param == "1"
             && !state.event.stale && state.lastBaseEvent->event_id == 7 && state.lastOutpostEvent->event_id == 5,
             "rune trigger treated as periodic or replaced position event");
+    require(!state.lastLargeRuneResult, "rune activation fabricated a scoring result");
+    source.send(runeResult, 5000);
+    require(state.lastLargeRuneResult && state.lastLargeRuneResult->activatedArms == 10
+            && state.lastLargeRuneResult->averageRings == "9.6" && !state.event.stale
+            && state.lastActivatedRune == domain::RuneSize::Small, "result replaced the activation or expired");
+    const domain::EventData nextResult{3, "7,8.75"};
+    source.send(nextResult);
+    source.send(nextResult);
+    require(state.lastLargeRuneResult->activatedArms == 7 && state.lastLargeRuneResult->averageRings == "8.75",
+            "latest result did not replace both numbers together");
     source.send(blue);
     source.send(blue);
     require(state.lastOutpostEvent->event_id == 6 && state.lastOutpostEvent->positionControl() == domain::PositionControl::BlueFull
@@ -199,7 +212,8 @@ static void checkEvents()
             "duplicate changed the latest notifications");
     source.send(largeRune);
     source.send(largeRune);
-    require(state.lastActivatedRune == domain::RuneSize::Large && state.event.value->param == "2",
+    require(state.lastActivatedRune == domain::RuneSize::Large && state.event.value->param == "2"
+            && state.lastLargeRuneResult->activatedArms == 7 && state.lastLargeRuneResult->averageRings == "8.75",
             "latest activation did not replace the previous rune");
     const std::string longParam(300, 'x');
     source.send(domain::EventData{-25, longParam});
@@ -211,7 +225,7 @@ static void checkEvents()
             && state.lastBaseEvent->event_id == 8 && state.lastActivatedRune == domain::RuneSize::Large
             && session.diagnostic().contains("尚未展示"), "unimplemented event overwrote a notification");
     source.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：缺少参数"));
-    source.send(smallRune);
+    source.send(runeResult);
     require(session.diagnostic().isEmpty(), "corrected event retained prior event diagnostic");
     source.diagnosticReceived(QStringLiteral("已丢弃 GameStatus 坏包"));
     source.send(red);
@@ -219,7 +233,8 @@ static void checkEvents()
     source.send(domain::GameData{});
     game.current_round = 0;
     source.send(game);
-    require(state.lastOutpostEvent && state.lastBaseEvent && state.lastActivatedRune, "partial round report erased event");
+    require(state.lastOutpostEvent && state.lastBaseEvent && state.lastActivatedRune && state.lastLargeRuneResult,
+            "partial round report erased event");
     game.current_round = 2;
     source.send(game);
     require(eventsCleared(), "changed round retained event");

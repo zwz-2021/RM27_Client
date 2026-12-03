@@ -320,7 +320,10 @@ QString validateEvent(const domain::EventData &value)
     QString reason;
     if (!value.event_id)
         reason = QStringLiteral("缺少事件编号 event_id");
-    else if (value.event_id == 4) {
+    else if (value.event_id == 3) {
+        if (!value.largeRuneResult())
+            reason = QStringLiteral("大能量机关成功激活结果 param 应为灯臂数（5–10 的整数）,平均环数（1–10 的数值）");
+    } else if (value.event_id == 4) {
         if (!value.param)
             reason = QStringLiteral("能量机关激活事件缺少 param");
         else if (!value.activatedRune())

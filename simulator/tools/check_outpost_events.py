@@ -15,6 +15,7 @@ import socketio
 
 from simulator.server.match_simulation_engine import MatchSimulationEngine
 from simulator.server.mqtt_publisher import MQTTPublisher
+from simulator.server.rune_result import validate_rune_result
 from simulator.server.state_manager import StateManager
 from simulator.tools.smoke_test import run_smoke
 
@@ -24,7 +25,7 @@ def exercise_outpost_events(url, host, port, _videos):
     response.raise_for_status()
     health = response.json()
     assert len(health["basicTopics"]) == 9 and "Event" not in health["basicTopics"]
-    assert health["triggeredTopics"] == {"Event": [4, 5, 6, 7, 8]}
+    assert health["triggeredTopics"] == {"Event": [3, 4, 5, 6, 7, 8]}
     ready = threading.Event()
     subscribed = threading.Event()
     events = queue.Queue()
@@ -110,14 +111,24 @@ def check_rune_controls(console, url, events):
         return requests.get(url + "/api/state", timeout=3).json()["refereeInfoByTeam"][team]
 
     assert command("activate_rune", rune_type=2)["ok"]
+    assert command("set_rune_metrics", activated_arms=4, average_rings=7.25, expected_round=1)["ok"]
+    assert rune_state("blue")["average_rings"] == 7.25
+    assert not command("send_event", event_id=3, param="10,9.6", expected_round=1)["ok"]
     assert rune_state("blue")["rune_status"] == 2
     for fields in ({}, {"rune_type": 0}, {"rune_type": True}, {"rune_type": "unknown"},
                    {"rune_type": 2, "expected_round": 2}):
         assert not command("finish_activate_rune", **fields)["ok"], fields
+    for arms, rings in ((None, 9), (5, None), (4, 7.25), (11, 1), (True, 1),
+                        ("5.1", 1), (5, 0), (5, "NaN"), (5, "1,2"), (10, "10.0001")):
+        assert not command("finish_activate_rune", rune_type=2, expected_round=1,
+                           activated_arms=arms, average_rings=rings)["ok"], (arms, rings)
     assert rune_state("blue")["rune_status"] == 2
-    assert command("finish_activate_rune", rune_type=2, expected_round=1)["ok"]
+    assert command("finish_activate_rune", rune_type=2, expected_round=1,
+                   activated_arms=10, average_rings="9.6")["ok"]
+    assert events.get(timeout=4) == (bytes.fromhex("08 03 12 06 31 30 2c 39 2e 36"), 0, False)
     assert events.get(timeout=4) == (bytes.fromhex("08 04 12 01 32"), 0, False)
     assert rune_state("blue")["rune_status"] == 3
+    assert rune_state("blue")["activated_arms"] == rune_state("blue")["average_rings"] == 0
     assert not command("finish_activate_rune", rune_type=2, expected_round=1)["ok"]
     assert command("set_round_config", current_round=2)["ok"]
     assert rune_state("blue")["rune_status"] == 1
@@ -192,6 +203,14 @@ def check_paho_recovery(host, port, events):
 
 
 class ControlEventChecks(unittest.TestCase):
+    def test_result_decimal_boundaries(self):
+        for param in ("5,1", "10,10", "10,9.6", "7,8.250", "7,+9.6", "7,9.6e+0"):
+            validate_rune_result(param)
+        for param in (None, "10", "7,", "7, 9", "7,9,6", "7,Inf", "7,10.00000000000000001",
+                      "7,0.99999999999999999", "4,9", "１１,9"):
+            with self.subTest(param=param), self.assertRaises(ValueError):
+                validate_rune_result(param)
+
     def test_console_and_real_broker(self):
         incoming = []
         fire_event = PluginManager.fire_event
@@ -209,7 +228,45 @@ class ControlEventChecks(unittest.TestCase):
                     for event_id, params in ((5, "1234"), (7, "12"), (4, "12"), (6, "1234"), (8, "12"))
                     for param in params]
         self.assertEqual(incoming, expected + [(bytes.fromhex(wire), 0, False) for wire in
-                                               ("0804120132", "0804120131", "0804120131", "0808120132")])
+                                               ("0803120631302c392e36", "0804120132", "0804120131",
+                                                "0804120131", "0808120132")])
+
+    def test_result_retry_after_partial_publish(self):
+        state = StateManager()
+        state.activate_rune(2, "blue")
+        published = []
+
+        def send(event_id, param):
+            if event_id == 4:
+                raise ValueError("MQTT 未接受事件")
+            published.append((event_id, param))
+
+        fields = dict(expected_round=1, arms="07", rings="8.250")
+        with self.assertRaisesRegex(ValueError, "事件 3 已提交"):
+            state.finish_activate_rune(2, "blue", publish=send, **fields)
+        self.assertEqual(state.get_rune_status("blue")["average_rings_text"], "8.250")
+        with self.assertRaisesRegex(ValueError, "按原值"):
+            state.finish_activate_rune(2, "blue", publish=send, **{**fields, "arms": 10})
+        state.finish_activate_rune(2, "blue", publish=lambda *packet: published.append(packet),
+                                   **{**fields, "arms": 7})
+        self.assertEqual(published, [(3, "7,8.250"), (4, "2")])
+        self.assertEqual(state.get_rune_status("blue")["rune_status"], 3)
+
+    def test_round_change_discards_partial_result(self):
+        state = StateManager()
+        state.activate_rune(2, "red")
+        send = Mock(side_effect=[None, ValueError("连接断开")])
+        with self.assertRaisesRegex(ValueError, "事件 3 已提交"):
+            state.finish_activate_rune(2, "red", expected_round=1, arms=5, rings=1, publish=send)
+        state.set_round_config(current_round=2)
+        state.activate_rune(2, "red")
+        packets = []
+        with self.assertRaisesRegex(ValueError, "局次已变化"):
+            state.finish_activate_rune(2, "red", expected_round=1, arms=5, rings=1,
+                                       publish=lambda *packet: packets.append(packet))
+        state.finish_activate_rune(2, "red", expected_round=2, arms=10, rings=10,
+                                   publish=lambda *packet: packets.append(packet))
+        self.assertEqual(packets, [(3, "10,10"), (4, "2")])
 
     def test_automatic_air_support_only_updates_local_state(self):
         state = StateManager()
@@ -221,6 +278,7 @@ class ControlEventChecks(unittest.TestCase):
         self.assertIsNone(next(event["event_id"] for event in recent if event["key"] == "air_support"))
         published = [event["id"] for event in state.get_events()]
         self.assertIn(4, published)
+        self.assertNotIn(3, published)
         self.assertNotIn(7, published)
         self.assertNotIn(8, published)
 

@@ -600,6 +600,7 @@ if (!hasSocketIo || !hasVue) {
             this.resetMechanismForm(null, '与模拟器断开，机制计时暂不可保存');
             this.controlEventBusy = false;
             this.controlEventFeedback = '与模拟器断开，暂不能触发事件';
+            this.isEditingRuneMetrics = false;
             this.runeFinishFeedback = this.controlEventFeedback;
             this.simulationUiMessage = '与仿真服务的连接已断开，赛事控制暂不可用';
         });
@@ -624,6 +625,7 @@ if (!hasSocketIo || !hasVue) {
             if (nextGameStatus.current_round !== this.gameStatus.current_round) {
                 this.controlEventFeedback = '';
                 this.runeFinishFeedback = '';
+                this.isEditingRuneMetrics = false;
             }
             this.gameStatus = nextGameStatus;
             // Load the current fixture once; subsequent updates preserve drafts.
@@ -658,10 +660,8 @@ if (!hasSocketIo || !hasVue) {
             this.refereeInfo = data.refereeInfo || this.refereeInfo;
             this.refereeInfoByTeam = data.refereeInfoByTeam || this.refereeInfoByTeam;
             this.airSupport = Object.assign({}, this.airSupport, data.airSupport || {});
-            if (!this.isEditingRuneMetrics) {
-                const selectedRuneInfo = this.getRuneInfo(this.runeTeam);
-                this.runeInputs.activated_arms = selectedRuneInfo.activated_arms ?? 0;
-                this.runeInputs.average_rings = selectedRuneInfo.average_rings ?? 0;
+            if (!this.isEditingRuneMetrics || this.getRuneInfo(this.runeTeam).rune_status !== 2) {
+                this.syncRuneMetricsDraft();
             }
             if (!this.isEditingControlValues) {
                 this.controlValues.red_score = this.gameStatus.red_score ?? this.controlValues.red_score;
@@ -1395,7 +1395,11 @@ if (!hasSocketIo || !hasVue) {
             const selectedRuneInfo = this.getRuneInfo(this.runeTeam);
             this.isEditingRuneMetrics = false;
             this.runeInputs.activated_arms = selectedRuneInfo.activated_arms ?? 0;
-            this.runeInputs.average_rings = selectedRuneInfo.average_rings ?? 0;
+            this.runeInputs.average_rings = selectedRuneInfo.average_rings_text ?? selectedRuneInfo.average_rings ?? 0;
+        },
+        changeRuneSelection() {
+            this.runeFinishFeedback = '';
+            this.syncRuneMetricsDraft();
         },
         toNonNegativeInt(value) {
             const normalized = Number(value);
@@ -1504,16 +1508,22 @@ if (!hasSocketIo || !hasVue) {
             return field.roles.includes(Number(this.statusRobotId) % 100);
         },
         activateRune() {
+            this.isEditingRuneMetrics = false;
+            this.runeFinishFeedback = '';
             this.sendCommand('activate_rune', {
                 team: this.runeTeam,
                 rune_type: Number(this.runeType)
             });
         },
         finishactivateRune() {
+            const large = this.runeType === 2;
             this.submitEvent({ command: 'finish_activate_rune', team: this.runeTeam,
-                rune_type: this.runeType }, 'runeFinishFeedback', '已完成激活并提交事件 4');
+                rune_type: this.runeType, ...(large ? this.runeInputs : {}) },
+                'runeFinishFeedback', large ? '已完成激活并提交事件 3、4' : '已完成激活并提交事件 4');
         },
         resetactivateRune() {
+            this.isEditingRuneMetrics = false;
+            this.runeFinishFeedback = '';
             this.sendCommand('reset_activate_rune', {
                 team: this.runeTeam,
                 rune_type: Number(this.runeType)
@@ -1968,17 +1978,13 @@ if (!hasSocketIo || !hasVue) {
         startEditRuneMetrics() {
             this.isEditingRuneMetrics = true;
         },
-        finishEditRuneMetrics() {
-            this.isEditingRuneMetrics = false;
-            this.updateRuneMetrics();
-        },
-        updateRuneMetrics() {
-            this.sendCommand('set_rune_metrics', {
-                team: this.runeTeam,
-                rune_type: Number(this.runeType),
-                activated_arms: this.runeInputs.activated_arms,
-                average_rings: this.runeInputs.average_rings
-            });
+        finishEditRuneMetrics(event) {
+            // Completion carries both current fields. A simultaneous draft write is unnecessary.
+            if (event.relatedTarget?.closest('.rune-actions, .rune-type-selector, .team-selector')) return;
+            if (socket.connected && this.isEditingRuneMetrics) {
+                socket.volatile.emit('referee_command', { command: 'set_rune_metrics', team: this.runeTeam,
+                    expected_round: this.gameStatus.current_round, ...this.runeInputs });
+            }
         },
         getRuneStatusName(status) {
             const statusMap = {
@@ -2179,6 +2185,8 @@ if (!hasSocketIo || !hasVue) {
                     if (socket.id !== connection) return;
                     this.controlEventBusy = false;
                     if (this.gameStatus.current_round !== round) return;
+                    if (payload.command === 'finish_activate_rune' &&
+                        (payload.team !== this.runeTeam || payload.rune_type !== this.runeType)) return;
                     if (error || !reply?.ok) {
                         this[feedback] = error ? '回执超时，请先查看客户端是否收到事件' : reply?.error || '事件提交失败';
                         return;
@@ -2188,7 +2196,7 @@ if (!hasSocketIo || !hasVue) {
         },
         sendEvent(eventId = null, param = null) {
             const resolvedEventId = eventId === null ? this.eventCommand.event_id : eventId;
-            if ([4, 5, 6, 7, 8].includes(Number(resolvedEventId))) return;
+            if ([3, 4, 5, 6, 7, 8].includes(Number(resolvedEventId))) return;
             const resolvedParam = param === null ? this.eventCommand.param : param;
             this.eventCommand.event_id = Number(resolvedEventId);
             this.eventCommand.param = String(resolvedParam ?? '');

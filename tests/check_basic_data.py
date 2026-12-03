@@ -141,7 +141,8 @@ def main():
         require([(f.name, f.number, f.type, f.is_repeated, f.has_presence) for f in fields] == [
             ("event_id", 1, 5, False, True), ("param", 2, 9, False, True)], "Event: optional int32 and string")
         path = directory / "python-Event.bin"
-        for event_id, parameters in ((4, "12"), (5, "1234"), (6, "1234"), (7, "12"), (8, "12")):
+        for event_id, parameters in ((3, ("10,9.6", "7,8.25", "5,+96E-1")), (4, "12"), (5, "1234"),
+                                     (6, "1234"), (7, "12"), (8, "12")):
             for param in parameters:
                 event = pb.Event(event_id=event_id, param=param)
                 path.write_bytes(event.SerializeToString())
@@ -221,7 +222,7 @@ def main():
                         f"simulator -> C++ static role for robot {robot_id}")
     print("PASS: five base PDF contracts, RobotInjuryStat, RobotRespawnStatus and GlobalSpecialMechanism; "
           "Python -> C++ all fields/missing/zero, C++ -> Python fixtures; no MQTT.")
-    print("PASS: Event descriptor, two rune, eight outpost and four base combinations from Python to C++, and C++ Event fixture; no MQTT.")
+    print("PASS: Event descriptor, three large-rune results, two activations, eight outpost and four base combinations from Python to C++, and C++ Event fixture; no MQTT.")
     print("PASS: P-003 static roles, red/blue precedence, missing/zero/unknown values; no MQTT.")
     print("PASS: actual simulator payload -> C++ roles for all 12 step-1 robots; no MQTT.")
     return 0

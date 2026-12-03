@@ -1,5 +1,33 @@
 # 模拟器与 Qt 客户端手动联测
 
+## 手测大能量机关成功激活结果（T-025）
+
+在仓库根目录打开两个 PowerShell 窗口。首次安装模拟器时先运行 `.\simulator\scripts\start.ps1 -Install`。若需使用项目提供的 MQTT Broker，先启动 Docker Desktop。
+
+第一个窗口启动红 3 模拟器。
+
+```powershell
+.\simulator\scripts\start.ps1 -CurrentRobotId 3
+```
+
+第二个窗口构建并启动步兵客户端。
+
+```powershell
+.\scripts\run.ps1 -Configuration Release -ConfigFile configs/infantry.example.json
+```
+
+1. 打开[模拟器网页](http://127.0.0.1:8000)。在客户端“工作台”确认“订阅就绪”、身份为 ID 3，找到“最近一次大能量机关成功激活结果”。新会话显示“未收到”。
+2. 网页“能量机关控制区”选红方和“大能量机关”，点“能量机关激活”。输入灯臂数 **7**、平均环数 **8.25**，点出输入框。此时工作台应仍显示“未收到”。
+3. 点“能量机关完成激活”。工作台应同时显示 **激活灯臂数 7 · 平均环数 8.25** 和 **大能量机关已激活**。再次点完成，查看网页提示；同一次完成操作只提交一次结果。
+4. 改选“小能量机关”，点激活、完成。机关通知应变为 **小能量机关已激活**，大机关结果仍为 **7 / 8.25**。若要试错误输入，再开始一次大机关激活，把平均环数填为 **10.01** 并点完成。网页应提示合法范围，工作台应保留之前的结果。网页“局次与流程”切到另一局，点“应用局次”，工作台两行都应回到“未收到”。
+5. 关闭客户端。若模拟器由本次手测启动，在第一个窗口运行 `.\simulator\scripts\stop.ps1`。
+
+已有 Release 构建、Edge 和 Node 的 `playwright-core` 依赖时，用下方命令可复验真实网页、MQTT 报文和 Qt 工作台。专项使用临时端口。
+
+```powershell
+.\simulator\.venv\Scripts\python.exe tests/check_outpost_event.py --configuration Release --browser
+```
+
 ## 手测能量机关已激活通知（T-025）
 
 在仓库根目录打开两个 PowerShell 窗口。首次安装模拟器时先运行 `.\simulator\scripts\start.ps1 -Install`。启动时脚本会复用本机 3333 端口上的 MQTT Broker；使用项目自带的 Mosquitto 容器需要先启动 Docker Desktop。

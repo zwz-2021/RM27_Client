@@ -1,6 +1,7 @@
 #include "ClientViewModel.h"
 
 #include <QStringList>
+#include <algorithm>
 #include <type_traits>
 #include <utility>
 
@@ -598,6 +599,24 @@ QString ClientViewModel::runeEventSummary() const
     return *rune == domain::RuneSize::Small ? QStringLiteral("小能量机关已激活") : QStringLiteral("大能量机关已激活");
 }
 
+QString ClientViewModel::runeResultEventStatus() const
+{
+    const auto &state = session_.basicState();
+    return eventStatus(state, state.lastLargeRuneResult.has_value());
+}
+
+QString ClientViewModel::runeResultEventSummary() const
+{
+    const auto &result = session_.basicState().lastLargeRuneResult;
+    if (!result) return {};
+    // A valid decimal may have arbitrarily many digits. Bound only its UI preview.
+    constexpr std::size_t previewLimit = 96;
+    const auto &rings = result->averageRings;
+    auto display = QString::fromLatin1(rings.data(), qsizetype(std::min(rings.size(), previewLimit)));
+    if (rings.size() > previewLimit) display += QStringLiteral("…");
+    return QStringLiteral("激活灯臂数 %1 · 平均环数 %2").arg(result->activatedArms).arg(display);
+}
+
 QString ClientViewModel::injuryStatusText() const
 {
     const auto &state = session_.basicState();
@@ -767,6 +786,7 @@ QVariantMap ClientViewModel::basicEvidence() const
             {QStringLiteral("outpostEventStatus"), outpostEventStatus()}, {QStringLiteral("outpostEventSummary"), outpostEventSummary()},
             {QStringLiteral("baseEventStatus"), baseEventStatus()}, {QStringLiteral("baseEventSummary"), baseEventSummary()},
             {QStringLiteral("runeEventStatus"), runeEventStatus()}, {QStringLiteral("runeEventSummary"), runeEventSummary()},
+            {QStringLiteral("runeResultEventStatus"), runeResultEventStatus()}, {QStringLiteral("runeResultEventSummary"), runeResultEventSummary()},
             {QStringLiteral("diagnostic"), diagnosticText()},
             {QStringLiteral("injuryStatus"), injuryStatusText()}, {QStringLiteral("injurySummary"), injurySummary()},
             {QStringLiteral("respawnStatus"), respawnStatusText()}, {QStringLiteral("respawnSummary"), respawnSummary()},

@@ -141,9 +141,16 @@ struct GlobalSpecialMechanismData {
 enum class PositionControl { RedTemporary, RedFull, BlueTemporary, BlueFull };
 enum class RuneSize { Small, Large };
 
+struct LargeRuneResult {
+    unsigned activatedArms;
+    std::string averageRings;
+};
+
 struct EventData {
     std::optional<std::int32_t> event_id;
     std::optional<std::string> param;
+
+    std::optional<LargeRuneResult> largeRuneResult() const;
 
     std::optional<RuneSize> activatedRune() const
     {

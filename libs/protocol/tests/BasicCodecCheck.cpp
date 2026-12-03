@@ -175,7 +175,33 @@ void checkEvents()
     const auto *contract = protocol::contractFor(topic);
     check(contract && contract->frequencyHz == 0 && contract->maximumQos == 1, "Event is triggered, QoS <= 1");
 
-    // Independent §2.2.7 wire samples. Field 2 carries an ASCII digit as text.
+    // §2.2.7 supplies "10,9.6"; the remaining fixed bytes exercise scoring boundaries.
+    const struct ResultFixture { const char *hex; const char *param; unsigned arms; const char *rings; } results[] = {
+        {"0803120631302c392e36", "10,9.6", 10, "9.6"},
+        {"08031203352c31", "5,1", 5, "1"},
+        {"08031204362c3130", "6,10", 6, "10"},
+        {"08031206372c382e3735", "7,8.75", 7, "8.75"},
+        {"08031206382c31652b31", "8,1e+1", 8, "10"},
+        {"08031206352c2b392e36", "5,+9.6", 5, "9.6"},
+        {"08031207372c3936452d31", "7,96E-1", 7, "9.6"},
+        {"08031217382c312e30303030303030303030303030303030303031", "8,1.0000000000000000001", 8, "1.0000000000000000001"},
+        {"08031217362c392e39393939393939393939393939393939393939", "6,9.9999999999999999999", 6, "9.9999999999999999999"},
+    };
+    for (const auto &fixture : results) {
+        const auto event = decoded<domain::EventData>("Event", fixture.hex);
+        const auto result = event.largeRuneResult();
+        check(event.param == fixture.param && result && result->activatedArms == fixture.arms
+              && result->averageRings == fixture.rings && !event.activatedRune() && !event.positionControl(),
+              "large rune result requires both values from the same report");
+        check(protocol::encode(event).payload == QByteArray::fromHex(fixture.hex), "preserve original scoring text");
+    }
+    for (auto param : {"", "9", "9,", ",8", "9,8,1", "5，9.6", "4,9.6", "11,9.6", "5.5,9",
+                       "5,0.99", "5,10.01", "5,nan", "5,inf", "5,1e999", "5,8.5x", "5, 9",
+                       "5,10.0000000000000000001", "5,.99999999999999999999", "5,10e+-1"}) {
+        const auto bad = protocol::encode(domain::EventData{3, param});
+        check(!bad.error.isEmpty(), "reject malformed or out-of-range scoring pair");
+    }
+    // Independent §2.2.7 wire samples. For event 4 field 2 carries one digit as text.
     const struct RuneFixture { const char *hex; const char *param; domain::RuneSize size; } runes[] = {
         {"0804120131", "1", domain::RuneSize::Small},
         {"0804120132", "2", domain::RuneSize::Large},
@@ -212,7 +238,11 @@ void checkEvents()
                      "0807", "0808", "08071200", "0808120130", "0807120133", "0808120134",
                      "080712023031", "080812023220", "08071002", "0808120232",
                      "0804", "08041200", "0804120130", "0804120133", "080412023031",
-                     "080412023220", "08041203312c32", "08041001", "0804120231"}) {
+                     "080412023220", "08041203312c32", "08041001", "0804120231",
+                     "0803", "08031200", "08031005", "08031203352c", "08031203342c31", "08031204352c3131",
+                     "08031218352c31302e30303030303030303030303030303030303031", // above 10
+                     "08031217352c2e3939393939393939393939393939393939393939", // below 1
+                     "08031208352c3130652b2d31"}) {
         const auto rejected = protocol::decode(topic, QByteArray::fromHex(hex));
         check(!rejected.message && !rejected.error.isEmpty(), "reject missing, invalid or truncated event fields");
     }

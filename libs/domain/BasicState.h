@@ -25,6 +25,7 @@ struct BasicState {
     std::optional<EventData> lastOutpostEvent;
     std::optional<EventData> lastBaseEvent;
     std::optional<RuneSize> lastActivatedRune;
+    std::optional<LargeRuneResult> lastLargeRuneResult;
 
     void clearEvents()
     {
@@ -32,6 +33,7 @@ struct BasicState {
         lastOutpostEvent.reset();
         lastBaseEvent.reset();
         lastActivatedRune.reset();
+        lastLargeRuneResult.reset();
     }
 };
 

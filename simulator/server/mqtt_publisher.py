@@ -43,6 +43,7 @@ if TYPE_CHECKING:
 # Preserved RM26 protocol messages; no external sim/ import or sys.path mutation.
 from ..protocol import robomaster_pb2 as pb
 from ..protocol import rm27_base_pb2 as base_pb
+from .rune_result import validate_rune_result
 
 
 TRIGGERED_EVENT_PARAMS = {
@@ -52,6 +53,7 @@ TRIGGERED_EVENT_PARAMS = {
     7: ("1", "2"),
     8: ("1", "2"),
 }
+TRIGGERED_EVENT_IDS = (3, *TRIGGERED_EVENT_PARAMS)
 
 
 class MQTTPublisher:
@@ -1157,29 +1159,37 @@ class MQTTPublisher:
         return self._publish_robot_module_status(source)
 
     def publish_event(self, event_id: int, param: str = "", *, expected_round=None):
-        if event_id in TRIGGERED_EVENT_PARAMS:
-            allowed = TRIGGERED_EVENT_PARAMS[event_id]
-            if param not in allowed:
-                raise ValueError(f"事件 {event_id} 的参数须为字符串：{'、'.join(allowed)}")
+        if event_id in TRIGGERED_EVENT_IDS:
+            if event_id == 3:
+                validate_rune_result(param)
+            elif param not in TRIGGERED_EVENT_PARAMS[event_id]:
+                raise ValueError(f"事件 {event_id} 的参数须为字符串：{'、'.join(TRIGGERED_EVENT_PARAMS[event_id])}")
             with self._status_publish_lock:
-                if not self.connected:
-                    raise ValueError("MQTT 未连接，未发送事件")
-                current_round = self.state_manager.get_state()["gameStatus"]["current_round"]
-                if expected_round is not None and expected_round != current_round:
-                    raise ValueError("局次已变化，请核对后重新触发")
-                if (self._published_round != current_round or self._round_status_receipt is None
-                        or not self._round_status_receipt.is_published()):
-                    raise ValueError("正在同步新局比赛状态，请稍后重新触发")
-                msg = base_pb.Event(event_id=event_id, param=param)
-                # QoS 0 avoids replaying a failed click after Paho reconnects.
-                result = self._publish("Event", msg.SerializeToString(), qos=0)
-                if result is None or result.rc != mqtt.MQTT_ERR_SUCCESS:
-                    raise ValueError("MQTT 未接受事件，请检查连接")
-                return result
+                self._check_event_round(expected_round)
+                return self._send_event(event_id, param)
 
         # Other IDs retain their legacy simulator implementation until migrated.
         msg = pb.Event(event_id=event_id, param=param)
         return self._publish("Event", msg.SerializeToString())
+
+    def _check_event_round(self, expected_round):
+        if not self.connected:
+            raise ValueError("MQTT 未连接，未发送事件")
+        current_round = self.state_manager.get_state()["gameStatus"]["current_round"]
+        if expected_round is not None and expected_round != current_round:
+            raise ValueError("局次已变化，请核对后重新触发")
+        if (self._published_round != current_round or self._round_status_receipt is None
+                or not self._round_status_receipt.is_published()):
+            raise ValueError("正在同步新局比赛状态，请稍后重新触发")
+        return current_round
+
+    def _send_event(self, event_id, param):
+        msg = base_pb.Event(event_id=event_id, param=param)
+        # QoS 0 avoids replaying a failed click after Paho reconnects.
+        result = self._publish("Event", msg.SerializeToString(), qos=0)
+        if result is None or result.rc != mqtt.MQTT_ERR_SUCCESS:
+            raise ValueError("MQTT 未接受事件，请检查连接")
+        return result
 
     def publish_buff(
         self,
@@ -1348,18 +1358,12 @@ class MQTTPublisher:
             print(f"MQTTPublisher: publish RuneStatusSync failed - {e}")
             return False
 
-    def publish_rune_metrics_event(self, activated_arms: int, average_rings: float):
-        try:
-            param = f"{int(activated_arms)},{float(average_rings):.1f}"
-        except Exception:
-            param = f"{int(activated_arms or 0)},0.0"
-        self.publish_event(3, param)
-
-    def publish_rune_activated_event(self, rune_type=None, *, expected_round=None):
-        # The legacy rune controls use numbers or names; the wire uses "1"/"2".
-        raw = str(rune_type).strip().lower()
-        param = {"small": "1", "large": "2", "big": "2"}.get(raw, raw)
-        return self.publish_event(4, param, expected_round=expected_round)
+    def finish_rune_activation(self, rune_type, team, expected_round, arms, rings):
+        with self._status_publish_lock:
+            current_round = self._check_event_round(expected_round)
+            self.state_manager.finish_activate_rune(
+                rune_type, team, expected_round=current_round, arms=arms, rings=rings,
+                publish=self._send_event)
 
     def publish_sentry_status_sync(self, state: dict):
         if pb is None:

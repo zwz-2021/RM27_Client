@@ -20,6 +20,7 @@ import time
 import threading
 import math
 from datetime import datetime
+from .rune_result import rune_metrics
 
 class StateManager:
     BASE_HP_MAX = 5000
@@ -268,6 +269,7 @@ class StateManager:
         }
 
     def _reset_rune_states(self):
+        self.pending_rune_results = {}
         self.referee_info_by_team = {
             team: self._create_rune_state() for team in self.TEAM_NAMES
         }
@@ -2258,10 +2260,10 @@ class StateManager:
             rune_label = self._rune_type_label(normalized_rune_type)
             previous_status = int(rune_status.get("rune_status", 1))
             rune_status["rune_status"] = 2
-            if normalized_rune_type == 1:
-                # 小能量机关重新激活时只清空环数和灯臂，保持激活状态不变。
-                rune_status["activated_arms"] = 0
-                rune_status["average_rings"] = 0
+            self.pending_rune_results.pop(team_name, None)
+            rune_status.pop("average_rings_text", None)
+            rune_status["activated_arms"] = 0
+            rune_status["average_rings"] = 0
             rune_status["last_rune_activation"] = rune_label
             self.log(
                 "Referee",
@@ -2270,14 +2272,18 @@ class StateManager:
             self.active_rune_team = team_name
             self.referee_info = dict(rune_status)
 
-    def set_rune_metrics(self, activated_arms=0, average_rings=0, team="red"):
+    def set_rune_metrics(self, activated_arms, average_rings, team, *, expected_round=None):
         with self.lock:
+            if expected_round is not None and self.game_status["current_round"] != expected_round:
+                raise ValueError("局次已变化，请重新填写机关数据")
             team_name = self._normalize_team(team)
-            rune_status = self.referee_info_by_team.setdefault(
-                team_name, self._create_rune_state()
-            )
-            rune_status["activated_arms"] = max(0, int(activated_arms))
-            rune_status["average_rings"] = max(0, int(average_rings))
+            rune_status = self.referee_info_by_team[team_name]
+            if rune_status["rune_status"] != 2 or rune_status["last_rune_activation"] != self._rune_type_label(2):
+                raise ValueError("请先开始激活大能量机关")
+            arms, rings = rune_metrics(activated_arms, average_rings, completed=False)
+            rune_status["activated_arms"] = arms
+            rune_status["average_rings"] = rings
+            rune_status["average_rings_text"] = str(average_rings)
             self.log(
                 "Referee",
                 f"{team_name.upper()} rune metrics updated: "
@@ -2287,18 +2293,48 @@ class StateManager:
             self.active_rune_team = team_name
             self.referee_info = dict(rune_status)
 
-    def finish_activate_rune(self, rune_type=None, team="red", *, expected_round=None):
+    def finish_activate_rune(self, rune_type, team, *, expected_round=None, arms=None, rings=None, publish=None):
         with self.lock:
             if expected_round is not None and self.game_status["current_round"] != expected_round:
-                raise ValueError("刚才的通知已提交给上一局，当前局次已变化")
+                raise ValueError("局次已变化，请核对后重新完成激活")
             team_name = self._normalize_team(team)
-            rune_status = self.referee_info_by_team.setdefault(
-                team_name, self._create_rune_state()
-            )
-            normalized_rune_type = self._normalize_rune_type(rune_type)
-            rune_label = self._rune_type_label(normalized_rune_type)
+            rune_status = self.referee_info_by_team[team_name]
+            raw_type = str(rune_type).strip().lower()
+            param = {"small": "1", "large": "2", "big": "2"}.get(raw_type, raw_type)
+            if param not in ("1", "2"):
+                raise ValueError("请指定小能量机关或大能量机关")
+            rune_label = self._rune_type_label(param)
             previous_status = int(rune_status.get("rune_status", 1))
+            if previous_status == 3:
+                raise ValueError("机关已处于已激活状态")
+            if previous_status == 2 and rune_status["last_rune_activation"] != rune_label:
+                raise ValueError("选择的机关与正在激活的机关不一致")
+            if param == "2":
+                if previous_status != 2:
+                    raise ValueError("请先开始激活大能量机关")
+                arm_count, average = rune_metrics(arms, rings, completed=True)
+                result = f"{arm_count},{rings}"
+                pending = self.pending_rune_results.get(team_name)
+                if pending is not None and pending != result:
+                    raise ValueError(f"本次结果 {pending} 已提交，请按原值补发机关通知")
+                if publish and pending is None:
+                    publish(3, result)
+                    # If only the second publication fails, a deliberate retry sends just Event 4.
+                    self.pending_rune_results[team_name] = result
+                    rune_status.update(activated_arms=arm_count, average_rings=average,
+                                       average_rings_text=str(rings))
+            if publish:
+                try:
+                    publish(4, param)
+                except ValueError as exc:
+                    if team_name in self.pending_rune_results:
+                        raise ValueError(f"事件 3 已提交，事件 4 未提交，请按原值重试：{exc}") from exc
+                    raise
+            self.pending_rune_results.pop(team_name, None)
             rune_status["rune_status"] = 3
+            rune_status.pop("average_rings_text", None)
+            rune_status["activated_arms"] = 0
+            rune_status["average_rings"] = 0
             rune_status["last_rune_activation"] = f"{rune_label}_finished"
             self.log(
                 "Referee",
@@ -2316,7 +2352,9 @@ class StateManager:
             normalized_rune_type = self._normalize_rune_type(rune_type)
             rune_label = self._rune_type_label(normalized_rune_type)
             previous_status = int(rune_status.get("rune_status", 1))
+            self.pending_rune_results.pop(team_name, None)
             rune_status["rune_status"] = 1
+            rune_status.pop("average_rings_text", None)
             rune_status["activated_arms"] = 0
             rune_status["average_rings"] = 0
             rune_status["last_rune_activation"] = f"{rune_label}_reset"
@@ -2639,15 +2677,13 @@ class StateManager:
                 event_key = queued_event["key"]
                 event_team = queued_event["team"] or self._current_team_name()
                 target_team = queued_event["target_team"] or event_team
-                if event_key == "rune_metrics":
+                if event_key == "rune_activated":
                     self.active_rune_team = event_team
                     rune_state = self.referee_info_by_team[event_team]
-                    rune_state["activated_arms"] = 4
-                    rune_state["average_rings"] = 7.2
-                    self.referee_info = dict(rune_state)
-                elif event_key == "rune_activated":
-                    self.active_rune_team = event_team
-                    rune_state = self.referee_info_by_team[event_team]
+                    self.pending_rune_results.pop(event_team, None)
+                    rune_state.pop("average_rings_text", None)
+                    rune_state["activated_arms"] = 0
+                    rune_state["average_rings"] = 0
                     rune_state["rune_status"] = 3
                     rune_state["last_rune_activation"] = f"{self._rune_type_label(queued_event['param'])}_finished"
                     self.referee_info = dict(rune_state)
