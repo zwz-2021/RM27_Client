@@ -1,5 +1,33 @@
 # 模拟器与 Qt 客户端手动联测
 
+## 手测本局前哨站通知历史（T-025）
+
+在项目根目录打开两个 PowerShell 窗口。首次安装模拟器依赖时先执行 `.\simulator\scripts\start.ps1 -Install`。若用项目附带的 Broker，先启动 Docker Desktop。
+
+在第一个窗口启动红方 3 号模拟器。
+
+```powershell
+.\simulator\scripts\start.ps1 -CurrentRobotId 3
+```
+
+在第二个窗口构建并启动步兵客户端。
+
+```powershell
+.\scripts\run.ps1 -Configuration Release -ConfigFile configs/infantry.example.json
+```
+
+1. 打开[模拟器网页](http://127.0.0.1:8000)，保持自动赛事演示停止。等 Qt 工作台显示“订阅就绪”和身份 ID 3。找到“本局前哨站通知（最近 5 条，旧到新）”，初始应为“未收到”。
+2. 在网页“全局事件通知”选择“前哨站被摧毁”和“红方前哨站”，点击“触发一次事件”。然后在“前哨站血量”选择蓝方，点“前哨站停转”。工作台应有两行，上面是红方被摧毁，下面是蓝方停转。再点一次停转，网页提示已经停转，历史仍有两行。
+3. 回到“全局事件通知”的摧毁表单，依次选择 **蓝、红、蓝、红**，每次点一次“触发一次事件”并等网页回执。共收到六条后，工作台自上而下应为 **蓝方停转、蓝方被摧毁、红方被摧毁、蓝方被摧毁、红方被摧毁**。再发一条蓝方摧毁，历史里应只剩五条摧毁通知，单独的“最近一次对方前哨站停转”仍显示蓝方停转。
+4. 在“局次与流程”把“当前局次”改为另一局并点“应用局次”。等新局同步后，历史和两条最近通知都应回到“未收到”。再发一条摧毁通知，新局历史应只有一行。
+5. 关闭 Qt 窗口。若模拟器由这次手测启动，运行 `.\simulator\scripts\stop.ps1`。启动时若提示复用了已有的 Broker，停止脚本会保留它，下次手测可以继续使用。
+
+已有 Release 构建、模拟器测试依赖、Edge 和可供 Node 加载的 `playwright-core` 时，下面的专项会启动独立端口，复验真实网页、MQTT 报文及 Qt 窗口，包括网页无法直接制造的坏包和断线场景。
+
+```powershell
+.\simulator\.venv\Scripts\python.exe tests/check_outpost_stopped.py --configuration Release --browser
+```
+
 ## 手测对方前哨站停转通知（T-025）
 
 在项目根目录打开两个 PowerShell 窗口。首次安装模拟器依赖时先运行 `.\simulator\scripts\start.ps1 -Install`。若使用项目附带的 MQTT Broker，先启动 Docker Desktop。已有本地 Broker 时可直接复用。

@@ -227,13 +227,15 @@ void ClientSession::acceptEvent(const domain::EventData &event, qint64 receivedA
 {
     // Triggered reports describe an occurrence and have no periodic expiry.
     basicState_.event = {event, false, receivedAtMs};
-    if (const auto team = event.destroyedOutpostTeam()) {
-        basicState_.lastDestroyedOutpost = team;
-        clearEventDiagnostic();
-        return;
-    }
-    if (event.isOpponentOutpostStop()) {
-        basicState_.receivedOpponentOutpostStop = true;
+    const auto destroyedTeam = event.destroyedOutpostTeam();
+    if (destroyedTeam || event.isOpponentOutpostStop()) {
+        if (destroyedTeam) basicState_.lastDestroyedOutpost = destroyedTeam;
+        else basicState_.receivedOpponentOutpostStop = true;
+
+        constexpr std::size_t historyLimit = 5;
+        auto &history = basicState_.outpostHistory;
+        if (history.size() == historyLimit) history.pop_front();
+        history.push_back(event);
         clearEventDiagnostic();
         return;
     }

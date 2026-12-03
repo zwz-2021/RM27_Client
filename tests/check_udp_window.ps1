@@ -27,6 +27,7 @@ function Write-WindowSnapshot {
                       'mechanismStatus', 'mechanismSummary', 'outpostEventStatus', 'outpostEventSummary',
                       'destroyedOutpostEventStatus', 'destroyedOutpostEventSummary',
                       'stoppedOutpostEventStatus', 'stoppedOutpostEventSummary',
+                      'outpostHistorySummary',
                       'baseEventStatus', 'baseEventSummary', 'runeEventStatus', 'runeEventSummary',
                       'runeResultEventStatus', 'runeResultEventSummary')) {
             $view[$id] = $controls[$id].Current.Name

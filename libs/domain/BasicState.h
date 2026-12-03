@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BasicData.h"
+#include <deque>
 
 namespace rm27::domain {
 
@@ -24,6 +25,7 @@ struct BasicState {
     BasicSample<EventData> event;
     std::optional<Team> lastDestroyedOutpost;
     bool receivedOpponentOutpostStop = false;
+    std::deque<EventData> outpostHistory;
     std::optional<EventData> lastOutpostEvent;
     std::optional<EventData> lastBaseEvent;
     std::optional<RuneSize> lastActivatedRune;
@@ -34,6 +36,7 @@ struct BasicState {
         event = {};
         lastDestroyedOutpost.reset();
         receivedOpponentOutpostStop = false;
+        outpostHistory.clear();
         lastOutpostEvent.reset();
         lastBaseEvent.reset();
         lastActivatedRune.reset();

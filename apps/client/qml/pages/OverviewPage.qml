@@ -374,6 +374,20 @@ ScrollView {
         }
         Label {
           Layout.fillWidth: true
+          text: "本局前哨站通知（最近 5 条，旧到新）"
+          font.bold: true
+          wrapMode: Text.Wrap
+        }
+        Label {
+          Layout.fillWidth: true
+          objectName: "outpostHistorySummary"
+          Accessible.id: objectName
+          text: root.viewModel.outpostHistorySummary
+          textFormat: Text.PlainText
+          wrapMode: Text.Wrap
+        }
+        Label {
+          Layout.fillWidth: true
           objectName: "outpostEventStatus"
           Accessible.id: objectName
           text: "最近一次前哨阵地控制变化 · " + root.viewModel.outpostEventStatus

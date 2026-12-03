@@ -1,10 +1,11 @@
-"""AT-025: verify the opponent-outpost stop notification from the simulator to both infantry seats."""
+"""AT-025: verify the two infantry perspectives and bounded outpost history in real Qt windows."""
 import argparse
 import asyncio
 from contextlib import AsyncExitStack
 from datetime import datetime
 import json
 import logging
+import re
 import sys
 import traceback
 import uuid
@@ -13,6 +14,7 @@ from amqtt.broker import Broker
 
 from check_hevc_decode import json_file
 from check_mqtt_receive import ROOT, TOPICS, require
+from check_outpost_event import BLUE_OUTPOST, RED_OUTPOST, SMALL_RUNE
 from check_robot_injury import submit_form, until_packets
 from check_robot_module_status import console_service
 from check_udp_receive import exclusive_udp, open_window
@@ -29,6 +31,7 @@ async def verify(configuration, evidence, browser):
                      "plugins": {"amqtt.plugins.authentication.AnonymousAuthPlugin": {"allow_anonymous": True},
                                  "check_mqtt_receive.RecoveryPacketLog": {}}})
     actions = []
+    deliveries = []
     async with AsyncExitStack() as services:
         await broker.start()
         services.push_async_callback(broker.shutdown)
@@ -39,12 +42,11 @@ async def verify(configuration, evidence, browser):
         with exclusive_udp(0) as reservation:
             udp = reservation.getsockname()[1]
 
-        for robot, own, opponent, enemy_name, destroyed_param in (
-                (3, "red", "blue", "蓝方前哨站停转", "11"),
-                (103, "blue", "red", "红方前哨站停转", "111")):
+        for robot, own, opponent, enemy_name, home_destroyed, away_destroyed in (
+                (3, "red", "blue", "蓝方前哨站停转", RED_OUTPOST, BLUE_OUTPOST),
+                (103, "blue", "red", "红方前哨站停转", BLUE_OUTPOST, RED_OUTPOST)):
             client_id = str(robot)
             current_round = 1 if robot == 3 else 3
-            destroyed_name = "红方前哨站被摧毁" if robot == 3 else "蓝方前哨站被摧毁"
             await command("set_current_robot", robot_id=robot)
             if robot == 103:
                 await command("set_round_config", current_round=current_round, total_rounds=5)
@@ -57,16 +59,34 @@ async def verify(configuration, evidence, browser):
                                "video": {"bindAddress": "127.0.0.1", "port": udp}})
             first = len(packets)
             async with open_window(config, title, configuration) as window:
-                async def observe(label, *, stopped=False, destroyed=False, **other):
+                accepted = []
+
+                async def observe(label, **other):
+                    stopped = enemy_name in accepted
+                    destroyed = next((name for name in reversed(accepted) if name != enemy_name), None)
+                    history = "\n".join(accepted[-5:]) or "未收到"
                     await window.observe(label, connectionValue="^订阅就绪$", identityValue=f"ID {robot} ·",
                                          stoppedOutpostEventStatus="已收到" if stopped else "未收到",
                                          stoppedOutpostEventSummary=enemy_name + "$" if stopped else "^$",
                                          destroyedOutpostEventStatus="已收到" if destroyed else "未收到",
-                                         destroyedOutpostEventSummary=destroyed_name + "$" if destroyed else "^$",
+                                         destroyedOutpostEventSummary=destroyed + "$" if destroyed else "^$",
+                                         outpostHistorySummary=r"\A" + re.escape(history) + r"\Z",
                                          **other)
 
-                async def submit_status(step, team, action, feedback, expected_wire, *, stopped, destroyed=True,
-                                        status=2, ok=True):
+                async def trigger_notice(case, step):
+                    event_id, param, wire, name = case
+                    first = len(packets)
+                    if browser:
+                        await submit_form(url, directory, {"id": event_id, "param": param}, form="outpost-event")
+                    else:
+                        await command("send_event", event_id=event_id, param=param, expected_round=current_round)
+                    await until_packets(packets, first, "Event", lambda data: data == wire, client_id=client_id)
+                    if event_id == 2:
+                        accepted.append(name)
+                    await observe(step, **({"runeEventSummary": name + "$"} if event_id == 4 else {}))
+                    deliveries.append({"seat": robot, "step": step, "wire": wire})
+
+                async def submit_status(step, team, action, feedback, expected_wire, *, status=2, ok=True):
                     first = len(packets)
                     if browser:
                         await submit_form(url, directory, {"step": step, "robot": robot, "team": team, "action": action,
@@ -83,7 +103,6 @@ async def verify(configuration, evidence, browser):
                     # Observe the next periodic packet after the command receipt so zero-send checks
                     # also cover the broker having had a chance to deliver any queued notification.
                     await until_packets(packets, len(packets), "GameStatus", lambda _: True, client_id=client_id)
-                    await observe(step, stopped=stopped, destroyed=destroyed)
                     sent = [row for row in packets[first:] if row["kind"] == "client-publish" and row["topic"] == "Event"]
                     delivered = [row["hex"] for row in packets[first:] if row["kind"] == "broker-publish"
                                  and row["clientId"] == client_id and row["topic"] == "Event"]
@@ -91,56 +110,82 @@ async def verify(configuration, evidence, browser):
                             f"{client_id}/{step} expected {expected_wire}, got {delivered} ({len(sent)} published)")
                     require(all(row["qos"] == 0 and not row["retain"] for row in sent),
                             f"Unexpected Event publish flags: {sent}")
+                    if expected_wire:
+                        accepted.append(enemy_name)
+                    await observe(step)
                     actions.append({"seat": robot, "step": step, "outpost": team, "wire": delivered})
 
                 await until_packets(packets, first, "RobotStaticStatus", lambda wire:
                                     RobotStaticStatus.FromString(bytes.fromhex(wire)).robot_id == robot,
                                     client_id=client_id)
                 await observe("matching static identity reached the seat before its first event")
-                await command("send_event", event_id=2, param=destroyed_param, expected_round=current_round)
-                await observe("destruction alone does not imply a stop", destroyed=True)
+                await trigger_notice(home_destroyed, "destruction alone does not imply a stop")
                 await broker.internal_message_broadcast("Event", bytes.fromhex("080c120131"), qos=0)
-                await observe("a valued stop is rejected before the first valid notice", destroyed=True,
+                await observe("a valued stop is rejected before the first valid notice",
                               diagnosticLabel="Event.*坏包.*对方前哨站停转事件")
-                await submit_status("own-stop", own, "stop", "己方前哨站", [], stopped=False)
-                await submit_status("opponent-stop", opponent, "stop", "已提交事件 12", [STOPPED], stopped=True)
-                await submit_status("repeat-stop", opponent, "stop", "已处于停转状态", [], stopped=True)
-                await submit_status("repeat-via-status", opponent, "set", "已处于停转状态", [], stopped=True)
-                await submit_status("reject-rotation", opponent, "set", "当局不能恢复旋转", [],
-                                    stopped=True, status=1, ok=False)
-                for wire, diagnosis in (("080c1000", "param 类型错误"), ("080c1201", "Protobuf")):
+                await submit_status("own-stop", own, "stop", "己方前哨站", [])
+                await submit_status("opponent-stop", opponent, "stop", "已提交事件 12", [STOPPED])
+                await submit_status("repeat-stop", opponent, "stop", "已处于停转状态", [])
+                await submit_status("repeat-via-status", opponent, "set", "已处于停转状态", [])
+                await submit_status("reject-rotation", opponent, "set", "当局不能恢复旋转", [], status=1, ok=False)
+                for index, case in enumerate([away_destroyed, home_destroyed, away_destroyed,
+                                              home_destroyed, away_destroyed], start=3):
+                    await trigger_notice(case, f"accepted notice {index} in local arrival order")
+                await trigger_notice(SMALL_RUNE, "unrelated valid event updates its own row with history full")
+                for wire, diagnosis in (("080c1000", "param 类型错误"), ("080c1201", "Protobuf"),
+                                        ("080212023130", '"10"')):
                     await broker.internal_message_broadcast("Event", bytes.fromhex(wire), qos=0)
-                    await observe("bad wire " + wire + " preserves both notifications", stopped=True, destroyed=True,
+                    await observe("bad wire " + wire + " preserves the full list and both summaries",
                                   diagnosticLabel="Event.*坏包.*" + diagnosis)
 
                 current_round += 1
                 await command("set_round_config", current_round=current_round, total_rounds=5)
-                await observe("round change clears both notices")
+                accepted.clear()
+                await observe("round change clears history and both notices")
                 await broker.internal_message_broadcast("Event", bytes.fromhex(EXPLICIT_EMPTY), qos=0)
-                await observe("explicitly empty string is a valid stop in the new round", stopped=True)
-                await submit_status("new-round-via-status", opponent, "set", "已提交事件 12", [STOPPED],
-                                    stopped=True, destroyed=False)
+                accepted.append(enemy_name)
+                await observe("explicitly empty string is a valid stop in the new round")
+                await submit_status("new-round-via-status", opponent, "set", "已提交事件 12", [STOPPED])
+
+                # Deliver a burst without observing the window or waiting for a GUI refresh between packets.
+                first = len(packets)
+                burst = [home_destroyed[2], STOPPED, away_destroyed[2], "080c1201", home_destroyed[2],
+                         SMALL_RUNE[2], STOPPED, away_destroyed[2]]
+                for wire in burst:
+                    await broker.internal_message_broadcast("Event", bytes.fromhex(wire), qos=0)
+                rows = await until_packets(packets, first, "Event", lambda _: True, len(burst), client_id=client_id)
+                require([row["hex"] for row in rows] == burst, f"Unexpected burst delivery order for {robot}")
+                accepted.extend([home_destroyed[3], enemy_name, away_destroyed[3],
+                                 home_destroyed[3], enemy_name, away_destroyed[3]])
+                await observe("interleaved burst retains the five latest valid outpost notifications")
+                await asyncio.sleep(3.5)
+                await observe("event silence preserves all five entries")
                 first = len(packets)
                 await broker._sessions[client_id][1].writer.close()
-                await observe("reconnect clears the non-retained notice")
+                accepted.clear()
+                await observe("reconnect clears the non-retained history")
                 require(any(row["kind"] == "connect" and row["clientId"] == client_id
                             for row in packets[first:]), f"{client_id} has not established a new MQTT connection")
                 await broker.internal_message_broadcast("Event", bytes.fromhex(STOPPED), qos=0)
-                await observe("omitted parameter starts this connection's first notice", stopped=True)
+                accepted.append(enemy_name)
+                await observe("omitted parameter starts this connection's first notice")
                 if robot == 3:
                     await command("set_current_robot", robot_id=103)
                     await window.observe("blue static identity clears the old red seat",
+                                         outpostHistorySummary="^等待本机器人身份$",
                                          stoppedOutpostEventStatus="等待本机器人身份", stoppedOutpostEventSummary="^$")
                     first = len(packets)
                     await broker.internal_message_broadcast("Event", bytes.fromhex(STOPPED), qos=0)
                     await until_packets(packets, first, "Event", lambda wire: wire == STOPPED, client_id=client_id)
                     await window.observe("a delivered stop cannot populate the mismatched red seat",
+                                         outpostHistorySummary="^等待本机器人身份$",
                                          stoppedOutpostEventStatus="等待本机器人身份", stoppedOutpostEventSummary="^$")
                     await command("set_current_robot", robot_id=3)
+                    accepted.clear()
                     await observe("returning red identity does not recover the blue event")
                 await window.action("stopButton")
                 await window.observe("manual stop clears the stop notice", connectionValue="已停止",
-                                     stoppedOutpostEventSummary="^$")
+                                     stoppedOutpostEventSummary="^$", outpostHistorySummary="^等待本机器人身份$")
             with exclusive_udp(udp):
                 pass
             client_log, = directory.glob("client-*.jsonl")
@@ -158,9 +203,11 @@ async def verify(configuration, evidence, browser):
                 f"Unexpected subscription set across the two connections for {robot}")
         require(not any(row["kind"] == "client-publish" for row in rows), f"Read-only seat {robot} published")
     publications = [row for row in packets if row["kind"] == "client-publish" and row["topic"] == "Event"]
-    expected_count = 2 + sum(len(action["wire"]) for action in actions)  # Includes the two destruction controls.
+    expected_count = len(deliveries) + sum(len(action["wire"]) for action in actions)
     require(len(publications) == expected_count, f"Unexpected total Event publications: {len(publications)}")
-    return {"statusActions": actions, "qtConnections": 4, "clientBusinessPublishes": 0}
+    require(all(row["qos"] == 0 and not row["retain"] for row in publications), "Unexpected Event flags")
+    return {"statusActions": actions, "formNotifications": deliveries, "capacity": 5,
+            "qtConnections": 4, "clientBusinessPublishes": 0}
 
 
 if __name__ == "__main__":
@@ -176,7 +223,7 @@ if __name__ == "__main__":
     try:
         result.update(asyncio.run(verify(args.configuration, evidence, args.browser)))
         result["passed"] = True
-        print("PASS: both infantry perspectives, outpost controls, exact publications, bad packets and session resets.")
+        print("PASS: both seats, ordered five-entry history, overflow, mixed bursts, invalid events and session resets.")
     except Exception:
         result["error"] = traceback.format_exc()
         print(result["error"], file=sys.stderr)
