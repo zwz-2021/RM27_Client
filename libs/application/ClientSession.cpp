@@ -232,6 +232,11 @@ void ClientSession::acceptEvent(const domain::EventData &event, qint64 receivedA
         clearEventDiagnostic();
         return;
     }
+    if (event.isOpponentOutpostStop()) {
+        basicState_.receivedOpponentOutpostStop = true;
+        clearEventDiagnostic();
+        return;
+    }
     if (const auto result = event.largeRuneResult()) {
         basicState_.lastLargeRuneResult = result;
         clearEventDiagnostic();

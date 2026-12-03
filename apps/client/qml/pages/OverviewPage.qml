@@ -357,6 +357,23 @@ ScrollView {
         }
         Label {
           Layout.fillWidth: true
+          objectName: "stoppedOutpostEventStatus"
+          Accessible.id: objectName
+          text: "最近一次对方前哨站停转 · " + root.viewModel.stoppedOutpostEventStatus
+          font.bold: true
+          wrapMode: Text.Wrap
+        }
+        Label {
+          Layout.fillWidth: true
+          objectName: "stoppedOutpostEventSummary"
+          Accessible.id: objectName
+          visible: text.length > 0
+          text: root.viewModel.stoppedOutpostEventSummary
+          textFormat: Text.PlainText
+          wrapMode: Text.Wrap
+        }
+        Label {
+          Layout.fillWidth: true
           objectName: "outpostEventStatus"
           Accessible.id: objectName
           text: "最近一次前哨阵地控制变化 · " + root.viewModel.outpostEventStatus

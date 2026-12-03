@@ -23,6 +23,7 @@ struct BasicState {
     BasicSample<GlobalSpecialMechanismData> globalSpecialMechanism;
     BasicSample<EventData> event;
     std::optional<Team> lastDestroyedOutpost;
+    bool receivedOpponentOutpostStop = false;
     std::optional<EventData> lastOutpostEvent;
     std::optional<EventData> lastBaseEvent;
     std::optional<RuneSize> lastActivatedRune;
@@ -32,6 +33,7 @@ struct BasicState {
     {
         event = {};
         lastDestroyedOutpost.reset();
+        receivedOpponentOutpostStop = false;
         lastOutpostEvent.reset();
         lastBaseEvent.reset();
         lastActivatedRune.reset();

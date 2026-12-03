@@ -1,5 +1,42 @@
 # 模拟器与 Qt 客户端手动联测
 
+## 手测对方前哨站停转通知（T-025）
+
+在项目根目录打开两个 PowerShell 窗口。首次安装模拟器依赖时先运行 `.\simulator\scripts\start.ps1 -Install`。若使用项目附带的 MQTT Broker，先启动 Docker Desktop。已有本地 Broker 时可直接复用。
+
+第一个窗口启动红方 3 号模拟器。
+
+```powershell
+.\simulator\scripts\start.ps1 -CurrentRobotId 3
+```
+
+第二个窗口构建并启动步兵客户端。
+
+```powershell
+.\scripts\run.ps1 -Configuration Release -ConfigFile configs/infantry.example.json
+```
+
+1. 打开[模拟器网页](http://127.0.0.1:8000)，确认顶部是红 3。Qt 工作台应显示“订阅就绪”、身份 ID 3，“最近一次对方前哨站停转”应为“未收到”。
+2. 在网页的“前哨站血量”选择红方，点“前哨站停转”。网页会提示己方已停转，Qt 仍显示“未收到”。选蓝方再点一次，Qt 应显示 **蓝方前哨站停转**。保持蓝方再点一次，网页会提示已经停转。
+3. 在“全局事件通知”选择“前哨站被摧毁”和红方前哨，点“触发一次事件”。工作台应同时保留 **红方前哨站被摧毁** 和 **蓝方前哨站停转**。在“局次与流程”选另一局，点“应用局次”，这两条通知都应回到“未收到”。等新局状态同步，可再对蓝方点一次停转。
+4. 要看蓝方视角，关闭客户端，在网页顶部选蓝 103，并切到一个新局。在第二个窗口执行下方命令。命令从示例生成一份本地配置。等 Qt 显示 ID 103 后，对红方前哨点停转，应显示 **红方前哨站停转**。
+
+```powershell
+$blue = Get-Content -Raw -Encoding UTF8 configs/infantry.example.json | ConvertFrom-Json
+$blue.mqtt.robotId = 103
+$blueConfig = Join-Path (Get-Location) 'configs/local-infantry-103.json'
+[IO.File]::WriteAllText($blueConfig, ($blue | ConvertTo-Json -Depth 8))
+.\scripts\run.ps1 -Configuration Release -SkipBuild -ConfigFile $blueConfig
+```
+
+5. 关闭客户端。如果模拟器由这次手测启动，运行 `.\simulator\scripts\stop.ps1`。
+
+已有 Release 构建、模拟器测试依赖、Edge 和可供 Node 加载的 `playwright-core` 时，可自动复验两席的网页操作、实际 MQTT 报文、换局与重连。脚本自行分配临时端口。
+
+```powershell
+.\simulator\.venv\Scripts\python.exe tests/check_outpost_stopped.py --configuration Release --browser
+```
+
 ## 手测前哨站被摧毁通知（T-025）
 
 在项目根目录打开两个 PowerShell 窗口。模拟器可复用本机 MQTT Broker，使用项目提供的 Broker 时先启动 Docker Desktop。首次安装依赖时，先运行 `.\simulator\scripts\start.ps1 -Install`，待安装结束后再运行下方启动命令。

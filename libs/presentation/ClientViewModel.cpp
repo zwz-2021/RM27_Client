@@ -577,6 +577,20 @@ QString ClientViewModel::destroyedOutpostEventSummary() const
     return *team == domain::Team::Red ? QStringLiteral("红方前哨站被摧毁") : QStringLiteral("蓝方前哨站被摧毁");
 }
 
+QString ClientViewModel::stoppedOutpostEventStatus() const
+{
+    const auto &state = session_.basicState();
+    return eventStatus(state, state.receivedOpponentOutpostStop);
+}
+
+QString ClientViewModel::stoppedOutpostEventSummary() const
+{
+    if (!session_.basicState().receivedOpponentOutpostStop) return {};
+    const auto receiver = domain::identifyRobot(static_cast<std::uint32_t>(session_.robotId()));
+    if (!receiver) return QStringLiteral("对方前哨站停转");
+    return receiver->team == domain::Team::Red ? QStringLiteral("蓝方前哨站停转") : QStringLiteral("红方前哨站停转");
+}
+
 QString ClientViewModel::outpostEventStatus() const
 {
     const auto &state = session_.basicState();
@@ -798,6 +812,8 @@ QVariantMap ClientViewModel::basicEvidence() const
             {QStringLiteral("mechanismStatus"), mechanismStatusText()}, {QStringLiteral("mechanismSummary"), mechanismSummary()},
             {QStringLiteral("destroyedOutpostEventStatus"), destroyedOutpostEventStatus()},
             {QStringLiteral("destroyedOutpostEventSummary"), destroyedOutpostEventSummary()},
+            {QStringLiteral("stoppedOutpostEventStatus"), stoppedOutpostEventStatus()},
+            {QStringLiteral("stoppedOutpostEventSummary"), stoppedOutpostEventSummary()},
             {QStringLiteral("outpostEventStatus"), outpostEventStatus()}, {QStringLiteral("outpostEventSummary"), outpostEventSummary()},
             {QStringLiteral("baseEventStatus"), baseEventStatus()}, {QStringLiteral("baseEventSummary"), baseEventSummary()},
             {QStringLiteral("runeEventStatus"), runeEventStatus()}, {QStringLiteral("runeEventSummary"), runeEventSummary()},

@@ -19,6 +19,23 @@ async function operateOutpostHp(page, values, capture) {
     }
 }
 
+async function operateOutpostStatus(page, values, capture) {
+    const card = page.locator("#outpost-health");
+    await page.locator(".robot-selector select option:checked").filter({
+        hasText: values.robot === 3 ? "红" : "蓝"
+    }).waitFor({ state: "attached" });
+    assert.equal(await page.locator(".robot-selector select").inputValue(), String(values.robot));
+    await card.getByLabel(values.team === "red" ? "红方" : "蓝方", { exact: true }).check();
+    if (values.action === "stop") {
+        await card.getByRole("button", { name: "前哨站停转", exact: true }).click();
+    } else {
+        await card.getByRole("spinbutton").fill(String(values.status));
+        await card.getByRole("button", { name: "设置前哨站状态", exact: true }).click();
+    }
+    await card.locator("#outpost-status-feedback").filter({ hasText: values.feedback }).waitFor();
+    await card.screenshot({ path: capture.replace(/\.png$/, `-outpost-${values.robot}-${values.step}.png`) });
+}
+
 async function operateRune(page, values, capture) {
     const card = page.locator(".rune-panel");
     await card.getByLabel(values.size === 1 ? "小能量机关" : "大能量机关", { exact: true }).check();
@@ -51,7 +68,7 @@ async function run() {
     const [url, form, capture, fields, mode] = process.argv.slice(2);
     const section = { injury: "#robot-injury-stat", respawn: "#robot-respawn-status",
         mechanism: "#global-special-mechanism", "outpost-event": "#outpost-event-id",
-        "outpost-hp": "#outpost-health", rune: ".rune-panel" }[form];
+        "outpost-hp": "#outpost-health", "outpost-status": "#outpost-health", rune: ".rune-panel" }[form];
     assert.ok(section, "Unknown form " + form);
     const browser = await chromium.launch({ channel: "msedge" });
     let page;
@@ -62,8 +79,9 @@ async function run() {
         await page.goto(url);
         await page.locator(".connection.active").waitFor();
         const values = JSON.parse(fields);
-        if (form === "rune" || form === "outpost-hp") {
+        if (form === "rune" || form === "outpost-hp" || form === "outpost-status") {
             if (form === "rune") await operateRune(page, values, capture);
+            else if (form === "outpost-status") await operateOutpostStatus(page, values, capture);
             else await operateOutpostHp(page, values, capture);
             assert.deepEqual(errors, []);
             return;

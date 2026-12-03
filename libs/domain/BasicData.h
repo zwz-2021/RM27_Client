@@ -159,6 +159,11 @@ struct EventData {
         return std::nullopt;
     }
 
+    bool isOpponentOutpostStop() const
+    {
+        return event_id == 12 && (!param || param->empty());
+    }
+
     std::optional<LargeRuneResult> largeRuneResult() const;
 
     std::optional<RuneSize> activatedRune() const

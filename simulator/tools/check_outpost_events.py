@@ -23,6 +23,7 @@ OUTPOST_WIRES = {
     "red": bytes.fromhex("08 02 12 02 31 31"),
     "blue": bytes.fromhex("08 02 12 03 31 31 31"),
 }
+STOPPED_PACKET = (bytes.fromhex("08 0c"), 0, False)
 
 
 def exercise_outpost_events(url, host, port, _videos):
@@ -30,7 +31,7 @@ def exercise_outpost_events(url, host, port, _videos):
     response.raise_for_status()
     health = response.json()
     assert len(health["basicTopics"]) == 9 and "Event" not in health["basicTopics"]
-    assert health["triggeredTopics"] == {"Event": [2, 3, 4, 5, 6, 7, 8]}
+    assert health["triggeredTopics"] == {"Event": [2, 3, 4, 5, 6, 7, 8, 12]}
     ready = threading.Event()
     subscribed = threading.Event()
     events = queue.Queue()
@@ -95,6 +96,7 @@ def exercise_outpost_events(url, host, port, _videos):
         assert state["lastEventCommand"] == {"event_id": 8, "param": "2"}
         legacy = console.call("referee_command", {"command": "trigger_hero_snipe"}, timeout=5)
         assert not legacy["ok"], legacy
+        check_stopped_outposts(console, events)
         check_outpost_health(console, url, events)
         check_rune_controls(console, url, events)
         check_paho_recovery(host, port, events)
@@ -115,6 +117,21 @@ def exercise_outpost_events(url, host, port, _videos):
             console.disconnect()
         peer.disconnect()
         peer.loop_stop()
+
+
+def check_stopped_outposts(console, events):
+    def command(name, **fields):
+        return console.call("referee_command", {"command": name, "team": "blue", "expected_round": 1,
+                            "expected_robot_id": 1, **fields}, timeout=5)
+
+    for fields in ({"team": "other"}, {"expected_round": 2}, {"expected_robot_id": 103}, {"param": "111"}):
+        assert not command("trigger_outpost_stopped", **fields)["ok"]
+    assert not command("send_event", event_id=12)["ok"]
+    assert command("trigger_outpost_stopped", team="red")["outcome"] == "own_team"
+    assert command("set_outpost_status", status=2)["outcome"] == "published"
+    assert events.get(timeout=4) == STOPPED_PACKET
+    assert command("trigger_outpost_stopped")["outcome"] == "already_stopped"
+    assert not command("set_outpost_status", status=1)["ok"]
 
 
 def check_outpost_health(console, url, events):
@@ -186,7 +203,8 @@ def check_rune_controls(console, url, events):
     assert all(status["features"].values()), status
     assert events.get(timeout=10) == (bytes.fromhex("08 04 12 01 31"), 0, False)
     assert rune_state("red")["rune_status"] == 3
-    assert events.get(timeout=18) == (OUTPOST_WIRES["blue"], 0, False)
+    assert events.get(timeout=18) == STOPPED_PACKET
+    assert events.get(timeout=6) == (OUTPOST_WIRES["blue"], 0, False)
     snapshot = requests.get(url + "/api/state", timeout=3).json()
     state = snapshot["globalUnitStatus"]
     assert state["blue_outpost_health"] == 0 < state["red_outpost_health"] <= 1000
@@ -241,6 +259,22 @@ def check_paho_recovery(host, port, events):
         fresh = publisher.publish_event(8, "2")
         pump_until(lambda: fresh.is_published() and later.is_published())
         assert events.get(timeout=5) == (bytes.fromhex("08 08 12 01 32"), 0, False)
+        publisher.select_robot(3)
+        publisher.publish_robot_static_status()
+        pump_until(publisher._static_identity_receipt.is_published)
+        publisher.select_robot(103)
+        def stop_red():
+            return publisher.update_outpost_status("red", 2, expected_round=2, expected_robot_id=103)
+        with check.assertRaisesRegex(ValueError, "机器人身份"):
+            stop_red()
+        blocker = publisher.client.publish("rm27_test/hold", b"hold static", qos=1)
+        publisher.publish_robot_static_status()
+        assert not publisher._static_identity_receipt.is_published()
+        with check.assertRaisesRegex(ValueError, "机器人身份"):
+            stop_red()
+        pump_until(lambda: blocker.is_published() and publisher._static_identity_receipt.is_published())
+        assert stop_red() == "published"
+        assert events.get(timeout=5) == STOPPED_PACKET
     finally:
         publisher.disconnect()
 
@@ -276,9 +310,9 @@ class ControlEventChecks(unittest.TestCase):
         direct = [(wire, 0, False) for wire in OUTPOST_WIRES.values()]
         hp_changes = [packet for packet in direct for _ in range(2)]
         self.assertEqual(radar, [], "网页演示触发了旧雷达报文")
-        self.assertEqual(incoming, direct + expected + hp_changes + [(bytes.fromhex(wire), 0, False) for wire in
+        self.assertEqual(incoming, direct + expected + [STOPPED_PACKET] + hp_changes + [(bytes.fromhex(wire), 0, False) for wire in
                                                ("0803120631302c392e36", "0804120132", "0804120131",
-                                                "0804120131", "08021203313131", "08021203313131", "0808120132")])
+                                                "0804120131", "080c", "08021203313131", "08021203313131", "0808120132", "080c")])
 
     def test_outpost_refused_publish_can_retry(self):
         state = StateManager()
@@ -287,7 +321,7 @@ class ControlEventChecks(unittest.TestCase):
         def change(hp):
             return publisher.update_outpost_health("blue", hp, relative=False, expected_round=1)
 
-        state.set_outpost_status(2, "blue")
+        state.update_outpost_status("blue", 2, expected_round=1, expected_robot_id=1, notify_stopped=Mock())
         self.assertFalse(change(500))
         self.assertEqual(state.get_state()["globalUnitStatus"]["blue_outpost_status"], 2)
         with self.assertRaisesRegex(ValueError, "MQTT 未连接"):
@@ -310,7 +344,82 @@ class ControlEventChecks(unittest.TestCase):
         publisher._publish_pending_events()
         publisher.client.publish.assert_called_once_with("Event", OUTPOST_WIRES["blue"], qos=0)
         self.assertFalse(change(500))
-        self.assertEqual(state.get_state()["globalUnitStatus"]["blue_outpost_status"], 1)
+        self.assertEqual(state.get_state()["globalUnitStatus"]["blue_outpost_status"], 2)
+
+    def test_stop_requires_current_broker_identity(self):
+        state = StateManager()
+        publisher = MQTTPublisher(state)
+        publisher.connected = True
+        publisher.client = Mock()
+        publisher.client.publish.return_value.rc = mqtt.MQTT_ERR_SUCCESS
+        publisher._publish_game_status(state.get_state())
+        publisher.select_robot(3)
+        publisher.publish_robot_static_status()
+        publisher.select_robot(103)
+
+        def stop():
+            return publisher.update_outpost_status("red", 2, expected_round=1, expected_robot_id=103)
+
+        with self.assertRaisesRegex(ValueError, "机器人身份"):
+            stop()
+        snapshot = state.get_state()
+        snapshot["robotStaticStatus"]["robot_id"] = 3
+        publisher.publish_robot_static_status(snapshot)
+        with self.assertRaisesRegex(ValueError, "机器人身份"):
+            stop()
+        receipt = Mock(rc=mqtt.MQTT_ERR_SUCCESS)
+        receipt.is_published.return_value = False
+        publisher.client.publish.return_value = receipt
+        publisher.publish_robot_static_status()
+        with self.assertRaisesRegex(ValueError, "机器人身份"):
+            stop()
+        receipt.is_published.return_value = True
+        later = Mock(rc=mqtt.MQTT_ERR_SUCCESS)
+        later.is_published.return_value = False
+        publisher.client.publish.return_value = later
+        publisher.publish_robot_static_status()
+        publisher.client.publish.return_value = Mock(rc=mqtt.MQTT_ERR_NO_CONN)
+        with self.assertRaisesRegex(ValueError, "MQTT 未接受"):
+            stop()
+        self.assertEqual(state.get_state()["globalUnitStatus"]["red_outpost_status"], 1)
+        publisher.client.publish.return_value = later
+        self.assertEqual(stop(), "published")
+        publisher.client.publish.assert_called_with("Event", STOPPED_PACKET[0], qos=0)
+        self.assertEqual(stop(), "already_stopped")
+        publisher._on_connect(publisher.client, None, {}, 0)
+        self.assertIsNone(publisher._static_identity_receipt)
+
+    def test_failed_demo_stop_needs_explicit_current_retry(self):
+        for next_action in ("retry", "switch", "new_round", "destroy"):
+            with self.subTest(next_action=next_action):
+                state = StateManager()
+                publisher = MQTTPublisher(state)
+                publisher.select_robot(3)
+                publisher.client = Mock()
+                engine = MatchSimulationEngine(state, mqtt_publisher=publisher, clock=lambda: 0)
+                engine.control("start", features={"hp": False})
+                engine.tick(now=66)
+                ticket = state.pending_outpost_stops["blue"]
+                publisher.connected = True
+                publisher.client.publish.return_value.rc = mqtt.MQTT_ERR_SUCCESS
+                publisher._publish_game_status(state.get_state())
+                publisher.publish_robot_static_status()
+                publisher.client.publish.reset_mock()
+                engine.tick(now=67)
+                publisher.client.publish.assert_not_called()
+                if next_action == "retry":
+                    self.assertEqual(publisher.update_outpost_status(
+                        "blue", 2, expected_round=1, expected_robot_id=3), "published")
+                    publisher.client.publish.assert_called_once_with("Event", STOPPED_PACKET[0], qos=0)
+                elif next_action == "switch":
+                    publisher.select_robot(103)
+                elif next_action == "new_round":
+                    state.set_round_config(current_round=2)
+                else:
+                    publisher.update_outpost_health("blue", 0, relative=False, expected_round=1)
+                publisher.client.publish.reset_mock()
+                self.assertFalse(publisher.publish_demo_outpost_stop("blue", ticket))
+                publisher.client.publish.assert_not_called()
 
     def test_demo_outpost_transition(self):
         for robot, events, hp, already_zero, offline, expected in (

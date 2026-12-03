@@ -1,6 +1,7 @@
 #include "BasicCodec.h"
 #include "rm27_base.pb.h"
 
+#include <google/protobuf/unknown_field_set.h>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <array>
@@ -343,6 +344,8 @@ QString validateEvent(const domain::EventData &value)
             reason = QStringLiteral("基地阵地事件缺少 param");
         else if (!value.positionControl())
             reason = QStringLiteral("基地阵地事件 param 应为字符串 1 或 2");
+    } else if (value.event_id == 12 && !value.isOpponentOutpostStop()) {
+        reason = QStringLiteral("对方前哨站停转事件应无参数");
     }
     if (reason.isEmpty()) return {};
 
@@ -407,6 +410,16 @@ DecodeResult parse(const QByteArray &payload)
     if constexpr (std::is_same_v<Wire, wire::GlobalSpecialMechanism>) {
         if (message.mechanism_id_size() != message.mechanism_time_sec_size())
             return {std::nullopt, QStringLiteral("机制编号与时间的数组长度不一致。")};
+    } else if constexpr (std::is_same_v<Wire, wire::Event>) {
+        if (message.event_id() == 12) {
+            // Protobuf treats a field with the wrong wire type as unknown.
+            // For this no-parameter report, that would look like an omitted field.
+            const auto &unknown = message.GetReflection()->GetUnknownFields(message);
+            for (int i = 0; i < unknown.field_count(); ++i) {
+                if (unknown.field(i).number() == wire::Event::kParamFieldNumber)
+                    return {std::nullopt, QStringLiteral("对方前哨站停转事件 param 类型错误，应为可省略的字符串。")};
+            }
+        }
     }
     domain::BasicMessage result = fromWire(message);
     const auto error = validate(result);

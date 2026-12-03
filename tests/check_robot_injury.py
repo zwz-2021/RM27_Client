@@ -29,11 +29,11 @@ VALUES = dict(zip(FIELDS, (36, 1, 2, 3, 4, 5, 6, 7, 8, 0), strict=True))
 WIRE = "0824100118022003280430053806400748085000"
 
 
-async def until_packets(packets, start, topic, matches, count=1):
+async def until_packets(packets, start, topic, matches, count=1, *, client_id="3"):
     async with asyncio.timeout(8):
         while True:
             rows = [p for p in packets[start:] if p["kind"] == "broker-publish"
-                    and p["clientId"] == "3" and p["topic"] == topic and matches(p["hex"])]
+                    and p["clientId"] == client_id and p["topic"] == topic and matches(p["hex"])]
             if len(rows) >= count:
                 return rows
             await asyncio.sleep(.05)

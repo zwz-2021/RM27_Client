@@ -189,6 +189,18 @@ void checkEvents()
               "outpost destruction encoding matches fixed bytes");
     }
 
+    // §2.2.7: event 12 has no argument. Preserve the optional string's presence.
+    for (auto hex : {"080c", "080c1200"}) {
+        const auto event = decoded<domain::EventData>("Event", hex);
+        check(event.isOpponentOutpostStop() && event.param.has_value() == (QByteArray(hex) == "080c1200")
+              && !event.destroyedOutpostTeam(), "accept absent or explicitly empty stop parameter");
+        check(protocol::encode(event).payload == QByteArray::fromHex(hex), "preserve stop notification bytes");
+    }
+    check(!protocol::encode(domain::EventData{12, "111"}).error.isEmpty(),
+          "a stop notification cannot carry an absolute outpost ID");
+    check(decoded<domain::EventData>("Event", "080c1801").isOpponentOutpostStop(),
+          "unrelated unknown fields do not change a valid stop notification");
+
     // §2.2.7 supplies "10,9.6"; the remaining fixed bytes exercise scoring boundaries.
     const struct ResultFixture { const char *hex; const char *param; unsigned arms; const char *rings; } results[] = {
         {"0803120631302c392e36", "10,9.6", 10, "9.6"},
@@ -248,6 +260,7 @@ void checkEvents()
         check(encoded.topic == topic && encoded.payload == bytes, "position event encoding matches fixed bytes");
     }
     for (auto hex : {"", "120134", "0802", "08021200", "080212023130", "08021203313130",
+                     "080c120131", "080c120120", "080c120100", "080c1000", "080c12001000", "080c1201",
                      "08021203303131", "08021203313120", "0802120531312c3131", "0802100b", "080212033131",
                      "0805", "08061200", "0805120130", "0806120135",
                      "080612023031", "080512023120", "08051203312c32", "08051003", "0806120231",

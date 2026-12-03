@@ -160,16 +160,19 @@ static void checkEvents()
     session.start();
     const domain::EventData red{5, "1"}, blue{6, "4"};
     const domain::EventData redDestroyed{2, "11"}, blueDestroyed{2, "111"};
+    const domain::EventData stopped{12, std::nullopt};
     const domain::EventData redBase{7, "2"}, blueBase{8, "1"};
     const domain::EventData smallRune{4, "1"}, largeRune{4, "2"};
     const domain::EventData runeResult{3, "10,9.6"};
     const auto &state = session.basicState();
     const auto eventsCleared = [&] {
-        return !state.event.value && !state.lastDestroyedOutpost && !state.lastOutpostEvent && !state.lastBaseEvent
+        return !state.event.value && !state.lastDestroyedOutpost && !state.receivedOpponentOutpostStop
+               && !state.lastOutpostEvent && !state.lastBaseEvent
                && !state.lastActivatedRune && !state.lastLargeRuneResult;
     };
     const auto sendAll = [&] {
         source.send(redDestroyed);
+        source.send(stopped);
         source.send(red);
         source.send(redBase);
         source.send(smallRune);
@@ -193,6 +196,12 @@ static void checkEvents()
     source.send(redDestroyed, 5000);
     require(state.lastDestroyedOutpost == domain::Team::Red && !state.event.stale
             && state.lastOutpostEvent->event_id == 5, "outpost destruction expired or replaced position control");
+    require(!state.receivedOpponentOutpostStop, "other outpost reports fabricated a stop notification");
+    source.send(stopped, 5000);
+    source.send(domain::EventData{12, ""}, 5000);
+    require(state.receivedOpponentOutpostStop && !state.event.stale && state.event.value->param == ""
+            && state.lastDestroyedOutpost == domain::Team::Red && state.lastOutpostEvent->event_id == 5,
+            "repeated stop notifications expired or changed other outpost reports");
     source.send(redBase, 5000);
     require(state.lastBaseEvent && state.lastBaseEvent->positionControl() == domain::PositionControl::BlueTemporary
             && !state.event.stale && state.lastOutpostEvent->event_id == 5, "base trigger replaced the outpost");
@@ -237,11 +246,14 @@ static void checkEvents()
     source.send(domain::EventData{10, std::nullopt});
     require(state.event.value->event_id == 10 && state.lastOutpostEvent->event_id == 6
             && state.lastBaseEvent->event_id == 8 && state.lastActivatedRune == domain::RuneSize::Large
-            && state.lastDestroyedOutpost == domain::Team::Blue
+            && state.lastDestroyedOutpost == domain::Team::Blue && state.receivedOpponentOutpostStop
             && session.diagnostic().contains("尚未展示"), "unimplemented event overwrote a notification");
     source.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：缺少参数"));
     source.send(blueDestroyed);
     require(session.diagnostic().isEmpty(), "valid outpost destruction retained an event diagnostic");
+    source.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：意外参数"));
+    source.send(stopped);
+    require(session.diagnostic().isEmpty(), "valid stop notification retained an event diagnostic");
     source.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：缺少参数"));
     source.send(runeResult);
     require(session.diagnostic().isEmpty(), "corrected event retained prior event diagnostic");
@@ -251,7 +263,8 @@ static void checkEvents()
     source.send(domain::GameData{});
     game.current_round = 0;
     source.send(game);
-    require(state.lastDestroyedOutpost && state.lastOutpostEvent && state.lastBaseEvent && state.lastActivatedRune && state.lastLargeRuneResult,
+    require(state.lastDestroyedOutpost && state.receivedOpponentOutpostStop && state.lastOutpostEvent
+            && state.lastBaseEvent && state.lastActivatedRune && state.lastLargeRuneResult,
             "partial round report erased event");
     game.current_round = 2;
     source.send(game);

@@ -543,8 +543,8 @@
                     <div id="outpost-health" class="unit-card">
                         <h4>前哨站血量</h4>
                         <div class="team-selector">
-                            <label><input type="radio" value="red" v-model="outpostTeam" @change="outpostHealthFeedback = ''"> 红方</label>
-                            <label><input type="radio" value="blue" v-model="outpostTeam" @change="outpostHealthFeedback = ''"> 蓝方</label>
+                            <label><input type="radio" value="red" v-model="outpostTeam" @change="changeOutpostTeam"> 红方</label>
+                            <label><input type="radio" value="blue" v-model="outpostTeam" @change="changeOutpostTeam"> 蓝方</label>
                         </div>
                         <div class="hp-bar">
                             <div class="fill" :style="{ width: (getOutpostHp(outpostTeam) / globalUnitStatus.outpost_max_health * 100) + '%' }"></div>
@@ -564,13 +564,14 @@
                         </div>
                         <p role="status" class="hint">{{ outpostHealthFeedback }}</p>
                         <div class="control-line">
-                            <label>前哨站状态设置</label>
-                            <input type="number" v-model.number="outpostStatusForm.status" min="0" max="5" @focus="isEditingOutpostStatusForm=true" @blur="isEditingOutpostStatusForm=false">
+                            <label for="outpost-status-input">前哨装甲当前 {{ getOutpostStatus(outpostTeam) }}，拟设置为</label>
+                            <input id="outpost-status-input" type="number" v-model.number="outpostStatusForm.status" min="0" max="5" @focus="isEditingOutpostStatusForm=true" @blur="isEditingOutpostStatusForm=false">
                         </div>
                         <div class="actions">
-                            <button @click="sendCommand('trigger_outpost_stopped', {team: outpostTeam})">前哨站停转</button>
-                            <button @click="setOutpostStatus(outpostStatusForm.status)">发送状态Mqtt</button>
+                            <button @click="setOutpostStatus('trigger_outpost_stopped', 2)" :disabled="!connected || controlEventBusy">前哨站停转</button>
+                            <button @click="setOutpostStatus('set_outpost_status', outpostStatusForm.status)" :disabled="!connected || controlEventBusy">设置前哨站状态</button>
                         </div>
+                        <p id="outpost-status-feedback" role="status" class="hint">{{ outpostStatusFeedback }}</p>
                     </div>
                 </div>
             </section>
@@ -1110,12 +1111,13 @@
                         <input v-model="eventCommand.param" placeholder="字符串参数，例如 Event 15 填 0~8" @focus="isEditingEventCommand=true" @blur="isEditingEventCommand=false">
                     </div>
                     <div class="actions">
-                        <button id="legacy-event-send" @click="sendEvent()" :disabled="[2, 3, 4, 5, 6, 7, 8].includes(Number(eventCommand.event_id))">发送事件</button>
+                        <button id="legacy-event-send" @click="sendEvent()" :disabled="[2, 3, 4, 5, 6, 7, 8, 12].includes(Number(eventCommand.event_id))">发送事件</button>
                         <button @click="sendEvent(14, '')">Event 14 对方请求四级装配</button>
                         <button @click="sendEvent(15, '0')">Event 15 成功</button>
                         <button @click="sendEvent(15, '7')">Event 15 未检测到能量单元</button>
                     </div>
                     <p v-if="Number(eventCommand.event_id) === 3" class="hint">事件 3 请在<a href="#rune-control">能量机关控制区</a>填写大机关结果并完成激活。</p>
+                    <p v-if="Number(eventCommand.event_id) === 12" class="hint">事件 12 请在<a href="#outpost-health">前哨站状态区</a>选择阵营并设置停转。</p>
                     <p v-if="[2, 4, 5, 6, 7, 8].includes(Number(eventCommand.event_id))" class="hint">事件 2、4 至 8 请在<a href="#outpost-control-event">全局事件通知</a>表单中触发。</p>
                 </div>
             </section>

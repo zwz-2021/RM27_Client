@@ -40,6 +40,7 @@ if (!hasSocketIo || !hasVue) {
         baseTeam: 'red',
         outpostTeam: 'red',
         outpostHealthFeedback: '',
+        outpostStatusFeedback: '',
         runeTeam: 'red',
         runeType: 1,
         dartGateTeam: 'red',
@@ -584,6 +585,7 @@ if (!hasSocketIo || !hasVue) {
         socket.on('connect', () => {
             this.connected = true;
             this.controlEventFeedback = '';
+            this.outpostStatusFeedback = '';
             this.runeFinishFeedback = '';
             this.simulationUiMessage = '';
             this.initCanvas();
@@ -602,6 +604,7 @@ if (!hasSocketIo || !hasVue) {
             this.resetMechanismForm(null, '与模拟器断开，机制计时暂不可保存');
             this.controlEventBusy = false;
             this.outpostHealthFeedback = '与模拟器断开，暂不能修改前哨站血量';
+            this.outpostStatusFeedback = '与模拟器断开，暂不能设置前哨站状态';
             this.controlEventFeedback = '与模拟器断开，暂不能触发事件';
             this.isEditingRuneMetrics = false;
             this.runeFinishFeedback = this.controlEventFeedback;
@@ -619,6 +622,7 @@ if (!hasSocketIo || !hasVue) {
                     this.robotDynamicStatusDirty = false;
                     this.robotModuleStatusDirty = false;
                     this.robotModuleFeedback = '';
+                    this.outpostStatusFeedback = '';
                     this.statusRobotId = incomingRobotId;
                 }
                 this.currentRobotId = incomingRobotId;
@@ -628,6 +632,7 @@ if (!hasSocketIo || !hasVue) {
             if (nextGameStatus.current_round !== this.gameStatus.current_round) {
                 this.controlEventFeedback = '';
                 this.outpostHealthFeedback = '';
+                this.outpostStatusFeedback = '';
                 this.runeFinishFeedback = '';
                 this.isEditingRuneMetrics = false;
             }
@@ -660,7 +665,11 @@ if (!hasSocketIo || !hasVue) {
                 );
             }
 
+            const previousOutpostStatus = this.getOutpostStatus(this.outpostTeam);
             this.globalUnitStatus = this.mergeGlobalUnitStatusPreservingEdits(data.globalUnitStatus || {});
+            if (!this.isEditingOutpostStatusForm && this.getOutpostStatus(this.outpostTeam) !== previousOutpostStatus) {
+                this.outpostStatusForm.status = this.getOutpostStatus(this.outpostTeam);
+            }
             this.refereeInfo = data.refereeInfo || this.refereeInfo;
             this.refereeInfoByTeam = data.refereeInfoByTeam || this.refereeInfoByTeam;
             this.airSupport = Object.assign({}, this.airSupport, data.airSupport || {});
@@ -2059,8 +2068,20 @@ if (!hasSocketIo || !hasVue) {
             this.submitEvent({ command, team: this.outpostTeam, ...fields }, 'outpostHealthFeedback',
                 reply => reply.destroyed ? '血量已归零，已提交事件 2' : '血量已设置，未触发事件');
         },
-        setOutpostStatus(status) {
-            this.sendCommand('set_outpost_status', { status: status, team: this.outpostTeam });
+        changeOutpostTeam() {
+            this.outpostHealthFeedback = '';
+            this.outpostStatusFeedback = '';
+            this.outpostStatusForm.status = this.getOutpostStatus(this.outpostTeam);
+        },
+        setOutpostStatus(command, status) {
+            const feedback = {
+                published: '对方前哨站已停转，已提交事件 12',
+                own_team: '己方前哨站已停转，本席无停转通知',
+                already_stopped: '已处于停转状态，本次未触发事件',
+                updated: '前哨站状态已设置'
+            };
+            this.submitEvent({ command, status, team: this.outpostTeam, expected_robot_id: this.currentRobotId },
+                'outpostStatusFeedback', reply => feedback[reply.outcome]);
         },
         applyScore(team) {
             const key = team === 'blue' ? 'blue_score' : 'red_score';
@@ -2188,6 +2209,8 @@ if (!hasSocketIo || !hasVue) {
                     this.controlEventBusy = false;
                     if (this.gameStatus.current_round !== round) return;
                     if (feedback === 'outpostHealthFeedback' && payload.team !== this.outpostTeam) return;
+                    if (feedback === 'outpostStatusFeedback' &&
+                        (payload.team !== this.outpostTeam || payload.expected_robot_id !== this.currentRobotId)) return;
                     if (payload.command === 'finish_activate_rune' &&
                         (payload.team !== this.runeTeam || payload.rune_type !== this.runeType)) return;
                     if (error || !reply?.ok) {
@@ -2199,7 +2222,7 @@ if (!hasSocketIo || !hasVue) {
         },
         sendEvent(eventId = null, param = null) {
             const resolvedEventId = eventId === null ? this.eventCommand.event_id : eventId;
-            if ([2, 3, 4, 5, 6, 7, 8].includes(Number(resolvedEventId))) return;
+            if ([2, 3, 4, 5, 6, 7, 8, 12].includes(Number(resolvedEventId))) return;
             const resolvedParam = param === null ? this.eventCommand.param : param;
             this.eventCommand.event_id = Number(resolvedEventId);
             this.eventCommand.param = String(resolvedParam ?? '');

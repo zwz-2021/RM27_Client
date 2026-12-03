@@ -63,6 +63,8 @@ class StateManager:
         self.game_status = self._create_game_status_state()
         self.global_logistics_status = self._create_global_logistics_status_state()
         self.global_unit_status = self._create_global_unit_status_state()
+        self.stopped_outposts = set()
+        self.pending_outpost_stops = {}
 
         self._reset_rune_states()
 
@@ -947,6 +949,8 @@ class StateManager:
         self.global_unit_status["blue_outpost_health"] = self.OUTPOST_HP_MAX
         self.global_unit_status["red_outpost_status"] = 1
         self.global_unit_status["blue_outpost_status"] = 1
+        self.stopped_outposts.clear()
+        self.pending_outpost_stops.clear()
         self.global_unit_status["red_outpost_destroyed"] = False
         self.global_unit_status["blue_outpost_destroyed"] = False
         self.global_unit_status["total_damage_red"] = 0
@@ -1300,6 +1304,7 @@ class StateManager:
         with self.lock:
             if self.current_robot_id != rid:
                 self.life_form_generation += 1
+                self.pending_outpost_stops.clear()
             if (self.current_robot_id >= 100) != (rid >= 100):
                 self.mechanism_form_generation += 1
             self.current_robot_id = rid
@@ -1780,8 +1785,10 @@ class StateManager:
             status_key = f"{team}_outpost_status"
             if destroyed:
                 self.global_unit_status[status_key] = 3
+                self.stopped_outposts.add(team)
+                self.pending_outpost_stops.pop(team, None)
             elif previous == 0 and hp > 0:
-                self.global_unit_status[status_key] = 1
+                self.global_unit_status[status_key] = 2 if team in self.stopped_outposts else 1
             self.global_unit_status[key] = hp
             self.global_unit_status[f"{team}_outpost_destroyed"] = hp == 0
             if team == "red":
@@ -1790,23 +1797,49 @@ class StateManager:
             self.log("Referee", f"Outpost HP ({team}): {previous} -> {hp}")
             return destroyed
 
-    def set_outpost_status(self, status, team=None):
-        """设置前哨站状态码
-        0: 无敌
-        1: 存活，解除无敌，中部装甲旋转
-        2: 存活，解除无敌，中部装甲停转
-        3: 被击毁，不可重建
-        4: 被击毁，可重建
-        5: 被击毁，重建中
-        """
+    def update_outpost_status(self, team, status, *, expected_round, expected_robot_id, notify_stopped):
+        """更新前哨装甲的模拟状态；阵地控制由独立的协议字段表示。"""
         with self.lock:
-            team_name = self._normalize_team(team)
-            if team_name == "blue":
-                self.global_unit_status["blue_outpost_status"] = status
-            else:
-                self.global_unit_status["red_outpost_status"] = status
+            if team not in self.TEAM_NAMES:
+                raise ValueError("请选择红方或蓝方前哨站")
+            if type(expected_round) is not int or expected_round != self.game_status["current_round"]:
+                raise ValueError("请核对当前局次后重新设置前哨站")
+            if type(expected_robot_id) is not int or expected_robot_id != self.current_robot_id:
+                raise ValueError("请核对当前机器人身份后重新设置前哨站")
+            status = self._check_basic_uint(status, "前哨站模拟状态", 5)
+            key = f"{team}_outpost_status"
+            result = "updated"
+            if status == 2:
+                if team in self.pending_outpost_stops and team != self._current_team_name():
+                    notify_stopped(expected_round)
+                    del self.pending_outpost_stops[team]
+                    return "published"
+                if self.global_unit_status[f"{team}_outpost_health"] == 0 or self.global_unit_status[key] >= 3:
+                    raise ValueError("前哨站已被摧毁，无法设置停转")
+                if team in self.stopped_outposts:
+                    return "already_stopped"
+                if team != self._current_team_name():
+                    notify_stopped(expected_round)
+                    result = "published"
+                else:
+                    result = "own_team"
+                self.stopped_outposts.add(team)
+            elif status <= 1 and team in self.stopped_outposts:
+                raise ValueError("前哨站已停转，当局不能恢复旋转")
+            self.global_unit_status[key] = status
+            if team == "red":
                 self.global_unit_status["outpost_status"] = status
-            self.log("Referee", f"Set Outpost Status ({team_name}): {status}")
+            self.log("Referee", f"Set Outpost Status ({team}): {status} ({result})")
+            return result
+
+    def publish_pending_outpost_stop(self, team, ticket, notify_stopped):
+        with self.lock:
+            # A reset or another submission may have consumed this particular transition.
+            if self.pending_outpost_stops.get(team) is not ticket or team == self._current_team_name():
+                return False
+            notify_stopped(self.game_status["current_round"])
+            del self.pending_outpost_stops[team]
+            return True
 
     def set_score(self, team, score):
         with self.lock:
@@ -1864,6 +1897,12 @@ class StateManager:
             else:
                 next_round = max(1, min(int(current_round), next_total))
             if next_round != previous_round:
+                for team in self.stopped_outposts:
+                    if self.global_unit_status[f"{team}_outpost_status"] == 2:
+                        self.global_unit_status[f"{team}_outpost_status"] = 1
+                self.global_unit_status["outpost_status"] = self.global_unit_status["red_outpost_status"]
+                self.stopped_outposts.clear()
+                self.pending_outpost_stops.clear()
                 self._reset_life_fixtures_locked()
                 self._clear_mechanism_samples_locked()
                 self._reset_rune_states()
@@ -2570,6 +2609,8 @@ class StateManager:
                     current_health[index] = hp
 
             notifications = []
+            stopped_before_frame = self.stopped_outposts.copy()
+            pending_stop = None
             destroyed_outposts = []
             structure = dict(structure_health or {})
             if structure:
@@ -2600,8 +2641,14 @@ class StateManager:
                         destroyed_outposts.append(team)
                 if red_outpost <= 0:
                     red_outpost_status = 3
+                elif red_outpost_status == 2 or "red" in self.stopped_outposts:
+                    red_outpost_status = 2
+                    self.stopped_outposts.add("red")
                 if blue_outpost <= 0:
                     blue_outpost_status = 3
+                elif blue_outpost_status == 2 or "blue" in self.stopped_outposts:
+                    blue_outpost_status = 2
+                    self.stopped_outposts.add("blue")
                 self.global_unit_status.update(
                     {
                         "red_outpost_health": red_outpost,
@@ -2656,8 +2703,9 @@ class StateManager:
                 }
                 if queued_event["key"] == "rune_activated":
                     notifications.append((queued_event["id"], queued_event["param"]))
-                self.event_queue.append(queued_event)
                 event_key = queued_event["key"]
+                if event_key != "outpost_stopped":
+                    self.event_queue.append(queued_event)
                 event_team = queued_event["team"] or self._current_team_name()
                 target_team = queued_event["target_team"] or event_team
                 if event_key == "rune_activated":
@@ -2682,18 +2730,30 @@ class StateManager:
                             0,
                         )
                     )
-                    if target_health > 0:
+                    if target_health > 0 and self.global_unit_status[f"{target_team}_outpost_status"] < 3:
+                        self.stopped_outposts.add(target_team)
                         self.global_unit_status[f"{target_team}_outpost_status"] = 2
                         if target_team == "red":
                             self.global_unit_status["outpost_status"] = 2
 
             if events_enabled:
+                for team in self.stopped_outposts - stopped_before_frame:
+                    if team != self._current_team_name():
+                        # Unique to this transition even if a demo resets to the same round number.
+                        ticket = object()
+                        self.pending_outpost_stops[team] = ticket
+                        pending_stop = (team, ticket)
+                        self.event_queue.append({"id": 12, "param": "", "type": "match_simulation",
+                                                 "key": "outpost_stopped", "team": team, "target_team": team})
                 # A manual restore between frames can produce another positive-to-zero transition.
                 for team in destroyed_outposts:
                     param = "11" if team == "red" else "111"
                     notifications.append((2, param))
                     self.event_queue.append({"id": 2, "param": param, "type": "match_simulation",
                                              "key": "outpost_destroyed", "team": team, "target_team": team})
+            self.stopped_outposts.update(destroyed_outposts)
+            for team in destroyed_outposts:
+                self.pending_outpost_stops.pop(team, None)
 
             if simulation_status is not None:
                 normalized_status = dict(simulation_status)
@@ -2718,7 +2778,7 @@ class StateManager:
                 self.pending_game_result_reason = "一键赛事演示完成"
                 self.pending_game_result_end_reason = 1
                 self._enqueue_game_result()
-            return self.game_status["current_round"], notifications
+            return self.game_status["current_round"], notifications, pending_stop
 
     def set_robot_position(self, robot_index, x, y, angle=None):
         with self.lock:

@@ -301,7 +301,7 @@ class MatchSimulationEngine:
             current_health = self.state_manager.get_state()["globalUnitStatus"]["robot_health"]
             robot_health = [current_health[index] for index in self._robot_indices]
 
-        frame_round, notifications = self.state_manager.apply_match_simulation_frame(
+        frame_round, notifications, pending_stop = self.state_manager.apply_match_simulation_frame(
             robot_indices=self._robot_indices,
             positions=positions if self._features["positions"] else None,
             robot_health=robot_health if self._features["hp"] else None,
@@ -313,6 +313,20 @@ class MatchSimulationEngine:
             structure_health=structure_health if self._features["hp"] else None,
             simulation_status=status,
         )
+
+        if pending_stop:
+            team, ticket = pending_stop
+            label = f"{self._team_label(team)}前哨站停转"
+            if self.mqtt_publisher is not None:
+                try:
+                    self.mqtt_publisher.publish_demo_outpost_stop(team, ticket)
+                except ValueError as exc:
+                    label += f"（事件 12 未发送：{exc}）"
+                    self.state_manager.log("MatchSimulation", label, "error")
+            self._recent_events.append({
+                "key": "outpost_stopped", "id": "outpost_stopped", "event_id": 12, "param": "",
+                "team": team, "target_team": team, "label": label, "elapsed_sec": round(self._elapsed_sec, 3),
+            })
 
         for event_id, param in notifications:
             if event_id == 2:
@@ -363,7 +377,8 @@ class MatchSimulationEngine:
                 "elapsed_sec": round(self._elapsed_sec, 3),
             })
             due_events.append(event)
-            self._recent_events.append(dict(event))
+            if key != "outpost_stopped":
+                self._recent_events.append(dict(event))
         return due_events
 
     def _current_operator_team(self):

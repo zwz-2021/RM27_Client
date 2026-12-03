@@ -324,9 +324,15 @@ def create_app(args):
                 data.get("team", "red"), data.get("delta" if relative else "hp"),
                 relative=relative, expected_round=data.get("expected_round"))
             details["destroyed"] = destroyed
-        elif cmd == "set_outpost_status":
-            # 设置前哨战状态码
-            state_manager.set_outpost_status(data.get("status", 1), data.get("team", "red"))
+        elif cmd in ("set_outpost_status", "trigger_outpost_stopped"):
+            if mqtt_publisher is None:
+                raise ValueError("MQTT 未启动，无法提交前哨站状态修改")
+            if data.get("param", "") != "":
+                raise ValueError("前哨站停转事件无参数")
+            status = 2 if cmd == "trigger_outpost_stopped" else data.get("status")
+            details["outcome"] = mqtt_publisher.update_outpost_status(
+                data.get("team"), status, expected_round=data.get("expected_round"),
+                expected_robot_id=data.get("expected_robot_id"))
         elif cmd == "adjust_robot_hp":
             # 增减机器人血量
             state_manager.adjust_robot_hp(data.get("robot_id"), data.get("delta", 0))
@@ -554,6 +560,8 @@ def create_app(args):
             param = data.get("param", "")
             if event_id == 3:
                 raise ValueError("请在能量机关控制区填写大机关结果并完成激活")
+            if event_id == 12:
+                raise ValueError("事件 12 无参数，请在前哨站状态区设置指定阵营的停转")
             if event_id in TRIGGERED_EVENT_IDS and type(data.get("expected_round")) is not int:
                 raise ValueError("请使用全局事件通知表单并提交当前局次")
             if mqtt_publisher is None:
@@ -675,9 +683,10 @@ def create_app(args):
                 )
                 await sio.emit("simulation_status", blocked_status, to=sid)
             args.current_robot_id = robot_id
-            state_manager.select_robot(robot_id)
             if mqtt_publisher:
-                mqtt_publisher.current_robot_id = robot_id
+                mqtt_publisher.select_robot(robot_id)
+            else:
+                state_manager.select_robot(robot_id)
             if udp_sender:
                 udp_sender.current_robot_id = robot_id
             state_manager.log(
@@ -760,13 +769,6 @@ def create_app(args):
             state_manager.log("Referee", "Base under attack event sent")
             if mqtt_publisher:
                 mqtt_publisher.publish_event(11, "")
-        elif cmd == "trigger_outpost_stopped":
-            team = _normalize_team_name(data.get("team", "red"))
-            if team != _current_operator_team() :
-                if mqtt_publisher:
-                    mqtt_publisher.publish_event(12, "")
-            # 更新前哨战状态为2（停转状态）
-            state_manager.set_outpost_status(2, team)
         elif cmd == "trigger_air_support_countered":
             team = str(data.get("team", "red")).strip().lower()
             state_manager.counter_air_support(team)

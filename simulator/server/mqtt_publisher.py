@@ -54,7 +54,7 @@ TRIGGERED_EVENT_PARAMS = {
     7: ("1", "2"),
     8: ("1", "2"),
 }
-TRIGGERED_EVENT_IDS = tuple(sorted((*TRIGGERED_EVENT_PARAMS, 3)))
+TRIGGERED_EVENT_IDS = tuple(sorted((*TRIGGERED_EVENT_PARAMS, 3, 12)))
 
 
 class MQTTPublisher:
@@ -129,6 +129,7 @@ class MQTTPublisher:
         self._status_publish_lock = threading.Lock()
         self._published_round = None
         self._round_status_receipt = None
+        self._static_identity_receipt = None
         self._publish_log_context = threading.local()
 
         self._init_client()
@@ -156,6 +157,7 @@ class MQTTPublisher:
             with self._status_publish_lock:
                 self._published_round = None
                 self._round_status_receipt = None
+                self._static_identity_receipt = None
                 self.connected = True
             print(
                 "MQTTPublisher: 已连接到 "
@@ -812,6 +814,8 @@ class MQTTPublisher:
             message = message_cls()
             message.ParseFromString(bytes(payload))
             payload_dict = cls._message_to_log_dict(message)
+            if topic == "Event" and not message.HasField("param"):
+                payload_dict.pop("param", None)
             return cls._truncate_log_text(
                 json.dumps(payload_dict, ensure_ascii=False, separators=(",", ":"))
             )
@@ -990,6 +994,13 @@ class MQTTPublisher:
     def _current_team_name(self) -> str:
         return "blue" if int(self.current_robot_id or 1) >= 100 else "red"
 
+    def select_robot(self, robot_id):
+        with self._status_publish_lock:
+            self.state_manager.select_robot(robot_id)
+            if self.current_robot_id != robot_id:
+                self._static_identity_receipt = None
+            self.current_robot_id = robot_id
+
     @staticmethod
     def _global_unit_protocol_robot_ids(team_name: str):
         if str(team_name).strip().lower() == "blue":
@@ -1085,7 +1096,11 @@ class MQTTPublisher:
         msg.max_chassis_energy = max(
             0, int(static_status.get("max_chassis_energy", 120))
         )
-        self._publish("RobotStaticStatus", msg.SerializeToString())
+        receipt = self._publish("RobotStaticStatus", msg.SerializeToString())
+        if msg.robot_id != self.current_robot_id or receipt is None or receipt.rc != mqtt.MQTT_ERR_SUCCESS:
+            self._static_identity_receipt = None
+        elif self._static_identity_receipt is None:
+            self._static_identity_receipt = receipt
         publish_source = (
             "periodic-1hz"
             if bool(getattr(self._publish_log_context, "periodic", False))
@@ -1163,6 +1178,10 @@ class MQTTPublisher:
         if event_id in TRIGGERED_EVENT_IDS:
             if event_id == 3:
                 validate_rune_result(param)
+            elif event_id == 12:
+                if param != "":
+                    raise ValueError("事件 12 无参数")
+                raise ValueError("事件 12 请通过对应阵营的前哨站状态触发")
             elif param not in TRIGGERED_EVENT_PARAMS[event_id]:
                 raise ValueError(f"事件 {event_id} 的参数须为字符串：{'、'.join(TRIGGERED_EVENT_PARAMS[event_id])}")
             with self._status_publish_lock:
@@ -1197,8 +1216,26 @@ class MQTTPublisher:
                 team, value, relative=relative, expected_round=expected_round,
                 notify_destroyed=notify_destroyed)
 
+    def _notify_outpost_stopped(self, current_round):
+        self._require_published_round(current_round)
+        if self._static_identity_receipt is None or not self._static_identity_receipt.is_published():
+            raise ValueError("正在同步当前机器人身份，请稍后重新触发")
+        self._send_event(12, "")
+
+    def update_outpost_status(self, team, status, *, expected_round, expected_robot_id):
+        with self._status_publish_lock:
+            return self.state_manager.update_outpost_status(
+                team, status, expected_round=expected_round, expected_robot_id=expected_robot_id,
+                notify_stopped=self._notify_outpost_stopped)
+
+    def publish_demo_outpost_stop(self, team, ticket):
+        with self._status_publish_lock:
+            return self.state_manager.publish_pending_outpost_stop(team, ticket, self._notify_outpost_stopped)
+
     def _send_event(self, event_id, param):
-        msg = base_pb.Event(event_id=event_id, param=param)
+        msg = base_pb.Event(event_id=event_id)
+        if event_id != 12:
+            msg.param = param
         # QoS 0 avoids replaying a failed click after Paho reconnects.
         result = self._publish("Event", msg.SerializeToString(), qos=0)
         if result is None or result.rc != mqtt.MQTT_ERR_SUCCESS:
@@ -1498,7 +1535,7 @@ class MQTTPublisher:
 
         for event in self.state_manager.get_events():
             event_type = event.get("type")
-            if event_type == "robot_respawn_status" or event.get("key") == "rune_activated" or event.get("id") == 2:
+            if event_type == "robot_respawn_status" or event.get("key") == "rune_activated" or event.get("id") in (2, 12):
                 continue
 
             self.publish_event(int(event.get("id", 0)), str(event.get("param", event_type or "")))
