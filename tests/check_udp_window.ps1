@@ -25,7 +25,7 @@ function Write-WindowSnapshot {
             $id -in @('moduleStatus', 'moduleSummary', 'diagnosticLabel', 'selfCheckSummary',
                       'injuryStatus', 'injurySummary', 'respawnStatus', 'respawnSummary', 'respawnLife',
                       'mechanismStatus', 'mechanismSummary', 'outpostEventStatus', 'outpostEventSummary',
-                      'baseEventStatus', 'baseEventSummary')) {
+                      'baseEventStatus', 'baseEventSummary', 'runeEventStatus', 'runeEventSummary')) {
             $view[$id] = $controls[$id].Current.Name
         }
     }

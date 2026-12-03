@@ -539,9 +539,9 @@ QString ClientViewModel::moduleStatusText() const
     return status(session_.basicState().robotModule);
 }
 
-static QString positionEventStatus(const domain::BasicState &state, const std::optional<domain::EventData> &event)
+static QString eventStatus(const domain::BasicState &state, bool received)
 {
-    if (event) return QStringLiteral("已收到");
+    if (received) return QStringLiteral("已收到");
     return fresh(state.robotStatic) ? QStringLiteral("未收到") : QStringLiteral("等待本机器人身份");
 }
 
@@ -566,7 +566,7 @@ static QString positionEventSummary(const std::optional<domain::EventData> &even
 QString ClientViewModel::outpostEventStatus() const
 {
     const auto &state = session_.basicState();
-    return positionEventStatus(state, state.lastOutpostEvent);
+    return eventStatus(state, state.lastOutpostEvent.has_value());
 }
 
 QString ClientViewModel::outpostEventSummary() const
@@ -577,12 +577,25 @@ QString ClientViewModel::outpostEventSummary() const
 QString ClientViewModel::baseEventStatus() const
 {
     const auto &state = session_.basicState();
-    return positionEventStatus(state, state.lastBaseEvent);
+    return eventStatus(state, state.lastBaseEvent.has_value());
 }
 
 QString ClientViewModel::baseEventSummary() const
 {
     return positionEventSummary(session_.basicState().lastBaseEvent);
+}
+
+QString ClientViewModel::runeEventStatus() const
+{
+    const auto &state = session_.basicState();
+    return eventStatus(state, state.lastActivatedRune.has_value());
+}
+
+QString ClientViewModel::runeEventSummary() const
+{
+    const auto &rune = session_.basicState().lastActivatedRune;
+    if (!rune) return {};
+    return *rune == domain::RuneSize::Small ? QStringLiteral("小能量机关已激活") : QStringLiteral("大能量机关已激活");
 }
 
 QString ClientViewModel::injuryStatusText() const
@@ -753,6 +766,7 @@ QVariantMap ClientViewModel::basicEvidence() const
             {QStringLiteral("mechanismStatus"), mechanismStatusText()}, {QStringLiteral("mechanismSummary"), mechanismSummary()},
             {QStringLiteral("outpostEventStatus"), outpostEventStatus()}, {QStringLiteral("outpostEventSummary"), outpostEventSummary()},
             {QStringLiteral("baseEventStatus"), baseEventStatus()}, {QStringLiteral("baseEventSummary"), baseEventSummary()},
+            {QStringLiteral("runeEventStatus"), runeEventStatus()}, {QStringLiteral("runeEventSummary"), runeEventSummary()},
             {QStringLiteral("diagnostic"), diagnosticText()},
             {QStringLiteral("injuryStatus"), injuryStatusText()}, {QStringLiteral("injurySummary"), injurySummary()},
             {QStringLiteral("respawnStatus"), respawnStatusText()}, {QStringLiteral("respawnSummary"), respawnSummary()},

@@ -62,12 +62,7 @@ class StateManager:
         self.global_logistics_status = self._create_global_logistics_status_state()
         self.global_unit_status = self._create_global_unit_status_state()
 
-        self.referee_info_by_team = {
-            "red": self._create_rune_state(),
-            "blue": self._create_rune_state(),
-        }
-        self.active_rune_team = "red"
-        self.referee_info = dict(self.referee_info_by_team[self.active_rune_team])
+        self._reset_rune_states()
 
         self.air_support = {
             "red_status": 0,
@@ -271,6 +266,13 @@ class StateManager:
             "average_rings": 0,
             "last_rune_activation": "",
         }
+
+    def _reset_rune_states(self):
+        self.referee_info_by_team = {
+            team: self._create_rune_state() for team in self.TEAM_NAMES
+        }
+        self.active_rune_team = "red"
+        self.referee_info = dict(self.referee_info_by_team[self.active_rune_team])
 
     @staticmethod
     def _create_deploy_mode_status_by_team():
@@ -946,11 +948,7 @@ class StateManager:
         self.global_unit_status["blue_outpost_destroyed"] = False
         self.global_unit_status["total_damage_red"] = 0
         self.global_unit_status["total_damage_blue"] = 0
-        self.referee_info_by_team = {
-            team_name: self._create_rune_state() for team_name in self.TEAM_NAMES
-        }
-        self.active_rune_team = "red"
-        self.referee_info = dict(self.referee_info_by_team[self.active_rune_team])
+        self._reset_rune_states()
         self.air_support["red_status"] = 0
         self.air_support["blue_status"] = 0
         self.air_support["red_left_time"] = 30
@@ -1888,6 +1886,7 @@ class StateManager:
             if next_round != previous_round:
                 self._reset_life_fixtures_locked()
                 self._clear_mechanism_samples_locked()
+                self._reset_rune_states()
             self.game_status["current_round"] = next_round
 
             self.log(
@@ -2288,8 +2287,10 @@ class StateManager:
             self.active_rune_team = team_name
             self.referee_info = dict(rune_status)
 
-    def finish_activate_rune(self, rune_type=None, team="red"):
+    def finish_activate_rune(self, rune_type=None, team="red", *, expected_round=None):
         with self.lock:
+            if expected_round is not None and self.game_status["current_round"] != expected_round:
+                raise ValueError("刚才的通知已提交给上一局，当前局次已变化")
             team_name = self._normalize_team(team)
             rune_status = self.referee_info_by_team.setdefault(
                 team_name, self._create_rune_state()
@@ -2524,7 +2525,7 @@ class StateManager:
         structure_health=None,
         simulation_status=None,
     ):
-        """将一帧 10 Hz 演示数据原子写入全部共享比赛状态。"""
+        """原子应用演示帧，返回本帧事件所属的局次。"""
         with self.lock:
             if positions is not None:
                 if len(positions) != len(self.positions):
@@ -2647,7 +2648,8 @@ class StateManager:
                 elif event_key == "rune_activated":
                     self.active_rune_team = event_team
                     rune_state = self.referee_info_by_team[event_team]
-                    rune_state["rune_status"] = 2
+                    rune_state["rune_status"] = 3
+                    rune_state["last_rune_activation"] = f"{self._rune_type_label(queued_event['param'])}_finished"
                     self.referee_info = dict(rune_state)
                 elif event_key == "dart_hit":
                     self.active_dart_team = event_team
@@ -2693,6 +2695,7 @@ class StateManager:
                 self.pending_game_result_reason = "一键赛事演示完成"
                 self.pending_game_result_end_reason = 1
                 self._enqueue_game_result()
+            return self.game_status["current_round"]
 
     def set_robot_position(self, robot_index, x, y, angle=None):
         with self.lock:

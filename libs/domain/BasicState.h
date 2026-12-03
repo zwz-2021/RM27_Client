@@ -24,6 +24,15 @@ struct BasicState {
     BasicSample<EventData> event;
     std::optional<EventData> lastOutpostEvent;
     std::optional<EventData> lastBaseEvent;
+    std::optional<RuneSize> lastActivatedRune;
+
+    void clearEvents()
+    {
+        event = {};
+        lastOutpostEvent.reset();
+        lastBaseEvent.reset();
+        lastActivatedRune.reset();
+    }
 };
 
 } // namespace rm27::domain

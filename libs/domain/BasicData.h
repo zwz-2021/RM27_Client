@@ -139,10 +139,20 @@ struct GlobalSpecialMechanismData {
 };
 
 enum class PositionControl { RedTemporary, RedFull, BlueTemporary, BlueFull };
+enum class RuneSize { Small, Large };
 
 struct EventData {
     std::optional<std::int32_t> event_id;
     std::optional<std::string> param;
+
+    std::optional<RuneSize> activatedRune() const
+    {
+        if (event_id == 4) {
+            if (param == "1") return RuneSize::Small;
+            if (param == "2") return RuneSize::Large;
+        }
+        return std::nullopt;
+    }
 
     bool isOutpostChange() const { return event_id == 5 || event_id == 6; }
     bool isBaseChange() const { return event_id == 7 || event_id == 8; }

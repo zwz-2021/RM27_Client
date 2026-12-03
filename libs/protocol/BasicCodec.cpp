@@ -320,7 +320,12 @@ QString validateEvent(const domain::EventData &value)
     QString reason;
     if (!value.event_id)
         reason = QStringLiteral("缺少事件编号 event_id");
-    else if (value.isOutpostChange()) {
+    else if (value.event_id == 4) {
+        if (!value.param)
+            reason = QStringLiteral("能量机关激活事件缺少 param");
+        else if (!value.activatedRune())
+            reason = QStringLiteral("能量机关激活事件 param 应为字符串 1 或 2");
+    } else if (value.isOutpostChange()) {
         if (!value.param)
             reason = QStringLiteral("前哨阵地事件缺少 param");
         else if (!value.positionControl())

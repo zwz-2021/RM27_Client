@@ -37,7 +37,7 @@ from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from .mqtt_publisher import CONTROL_EVENT_PARAMS, MQTTPublisher
+from .mqtt_publisher import TRIGGERED_EVENT_PARAMS, MQTTPublisher
 from .match_simulation_engine import MatchSimulationEngine
 from .state_manager import StateManager
 from .udp_receiver import UDPReceiver
@@ -549,11 +549,11 @@ def create_app(args):
         elif cmd == "send_event":
             event_id = int(str(data.get("event_id", "")))
             param = data.get("param", "")
-            if event_id in CONTROL_EVENT_PARAMS and type(data.get("expected_round")) is not int:
-                raise ValueError("请使用阵地控制变化表单并提交当前局次")
+            if event_id in TRIGGERED_EVENT_PARAMS and type(data.get("expected_round")) is not int:
+                raise ValueError("请使用全局事件通知表单并提交当前局次")
             if mqtt_publisher is None:
                 raise ValueError("MQTT 未启动，无法发送事件")
-            mqtt_publisher.publish_event(event_id, param if event_id in CONTROL_EVENT_PARAMS else str(param),
+            mqtt_publisher.publish_event(event_id, param if event_id in TRIGGERED_EVENT_PARAMS else str(param),
                                          expected_round=data.get("expected_round"))
             state_manager.set_last_event_command(event_id, param)
             state_manager.log_event_publish(event_id, param)
@@ -722,10 +722,18 @@ def create_app(args):
                 mqtt_publisher.publish_event(3, f"{arms},{rings}")
         elif cmd == "finish_activate_rune":
             team_name = data.get("team", "red")
-            rune_type = _normalize_rune_type(data.get("rune_type", 1))
-            state_manager.finish_activate_rune(rune_type, team_name)
-            if mqtt_publisher:
-                mqtt_publisher.publish_event(4, f"{rune_type}")
+            raw_type = data.get("rune_type")
+            expected_round = data.get("expected_round")
+            if "expected_round" in data and type(expected_round) is not int:
+                raise ValueError("请核对当前局次后重新完成激活")
+            if expected_round is None:
+                expected_round = state_manager.get_state()["gameStatus"]["current_round"]
+            if mqtt_publisher is None:
+                raise ValueError("MQTT 未启动，无法发送事件")
+            if state_manager.get_rune_status(team_name)["rune_status"] == 3:
+                raise ValueError("机关已处于已激活状态")
+            mqtt_publisher.publish_rune_activated_event(raw_type, expected_round=expected_round)
+            state_manager.finish_activate_rune(raw_type, team_name, expected_round=expected_round)
 
         elif cmd == "reset_activate_rune":
             team_name = data.get("team", "red")
@@ -955,7 +963,7 @@ def create_app(args):
             "basicTopics": ["GameStatus", "GlobalUnitStatus", "GlobalLogisticsStatus",
                             "RobotStaticStatus", "RobotDynamicStatus", "RobotModuleStatus",
                             "RobotInjuryStat", "RobotRespawnStatus", "GlobalSpecialMechanism"],
-            "triggeredTopics": {"Event": list(CONTROL_EVENT_PARAMS)},
+            "triggeredTopics": {"Event": list(TRIGGERED_EVENT_PARAMS)},
             "instanceId": os.getenv("RM_SIM_INSTANCE_ID", ""),
             "mqttConnected": bool(mqtt_publisher and mqtt_publisher.connected),
             "currentRobotId": state_manager.current_robot_id,

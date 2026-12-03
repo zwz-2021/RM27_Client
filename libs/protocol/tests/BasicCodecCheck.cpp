@@ -169,13 +169,25 @@ QString staticRoleName(const domain::RobotStaticData &message)
     return QStringLiteral("未知");
 }
 
-void checkPositionEvents()
+void checkEvents()
 {
     const auto topic = QStringLiteral("Event");
     const auto *contract = protocol::contractFor(topic);
     check(contract && contract->frequencyHz == 0 && contract->maximumQos == 1, "Event is triggered, QoS <= 1");
 
     // Independent §2.2.7 wire samples. Field 2 carries an ASCII digit as text.
+    const struct RuneFixture { const char *hex; const char *param; domain::RuneSize size; } runes[] = {
+        {"0804120131", "1", domain::RuneSize::Small},
+        {"0804120132", "2", domain::RuneSize::Large},
+    };
+    for (const auto &fixture : runes) {
+        const auto event = decoded<domain::EventData>("Event", fixture.hex);
+        check(event.event_id == 4 && event.param == fixture.param && event.activatedRune() == fixture.size
+              && !event.positionControl(), "rune type matches the activation event");
+        const auto encoded = protocol::encode(event);
+        check(encoded.topic == topic && encoded.payload == QByteArray::fromHex(fixture.hex),
+              "rune activation encoding matches fixed bytes");
+    }
     using Control = domain::PositionControl;
     const struct Fixture { const char *hex; int id; const char *param; Control control; } fixtures[] = {
         {"0805120131", 5, "1", Control::RedTemporary}, {"0806120131", 6, "1", Control::RedTemporary},
@@ -191,14 +203,16 @@ void checkPositionEvents()
         check(parsed.message.has_value(), "position fixture decodes");
         const auto &event = std::get<domain::EventData>(*parsed.message);
         check(event.event_id == fixture.id && event.param == fixture.param
-              && event.positionControl() == fixture.control, "position and control match event-specific table");
+              && event.positionControl() == fixture.control && !event.activatedRune(), "position and control match event-specific table");
         const auto encoded = protocol::encode(event);
         check(encoded.topic == topic && encoded.payload == bytes, "position event encoding matches fixed bytes");
     }
     for (auto hex : {"", "120134", "0805", "08061200", "0805120130", "0806120135",
                      "080612023031", "080512023120", "08051203312c32", "08051003", "0806120231",
                      "0807", "0808", "08071200", "0808120130", "0807120133", "0808120134",
-                     "080712023031", "080812023220", "08071002", "0808120232"}) {
+                     "080712023031", "080812023220", "08071002", "0808120232",
+                     "0804", "08041200", "0804120130", "0804120133", "080412023031",
+                     "080412023220", "08041203312c32", "08041001", "0804120231"}) {
         const auto rejected = protocol::decode(topic, QByteArray::fromHex(hex));
         check(!rejected.message && !rejected.error.isEmpty(), "reject missing, invalid or truncated event fields");
     }
@@ -215,7 +229,7 @@ void checkPositionEvents()
 
 void selfTest()
 {
-    checkPositionEvents();
+    checkEvents();
     // Hand-calculated wire bytes, independently checked against the PDF.
     const auto game = decoded<domain::GameData>("GameStatus", "280430c1023806400048ff0150ff01");
     check(game.current_stage == 4 && game.stage_countdown_sec == 321, "stage/countdown field numbers");

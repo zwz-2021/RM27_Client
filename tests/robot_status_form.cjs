@@ -20,8 +20,8 @@ async function run() {
             await page.locator(section + " .hint").filter({ hasText: "当前机器人 3" }).waitFor();
         }
         const values = JSON.parse(fields);
-        if (form === "outpost-event" && values.id >= 7) {
-            // Start from a control that is legal for an outpost but illegal at either base.
+        if (form === "outpost-event" && [4, 7, 8].includes(values.id)) {
+            // Switching from an outpost must discard a choice absent from the new event.
             await page.locator("#outpost-event-id").selectOption("6");
             await page.locator("#outpost-event-param").selectOption("4");
         }
@@ -33,8 +33,9 @@ async function run() {
                     const controls = page.locator("#outpost-event-param");
                     const options = await controls.evaluate(select =>
                         Array.from(select.options, option => [option.value, option.text.trim()]));
-                    const baseControls = { 7: ["红方完全控制", "蓝方临时控制"], 8: ["蓝方完全控制", "红方临时控制"] };
-                    const allowed = baseControls[value] || ["红方临时控制", "红方完全控制", "蓝方临时控制", "蓝方完全控制"];
+                    const eventChoices = { 4: ["小能量机关", "大能量机关"],
+                        7: ["红方完全控制", "蓝方临时控制"], 8: ["蓝方完全控制", "红方临时控制"] };
+                    const allowed = eventChoices[value] || ["红方临时控制", "红方完全控制", "蓝方临时控制", "蓝方完全控制"];
                     assert.deepEqual(options, allowed.map((label, i) => [String(i + 1), label]));
                     const selected = await controls.inputValue();
                     assert.ok(options.some(([param]) => param === selected), "Selected control is valid after switching");

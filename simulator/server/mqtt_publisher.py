@@ -45,7 +45,8 @@ from ..protocol import robomaster_pb2 as pb
 from ..protocol import rm27_base_pb2 as base_pb
 
 
-CONTROL_EVENT_PARAMS = {
+TRIGGERED_EVENT_PARAMS = {
+    4: ("1", "2"),
     5: ("1", "2", "3", "4"),
     6: ("1", "2", "3", "4"),
     7: ("1", "2"),
@@ -1156,13 +1157,13 @@ class MQTTPublisher:
         return self._publish_robot_module_status(source)
 
     def publish_event(self, event_id: int, param: str = "", *, expected_round=None):
-        if event_id in CONTROL_EVENT_PARAMS:
-            allowed = CONTROL_EVENT_PARAMS[event_id]
+        if event_id in TRIGGERED_EVENT_PARAMS:
+            allowed = TRIGGERED_EVENT_PARAMS[event_id]
             if param not in allowed:
-                raise ValueError(f"事件 {event_id} 的阵地控制参数须为字符串：{'、'.join(allowed)}")
+                raise ValueError(f"事件 {event_id} 的参数须为字符串：{'、'.join(allowed)}")
             with self._status_publish_lock:
                 if not self.connected:
-                    raise ValueError("MQTT 未连接，未发送阵地控制事件")
+                    raise ValueError("MQTT 未连接，未发送事件")
                 current_round = self.state_manager.get_state()["gameStatus"]["current_round"]
                 if expected_round is not None and expected_round != current_round:
                     raise ValueError("局次已变化，请核对后重新触发")
@@ -1173,7 +1174,7 @@ class MQTTPublisher:
                 # QoS 0 avoids replaying a failed click after Paho reconnects.
                 result = self._publish("Event", msg.SerializeToString(), qos=0)
                 if result is None or result.rc != mqtt.MQTT_ERR_SUCCESS:
-                    raise ValueError("MQTT 未接受阵地控制事件，请检查连接")
+                    raise ValueError("MQTT 未接受事件，请检查连接")
                 return result
 
         # Other IDs retain their legacy simulator implementation until migrated.
@@ -1347,15 +1348,6 @@ class MQTTPublisher:
             print(f"MQTTPublisher: publish RuneStatusSync failed - {e}")
             return False
 
-    @staticmethod
-    def _normalize_rune_type_value(rune_type) -> int:
-        try:
-            value = int(rune_type)
-        except Exception:
-            text = str(rune_type or "").strip().lower()
-            return 2 if text in {"large", "big", "2"} else 1
-        return 2 if value == 2 else 1
-
     def publish_rune_metrics_event(self, activated_arms: int, average_rings: float):
         try:
             param = f"{int(activated_arms)},{float(average_rings):.1f}"
@@ -1363,12 +1355,11 @@ class MQTTPublisher:
             param = f"{int(activated_arms or 0)},0.0"
         self.publish_event(3, param)
 
-    def publish_rune_activated_event(self, rune_type=None):
-        try:
-            normalized = self._normalize_rune_type_value(rune_type)
-        except Exception:
-            normalized = 0
-        self.publish_event(4, str(normalized))
+    def publish_rune_activated_event(self, rune_type=None, *, expected_round=None):
+        # The legacy rune controls use numbers or names; the wire uses "1"/"2".
+        raw = str(rune_type).strip().lower()
+        param = {"small": "1", "large": "2", "big": "2"}.get(raw, raw)
+        return self.publish_event(4, param, expected_round=expected_round)
 
     def publish_sentry_status_sync(self, state: dict):
         if pb is None:
@@ -1489,7 +1480,7 @@ class MQTTPublisher:
 
         for event in self.state_manager.get_events():
             event_type = event.get("type")
-            if event_type == "robot_respawn_status":
+            if event_type == "robot_respawn_status" or event.get("key") == "rune_activated":
                 continue
 
             self.publish_event(int(event.get("id", 0)), str(event.get("param", event_type or "")))

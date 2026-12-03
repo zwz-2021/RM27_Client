@@ -188,10 +188,11 @@
                         <p id="mechanism-feedback" role="status" class="hint">{{ mechanismFeedback }}</p>
                     </div>
                     <div id="outpost-control-event" class="score-control-card robot-status-card">
-                        <h4>前哨与基地阵地控制变化</h4>
+                        <h4>全局事件通知</h4>
                         <div class="control-line">
-                            <label for="outpost-event-id">阵地</label>
+                            <label for="outpost-event-id">事件</label>
                             <select id="outpost-event-id" v-model.number="controlEventId" :disabled="controlEventBusy" @change="controlEventParam = '1'">
+                                <option :value="4">能量机关已激活</option>
                                 <option :value="5">红方前哨阵地</option>
                                 <option :value="6">蓝方前哨阵地</option>
                                 <option :value="7">红方基地阵地</option>
@@ -199,7 +200,7 @@
                             </select>
                         </div>
                         <div class="control-line">
-                            <label for="outpost-event-param">变更后的控制状态</label>
+                            <label for="outpost-event-param">{{ controlEventId === 4 ? '机关大小' : '变更后的控制状态' }}</label>
                             <select id="outpost-event-param" v-model="controlEventParam" :disabled="controlEventBusy">
                                 <option v-for="(label, index) in controlEventLabels" :key="index" :value="String(index + 1)">{{ label }}</option>
                             </select>
@@ -611,9 +612,10 @@
                             </div>
                             <div class="actions rune-actions">
                                 <button class="primary" @click="activateRune()">能量机关激活</button>
-                                <button class="primary" @click="finishactivateRune()">能量机关完成激活</button>
+                                <button class="primary" @click="finishactivateRune()" :disabled="!connected || controlEventBusy">能量机关完成激活</button>
                                 <button @click="resetactivateRune()">能量机关重置</button>
                             </div>
+                            <p v-if="runeFinishFeedback" role="status" class="hint">{{ runeFinishFeedback }}</p>
                         </div>
                     </div>
 
@@ -1101,12 +1103,12 @@
                         <input v-model="eventCommand.param" placeholder="字符串参数，例如 Event 15 填 0~8" @focus="isEditingEventCommand=true" @blur="isEditingEventCommand=false">
                     </div>
                     <div class="actions">
-                        <button id="legacy-event-send" @click="sendEvent()" :disabled="[5, 6, 7, 8].includes(Number(eventCommand.event_id))">发送事件</button>
+                        <button id="legacy-event-send" @click="sendEvent()" :disabled="[4, 5, 6, 7, 8].includes(Number(eventCommand.event_id))">发送事件</button>
                         <button @click="sendEvent(14, '')">Event 14 对方请求四级装配</button>
                         <button @click="sendEvent(15, '0')">Event 15 成功</button>
                         <button @click="sendEvent(15, '7')">Event 15 未检测到能量单元</button>
                     </div>
-                    <p v-if="[5, 6, 7, 8].includes(Number(eventCommand.event_id))" class="hint">事件 5 至 8 请在<a href="#outpost-control-event">前哨与基地阵地控制变化</a>表单中触发。</p>
+                    <p v-if="[4, 5, 6, 7, 8].includes(Number(eventCommand.event_id))" class="hint">事件 4 至 8 请在<a href="#outpost-control-event">全局事件通知</a>表单中触发。</p>
                 </div>
             </section>
 

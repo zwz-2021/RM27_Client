@@ -186,6 +186,7 @@ if (!hasSocketIo || !hasVue) {
         controlEventParam: '1',
         controlEventBusy: false,
         controlEventFeedback: '',
+        runeFinishFeedback: '',
         robotInjuryFields: [
             { key: 'total_damage', label: '本次存活累计受伤' },
             { key: 'collision_damage', label: '撞击伤害' },
@@ -581,6 +582,7 @@ if (!hasSocketIo || !hasVue) {
         socket.on('connect', () => {
             this.connected = true;
             this.controlEventFeedback = '';
+            this.runeFinishFeedback = '';
             this.simulationUiMessage = '';
             this.initCanvas();
             this.initPathPlanCanvas();
@@ -598,6 +600,7 @@ if (!hasSocketIo || !hasVue) {
             this.resetMechanismForm(null, '与模拟器断开，机制计时暂不可保存');
             this.controlEventBusy = false;
             this.controlEventFeedback = '与模拟器断开，暂不能触发事件';
+            this.runeFinishFeedback = this.controlEventFeedback;
             this.simulationUiMessage = '与仿真服务的连接已断开，赛事控制暂不可用';
         });
 
@@ -620,6 +623,7 @@ if (!hasSocketIo || !hasVue) {
             const nextGameStatus = Object.assign({}, this.gameStatus, data.gameStatus || {});
             if (nextGameStatus.current_round !== this.gameStatus.current_round) {
                 this.controlEventFeedback = '';
+                this.runeFinishFeedback = '';
             }
             this.gameStatus = nextGameStatus;
             // Load the current fixture once; subsequent updates preserve drafts.
@@ -1506,10 +1510,8 @@ if (!hasSocketIo || !hasVue) {
             });
         },
         finishactivateRune() {
-            this.sendCommand('finish_activate_rune', {
-                team: this.runeTeam,
-                rune_type: Number(this.runeType)
-            });
+            this.submitEvent({ command: 'finish_activate_rune', team: this.runeTeam,
+                rune_type: this.runeType }, 'runeFinishFeedback', '已完成激活并提交事件 4');
         },
         resetactivateRune() {
             this.sendCommand('reset_activate_rune', {
@@ -2161,28 +2163,32 @@ if (!hasSocketIo || !hasVue) {
             this.sendCommand('set_deploy_mode_status', { team, status: normalized });
         },
         sendControlEvent() {
+            const eventId = this.controlEventId;
+            const param = this.controlEventParam;
+            this.submitEvent({ command: 'send_event', event_id: eventId, param }, 'controlEventFeedback',
+                `已提交第 ${this.gameStatus.current_round} 局事件 ${eventId}，参数 ${param}`);
+        },
+        submitEvent(payload, feedback, success) {
             if (!socket.connected || this.controlEventBusy) return;
             const connection = socket.id;
             const round = this.gameStatus.current_round;
-            const eventId = this.controlEventId;
-            const param = this.controlEventParam;
             this.controlEventBusy = true;
-            this.controlEventFeedback = '正在提交…';
+            this[feedback] = '正在提交…';
             socket.volatile.timeout(5000).emit('referee_command',
-                { command: 'send_event', event_id: eventId, param, expected_round: round }, (error, reply) => {
+                { ...payload, expected_round: round }, (error, reply) => {
                     if (socket.id !== connection) return;
                     this.controlEventBusy = false;
                     if (this.gameStatus.current_round !== round) return;
                     if (error || !reply?.ok) {
-                        this.controlEventFeedback = error ? '回执超时，请先查看客户端是否收到事件' : reply?.error || '事件提交失败';
+                        this[feedback] = error ? '回执超时，请先查看客户端是否收到事件' : reply?.error || '事件提交失败';
                         return;
                     }
-                    this.controlEventFeedback = `已提交第 ${round} 局事件 ${eventId}，参数 ${param}`;
+                    this[feedback] = success;
                 });
         },
         sendEvent(eventId = null, param = null) {
             const resolvedEventId = eventId === null ? this.eventCommand.event_id : eventId;
-            if ([5, 6, 7, 8].includes(Number(resolvedEventId))) return;
+            if ([4, 5, 6, 7, 8].includes(Number(resolvedEventId))) return;
             const resolvedParam = param === null ? this.eventCommand.param : param;
             this.eventCommand.event_id = Number(resolvedEventId);
             this.eventCommand.param = String(resolvedParam ?? '');
@@ -2778,6 +2784,7 @@ if (!hasSocketIo || !hasVue) {
     },
     computed: {
         controlEventLabels() {
+            if (this.controlEventId === 4) return ['小能量机关', '大能量机关'];
             if (this.controlEventId === 7) return ['红方完全控制', '蓝方临时控制'];
             if (this.controlEventId === 8) return ['蓝方完全控制', '红方临时控制'];
             return ['红方临时控制', '红方完全控制', '蓝方临时控制', '蓝方完全控制'];

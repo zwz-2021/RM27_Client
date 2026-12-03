@@ -24,7 +24,7 @@ def exercise_outpost_events(url, host, port, _videos):
     response.raise_for_status()
     health = response.json()
     assert len(health["basicTopics"]) == 9 and "Event" not in health["basicTopics"]
-    assert health["triggeredTopics"] == {"Event": [5, 6, 7, 8]}
+    assert health["triggeredTopics"] == {"Event": [4, 5, 6, 7, 8]}
     ready = threading.Event()
     subscribed = threading.Event()
     events = queue.Queue()
@@ -52,7 +52,7 @@ def exercise_outpost_events(url, host, port, _videos):
         def trigger(**fields):
             return console.call("referee_command", {"command": "send_event", **fields}, timeout=5)
 
-        for event_id, params in ((5, "1234"), (7, "12"), (6, "1234"), (8, "12")):
+        for event_id, params in ((5, "1234"), (7, "12"), (4, "12"), (6, "1234"), (8, "12")):
             for param in params:
                 result = trigger(event_id=event_id, param=param, expected_round=1)
                 assert result["ok"], result
@@ -64,12 +64,12 @@ def exercise_outpost_events(url, host, port, _videos):
                     {"param": "3", "expected_round": 2}):
             result = trigger(**{"event_id": 5, "expected_round": 1, **bad})
             assert not result["ok"] and result["error"], bad
-        for event_id in (7, 8):
+        for event_id in (4, 7, 8):
             for fields in ({}, {"param": ""}, {"param": "3"}, {"param": "4"},
                            {"param": 1}, {"param": "01"}, {"param": None}):
                 result = trigger(event_id=event_id, expected_round=1, **fields)
                 assert not result["ok"] and "参数" in result["error"], (event_id, fields)
-        for event_id in (6, 7, 8):
+        for event_id in (4, 6, 7, 8):
             for round_fields in ({}, {"expected_round": 2}, {"expected_round": True}, {"expected_round": "1"}):
                 result = trigger(event_id=event_id, param="2", **round_fields)
                 assert not result["ok"] and "局次" in result["error"], (event_id, round_fields)
@@ -81,6 +81,7 @@ def exercise_outpost_events(url, host, port, _videos):
         assert state["lastEventCommand"] == {"event_id": 8, "param": "2"}
         legacy = console.call("referee_command", {"command": "trigger_hero_snipe"}, timeout=5)
         assert not legacy["ok"], legacy
+        check_rune_controls(console, url, events)
         check_paho_recovery(host, port, events)
 
         # A new subscription would receive a previously retained Event even if
@@ -99,6 +100,47 @@ def exercise_outpost_events(url, host, port, _videos):
             console.disconnect()
         peer.disconnect()
         peer.loop_stop()
+
+
+def check_rune_controls(console, url, events):
+    def command(name, **fields):
+        return console.call("referee_command", {"command": name, "team": "blue", **fields}, timeout=5)
+
+    def rune_state(team):
+        return requests.get(url + "/api/state", timeout=3).json()["refereeInfoByTeam"][team]
+
+    assert command("activate_rune", rune_type=2)["ok"]
+    assert rune_state("blue")["rune_status"] == 2
+    for fields in ({}, {"rune_type": 0}, {"rune_type": True}, {"rune_type": "unknown"},
+                   {"rune_type": 2, "expected_round": 2}):
+        assert not command("finish_activate_rune", **fields)["ok"], fields
+    assert rune_state("blue")["rune_status"] == 2
+    assert command("finish_activate_rune", rune_type=2, expected_round=1)["ok"]
+    assert events.get(timeout=4) == (bytes.fromhex("08 04 12 01 32"), 0, False)
+    assert rune_state("blue")["rune_status"] == 3
+    assert not command("finish_activate_rune", rune_type=2, expected_round=1)["ok"]
+    assert command("set_round_config", current_round=2)["ok"]
+    assert rune_state("blue")["rune_status"] == 1
+    deadline = time.monotonic() + 5
+    while True:
+        result = command("finish_activate_rune", rune_type=1, expected_round=2)
+        if result["ok"]:
+            break
+        assert "正在同步" in result["error"] and time.monotonic() < deadline, result
+        time.sleep(.05)
+    assert events.get(timeout=4) == (bytes.fromhex("08 04 12 01 31"), 0, False)
+    assert rune_state("blue")["rune_status"] == 3
+    assert command("reset_activate_rune", rune_type=2)["ok"]
+    assert rune_state("blue")["rune_status"] == 1
+
+    # Exercise the real 10 Hz demo with just its event timeline enabled.
+    status = console.call("simulation_control", {"action": "start", "mode": "quick", "speed": 4,
+                          "features": {"positions": False, "hp": False, "events": True}}, timeout=5)
+    assert status["status"] == "running", status
+    assert events.get(timeout=10) == (bytes.fromhex("08 04 12 01 31"), 0, False)
+    assert rune_state("red")["rune_status"] == 3
+    status = console.call("simulation_control", {"action": "stop"}, timeout=5)
+    assert status["status"] == "stopped"
 
 
 def check_paho_recovery(host, port, events):
@@ -164,9 +206,10 @@ class ControlEventChecks(unittest.TestCase):
         with patch.object(PluginManager, "fire_event", record):
             asyncio.run(run_smoke(exercise=exercise_outpost_events))
         expected = [(bytes((8, event_id, 18, 1, ord(param))), 0, False)
-                    for event_id, params in ((5, "1234"), (7, "12"), (6, "1234"), (8, "12"))
+                    for event_id, params in ((5, "1234"), (7, "12"), (4, "12"), (6, "1234"), (8, "12"))
                     for param in params]
-        self.assertEqual(incoming, expected + [(bytes.fromhex("0808120132"), 0, False)])
+        self.assertEqual(incoming, expected + [(bytes.fromhex(wire), 0, False) for wire in
+                                               ("0804120132", "0804120131", "0804120131", "0808120132")])
 
     def test_automatic_air_support_only_updates_local_state(self):
         state = StateManager()
@@ -198,6 +241,29 @@ class ControlEventChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "MQTT 未接受"):
             publisher.publish_event(5, "3")
         publisher.client.publish.assert_called_once_with("Event", bytes.fromhex("08 05 12 01 33"), qos=0)
+
+    def test_demo_activation_is_sent_once_or_skipped(self):
+        for events_enabled, fail_publish, already_active, attempts in (
+                (True, False, False, 1), (True, True, False, 1),
+                (False, False, False, 0), (True, False, True, 0)):
+            with self.subTest(events=events_enabled, offline=fail_publish, already_active=already_active):
+                state = StateManager()
+                publisher = Mock()
+                if fail_publish:
+                    publisher.publish_event.side_effect = ValueError("MQTT 未连接")
+                engine = MatchSimulationEngine(state, mqtt_publisher=publisher, clock=lambda: 0)
+                engine.control("start", mode="quick", features={
+                    "positions": False, "hp": False, "events": events_enabled})
+                if already_active:
+                    state.finish_activate_rune(1, "red")
+                engine.tick(now=24)
+                publisher.publish_event.side_effect = None
+                engine.tick(now=25)
+                self.assertEqual(publisher.publish_event.call_count, attempts)
+                if attempts:
+                    publisher.publish_event.assert_called_with(4, "1", expected_round=1)
+                self.assertEqual(state.get_rune_status("red")["rune_status"],
+                                 3 if events_enabled else 1)
 
 
 if __name__ == "__main__":

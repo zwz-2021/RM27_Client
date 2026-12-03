@@ -372,6 +372,23 @@ ScrollView {
           textFormat: Text.PlainText
           wrapMode: Text.Wrap
         }
+        Label {
+          Layout.fillWidth: true
+          objectName: "runeEventStatus"
+          Accessible.id: objectName
+          text: "最近一次能量机关激活 · " + root.viewModel.runeEventStatus
+          font.bold: true
+          wrapMode: Text.Wrap
+        }
+        Label {
+          Layout.fillWidth: true
+          objectName: "runeEventSummary"
+          Accessible.id: objectName
+          visible: text.length > 0
+          text: root.viewModel.runeEventSummary
+          textFormat: Text.PlainText
+          wrapMode: Text.Wrap
+        }
       }
     }
 

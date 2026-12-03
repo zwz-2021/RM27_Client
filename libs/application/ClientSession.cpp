@@ -168,9 +168,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
                 if (lastKnownRound_ && lastKnownRound_ != data.current_round) {
                     roundChanged = true;
                     basicState_.globalSpecialMechanism = {};
-                    basicState_.event = {};
-                    basicState_.lastOutpostEvent.reset();
-                    basicState_.lastBaseEvent.reset();
+                    basicState_.clearEvents();
                     basicState_.robotInjury = {};
                     basicState_.robotRespawn = {};
                     observedDead_ = false;
@@ -188,9 +186,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
                 basicState_.units = {};
                 basicState_.logistics = {};
                 basicState_.globalSpecialMechanism = {};
-                basicState_.event = {};
-                basicState_.lastOutpostEvent.reset();
-                basicState_.lastBaseEvent.reset();
+                basicState_.clearEvents();
                 basicState_.robotDynamic = {};
                 basicState_.robotModule = {};
                 basicState_.robotInjury = {};
@@ -231,6 +227,11 @@ void ClientSession::acceptEvent(const domain::EventData &event, qint64 receivedA
 {
     // Triggered reports describe an occurrence and have no periodic expiry.
     basicState_.event = {event, false, receivedAtMs};
+    if (const auto rune = event.activatedRune()) {
+        basicState_.lastActivatedRune = rune;
+        clearEventDiagnostic();
+        return;
+    }
     if (event.positionControl()) {
         if (event.isOutpostChange()) basicState_.lastOutpostEvent = event;
         else basicState_.lastBaseEvent = event;

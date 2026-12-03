@@ -152,7 +152,7 @@ static void checkMechanismTimers()
     require(!sample.value, "session restart retained old mechanisms");
 }
 
-static void checkPositionEvents()
+static void checkEvents()
 {
     Source source;
     application::ClientSession session(source);
@@ -160,12 +160,17 @@ static void checkPositionEvents()
     session.start();
     const domain::EventData red{5, "1"}, blue{6, "4"};
     const domain::EventData redBase{7, "2"}, blueBase{8, "1"};
+    const domain::EventData smallRune{4, "1"}, largeRune{4, "2"};
     const auto &state = session.basicState();
     const auto eventsCleared = [&] {
-        return !state.event.value && !state.lastOutpostEvent && !state.lastBaseEvent;
+        return !state.event.value && !state.lastOutpostEvent && !state.lastBaseEvent && !state.lastActivatedRune;
     };
-    source.send(red);
-    source.send(redBase);
+    const auto sendAll = [&] {
+        source.send(red);
+        source.send(redBase);
+        source.send(smallRune);
+    };
+    sendAll();
     require(eventsCleared(), "event accepted before identity");
     domain::RobotStaticData identity;
     identity.robot_id = 3;
@@ -179,6 +184,10 @@ static void checkPositionEvents()
     source.send(redBase, 5000);
     require(state.lastBaseEvent && state.lastBaseEvent->positionControl() == domain::PositionControl::BlueTemporary
             && !state.event.stale && state.lastOutpostEvent->event_id == 5, "base trigger replaced the outpost");
+    source.send(smallRune, 5000);
+    require(state.lastActivatedRune == domain::RuneSize::Small && state.event.value->param == "1"
+            && !state.event.stale && state.lastBaseEvent->event_id == 7 && state.lastOutpostEvent->event_id == 5,
+            "rune trigger treated as periodic or replaced position event");
     source.send(blue);
     source.send(blue);
     require(state.lastOutpostEvent->event_id == 6 && state.lastOutpostEvent->positionControl() == domain::PositionControl::BlueFull
@@ -186,7 +195,12 @@ static void checkPositionEvents()
     source.send(blueBase);
     source.send(blueBase);
     require(state.lastBaseEvent->event_id == 8 && state.lastBaseEvent->positionControl() == domain::PositionControl::BlueFull
-            && state.lastOutpostEvent->event_id == 6, "duplicate changed the latest notifications");
+            && state.lastOutpostEvent->event_id == 6 && state.lastActivatedRune == domain::RuneSize::Small,
+            "duplicate changed the latest notifications");
+    source.send(largeRune);
+    source.send(largeRune);
+    require(state.lastActivatedRune == domain::RuneSize::Large && state.event.value->param == "2",
+            "latest activation did not replace the previous rune");
     const std::string longParam(300, 'x');
     source.send(domain::EventData{-25, longParam});
     require(state.event.value->param == longParam && state.lastOutpostEvent->event_id == 6
@@ -194,10 +208,10 @@ static void checkPositionEvents()
             "unknown event overwritten, mislabelled or displayed without a preview limit");
     source.send(domain::EventData{10, std::nullopt});
     require(state.event.value->event_id == 10 && state.lastOutpostEvent->event_id == 6
-            && state.lastBaseEvent->event_id == 8 && session.diagnostic().contains("尚未展示"),
-            "unimplemented event overwrote a position notification");
+            && state.lastBaseEvent->event_id == 8 && state.lastActivatedRune == domain::RuneSize::Large
+            && session.diagnostic().contains("尚未展示"), "unimplemented event overwrote a notification");
     source.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：缺少参数"));
-    source.send(redBase);
+    source.send(smallRune);
     require(session.diagnostic().isEmpty(), "corrected event retained prior event diagnostic");
     source.diagnosticReceived(QStringLiteral("已丢弃 GameStatus 坏包"));
     source.send(red);
@@ -205,30 +219,25 @@ static void checkPositionEvents()
     source.send(domain::GameData{});
     game.current_round = 0;
     source.send(game);
-    require(state.lastOutpostEvent && state.lastBaseEvent, "partial round report erased event");
+    require(state.lastOutpostEvent && state.lastBaseEvent && state.lastActivatedRune, "partial round report erased event");
     game.current_round = 2;
     source.send(game);
     require(eventsCleared(), "changed round retained event");
-    source.send(red);
-    source.send(redBase);
+    sendAll();
     identity.robot_id = 103;
     source.send(identity);
-    source.send(red);
-    source.send(redBase);
+    sendAll();
     require(eventsCleared(), "wrong identity received event");
     identity.robot_id = 3;
     source.send(identity);
-    source.send(red);
-    source.send(redBase);
+    sendAll();
     source.connectionChanged(domain::ConnectionState::RetryWaiting, "lost");
     require(eventsCleared(), "abandoned connection retained event");
     source.connectionChanged(domain::ConnectionState::Connected, "reconnected");
-    source.send(blue);
-    source.send(blueBase);
+    sendAll();
     require(eventsCleared(), "reconnection reused previous identity");
     source.send(identity);
-    source.send(blue);
-    source.send(blueBase);
+    sendAll();
     session.stop();
     session.start();
     require(eventsCleared(), "manual restart retained event");
@@ -352,7 +361,7 @@ int main(int argc, char **argv)
         checkInjuryLifetime();
         checkRespawnStatus();
         checkMechanismTimers();
-        checkPositionEvents();
+        checkEvents();
         Source source;
         application::ClientSession session(source);
         session.configureIdentity(103, "test");

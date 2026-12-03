@@ -302,7 +302,7 @@ class MatchSimulationEngine:
                 .get("robot_health", [600] * len(positions))
             )
 
-        self.state_manager.apply_match_simulation_frame(
+        frame_round = self.state_manager.apply_match_simulation_frame(
             positions=positions if self._features["positions"] else None,
             robot_health=robot_health if self._features["hp"] else None,
             current_stage=stage,
@@ -312,6 +312,14 @@ class MatchSimulationEngine:
             structure_health=structure_health if self._features["hp"] else None,
             simulation_status=status,
         )
+
+        for event in events:
+            if event["key"] == "rune_activated" and self.mqtt_publisher is not None:
+                try:
+                    self.mqtt_publisher.publish_event(4, event["param"], expected_round=frame_round)
+                except ValueError as exc:
+                    # 演示继续推进，重连后不补发之前的激活通知。
+                    self.state_manager.log("MatchSimulation", f"机关通知未发送：{exc}", "error")
 
         if (
             publish_radar
@@ -354,6 +362,8 @@ class MatchSimulationEngine:
             # Event 2 会直接让客户端进入前哨站已摧毁状态。关闭血量模拟时不发送，
             # 避免事件开关绕过独立的血量功能开关。
             if key == "outpost_destroyed" and not self._features["hp"]:
+                continue
+            if key == "rune_activated" and self.state_manager.get_rune_status(self._operator_team)["rune_status"] == 3:
                 continue
             event = self._resolve_event(
                 key=key,
