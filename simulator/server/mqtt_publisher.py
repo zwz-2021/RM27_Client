@@ -49,7 +49,7 @@ class MQTTPublisher:
     """
     MQTT 数据发布器
 
-    六类接收消息按本地《RoboMaster 2027 通信协议 V1.0.0》生成并发布。
+    已迁移的接收消息按本地《RoboMaster 2027 通信协议 V1.0.0》生成并发布。
     未迁移的 RM26 角色工具仍保留；不属于本次 RM27 支持范围。
 
     主要 Topic:
@@ -663,6 +663,8 @@ class MQTTPublisher:
                         state = self.state_manager.get_state()
                         self._publish_robot_static_status(state)
                         if state["gameStatus"]["current_round"] == self._published_round:
+                            if state["globalSpecialMechanismPublishing"]:
+                                self._publish_global_special_mechanism(state)
                             if state["robotInjuryPublishing"]:
                                 self._publish_robot_injury_stat(state)
                             if state["robotRespawnPublishing"]:
@@ -881,18 +883,10 @@ class MQTTPublisher:
         self._publish("GlobalLogisticsStatus", msg.SerializeToString())
 
     def _publish_global_special_mechanism(self, state: dict):
-        if pb is None:
-            return
-
-        mechanism = state.get("globalSpecialMechanism", {})
-        msg = pb.GlobalSpecialMechanism()
-        for mechanism_id in mechanism.get("mechanism_id", []):
-            msg.mechanism_id.append(max(0, int(mechanism_id)))
-        for mechanism_time_sec in mechanism.get("mechanism_time_sec", []):
-            remaining = int(mechanism_time_sec or 0)
-            # 直接发布剩余时间，不做 20 - remaining 的反转映射
-            msg.mechanism_time_sec.append(max(0, remaining))
-        self._publish("GlobalSpecialMechanism", msg.SerializeToString())
+        sample = state["globalSpecialMechanism"]
+        if sample is not None:
+            msg = base_pb.GlobalSpecialMechanism(**sample)
+            self._publish("GlobalSpecialMechanism", msg.SerializeToString())
 
     def _publish_robot_injury_stat(self, state: dict):
         robot_id = state["currentRobotId"]

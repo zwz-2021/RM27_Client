@@ -104,7 +104,7 @@ def main(argv=None):
         server = uvicorn.Server(uvicorn.Config(application, host=args.web_host, port=args.web_port))
         application.fastapi_app.state.request_exit = lambda: setattr(server, "should_exit", True)
         print(f"Web: http://{args.web_host}:{args.web_port}; MQTT: {args.mqtt_host}:{args.mqtt_port}")
-        print("RM27 simulator: six periodic topics plus RobotInjuryStat and RobotRespawnStatus at 1 Hz when their fixtures are saved.")
+        print("RM27 simulator: six periodic topics plus RobotInjuryStat, RobotRespawnStatus and GlobalSpecialMechanism at 1 Hz when their fixtures are saved.")
         server.run()
         return 0
     except (ImportError, RuntimeError, OSError, ValueError) as error:

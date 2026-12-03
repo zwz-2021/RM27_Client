@@ -14,7 +14,6 @@ if (!hasSocketIo || !hasVue) {
     });
 } else {
     const socket = window.io();
-    const FORTRESS_CAPTURE_DURATION_SEC = 20;
     const mapGeometry = window.MapGeometry || {
         clientPointToCanvas(clientX, clientY, rect, canvasWidth, canvasHeight) {
             const cssWidth = Number(rect && rect.width) || 0;
@@ -173,15 +172,16 @@ if (!hasSocketIo || !hasVue) {
         // 每队的英雄部署状态（0 未部署 / 1 已部署）
         deployStatusByTeam: { red: 0, blue: 0 },
         robotIds: [1, 3, 4, 5, 6, 7, 101, 103, 104, 105, 106, 107],
-        globalSpecialMechanism: {
-            mechanism_id: [1, 2],
-            mechanism_time_sec: [0, 0]
-        },
-        specialMechanismForm: {
-            ally_fortress_sec: 0,
-            enemy_fortress_sec: 0
-        },
-        isEditingSpecialMechanismForm: false,
+        globalSpecialMechanism: null,
+        mechanismIds: '',
+        mechanismTimes: '',
+        mechanismGeneration: null,
+        mechanismDirty: false,
+        mechanismBusy: false,
+        mechanismRequestId: 0,
+        mechanismPublishing: true,
+        mechanismRequestedPublishing: null,
+        mechanismFeedback: '',
         robotInjuryFields: [
             { key: 'total_damage', label: '本次存活累计受伤' },
             { key: 'collision_damage', label: '撞击伤害' },
@@ -378,10 +378,6 @@ if (!hasSocketIo || !hasVue) {
             reason: '',
             red_score: 0,
             blue_score: 0
-        },
-        specialMechanismForm: {
-            ally_fortress_sec: 0,
-            enemy_fortress_sec: 0
         },
         robotPathPlanForm: {
             intention: 1,
@@ -594,6 +590,7 @@ if (!hasSocketIo || !hasVue) {
             this.injuryFormGeneration = null;
             this.robotInjuryFeedback = '与模拟器断开，伤害统计暂不可保存';
             this.resetRespawnForm('与模拟器断开，复活状态暂不可保存');
+            this.resetMechanismForm(null, '与模拟器断开，机制计时暂不可保存');
             this.simulationUiMessage = '与仿真服务的连接已断开，赛事控制暂不可用';
         });
 
@@ -681,7 +678,17 @@ if (!hasSocketIo || !hasVue) {
                 this.deployStatusByTeam = { red: legacy, blue: legacy };
             }
             this.robotIds = data.robotIds || this.robotIds;
-            this.globalSpecialMechanism = data.globalSpecialMechanism || this.globalSpecialMechanism;
+            if (data.mechanismFormGeneration != null) {
+                if (this.mechanismGeneration !== data.mechanismFormGeneration) {
+                    this.resetMechanismForm(data.mechanismFormGeneration, '');
+                }
+                this.globalSpecialMechanism = data.globalSpecialMechanism;
+                this.mechanismPublishing = data.globalSpecialMechanismPublishing;
+                if (!this.mechanismDirty) {
+                    this.mechanismIds = this.globalSpecialMechanism?.mechanism_id.join(', ') || '';
+                    this.mechanismTimes = this.globalSpecialMechanism?.mechanism_time_sec.join(', ') || '';
+                }
+            }
             if (data.injuryFormGeneration !== this.injuryFormGeneration) {
                 this.injuryFormGeneration = data.injuryFormGeneration;
                 this.robotInjuryDirty = false;
@@ -1567,22 +1574,61 @@ if (!hasSocketIo || !hasVue) {
                 target_id: Number(targetId)
             });
         },
-        setGlobalSpecialMechanism() {
-            this.sendCommand('set_global_special_mechanism', {
-                ally_fortress_sec: this.specialMechanismForm.ally_fortress_sec,
-                enemy_fortress_sec: this.specialMechanismForm.enemy_fortress_sec
-            });
+        resetMechanismForm(generation, feedback) {
+            this.mechanismGeneration = generation;
+            this.mechanismRequestId++;
+            this.mechanismBusy = false;
+            this.mechanismDirty = false;
+            this.mechanismRequestedPublishing = null;
+            this.globalSpecialMechanism = null;
+            this.mechanismIds = '';
+            this.mechanismTimes = '';
+            this.mechanismFeedback = feedback;
         },
-        startFortressCapture(target) {
-            const captureTarget = target === 'enemy' ? 'enemy' : 'ally';
-            this.specialMechanismForm.ally_fortress_sec = captureTarget === 'ally' ? FORTRESS_CAPTURE_DURATION_SEC : 0;
-            this.specialMechanismForm.enemy_fortress_sec = captureTarget === 'enemy' ? FORTRESS_CAPTURE_DURATION_SEC : 0;
-            this.setGlobalSpecialMechanism();
+        saveMechanism() {
+            const parseList = (text, min, max, label) => {
+                if (!text.trim()) return [];
+                return text.split(/[,，]/).map(token => {
+                    const value = Number(token.trim());
+                    if (!/^[+-]?\d+$/.test(token.trim()) || value < min || value > max) {
+                        throw new Error(`${label}请填 ${min} 到 ${max} 的整数，多项用逗号分隔`);
+                    }
+                    return value;
+                });
+            };
+            try {
+                const ids = parseList(this.mechanismIds, 0, 4294967295, '机制编号');
+                const times = parseList(this.mechanismTimes, -2147483648, 2147483647, '对应秒数');
+                if (ids.length !== times.length) throw new Error('机制编号与对应秒数的个数必须相同');
+                this.sendMechanismCommand('set_global_special_mechanism', { mechanism_id: ids, mechanism_time_sec: times });
+            } catch (error) {
+                this.mechanismFeedback = error.message;
+            }
         },
-        resetFortressCapture() {
-            this.specialMechanismForm.ally_fortress_sec = 0;
-            this.specialMechanismForm.enemy_fortress_sec = 0;
-            this.setGlobalSpecialMechanism();
+        sendMechanismCommand(command, payload) {
+            if (!this.connected || this.mechanismBusy || this.mechanismGeneration == null) return;
+            this.mechanismBusy = true;
+            this.mechanismFeedback = '正在保存…';
+            if (command === 'set_global_special_mechanism_publishing') this.mechanismRequestedPublishing = payload.enabled;
+            const requestId = ++this.mechanismRequestId;
+            socket.timeout(5000).emit('referee_command',
+                { command, ...payload, expected_generation: this.mechanismGeneration }, (error, reply) => {
+                    if (requestId !== this.mechanismRequestId) return;
+                    this.mechanismBusy = false;
+                    this.mechanismRequestedPublishing = null;
+                    if (error || !reply || !reply.ok) {
+                        this.mechanismFeedback = error ? '保存超时，请检查连接后重试' : reply?.error || '保存失败';
+                        return;
+                    }
+                    // A success ACK can arrive before the next console-state broadcast.
+                    if (command === 'set_global_special_mechanism') {
+                        this.globalSpecialMechanism = payload;
+                        this.mechanismDirty = false;
+                    } else {
+                        this.mechanismPublishing = payload.enabled;
+                    }
+                    this.mechanismFeedback = this.mechanismPublishing ? '已保存，有样本时按 1 Hz 发布' : '已保存，机制计时周期发布已暂停';
+                });
         },
         resetRespawnForm(feedback) {
             this.respawnRequestId++;

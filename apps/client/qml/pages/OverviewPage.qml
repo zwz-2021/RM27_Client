@@ -305,6 +305,33 @@ ScrollView {
 
     Frame {
       Layout.fillWidth: true
+      visible: !root.viewModel.preview && root.viewModel.infantrySeat
+      padding: 20
+      ColumnLayout {
+        anchors.fill: parent
+        spacing: 10
+        Label {
+          Layout.fillWidth: true
+          objectName: "mechanismStatus"
+          Accessible.id: objectName
+          text: "全局特殊机制 · " + root.viewModel.mechanismStatusText
+          font.bold: true
+          wrapMode: Text.Wrap
+        }
+        Label {
+          Layout.fillWidth: true
+          objectName: "mechanismSummary"
+          Accessible.id: objectName
+          visible: text.length > 0
+          text: root.viewModel.mechanismSummary
+          textFormat: Text.PlainText
+          wrapMode: Text.Wrap
+        }
+      }
+    }
+
+    Frame {
+      Layout.fillWidth: true
       visible: !root.viewModel.preview
       padding: 20
       ColumnLayout {
@@ -331,7 +358,7 @@ ScrollView {
         }
         Label {
           Layout.fillWidth: true
-          text: root.viewModel.infantrySeat ? "图传 UDP 收包计数可在“运行信息”查看。" : "当前显示八类消息的接收状态。"
+          text: root.viewModel.infantrySeat ? "图传 UDP 收包计数可在“运行信息”查看。" : "当前显示九类消息的接收状态。"
           color: "#748096"
           wrapMode: Text.Wrap
         }

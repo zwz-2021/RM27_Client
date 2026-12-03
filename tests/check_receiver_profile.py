@@ -42,6 +42,7 @@ async def exercise_window(phase, configuration, config, title, broker, services)
                     ("RobotModuleStatus", "08 01"),
                     ("RobotInjuryStat", "08 07 50 00"),
                     ("RobotRespawnStatus", "20 00 28 2a"),
+                    ("GlobalSpecialMechanism", "0a 01 03 12 01 02"),
                     ("RobotDynamicStatus", "08 c2 02" if is_blue else "08 c1 02"),
                     ("GameStatus", "30 0a"),
                     ("GlobalLogisticsStatus", "10 2a"),

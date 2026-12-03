@@ -31,7 +31,6 @@ class StateManager:
     # Appendix 2 IDs; robot_health on MQTT is a separate, documented 8-item view.
     BASIC_ROBOT_IDS = (1, 3, 4, 5, 6, 7, 101, 103, 104, 105, 106, 107)
     TEAM_NAMES = ("red", "blue")
-    FORTRESS_CAPTURE_DURATION_SEC = 20
     # Fixed 2027 communication protocol §2.2.12, PDF 63–64. Armor is one
     # optional scalar; the message does not identify individual armor plates.
     MODULE_STATUS_FIELDS = (
@@ -104,10 +103,10 @@ class StateManager:
         self.deploy_mode_status_by_team = self._create_deploy_mode_status_by_team()
         self.deploy_mode_status = 0
         self.current_robot_id = 1
-        self.global_special_mechanism = {
-            "mechanism_id": [1, 2],
-            "mechanism_time_sec": [0, 0],
-        }
+        # Fortress IDs and signed progress use the receiving team's viewpoint.
+        self.mechanism_samples_by_team = {}
+        self.mechanism_publishing = True
+        self.mechanism_form_generation = 0
         self.robot_performance_selection_sync = {
             "shooter": 1,
             "chassis": 1,
@@ -826,28 +825,6 @@ class StateManager:
                             f"Buff expired: robot_id={buff_status.get('robot_id', 0)} type={buff_status.get('buff_type', 0)}",
                         )
 
-                mechanism_time_sec = list(
-                    self.global_special_mechanism.get("mechanism_time_sec", [0, 0])
-                )
-                mechanism_finished = []
-                for index, remaining in enumerate(mechanism_time_sec[:2]):
-                    remaining_value = max(0, int(remaining or 0))
-                    if remaining_value <= 0:
-                        mechanism_time_sec[index] = 0
-                        continue
-
-                    next_value = remaining_value - 1
-                    mechanism_time_sec[index] = next_value
-                    if next_value == 0:
-                        mechanism_finished.append("ally" if index == 0 else "enemy")
-
-                self.global_special_mechanism["mechanism_time_sec"] = mechanism_time_sec
-                for team_name in mechanism_finished:
-                    self.log(
-                        "Referee",
-                        f"{team_name} fortress capture countdown finished",
-                    )
-
     # --- 裁判动作 ---
     def start_match(self):
         """
@@ -992,8 +969,7 @@ class StateManager:
         self.air_support["last_command_team"] = ""
         self.deploy_mode_status_by_team = self._create_deploy_mode_status_by_team()
         self.deploy_mode_status = 0
-        self.global_special_mechanism["mechanism_id"] = [1, 2]
-        self.global_special_mechanism["mechanism_time_sec"] = [0, 0]
+        self._clear_mechanism_samples_locked()
         self.robot_performance_selection_sync["shooter"] = 1
         self.robot_performance_selection_sync["chassis"] = 1
         self.robot_performance_selection_sync["sentry_control"] = 0
@@ -1141,30 +1117,35 @@ class StateManager:
             self.active_dart_team = team_name
             self.dart_status = dict(dart_status)
 
-    def set_global_special_mechanism(
-        self, ally_fortress_sec=0, enemy_fortress_sec=0
-    ):
-        with self.lock:
-            self.global_special_mechanism["mechanism_id"] = [1, 2]
-            self.global_special_mechanism["mechanism_time_sec"] = [
-                max(0, int(ally_fortress_sec or 0)),
-                max(0, int(enemy_fortress_sec or 0)),
-            ]
-            self.log(
-                "Referee",
-                "Set GlobalSpecialMechanism: "
-                f"ally={self.global_special_mechanism['mechanism_time_sec'][0]}, "
-                f"enemy={self.global_special_mechanism['mechanism_time_sec'][1]}",
-            )
+    def _clear_mechanism_samples_locked(self):
+        self.mechanism_samples_by_team.clear()
+        self.mechanism_form_generation += 1
 
-    def get_global_special_mechanism(self):
+    def _check_mechanism_context_locked(self, generation):
+        if generation is not None and generation != self.mechanism_form_generation:
+            raise ValueError("阵营或局次已变化，请重新填写机制计时")
+
+    def set_global_special_mechanism(self, mechanism_id, mechanism_time_sec, expected_generation=None):
+        if not isinstance(mechanism_id, list) or not isinstance(mechanism_time_sec, list):
+            raise ValueError("机制编号和对应秒数必须各为一个整数列表")
+        if len(mechanism_id) != len(mechanism_time_sec):
+            raise ValueError("机制编号与对应秒数的个数必须相同")
+        if any(type(value) is not int or not 0 <= value <= 4294967295 for value in mechanism_id):
+            raise ValueError("机制编号必须是 0 到 4294967295 的整数")
+        if any(type(value) is not int or not -2147483648 <= value <= 2147483647 for value in mechanism_time_sec):
+            raise ValueError("机制秒数必须是 -2147483648 到 2147483647 的整数")
         with self.lock:
-            return {
-                "mechanism_id": list(self.global_special_mechanism["mechanism_id"]),
-                "mechanism_time_sec": list(
-                    self.global_special_mechanism["mechanism_time_sec"]
-                ),
+            self._check_mechanism_context_locked(expected_generation)
+            self.mechanism_samples_by_team[self._current_team_name()] = {
+                "mechanism_id": mechanism_id.copy(), "mechanism_time_sec": mechanism_time_sec.copy(),
             }
+
+    def set_global_special_mechanism_publishing(self, enabled, expected_generation=None):
+        if not isinstance(enabled, bool):
+            raise ValueError("机制计时周期发布开关必须是布尔值")
+        with self.lock:
+            self._check_mechanism_context_locked(expected_generation)
+            self.mechanism_publishing = enabled
 
     def _reset_life_fixtures_locked(self, robot_id=None):
         if robot_id is None:
@@ -1318,6 +1299,8 @@ class StateManager:
         with self.lock:
             if self.current_robot_id != rid:
                 self.life_form_generation += 1
+            if (self.current_robot_id >= 100) != (rid >= 100):
+                self.mechanism_form_generation += 1
             self.current_robot_id = rid
             self.robot_module_status = self.robot_module_by_id[rid]
             self._sync_basic_robot_locked()
@@ -1904,6 +1887,7 @@ class StateManager:
                 next_round = max(1, min(int(current_round), next_total))
             if next_round != previous_round:
                 self._reset_life_fixtures_locked()
+                self._clear_mechanism_samples_locked()
             self.game_status["current_round"] = next_round
 
             self.log(
@@ -2986,6 +2970,7 @@ class StateManager:
             game_status_payload = self.game_status.copy()
             # Web 管理端仍消费 gameStatus.red_economy/blue_economy，先保留兼容导出。
             game_status_payload.update(logistics_payload)
+            mechanism = self.mechanism_samples_by_team.get(self._current_team_name())
             return {
                 "gameStatus": game_status_payload,
                 "globalLogisticsStatus": logistics_payload,
@@ -3002,12 +2987,11 @@ class StateManager:
                     self.deploy_mode_status_by_team.get(self._current_team_name(), 0)
                 ),
                 "deployModeStatusByTeam": dict(self.deploy_mode_status_by_team),
-                "globalSpecialMechanism": {
-                    "mechanism_id": list(self.global_special_mechanism["mechanism_id"]),
-                    "mechanism_time_sec": list(
-                        self.global_special_mechanism["mechanism_time_sec"]
-                    ),
+                "globalSpecialMechanism": None if mechanism is None else {
+                    field: values.copy() for field, values in mechanism.items()
                 },
+                "globalSpecialMechanismPublishing": self.mechanism_publishing,
+                "mechanismFormGeneration": self.mechanism_form_generation,
                 "robotRespawnPublishing": self.robot_respawn_publishing,
                 "robotRespawnStatuses": {
                     rid: dict(sample) for rid, sample in self.robot_respawn_statuses.items()

@@ -99,6 +99,59 @@ static void checkInjuryLifetime()
     require(!sample.value, "session restart retained injury statistics");
 }
 
+static void checkMechanismTimers()
+{
+    Source source;
+    application::ClientSession session(source);
+    session.configureIdentity(3, "test", domain::OperatorSeat::Infantry);
+    session.start();
+    const auto &sample = session.basicState().globalSpecialMechanism;
+    const domain::GlobalSpecialMechanismData timers{{{3, -4}, {4, 0}}};
+    source.send(timers);
+    require(!sample.value, "relative timers accepted before matching identity");
+    domain::RobotStaticData identity;
+    identity.robot_id = 3;
+    source.send(identity);
+    source.send(timers, 3000);
+    require(sample.value && sample.stale, "old queued mechanism considered fresh");
+    source.send(timers);
+    require(!sample.stale && sample.value->timers.size() == 2 && sample.value->timers[0].seconds == -4,
+            "fresh signed mechanism did not replace stale sample");
+    source.send(domain::GlobalSpecialMechanismData{});
+    require(sample.value && sample.value->timers.empty(), "empty list must clear timers but remain received");
+    source.send(timers);
+    identity.alive_state = 2;
+    source.send(identity);
+    identity.alive_state = 1;
+    source.send(identity);
+    require(sample.value && sample.value->timers.size() == 2, "respawn cleared a global timer");
+    domain::GameData game;
+    game.current_round = 1;
+    source.send(game);
+    source.send(domain::GameData{});
+    require(sample.value.has_value(), "partial round report cleared mechanisms");
+    game.current_round = 2;
+    source.send(game);
+    require(!sample.value, "round change retained old mechanisms");
+    source.send(timers);
+    identity.robot_id = 103;
+    source.send(identity);
+    require(!sample.value, "wrong identity retained old mechanism perspective");
+    identity.robot_id = 3;
+    source.send(identity);
+    source.send(timers);
+    source.connectionChanged(domain::ConnectionState::RetryWaiting, "lost");
+    require(!sample.value, "abandoned connection retained mechanisms");
+    source.connectionChanged(domain::ConnectionState::Connected, "reconnected");
+    source.send(timers);
+    require(!sample.value, "reconnection reused the old perspective");
+    source.send(identity);
+    source.send(timers);
+    session.stop();
+    session.start();
+    require(!sample.value, "session restart retained old mechanisms");
+}
+
 static void checkRespawnStatus()
 {
     Source source;
@@ -216,6 +269,7 @@ int main(int argc, char **argv)
         checkReadOnlySeat();
         checkInjuryLifetime();
         checkRespawnStatus();
+        checkMechanismTimers();
         Source source;
         application::ClientSession session(source);
         session.configureIdentity(103, "test");

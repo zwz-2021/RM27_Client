@@ -87,11 +87,69 @@ async function run() {
         await reply(5, { ok: false, error: "开关被拒绝" });
         assert.match(await feedback.innerText(), /开关被拒绝/);
         assert.ok(await publishing.isChecked(), "rejected switch must show the last reported state");
+        await checkMechanismForm(page);
         assert.deepEqual(errors, []);
         console.log("PASS: Edge respawn draft, identity/round switch, disconnection, delayed ACK, rejection and retry.");
     } finally {
         await browser.close();
     }
+}
+
+async function checkMechanismForm(page) {
+    await page.reload();
+    await page.evaluate(() => window.consoleEvent("connect"));
+    const report = (generation, sample, publishing) => page.evaluate(([version, saved, enabled]) => {
+        window.consoleEvent("update", {
+            currentRobotId: 3, mechanismFormGeneration: version, globalSpecialMechanism: saved,
+            globalSpecialMechanismPublishing: enabled
+        });
+    }, [generation, sample, publishing]);
+    const answer = (index, reply) => page.evaluate(([i, r]) => window.answer(i, r), [index, reply]);
+    const ids = page.locator("#mechanism-ids");
+    const times = page.locator("#mechanism-times");
+    const save = page.locator("#mechanism-save");
+    const publishing = page.locator("#mechanism-publishing");
+    const feedback = page.locator("#mechanism-feedback");
+    const fixture = { mechanism_id: [3, 4], mechanism_time_sec: [-2, 0] };
+    await report(0, null, true);
+    await ids.fill("3,4");
+    await times.fill("-2,0");
+    await save.click();
+    await answer(0, { ok: true });
+    assert.match(await feedback.innerText(), /已保存.*1 Hz/);
+    assert.match(await page.locator("#global-special-mechanism").innerText(), /已保存 2 项/);
+    await report(0, fixture, true);
+    await times.fill("7,0");
+
+    // Each success ACK arrives before the next periodic state broadcast.
+    await publishing.uncheck();
+    await answer(1, { ok: true });
+    assert.ok(!(await publishing.isChecked()), "pause ACK must immediately confirm the unchecked box");
+    assert.match(await feedback.innerText(), /已暂停/);
+    await report(0, fixture, false);
+    assert.equal(await times.inputValue(), "7,0", "switching publishing must preserve the draft");
+    await publishing.check();
+    await answer(2, { ok: true });
+    assert.ok(await publishing.isChecked(), "resume ACK must immediately confirm the checked box");
+    assert.match(await feedback.innerText(), /已保存.*1 Hz/);
+    await report(0, fixture, true);
+    await publishing.uncheck();
+    await answer(3, { ok: false, error: "暂停失败" });
+    assert.ok(await publishing.isChecked());
+    assert.match(await feedback.innerText(), /暂停失败/);
+
+    await save.click();
+    await report(1, null, true);
+    await ids.fill("6");
+    await times.fill("5");
+    await save.click();
+    await answer(4, { ok: true });
+    assert.ok(await save.isDisabled(), "an old round's ACK must not unlock the new save");
+    await answer(5, { ok: false, error: "保存失败" });
+    await report(1, null, true);
+    assert.equal(await times.inputValue(), "5");
+    assert.match(await feedback.innerText(), /保存失败/);
+    console.log("PASS: Edge mechanism save, pause and resume before broadcast, rejected toggle, draft and delayed ACK.");
 }
 
 run().catch(error => { console.error(error); process.exitCode = 1; });

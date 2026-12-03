@@ -44,6 +44,12 @@ message GlobalLogisticsStatus {
   optional uint32 encryption_level = 4;
 }
 
+// 2.2.6. Entries with the same index describe one active mechanism.
+message GlobalSpecialMechanism {
+  repeated uint32 mechanism_id = 1;
+  repeated int32 mechanism_time_sec = 2;
+}
+
 // 2.2.8. Cumulative damage for one life. An explicit killer_id of 0 means
 // that the server detected no killer; an omitted field remains unknown.
 message RobotInjuryStat {

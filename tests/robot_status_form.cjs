@@ -4,7 +4,7 @@ const { chromium } = require("playwright-core");
 
 async function run() {
     const [url, form, capture, fields, mode] = process.argv.slice(2);
-    const section = { injury: "#robot-injury-stat", respawn: "#robot-respawn-status" }[form];
+    const section = { injury: "#robot-injury-stat", respawn: "#robot-respawn-status", mechanism: "#global-special-mechanism" }[form];
     assert.ok(section, "Unknown form " + form);
     const browser = await chromium.launch({ channel: "msedge" });
     let page;
@@ -15,7 +15,9 @@ async function run() {
         await page.goto(url);
         await page.locator(".connection.active").waitFor();
         await page.locator(".robot-selector select").selectOption("3");
-        await page.locator(section + " .hint").filter({ hasText: "当前机器人 3" }).waitFor();
+        if (form !== "mechanism") {
+            await page.locator(section + " .hint").filter({ hasText: "当前机器人 3" }).waitFor();
+        }
         for (const [name, value] of Object.entries(JSON.parse(fields))) {
             const field = page.locator("#" + form + "-" + name);
             if (await field.evaluate(element => element.tagName === "SELECT")) {
@@ -33,6 +35,11 @@ async function run() {
             await card.evaluate(element => element.scrollIntoView({ block: "center", behavior: "instant" }));
             await card.locator("h4").click({ trial: true });
             await card.screenshot({ path: capture });
+        } else if (form === "mechanism") {
+            await page.locator("#mechanism-ids").fill("3,4");
+            await page.locator("#mechanism-times").fill("1");
+            await save.click();
+            await feedback.filter({ hasText: /长度|数量|个数/ }).waitFor();
         } else {
             const numericField = form === "injury" ? "#injury-total_damage" : "#respawn-gold_cost_for_respawn";
             await page.locator(numericField).fill("4294967296");

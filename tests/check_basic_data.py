@@ -68,6 +68,9 @@ CONTRACT = {
         ("current_respawn_progress", 3, "uint32"), ("can_free_respawn", 4, "bool"),
         ("gold_cost_for_respawn", 5, "uint32"), ("can_pay_for_respawn", 6, "bool"),
     ],
+    "GlobalSpecialMechanism": [
+        ("mechanism_id", 1, "repeated uint32"), ("mechanism_time_sec", 2, "repeated int32"),
+    ],
 }
 
 
@@ -88,6 +91,12 @@ def main():
     args = parser.parse_args()
     executable = args.client_check.resolve(strict=True)
     types = {"uint32": 13, "uint64": 4, "int32": 5, "float": 2, "bool": 8}
+    repeated_samples = {
+        "robot_health": list(range(321, 329)),
+        "robot_bullets": [-1, 0, 33, 44, 66, 77],
+        "mechanism_id": [4294967295, 4, 5, 4],
+        "mechanism_time_sec": [-2147483648, 0, 33, 2147483647],
+    }
     with tempfile.TemporaryDirectory(prefix="rm27-basic-data-") as temp:
         directory = Path(temp)
         for topic, contract in CONTRACT.items():
@@ -103,7 +112,7 @@ def main():
                 require(field.is_repeated == repeated and field.has_presence != repeated,
                         f"{topic}.{name}: optional/repeated presence")
                 if repeated:
-                    value = list(range(321, 329)) if name == "robot_health" else [-1, 0, 33, 44, 66, 77]
+                    value = repeated_samples[name]
                     getattr(message, name).extend(value)
                 else:
                     value = {"uint32": 4294967295, "uint64": 18446744073709551615,
@@ -115,7 +124,7 @@ def main():
             require(inspect(executable, topic, path) == expected, f"{topic}: Python -> C++ all fields")
             message.Clear()
             path.write_bytes(message.SerializeToString())
-            empty_expected = {"robot_health": [], "robot_bullets": []} if topic == "GlobalUnitStatus" else {}
+            empty_expected = {name: [] for name, _, datatype in contract if datatype.startswith("repeated ")}
             require(inspect(executable, topic, path) == empty_expected, f"{topic}: missing remains missing")
             # Explicit 0/false must survive for every optional field.
             for name, _, datatype in contract:
@@ -139,6 +148,7 @@ def main():
             "RobotDynamicStatus": {"current_health": 321, "current_heat": 12.5,
                                    "remaining_ammo": 4294967295, "reserved": 0},
             "RobotInjuryStat": {"total_damage": 4294967295, "penalty_damage": 23, "killer_id": 0},
+            "GlobalSpecialMechanism": {"mechanism_id": [1, 3, 6], "mechanism_time_sec": [30, -17, 0]},
             "RobotRespawnStatus": {"is_pending_respawn": True, "total_respawn_progress": 10,
                                    "current_respawn_progress": 3, "can_free_respawn": False,
                                    "gold_cost_for_respawn": 42, "can_pay_for_respawn": True},
@@ -197,7 +207,7 @@ def main():
                 require(decoded["robot_id"] == robot_id and decoded["robot_type"] == robot_id % 100
                         and decoded["role"] == roles[robot_id % 100],
                         f"simulator -> C++ static role for robot {robot_id}")
-    print("PASS: five base PDF contracts, RobotInjuryStat and RobotRespawnStatus; "
+    print("PASS: five base PDF contracts, RobotInjuryStat, RobotRespawnStatus and GlobalSpecialMechanism; "
           "Python -> C++ all fields/missing/zero, C++ -> Python fixtures; no MQTT.")
     print("PASS: P-003 static roles, red/blue precedence, missing/zero/unknown values; no MQTT.")
     print("PASS: actual simulator payload -> C++ roles for all 12 step-1 robots; no MQTT.")

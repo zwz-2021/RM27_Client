@@ -7,11 +7,11 @@
 
 namespace rm27::protocol {
 namespace {
-constexpr std::array<TopicContract, 8> contracts{{
+constexpr std::array<TopicContract, 9> contracts{{
     {"GameStatus", 5, 1}, {"GlobalUnitStatus", 1, 1},
     {"GlobalLogisticsStatus", 1, 1}, {"RobotStaticStatus", 1, 1},
     {"RobotDynamicStatus", 10, 1}, {"RobotModuleStatus", 1, 1}, {"RobotInjuryStat", 1, 1},
-    {"RobotRespawnStatus", 1, 1}
+    {"RobotRespawnStatus", 1, 1}, {"GlobalSpecialMechanism", 1, 1}
 }};
 
 domain::GameData fromWire(const wire::GameStatus &source)
@@ -107,6 +107,25 @@ wire::GlobalLogisticsStatus toWire(const domain::LogisticsData &source)
     if (source.total_economy_obtained) result.set_total_economy_obtained(*source.total_economy_obtained);
     if (source.tech_level) result.set_tech_level(*source.tech_level);
     if (source.encryption_level) result.set_encryption_level(*source.encryption_level);
+    return result;
+}
+
+domain::GlobalSpecialMechanismData fromWire(const wire::GlobalSpecialMechanism &source)
+{
+    domain::GlobalSpecialMechanismData result;
+    result.timers.reserve(source.mechanism_id_size());
+    for (int i = 0; i < source.mechanism_id_size(); ++i)
+        result.timers.push_back({source.mechanism_id(i), source.mechanism_time_sec(i)});
+    return result;
+}
+
+wire::GlobalSpecialMechanism toWire(const domain::GlobalSpecialMechanismData &source)
+{
+    wire::GlobalSpecialMechanism result;
+    for (const auto &timer : source.timers) {
+        result.add_mechanism_id(timer.id);
+        result.add_mechanism_time_sec(timer.seconds);
+    }
     return result;
 }
 
@@ -314,6 +333,10 @@ DecodeResult parse(const QByteArray &payload)
     Wire message;
     if (!message.ParseFromArray(payload.constData(), static_cast<int>(payload.size())))
         return {std::nullopt, QStringLiteral("Protobuf 负载不完整或格式错误。")};
+    if constexpr (std::is_same_v<Wire, wire::GlobalSpecialMechanism>) {
+        if (message.mechanism_id_size() != message.mechanism_time_sec_size())
+            return {std::nullopt, QStringLiteral("机制编号与时间的数组长度不一致。")};
+    }
     domain::BasicMessage result = fromWire(message);
     const auto error = validate(result);
     if (!error.isEmpty()) return {std::nullopt, error};
@@ -338,6 +361,7 @@ DecodeResult decode(const QString &topic, const QByteArray &payload)
     if (topic == QLatin1String("GameStatus")) return parse<wire::GameStatus>(payload);
     if (topic == QLatin1String("GlobalUnitStatus")) return parse<wire::GlobalUnitStatus>(payload);
     if (topic == QLatin1String("GlobalLogisticsStatus")) return parse<wire::GlobalLogisticsStatus>(payload);
+    if (topic == QLatin1String("GlobalSpecialMechanism")) return parse<wire::GlobalSpecialMechanism>(payload);
     if (topic == QLatin1String("RobotStaticStatus")) return parse<wire::RobotStaticStatus>(payload);
     if (topic == QLatin1String("RobotDynamicStatus")) return parse<wire::RobotDynamicStatus>(payload);
     if (topic == QLatin1String("RobotModuleStatus")) return parse<wire::RobotModuleStatus>(payload);
@@ -360,6 +384,7 @@ EncodeResult encode(const domain::BasicMessage &message)
         if constexpr (std::is_same_v<T, domain::GameData>) topic = QStringLiteral("GameStatus");
         if constexpr (std::is_same_v<T, domain::GlobalUnitData>) topic = QStringLiteral("GlobalUnitStatus");
         if constexpr (std::is_same_v<T, domain::LogisticsData>) topic = QStringLiteral("GlobalLogisticsStatus");
+        if constexpr (std::is_same_v<T, domain::GlobalSpecialMechanismData>) topic = QStringLiteral("GlobalSpecialMechanism");
         if constexpr (std::is_same_v<T, domain::RobotStaticData>) topic = QStringLiteral("RobotStaticStatus");
         if constexpr (std::is_same_v<T, domain::RobotDynamicData>) topic = QStringLiteral("RobotDynamicStatus");
         if constexpr (std::is_same_v<T, domain::RobotModuleData>) topic = QStringLiteral("RobotModuleStatus");

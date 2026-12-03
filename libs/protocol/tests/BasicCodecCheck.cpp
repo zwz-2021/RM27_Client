@@ -134,6 +134,15 @@ QJsonObject toJson(const domain::BasicMessage &message)
             if (value.gold_cost_for_respawn) result.insert(QStringLiteral("gold_cost_for_respawn"), qint64(*value.gold_cost_for_respawn));
             if (value.can_pay_for_respawn) result.insert(QStringLiteral("can_pay_for_respawn"), *value.can_pay_for_respawn);
         }
+        if constexpr (std::is_same_v<T, domain::GlobalSpecialMechanismData>) {
+            QJsonArray ids, seconds;
+            for (const auto &timer : value.timers) {
+                ids.append(qint64(timer.id));
+                seconds.append(timer.seconds);
+            }
+            result.insert(QStringLiteral("mechanism_id"), ids);
+            result.insert(QStringLiteral("mechanism_time_sec"), seconds);
+        }
         return result;
     }, message);
 }
@@ -176,7 +185,8 @@ void selfTest()
           "zero economy presence and full uint64 precision");
 
     for (auto topic : {"GameStatus", "GlobalUnitStatus", "GlobalLogisticsStatus", "RobotStaticStatus",
-                       "RobotDynamicStatus", "RobotModuleStatus", "RobotInjuryStat", "RobotRespawnStatus"}) {
+                       "RobotDynamicStatus", "RobotModuleStatus", "RobotInjuryStat", "RobotRespawnStatus",
+                       "GlobalSpecialMechanism"}) {
         const auto empty = protocol::decode(QString::fromLatin1(topic), {});
         check(empty.message.has_value(), "empty protobuf is valid but unknown");
         const auto encoded = protocol::encode(*empty.message);
@@ -191,6 +201,27 @@ void selfTest()
     check(!protocol::decode(QStringLiteral("RobotDynamicStatus"), QByteArray::fromHex("150000c07f")).message, "reject NaN heat");
     const auto future = decoded<domain::GameData>("GameStatus", "288407980607");
     check(future.current_stage == 900, "preserve unknown stage, accept unknown protobuf fields");
+
+    // PDF §2.2.6. Field 2 uses int32 (sign-extended varints).
+    const char timerBytes[] = "0a03050403120c07feffffffffffffffff0100";
+    const auto mechanisms = decoded<domain::GlobalSpecialMechanismData>("GlobalSpecialMechanism", timerBytes);
+    const auto &timers = mechanisms.timers;
+    check(timers.size() == 3 && timers[0].id == 5 && timers[0].seconds == 7
+          && timers[1].id == 4 && timers[1].seconds == -2 && timers[2].id == 3 && timers[2].seconds == 0,
+          "pair mechanism timers in received order and preserve their signs");
+    const auto encodedTimers = protocol::encode(mechanisms);
+    check(encodedTimers.topic == QStringLiteral("GlobalSpecialMechanism") && encodedTimers.error.isEmpty()
+          && encodedTimers.payload == QByteArray::fromHex(timerBytes), "mechanism fixed bytes encode");
+    const auto unpacked = decoded<domain::GlobalSpecialMechanismData>("GlobalSpecialMechanism", "0809100208091003");
+    check(unpacked.timers.size() == 2 && unpacked.timers[0].id == 9 && unpacked.timers[0].seconds == 2
+          && unpacked.timers[1].id == 9 && unpacked.timers[1].seconds == 3,
+          "unknown IDs and duplicate entries survive unpacked wire format");
+    for (auto hex : {"0a0101", "120100", "0a02030412010a", "0a010312020708", "0a020304120280"}) {
+        check(!protocol::decode(QStringLiteral("GlobalSpecialMechanism"), QByteArray::fromHex(hex)).message,
+              "mismatched or truncated mechanism arrays discarded as a whole");
+    }
+    check(protocol::contractFor(QStringLiteral("GlobalSpecialMechanism"))->frequencyHz == 1,
+          "global mechanism at 1 Hz");
 
     // PDF §2.2.8. The server's single-life sample carries all ten independent fields.
     const char injuryBytes[] = "08ac02100118022003280430053806400748085000";
@@ -359,7 +390,9 @@ void emitFixtures(const QString &directory)
     respawn.can_free_respawn = false;
     respawn.gold_cost_for_respawn = 42;
     respawn.can_pay_for_respawn = true;
-    for (const domain::BasicMessage &message : std::vector<domain::BasicMessage>{game,unit,logistics,stat,dynamic,injury,respawn}) {
+    const domain::GlobalSpecialMechanismData mechanisms{{{1, 30}, {3, -17}, {6, 0}}};
+    for (const domain::BasicMessage &message :
+            std::vector<domain::BasicMessage>{game,unit,logistics,stat,dynamic,injury,respawn,mechanisms}) {
         const auto encoded = protocol::encode(message);
         check(encoded.error.isEmpty(), "encode C++ fixture");
         QFile file(dir.filePath(encoded.topic + QStringLiteral(".bin")));

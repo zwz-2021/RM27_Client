@@ -9,7 +9,7 @@
     <script src="/vendor/socket.io.min.js" defer></script>
     <script src="/vendor/vue.min.js" defer></script>
     <script src="/map_geometry.js?v=20260809_01" defer></script>
-    <script src="/app.js?v=20261203_respawn" defer></script>
+    <script src="/app.js?v=20261203_mechanism" defer></script>
 </head>
 
 <body>
@@ -44,7 +44,7 @@
             <section class="panel basic-fixture" id="basicData">
                 <h2>第 1 步：2027 基础数据准备</h2>
                 <p v-if="baseInputError" role="alert" class="base-input-error">{{ baseInputError }}</p>
-                <p>比赛阶段与秒数、机器人编号、血量、热量、允许发弹量、经济、模块状态、受伤统计和复活状态通过八类 MQTT 消息发布。客户端使用 simulation 模式接收，机器人编号须与顶部选择一致。受伤统计和复活状态在保存对应表单后按 1 Hz 发布。</p>
+                <p>比赛阶段与秒数、机器人编号、血量、热量、允许发弹量、经济、模块状态、受伤统计、复活状态和全局机制计时通过九类 MQTT 消息发布。客户端使用 simulation 模式接收，机器人编号须与顶部选择一致。受伤统计、复活状态和机制计时在保存对应表单后按 1 Hz 发布。</p>
                 <p class="hint">全局血量报文按己方 1/3/4/7、对方 1/3/4/7 排列；5/6 号的血量可在其自身动态状态中发送。全局发弹量按 P-002 的己方 1/2（保留为 0）/3/4/6/7 六项排列。</p>
                 <div class="score-control-grid">
                     <div class="score-control-card">
@@ -161,6 +161,30 @@
                         </div>
                         <div class="actions"><button id="respawn-save" @click="saveRespawnStatus" :disabled="!connected || respawnBusy || injuryFormGeneration == null">保存复活状态</button></div>
                         <p id="respawn-feedback" role="status" class="hint">{{ respawnFeedback }}</p>
+                    </div>
+                    <div id="global-special-mechanism" class="score-control-card robot-status-card">
+                        <h4>全局特殊机制计时（GlobalSpecialMechanism）</h4>
+                        <p class="hint">当前{{ statusRobotId >= 100 ? '蓝' : '红' }}方视角。1 己方堡垒被对方激活，2 对方堡垒被己方激活。3 红前哨、4 蓝前哨、5 红基地、6 蓝基地的正值表示己方推进，负值表示对方推进，零表示无变化。</p>
+                        <div class="control-line">
+                            <label for="mechanism-ids">机制编号（逗号分隔）</label>
+                            <input id="mechanism-ids" type="text" v-model="mechanismIds" @input="mechanismDirty = true"
+                                placeholder="3, 4, 5" :disabled="!connected || mechanismBusy || mechanismGeneration == null">
+                        </div>
+                        <div class="control-line">
+                            <label for="mechanism-times">按同一顺序填写秒数</label>
+                            <input id="mechanism-times" type="text" v-model="mechanismTimes" @input="mechanismDirty = true"
+                                placeholder="8, -5, 0" :disabled="!connected || mechanismBusy || mechanismGeneration == null">
+                        </div>
+                        <p class="hint">两栏同时留空并保存可清空机制。{{ !globalSpecialMechanism ? '本阵营尚无已保存样本' : '本阵营已保存 ' + globalSpecialMechanism.mechanism_id.length + ' 项' }}。</p>
+                        <div class="control-line">
+                            <label for="mechanism-publishing">机制计时周期发布（1 Hz）</label>
+                            <input id="mechanism-publishing" type="checkbox"
+                                :checked="mechanismRequestedPublishing == null ? mechanismPublishing : mechanismRequestedPublishing"
+                                :disabled="!connected || mechanismBusy || mechanismGeneration == null"
+                                @change="sendMechanismCommand('set_global_special_mechanism_publishing', { enabled: $event.target.checked })">
+                        </div>
+                        <div class="actions"><button id="mechanism-save" @click="saveMechanism" :disabled="!connected || mechanismBusy || mechanismGeneration == null">保存机制计时</button></div>
+                        <p id="mechanism-feedback" role="status" class="hint">{{ mechanismFeedback }}</p>
                     </div>
                 </div>
             </section>
@@ -904,27 +928,6 @@
             <section class="panel score-economy">
                 <h3>MQTT 下行补充控制</h3>
                 <div class="score-control-grid">
-                    <div class="score-control-card">
-                        <h4>堡垒占领</h4>
-                        <div class="control-line">
-                            <label>当前同步值</label>
-                            <strong>{{ formatNumberList(globalSpecialMechanism.mechanism_time_sec) }}</strong>
-                        </div>
-                        <div class="control-line">
-                            <label>对方被占领时间倒计时</label>
-                            <strong>{{ globalSpecialMechanism.mechanism_time_sec[0] || 0 }}s</strong>
-                        </div>
-                        <div class="control-line">
-                            <label>己方被占领时间倒计时</label>
-                            <strong>{{ globalSpecialMechanism.mechanism_time_sec[1] || 0 }}s</strong>
-                        </div>
-                        <div class="actions">
-                            <button @click="startFortressCapture('ally')">己方开始占领 (20s)</button>
-                            <button @click="startFortressCapture('enemy')">敌方开始占领 (20s)</button>
-                            <button @click="resetFortressCapture()">重置</button>
-                        </div>
-                    </div>
-
                     <div class="score-control-card">
                         <h4>机器人性能方案同步（默认发给登录机器人）</h4>
                         <div class="control-line">

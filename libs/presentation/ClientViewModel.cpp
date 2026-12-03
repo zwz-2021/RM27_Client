@@ -302,7 +302,7 @@ QString ClientViewModel::connectionText() const
     case domain::ConnectionState::Connecting: return QStringLiteral("连接中");
     case domain::ConnectionState::Subscribing: return QStringLiteral("Broker 已连接 · 正在订阅");
     case domain::ConnectionState::Connected:
-        return preview() ? QStringLiteral("预览运行中") : QStringLiteral("八类订阅就绪");
+        return preview() ? QStringLiteral("预览运行中") : QStringLiteral("九类订阅就绪");
     case domain::ConnectionState::RetryWaiting: return QStringLiteral("等待重连");
     case domain::ConnectionState::Unavailable: return QStringLiteral("连接不可用");
     }
@@ -501,6 +501,39 @@ QString ClientViewModel::unitsSummary() const
 }
 
 
+QString ClientViewModel::mechanismStatusText() const
+{
+    const auto &state = session_.basicState();
+    return robotSampleStatus(state, state.globalSpecialMechanism);
+}
+
+QString ClientViewModel::mechanismSummary() const
+{
+    const auto &state = session_.basicState();
+    const auto *data = fresh(state.globalSpecialMechanism);
+    if (!data || !fresh(state.robotStatic)) return {};
+    if (data->timers.empty()) return QStringLiteral("当前无生效机制");
+
+    static const std::array<QString, 6> names{
+        QStringLiteral("己方堡垒被对方激活"), QStringLiteral("对方堡垒被己方激活"),
+        QStringLiteral("红方前哨阵地"), QStringLiteral("蓝方前哨阵地"),
+        QStringLiteral("红方基地阵地"), QStringLiteral("蓝方基地阵地")};
+    QStringList rows;
+    for (const auto &timer : data->timers) {
+        const auto name = timer.id >= 1 && timer.id <= names.size()
+            ? names[timer.id - 1] : QStringLiteral("未知机制");
+        const auto seconds = timer.seconds > 0 ? QStringLiteral("+%1").arg(timer.seconds) : QString::number(timer.seconds);
+        auto row = QStringLiteral("%1 · %2　%3 秒").arg(timer.id).arg(name, seconds);
+        if (timer.id >= 3 && timer.id <= 6) {
+            if (timer.seconds > 0) row += QStringLiteral(" · 己方推进");
+            else if (timer.seconds < 0) row += QStringLiteral(" · 对方推进");
+            else row += QStringLiteral(" · 激活状态无变化");
+        }
+        rows.append(row);
+    }
+    return rows.join(u'\n');
+}
+
 QString ClientViewModel::moduleStatusText() const
 {
     return status(session_.basicState().robotModule);
@@ -653,6 +686,7 @@ QVariantList ClientViewModel::topicStates() const
     return {topicEntry(QStringLiteral("GameStatus"), state.game),
             topicEntry(QStringLiteral("GlobalUnitStatus"), state.units),
             topicEntry(QStringLiteral("GlobalLogisticsStatus"), state.logistics),
+            topicEntry(QStringLiteral("GlobalSpecialMechanism"), state.globalSpecialMechanism),
             topicEntry(QStringLiteral("RobotStaticStatus"), state.robotStatic),
             topicEntry(QStringLiteral("RobotDynamicStatus"), state.robotDynamic),
             topicEntry(QStringLiteral("RobotModuleStatus"), state.robotModule),
@@ -669,6 +703,7 @@ QVariantMap ClientViewModel::basicEvidence() const
             {QStringLiteral("game"), gameText()}, {QStringLiteral("gameSummary"), gameSummary()},
             {QStringLiteral("economy"), economyText()}, {QStringLiteral("logistics"), logisticsSummary()},
             {QStringLiteral("units"), unitsSummary()}, {QStringLiteral("topics"), topicStates()},
+            {QStringLiteral("mechanismStatus"), mechanismStatusText()}, {QStringLiteral("mechanismSummary"), mechanismSummary()},
             {QStringLiteral("diagnostic"), diagnosticText()},
             {QStringLiteral("injuryStatus"), injuryStatusText()}, {QStringLiteral("injurySummary"), injurySummary()},
             {QStringLiteral("respawnStatus"), respawnStatusText()}, {QStringLiteral("respawnSummary"), respawnSummary()},

@@ -128,6 +128,15 @@ struct RobotInjuryData {
     std::optional<std::uint32_t> server_kill_damage, killer_id;
 };
 
+struct MechanismTimer {
+    std::uint32_t id;
+    std::int32_t seconds;
+};
+
+struct GlobalSpecialMechanismData {
+    std::vector<MechanismTimer> timers;
+};
+
 struct RobotRespawnData {
     std::optional<bool> is_pending_respawn;
     std::optional<std::uint32_t> total_respawn_progress, current_respawn_progress;
@@ -138,7 +147,7 @@ struct RobotRespawnData {
 
 using BasicMessage = std::variant<GameData, GlobalUnitData, LogisticsData,
                                   RobotStaticData, RobotDynamicData, RobotModuleData,
-                                  RobotInjuryData, RobotRespawnData>;
+                                  RobotInjuryData, RobotRespawnData, GlobalSpecialMechanismData>;
 
 // Relative slots; blue IDs = red IDs + 100. Health includes both teams.
 inline constexpr std::array<int, 8> healthSlots{1, 3, 4, 7, 101, 103, 104, 107};

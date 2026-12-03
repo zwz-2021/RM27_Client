@@ -164,6 +164,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
             // sample carries no evidence that the previous round has ended.
             if (data.current_round && *data.current_round > 0) {
                 if (lastKnownRound_ && lastKnownRound_ != data.current_round) {
+                    basicState_.globalSpecialMechanism = {};
                     basicState_.robotInjury = {};
                     basicState_.robotRespawn = {};
                     observedDead_ = false;
@@ -179,6 +180,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
                 rejectedRobotId_ = data.robot_id;
                 basicState_.units = {};
                 basicState_.logistics = {};
+                basicState_.globalSpecialMechanism = {};
                 basicState_.robotDynamic = {};
                 basicState_.robotModule = {};
                 basicState_.robotInjury = {};
@@ -202,6 +204,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
         } else if (identityReady) {
             if constexpr (std::is_same_v<T, domain::GlobalUnitData>) save(basicState_.units);
             if constexpr (std::is_same_v<T, domain::LogisticsData>) save(basicState_.logistics);
+            if constexpr (std::is_same_v<T, domain::GlobalSpecialMechanismData>) save(basicState_.globalSpecialMechanism);
             if constexpr (std::is_same_v<T, domain::RobotDynamicData>) save(basicState_.robotDynamic);
             if constexpr (std::is_same_v<T, domain::RobotModuleData>) save(basicState_.robotModule);
             if constexpr (std::is_same_v<T, domain::RobotInjuryData>) save(basicState_.robotInjury);
@@ -224,6 +227,7 @@ void ClientSession::refreshFreshness()
     refresh(basicState_.game, 1000);
     refresh(basicState_.units, 3000);
     refresh(basicState_.logistics, 3000);
+    refresh(basicState_.globalSpecialMechanism, 3000);
     refresh(basicState_.robotStatic, 3000);
     refresh(basicState_.robotDynamic, 1000);
     refresh(basicState_.robotModule, 3000);

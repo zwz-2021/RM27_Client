@@ -448,8 +448,11 @@ def create_app(args):
 
         elif cmd == "set_global_special_mechanism":
             state_manager.set_global_special_mechanism(
-                data.get("ally_fortress_sec", 0),
-                data.get("enemy_fortress_sec", 0),
+                data.get("mechanism_id"), data.get("mechanism_time_sec"), data.get("expected_generation")
+            )
+        elif cmd == "set_global_special_mechanism_publishing":
+            state_manager.set_global_special_mechanism_publishing(
+                data.get("enabled"), data.get("expected_generation")
             )
 
         elif cmd == "set_robot_injury_stat":
@@ -969,7 +972,7 @@ def create_app(args):
             "status": "ok", "protocol": "rm27-base-v1.0.0+legacy-tools",
             "basicTopics": ["GameStatus", "GlobalUnitStatus", "GlobalLogisticsStatus",
                             "RobotStaticStatus", "RobotDynamicStatus", "RobotModuleStatus",
-                            "RobotInjuryStat", "RobotRespawnStatus"],
+                            "RobotInjuryStat", "RobotRespawnStatus", "GlobalSpecialMechanism"],
             "instanceId": os.getenv("RM_SIM_INSTANCE_ID", ""),
             "mqttConnected": bool(mqtt_publisher and mqtt_publisher.connected),
             "currentRobotId": state_manager.current_robot_id,

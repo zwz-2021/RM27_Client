@@ -44,7 +44,7 @@ def assert_snapshot(snapshot, raw, title):
     require(local.utcoffset() is not None and utc.utcoffset().total_seconds() == 0
             and local == utc, "Sampling timestamps must represent the same instant with explicit zones")
     require(snapshot["semantics"]["rate_window_ms"] == 1000, "Missing local rate-window units")
-    require(set(snapshot["mqtt"]["topics"]) == TOPICS, "Snapshot should contain eight exact MQTT topics")
+    require(set(snapshot["mqtt"]["topics"]) == TOPICS, "Snapshot should contain nine exact MQTT topics")
     for forbidden in ("127.0.0.1", str(ROOT), str(ROOT).replace("\\", "/"), title, "infantry.json"):
         require(forbidden not in raw.decode("utf-8"), f"Snapshot exposed excluded configuration: {forbidden}")
     for group, field in RATE_FIELDS:
@@ -132,7 +132,7 @@ async def verify(configuration, evidence):
                            "video": {"bindAddress": "127.0.0.1", "port": port}})
         async with open_window(config, title, configuration) as window:
             await window.observe("bound-port failure with healthy MQTT connection",
-                                 connectionValue="^八类订阅就绪$", videoPreviewStatus="视频端口绑定失败")
+                                 connectionValue="^九类订阅就绪$", videoPreviewStatus="视频端口绑定失败")
             await window.action("diagnosticsTab")
             failed = await save_snapshot(window, evidence, title, "bind-failed")
             require(failed["udp"]["state"] == "bind_failed" and failed["udp"]["error_present"]
@@ -145,7 +145,7 @@ async def verify(configuration, evidence):
             await window.observe("stopped to release test conflict", connectionValue="^已停止$")
             blocker.close()
             await window.action("startButton")
-            await window.observe("waiting with no simulator data", connectionValue="^八类订阅就绪$",
+            await window.observe("waiting with no simulator data", connectionValue="^九类订阅就绪$",
                                  videoPreviewStatus="^等待模拟画面$")
             await window.action("diagnosticsTab")
             empty = await save_snapshot(window, evidence, title, "no-data")
@@ -158,13 +158,13 @@ async def verify(configuration, evidence):
             web_port, set_health = await services.enter_async_context(simulator_console(mqtt_port))
             await set_health(321)
             await window.action("overviewTab")
-            await window.observe("live eight-topic MQTT path", connectionValue="^八类订阅就绪$", healthValue="^321$")
+            await window.observe("live nine-topic MQTT path", connectionValue="^九类订阅就绪$", healthValue="^321$")
             # Allow the periodic simulator samples to arrive.
             await asyncio.sleep(1.1)
             await window.action("diagnosticsTab")
             mqtt = await save_snapshot(window, evidence, title, "mqtt-no-video")
             topics = mqtt["mqtt"]["topics"]
-            unset_topics = {"RobotInjuryStat", "RobotRespawnStatus"}
+            unset_topics = {"RobotInjuryStat", "RobotRespawnStatus", "GlobalSpecialMechanism"}
             require(all(topics[name] == {"received": False, "stale": None} for name in unset_topics)
                     and all(topics[name] == {"received": True, "stale": False}
                             for name in TOPICS - unset_topics),
@@ -205,7 +205,7 @@ async def verify(configuration, evidence):
                     await window.action("overviewTab")
                     await set_health(322 + index)
                     await window.observe(name + " stale while MQTT continues", videoPreviewStatus="^画面已过期$",
-                                         healthValue=f"^{322 + index}$", connectionValue="^八类订阅就绪$")
+                                         healthValue=f"^{322 + index}$", connectionValue="^九类订阅就绪$")
                     await window.action("diagnosticsTab")
                     quiet = await save_snapshot(window, evidence, title, name + "-quiet")
                     require(quiet["decode"]["state"] == "stale" and quiet["decode"]["frame_stale"]
@@ -228,7 +228,7 @@ async def verify(configuration, evidence):
                 await window.action("overviewTab")
                 await set_health(324)
                 await window.observe("receive remains responsive after write failure", healthValue="^324$",
-                                     connectionValue="^八类订阅就绪$")
+                                     connectionValue="^九类订阅就绪$")
             await window.action("diagnosticsTab")
             recovered = await save_snapshot(window, evidence, title, "write-recovered")
             require(recovered["mqtt"]["state"] == "connected", "Saving interrupted the MQTT session")
@@ -254,7 +254,7 @@ async def verify(configuration, evidence):
                 pass
             await window.action("overviewTab")
             await window.action("startButton")
-            await window.observe("new receive session starts without video", connectionValue="^八类订阅就绪$",
+            await window.observe("new receive session starts without video", connectionValue="^九类订阅就绪$",
                                  videoPreviewStatus="^等待模拟画面$")
             await window.action("diagnosticsTab")
             reopened = await save_snapshot(window, evidence, title, "reopened")
@@ -267,7 +267,7 @@ async def verify(configuration, evidence):
     topics = [tuple(pair) for row in client_packets if row["kind"] == "subscribe" for pair in row["topics"]]
     require(sum(row["kind"] == "connect" for row in client_packets) == 3
             and sorted(topics) == sorted([(topic, 1) for topic in TOPICS] * 3),
-            "Expected exactly three eight-topic Qt connections at QoS 1")
+            "Expected exactly three nine-topic Qt connections at QoS 1")
     require(not any(row["kind"] == "client-publish" for row in client_packets), "Unexpected client business publish")
     wire_health = {RobotDynamicStatus.FromString(bytes.fromhex(row["hex"])).current_health
                    for row in client_packets if row["kind"] == "broker-publish" and row["topic"] == "RobotDynamicStatus"}
