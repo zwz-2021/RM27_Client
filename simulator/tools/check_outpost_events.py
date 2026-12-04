@@ -208,12 +208,29 @@ def check_rune_controls(console, url, events):
     assert events.get(timeout=4) == LARGE_ACTIVATION_PACKET
 
     assert command("activate_rune", rune_type=2)["ok"]
+    # Refuse the first submission at Paho, before any Event reaches the broker.
+    original_publish = mqtt.Client.publish
+
+    def reject_score(client, topic, payload=None, *args, **kwargs):
+        if topic == "Event" and payload == bytes.fromhex("08 03 12 06 31 30 2c 39 2e 35"):
+            receipt = mqtt.MQTTMessageInfo(mid=0)
+            receipt.rc = mqtt.MQTT_ERR_NO_CONN
+            return receipt
+        return original_publish(client, topic, payload, *args, **kwargs)
+
+    with patch.object(mqtt.Client, "publish", reject_score):
+        first = complete(**changed_metrics)
+    assert not first["ok"] and "成绩未提交（事件 3），激活通知未发送（事件 4），可修改成绩后重试" in first["error"], first
+    assert rune_state("blue")["rune_status"] == 2
+    assert command("set_rune_metrics", expected_round=1, **metrics)["ok"]
+    assert rune_state("blue")["average_rings_text"] == "9.6"
     assert complete(**metrics) == {"ok": True, "submitted_events": [3, 4]}
     assert events.get(timeout=4) == LARGE_SCORE_PACKET
     assert events.get(timeout=4) == LARGE_ACTIVATION_PACKET
     assert rune_state("blue")["rune_status"] == 3
     assert rune_state("blue")["activated_arms"] == rune_state("blue")["average_rings"] == 0
-    assert not command("finish_activate_rune", rune_type=2, expected_round=1)["ok"]
+    repeated = complete(**metrics)
+    assert not repeated["ok"] and "已处于已激活状态" in repeated["error"], repeated
     assert command("set_round_config", current_round=2)["ok"]
     assert rune_state("blue")["rune_status"] == 1
     deadline = time.monotonic() + 5
@@ -517,6 +534,25 @@ class ControlEventChecks(unittest.TestCase):
                 self.assertEqual([call.args for call in calls], [(2, "111")] * (2 if enabled else 0))
                 recent = [item["id"] for item in engine.get_status()["recent_events"] if item["event_id"] == 2]
                 self.assertEqual(len(set(recent)), 2 if enabled else 0)
+
+    def test_can_correct_result_after_first_publish_fails(self):
+        state = StateManager()
+        state.activate_rune(2, "blue")
+        state.set_rune_metrics(6, "7.5", "blue", expected_round=1)
+        before = state.get_rune_status("blue")
+        reject = Mock(side_effect=ValueError("MQTT 未接受事件"))
+        with self.assertRaisesRegex(ValueError, "成绩未提交（事件 3），激活通知未发送（事件 4）"):
+            state.finish_activate_rune(2, "blue", expected_round=1, arms=7, rings="8.25", publish=reject)
+        reject.assert_called_once_with(3, "7,8.25")
+        self.assertEqual(state.get_rune_status("blue"), before)
+
+        publish = Mock()
+        corrected = dict(expected_round=1, arms=8, rings="9", publish=publish)
+        state.finish_activate_rune(2, "blue", **corrected)
+        with self.assertRaisesRegex(ValueError, "已处于已激活状态"):
+            state.finish_activate_rune(2, "blue", **corrected)
+        self.assertEqual([entry.args for entry in publish.call_args_list], [(3, "8,9"), (4, "2")])
+        self.assertEqual(state.get_rune_status("blue")["rune_status"], 3)
 
     def test_result_retry_after_partial_publish(self):
         state = StateManager()

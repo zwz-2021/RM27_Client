@@ -2340,7 +2340,10 @@ class StateManager:
                 result = f"{arm_count},{rings}"
                 pending = self._check_pending_rune_result(team_name, result)
                 if publish and pending is None:
-                    publish(3, result)
+                    try:
+                        publish(3, result)
+                    except ValueError as exc:
+                        raise ValueError(f"成绩未提交（事件 3），激活通知未发送（事件 4），可修改成绩后重试：{exc}") from exc
                     # If only the second publication fails, a deliberate retry sends just Event 4.
                     self.pending_rune_results[team_name] = result
                     rune_status.update(activated_arms=arm_count, average_rings=average,

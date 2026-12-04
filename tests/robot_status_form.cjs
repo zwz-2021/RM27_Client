@@ -79,6 +79,11 @@ async function operateRune(page, values, capture) {
             finish: values.size === 1 ? "已完成激活并提交事件 4" : "已完成激活并提交事件 3、4",
         }[values.action];
         await card.getByRole("status").filter({ hasText: feedback }).waitFor();
+        if (values.checkDraft) {
+            await card.locator(".rune-status-badge").filter({ hasText: "正在激活" }).waitFor();
+            assert.equal(await card.locator("#rune-activated-arms").inputValue(), String(values.arms));
+            assert.equal(await card.locator("#rune-average-rings").inputValue(), String(values.rings));
+        }
     }
     await card.screenshot({ path: screenshot });
 }

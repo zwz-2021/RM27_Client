@@ -1,4 +1,4 @@
-"""AT-025: verify a partially submitted large-rune result through Edge, MQTT and Qt."""
+"""AT-025: verify recovery at both large-rune submission steps through Edge, MQTT and Qt."""
 import argparse
 import asyncio
 from contextlib import AsyncExitStack, contextmanager
@@ -15,41 +15,46 @@ import paho.mqtt.client as mqtt
 
 from check_hevc_decode import json_file
 from check_mqtt_receive import ROOT, require
-from check_outpost_event import LARGE_RUNE, RUNE_RESULT
+from check_outpost_event import LARGE_RUNE, ROUND_TWO_RESULT, RUNE_RESULT
 from check_outpost_stopped import simulator_page
 from check_robot_injury import until_packets
 from check_robot_module_status import console_service
 from check_udp_receive import exclusive_udp, open_window
+from simulator.protocol.rm27_base_pb2 import Event
 
 
-class ActivationFailure:
+class RuneSubmissionFailure:
     def __init__(self):
-        self._armed = False
+        self._event_id = None
         self._lock = Lock()
         self.count = 0
 
-    def arm(self):
+    def arm(self, event_id=4):
+        if event_id not in (3, 4):
+            raise ValueError("Choose large-rune Event 3 or 4")
         with self._lock:
-            self._armed = True
+            self._event_id = event_id
 
-    def consume(self):
+    def consume(self, payload):
         with self._lock:
-            if not self._armed:
+            if self._event_id is None:
                 return False
-            self._armed = False
+            event = Event.FromString(payload)
+            if event.event_id != self._event_id or (event.event_id == 4 and event.param != "2"):
+                return False
+            self._event_id = None
             self.count += 1
             return True
 
 
 @contextmanager
 def rune_failure_injection():
-    """Make the test process's next armed large-rune activation fail at local MQTT submission."""
-    failure = ActivationFailure()
+    """Reject one selected large-rune event at local MQTT submission in this test process."""
+    failure = RuneSubmissionFailure()
     publish = mqtt.Client.publish
-    activation = bytes.fromhex(LARGE_RUNE[2])
 
     def submit(client, topic, payload=None, *args, **kwargs):
-        if topic == "Event" and payload == activation and failure.consume():
+        if topic == "Event" and failure.consume(payload):
             receipt = mqtt.MQTTMessageInfo(mid=0)
             receipt.rc = mqtt.MQTT_ERR_NO_CONN
             return receipt
@@ -83,23 +88,24 @@ async def verify_seat(robot, current_round, configuration, evidence, url, comman
                 return r"\A" + re.escape(value) + r"\Z"
 
             rows = {"eventHistorySummary": exact("\n".join(case[3] for case in history[-5:]) or "未收到")}
-            for case, name in ((RUNE_RESULT, "runeResult"), (LARGE_RUNE, "rune")):
-                rows[name + "EventStatus"] = r"已收到\Z" if case in history else r"未收到\Z"
-                rows[name + "EventSummary"] = exact(case[3] if case in history else "")
+            for event_id, name in ((3, "runeResult"), (4, "rune")):
+                latest = next((case[3] for case in reversed(history) if case[0] == event_id), "")
+                rows[name + "EventStatus"] = r"已收到\Z" if latest else r"未收到\Z"
+                rows[name + "EventSummary"] = exact(latest)
             return await window.observe(label, connectionValue="^订阅就绪$", identityValue=f"ID {robot} ·", **rows)
 
-        async def check_step(label, action, feedback, expected=(), *, start=False, rings=8.25, fail=False):
+        async def check_step(label, action, feedback, expected=(), *, start=False, arms=7, rings=8.25, fail_event=None):
             first = len(packets)
             rejected = failure.count
-            if fail:
-                failure.arm()
-            values = {"team": team, "size": 2, "action": action, "start": start, "arms": 7, "rings": rings,
-                      "step": label, "feedback": feedback}
+            if fail_event:
+                failure.arm(fail_event)
+            values = {"team": team, "size": 2, "action": action, "start": start, "arms": arms, "rings": rings,
+                      "step": label, "feedback": feedback, "checkDraft": fail_event == 3}
             if action == "round":
                 values.update(nextRound=current_round, totalRounds=5)
                 history.clear()
             await submit("rune", values)
-            require(failure.count == rejected + int(fail), f"{label}: unexpected injected failure count")
+            require(failure.count == rejected + int(fail_event is not None), f"{label}: unexpected injected failure count")
             # A later periodic packet from the same simulator on this connection bounds the observation.
             await until_packets(packets, len(packets), "GameStatus", lambda _: True, client_id=client_id)
             events = [r for r in packets[first:] if r.get("topic") == "Event"]
@@ -111,6 +117,7 @@ async def verify_seat(robot, current_round, configuration, evidence, url, comman
             history.extend(expected)
             view = await observe(label)
             steps.append({"step": label, "round": current_round, "feedbackChecked": feedback,
+                          "draftChecked": {"arms": arms, "rings": rings} if values["checkDraft"] else None,
                           "localRejections": failure.count - rejected, "published": len(sent),
                           "receivedHex": received, "history": view["eventHistorySummary"].splitlines(),
                           "latestScore": view.get("runeResultEventSummary"), "latestActivation": view.get("runeEventSummary")})
@@ -119,18 +126,22 @@ async def verify_seat(robot, current_round, configuration, evidence, url, comman
         await observe("initial")
         partial = "事件 3 已提交，事件 4 未提交，请按原值重试（7,8.25）"
         normal = "已完成激活并提交事件 3、4"
-        await check_step("partial", "finish", partial, [RUNE_RESULT], start=True, fail=True)
+        await check_step("partial", "finish", partial, [RUNE_RESULT], start=True, fail_event=4)
         changed = "本次结果 7,8.25 已提交，请按原值补发机关通知"
         await check_step("changed-draft", "reject-draft", changed, rings=8.75)
         await check_step("changed", "finish", changed, rings=8.75)
         await check_step("retry", "finish", "已按原成绩补发事件 4", [LARGE_RUNE])
         await check_step("repeat", "repeat", "机关已处于已激活状态")
         await check_step("new-equal-score", "finish", normal, [RUNE_RESULT, LARGE_RUNE], start=True)
-        await check_step("partial-before-round", "finish", partial, [RUNE_RESULT], start=True, fail=True)
+        await check_step("partial-before-round", "finish", partial, [RUNE_RESULT], start=True, fail_event=4)
         current_round += 1
         await check_step("round", "round", "")
         await check_step("old-retry", "idle", "请先开始激活大能量机关")
         await check_step("new-round-score", "finish", normal, [RUNE_RESULT, LARGE_RUNE], start=True)
+        await check_step("score-refused", "finish", "成绩未提交（事件 3），激活通知未发送（事件 4），可修改成绩后重试",
+                         start=True, arms=8, rings=8.5, fail_event=3)
+        await check_step("corrected-score", "finish", normal, [ROUND_TWO_RESULT, LARGE_RUNE], arms=10, rings=9.6)
+        await check_step("repeat-corrected", "repeat", "机关已处于已激活状态")
     with exclusive_udp(udp):
         pass
     return steps
@@ -172,7 +183,7 @@ if __name__ == "__main__":
     try:
         result.update(asyncio.run(verify(args.configuration, evidence)))
         result["passed"] = True
-        print("PASS: both seats, partial submission, original-score retry, equal new score and round reset.")
+        print("PASS: both seats, first-score refusal and correction, partial submission, original-score retry and round reset.")
     except Exception:
         result["error"] = traceback.format_exc()
         print(result["error"])
