@@ -734,8 +734,8 @@ def create_app(args):
                 raise ValueError("请核对当前局次后重新完成激活")
             if mqtt_publisher is None:
                 raise ValueError("MQTT 未启动，无法发送事件")
-            mqtt_publisher.finish_rune_activation(raw_type, team_name, expected_round,
-                                                  data.get("activated_arms"), data.get("average_rings"))
+            details["submitted_events"] = mqtt_publisher.finish_rune_activation(
+                raw_type, team_name, expected_round, data.get("activated_arms"), data.get("average_rings"))
 
         elif cmd == "reset_activate_rune":
             team_name = data.get("team", "red")

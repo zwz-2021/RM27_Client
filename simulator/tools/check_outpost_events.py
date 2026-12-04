@@ -24,6 +24,8 @@ OUTPOST_WIRES = {
     "blue": bytes.fromhex("08 02 12 03 31 31 31"),
 }
 STOPPED_PACKET = (bytes.fromhex("08 0c"), 0, False)
+LARGE_SCORE_PACKET = (bytes.fromhex("08 03 12 06 31 30 2c 39 2e 36"), 0, False)
+LARGE_ACTIVATION_PACKET = (bytes.fromhex("08 04 12 01 32"), 0, False)
 
 
 def exercise_outpost_events(url, host, port, _videos):
@@ -182,10 +184,33 @@ def check_rune_controls(console, url, events):
         assert not command("finish_activate_rune", rune_type=2, expected_round=1,
                            activated_arms=arms, average_rings=rings)["ok"], (arms, rings)
     assert rune_state("blue")["rune_status"] == 2
-    assert command("finish_activate_rune", rune_type=2, expected_round=1,
-                   activated_arms=10, average_rings="9.6")["ok"]
-    assert events.get(timeout=4) == (bytes.fromhex("08 03 12 06 31 30 2c 39 2e 36"), 0, False)
-    assert events.get(timeout=4) == (bytes.fromhex("08 04 12 01 32"), 0, False)
+    metrics = dict(activated_arms=10, average_rings="9.6")
+
+    def complete(**values):
+        return command("finish_activate_rune", rune_type=2, expected_round=1, **values)
+
+    publish = MQTTPublisher._publish
+
+    def reject_activation(publisher, topic, payload, qos=1):
+        if topic == "Event" and payload == LARGE_ACTIVATION_PACKET[0]:
+            return None
+        return publish(publisher, topic, payload, qos=qos)
+
+    with patch.object(MQTTPublisher, "_publish", reject_activation):
+        partial = complete(**metrics)
+    assert not partial["ok"] and "按原值重试（10,9.6）" in partial["error"], partial
+    assert events.get(timeout=4) == LARGE_SCORE_PACKET
+    changed_metrics = {**metrics, "average_rings": "9.5"}
+    for refused in (command("set_rune_metrics", expected_round=1, **changed_metrics), complete(**changed_metrics)):
+        assert not refused["ok"] and "10,9.6 已提交，请按原值" in refused["error"], refused
+    assert rune_state("blue")["average_rings_text"] == "9.6"
+    assert complete(**metrics) == {"ok": True, "submitted_events": [4]}
+    assert events.get(timeout=4) == LARGE_ACTIVATION_PACKET
+
+    assert command("activate_rune", rune_type=2)["ok"]
+    assert complete(**metrics) == {"ok": True, "submitted_events": [3, 4]}
+    assert events.get(timeout=4) == LARGE_SCORE_PACKET
+    assert events.get(timeout=4) == LARGE_ACTIVATION_PACKET
     assert rune_state("blue")["rune_status"] == 3
     assert rune_state("blue")["activated_arms"] == rune_state("blue")["average_rings"] == 0
     assert not command("finish_activate_rune", rune_type=2, expected_round=1)["ok"]
@@ -198,6 +223,7 @@ def check_rune_controls(console, url, events):
             break
         assert "正在同步" in result["error"] and time.monotonic() < deadline, result
         time.sleep(.05)
+    assert result["submitted_events"] == [4], result
     assert events.get(timeout=4) == (bytes.fromhex("08 04 12 01 31"), 0, False)
     assert rune_state("blue")["rune_status"] == 3
     assert command("reset_activate_rune", rune_type=2)["ok"]
@@ -316,8 +342,9 @@ class ControlEventChecks(unittest.TestCase):
         direct = [(wire, 0, False) for wire in OUTPOST_WIRES.values()]
         hp_changes = [packet for packet in direct for _ in range(2)]
         self.assertEqual(radar, [], "网页演示触发了旧雷达报文")
-        self.assertEqual(incoming, direct + expected + [STOPPED_PACKET] + hp_changes + [(bytes.fromhex(wire), 0, False) for wire in
-                                               ("0803120631302c392e36", "0804120132", "0804120131",
+        large_events = [LARGE_SCORE_PACKET, LARGE_ACTIVATION_PACKET] * 2
+        self.assertEqual(incoming, direct + expected + [STOPPED_PACKET] + hp_changes + large_events + [(bytes.fromhex(wire), 0, False) for wire in
+                                               ("0804120131",
                                                 "0804120131", "080c", "08021203313131", "08021203313131", "0808120132", "080c")])
 
     def test_outpost_refused_publish_can_retry(self):
@@ -504,6 +531,9 @@ class ControlEventChecks(unittest.TestCase):
         fields = dict(expected_round=1, arms="07", rings="8.250")
         with self.assertRaisesRegex(ValueError, "事件 3 已提交"):
             state.finish_activate_rune(2, "blue", publish=send, **fields)
+        self.assertEqual(state.get_state()["refereeInfo"]["average_rings_text"], "8.250")
+        with self.assertRaisesRegex(ValueError, "7,8.250 已提交"):
+            state.set_rune_metrics(8, "9", "blue", expected_round=1)
         self.assertEqual(state.get_rune_status("blue")["average_rings_text"], "8.250")
         with self.assertRaisesRegex(ValueError, "按原值"):
             state.finish_activate_rune(2, "blue", publish=send, **{**fields, "arms": 10})

@@ -1410,11 +1410,18 @@ class MQTTPublisher:
             return False
 
     def finish_rune_activation(self, rune_type, team, expected_round, arms, rings):
+        submitted_events = []
+
+        def publish(event_id, param):
+            self._send_event(event_id, param)
+            submitted_events.append(event_id)
+
         with self._status_publish_lock:
             current_round = self._check_event_round(expected_round)
             self.state_manager.finish_activate_rune(
                 rune_type, team, expected_round=current_round, arms=arms, rings=rings,
-                publish=self._send_event)
+                publish=publish)
+        return submitted_events
 
     def publish_sentry_status_sync(self, state: dict):
         if pb is None:

@@ -1,6 +1,28 @@
 # 模拟器与 Qt 客户端手动联测
 
-要测试大机关成绩在本局五条历史中的顺序、淘汰和换局，请使用[大能量机关成绩手测](#手测大能量机关成功激活结果t-025)。
+## 手测大机关成绩已发送时补发激活通知（T-025）
+
+在仓库根目录打开两个 PowerShell 窗口。首次使用时，先运行 `.\simulator\scripts\start.ps1 -Install`，再运行 `.\simulator\.venv\Scripts\python.exe -m pip install -e '.\simulator[test]'` 安装测试用 Broker。
+
+1. 在第一个窗口运行下行命令。它会在本机临时端口启动模拟器网页和 Broker，并设置一次“大机关激活通知提交失败”。打开终端打印的网页地址，在第二个窗口执行它打印的 `run.ps1` 命令，启动红 3 步兵客户端。等 Qt 工作台显示“订阅就绪”和 ID 3。
+
+   ```powershell
+   .\simulator\.venv\Scripts\python.exe tests/manual_rune_retry.py
+   ```
+
+2. 在网页“能量机关控制区”选红方、大能量机关，点“能量机关激活”。输入 **7** 臂、**8.25** 环，点“能量机关完成激活”。网页应提示事件 3 已提交、事件 4 未提交，并给出原成绩。工作台最近五条通知中应只有成绩。
+3. 改填 **8.5** 环，再点完成。网页应提示按原值补发，工作台仍只有原成绩。恢复 **7 / 8.25** 并点完成，网页应提示“已按原成绩补发事件 4”。工作台应恰好有两行，依次为成绩和“大能量机关已激活”。
+4. 再点“能量机关激活”开始新一次，填相同成绩并完成。工作台应依次显示**成绩、激活、成绩、激活**。
+5. 检查换局时，在第一个终端输入 `r` 并回车，再开始一次大机关并完成，等网页提示部分失败。用网页“局次与流程”切换到另一局并应用。等 Qt 局次更新、历史显示“未收到”后，直接点完成应被拒绝。重新开始大机关并完成，新局应只有新成绩、激活两行。
+6. 关闭 Qt，在第一个窗口直接回车结束。脚本会停止本次网页、Broker，并删除临时客户端配置。
+
+平时联测在第一个窗口运行 `.\simulator\scripts\start.ps1 -CurrentRobotId 3`，第二个窗口运行 `.\scripts\run.ps1 -Configuration Release -ConfigFile configs/infantry.example.json`。默认网页为 [127.0.0.1:8000](http://127.0.0.1:8000)，正常完成时会连续显示成绩、激活。结束后关闭客户端，用 `.\simulator\scripts\stop.ps1` 停止本次服务。[历史顺序和淘汰手测](#手测大能量机关成功激活结果t-025)
+
+已有 Release 构建、Edge、Node 且 Node 能加载 `playwright-core` 时，可运行双席自动复验。它会另选端口，记录每次操作的网页回执、实际报文和 Qt 历史行。
+
+```powershell
+.\simulator\.venv\Scripts\python.exe tests/check_rune_retry.py --configuration Release
+```
 
 ## 手测能量机关加入本局通知历史（T-025）
 

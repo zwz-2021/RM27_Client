@@ -619,9 +619,9 @@
                             </div>
                             <p v-if="getRuneInfo(runeTeam).rune_status === 2 && runeType === 2" class="hint">完成激活时填写 5–10 个灯臂和 1–10 环的平均值。</p>
                             <div class="actions rune-actions">
-                                <button class="primary" @click="activateRune()">能量机关激活</button>
+                                <button class="primary" @click="activateRune()" :disabled="!connected || controlEventBusy">能量机关激活</button>
                                 <button class="primary" @click="finishactivateRune()" :disabled="!connected || controlEventBusy">能量机关完成激活</button>
-                                <button @click="resetactivateRune()">能量机关重置</button>
+                                <button @click="resetactivateRune()" :disabled="!connected || controlEventBusy">能量机关重置</button>
                             </div>
                             <p v-if="runeFinishFeedback" role="status" class="hint">{{ runeFinishFeedback }}</p>
                         </div>

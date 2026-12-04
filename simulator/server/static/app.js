@@ -190,6 +190,7 @@ if (!hasSocketIo || !hasVue) {
         controlEventBusy: false,
         controlEventFeedback: '',
         runeFinishFeedback: '',
+        runeEditRevision: 0,
         robotInjuryFields: [
             { key: 'total_damage', label: '本次存活累计受伤' },
             { key: 'collision_damage', label: '撞击伤害' },
@@ -1529,10 +1530,13 @@ if (!hasSocketIo || !hasVue) {
             });
         },
         finishactivateRune() {
+            this.runeEditRevision++;
             const large = this.runeType === 2;
             this.submitEvent({ command: 'finish_activate_rune', team: this.runeTeam,
                 rune_type: this.runeType, ...(large ? this.runeInputs : {}) },
-                'runeFinishFeedback', large ? '已完成激活并提交事件 3、4' : '已完成激活并提交事件 4');
+                'runeFinishFeedback', reply => large && !reply.submitted_events.includes(3)
+                    ? '已按原成绩补发事件 4'
+                    : `已完成激活并提交事件 ${reply.submitted_events.join('、')}`);
         },
         resetactivateRune() {
             this.isEditingRuneMetrics = false;
@@ -1990,14 +1994,24 @@ if (!hasSocketIo || !hasVue) {
         },
         startEditRuneMetrics() {
             this.isEditingRuneMetrics = true;
+            this.runeEditRevision++;
         },
         finishEditRuneMetrics(event) {
             // Completion carries both current fields. A simultaneous draft write is unnecessary.
-            if (event.relatedTarget?.closest('.rune-actions, .rune-type-selector, .team-selector')) return;
-            if (socket.connected && this.isEditingRuneMetrics) {
-                socket.volatile.emit('referee_command', { command: 'set_rune_metrics', team: this.runeTeam,
-                    expected_round: this.gameStatus.current_round, ...this.runeInputs });
-            }
+            if (event.relatedTarget?.closest('.rune-inputs, .rune-actions, .rune-type-selector, .team-selector')) return;
+            if (!socket.connected || !this.isEditingRuneMetrics) return;
+            const revision = this.runeEditRevision;
+            const connection = socket.id;
+            const round = this.gameStatus.current_round;
+            const team = this.runeTeam;
+            socket.volatile.timeout(5000).emit('referee_command', { command: 'set_rune_metrics', team,
+                expected_round: round, ...this.runeInputs }, (error, reply) => {
+                if (socket.id !== connection || this.gameStatus.current_round !== round || this.runeTeam !== team
+                    || !this.isEditingRuneMetrics || this.runeEditRevision !== revision) return;
+                if (error || !reply?.ok) {
+                    this.runeFinishFeedback = error ? '草稿回执超时，请核对机关数据' : reply?.error || '机关草稿保存失败';
+                }
+            });
         },
         getRuneStatusName(status) {
             const statusMap = {

@@ -2,6 +2,14 @@
 const assert = require("node:assert/strict");
 const { chromium } = require("playwright-core");
 
+async function setRound(page, current, total) {
+    const rounds = page.locator(".score-control-card").filter({ has: page.getByRole("heading", { name: "局次与流程" }) });
+    await rounds.getByRole("spinbutton").nth(0).fill(String(current));
+    await rounds.getByRole("spinbutton").nth(1).fill(String(total));
+    await rounds.getByRole("button", { name: "应用局次" }).click();
+    await page.locator(".scoreboard-meta").getByText(`第 ${current} / ${total} 局`).waitFor();
+}
+
 async function operateOutpostHp(page, values, capture) {
     const card = page.locator("#outpost-health");
     const healthFeedback = card.locator('[role="status"]:not(#outpost-status-feedback)');
@@ -11,11 +19,7 @@ async function operateOutpostHp(page, values, capture) {
     await card.locator(".hp-text").filter({ hasText: new RegExp(`^\\s*${values.hp} / 1000\\s*$`) }).waitFor();
     await card.screenshot({ path: capture.replace(/\.png$/, `-outpost-${values.team}-${values.hp}-${values.event}.png`) });
     if (values.nextRound) {
-        const rounds = page.locator(".score-control-card").filter({ has: page.getByRole("heading", { name: "局次与流程" }) });
-        await rounds.getByRole("spinbutton").nth(0).fill(String(values.nextRound));
-        await rounds.getByRole("spinbutton").nth(1).fill("3");
-        await rounds.getByRole("button", { name: "应用局次" }).click();
-        await page.locator(".scoreboard-meta").getByText(`第 ${values.nextRound} / 3 局`).waitFor();
+        await setRound(page, values.nextRound, 3);
         await healthFeedback.filter({ hasText: /^\s*$/ }).waitFor({ state: "attached" });
     }
 }
@@ -39,11 +43,19 @@ async function operateOutpostStatus(page, values, capture) {
 
 async function operateRune(page, values, capture) {
     const card = page.locator(".rune-panel");
+    const screenshot = capture.replace(/\.png$/, `-rune-${values.size}-${values.step || values.action}.png`);
+    if (values.action === "round") {
+        await setRound(page, values.nextRound, values.totalRounds);
+        await card.getByRole("status").waitFor({ state: "hidden" });
+        await card.locator(".rune-status-badge").filter({ hasText: /^\s*未激活\s*$/ }).waitFor();
+        await card.screenshot({ path: screenshot });
+        return;
+    }
     if (values.team) {
         await card.getByLabel(values.team === "red" ? "红方" : "蓝方", { exact: true }).check();
     }
     await card.getByLabel(values.size === 1 ? "小能量机关" : "大能量机关", { exact: true }).check();
-    if (values.action !== "repeat") {
+    if (!["repeat", "idle"].includes(values.action)) {
         if (values.start || ["edit", "invalid"].includes(values.action) || values.size === 1) {
             await card.getByRole("button", { name: "能量机关激活", exact: true }).click();
         }
@@ -52,20 +64,23 @@ async function operateRune(page, values, capture) {
             await card.locator("#rune-activated-arms").fill(String(values.arms));
             const rings = card.locator("#rune-average-rings");
             await rings.fill(String(values.rings));
-            if (values.action === "edit") await rings.blur();
+            if (values.action === "edit" || values.action === "reject-draft") await rings.blur();
             else assert.ok(await rings.evaluate(input => input === document.activeElement));
             assert.equal(await rings.inputValue(), String(values.rings));
         }
     }
-    if (values.action !== "edit") {
+    if (values.action === "reject-draft") {
+        await card.getByRole("status").filter({ hasText: values.feedback }).waitFor();
+        assert.equal(await card.locator("#rune-average-rings").inputValue(), String(values.rings));
+    } else if (values.action !== "edit") {
         await card.getByRole("button", { name: "能量机关完成激活", exact: true }).click();
-        const feedback = {
+        const feedback = values.feedback || {
             repeat: "机关已处于已激活状态", invalid: "平均环数须为 1 到 10 的数值",
             finish: values.size === 1 ? "已完成激活并提交事件 4" : "已完成激活并提交事件 3、4",
         }[values.action];
         await card.getByRole("status").filter({ hasText: feedback }).waitFor();
     }
-    await card.screenshot({ path: capture.replace(/\.png$/, `-rune-${values.size}-${values.action}.png`) });
+    await card.screenshot({ path: screenshot });
 }
 
 async function operateForm(page, form, capture, values, mode) {

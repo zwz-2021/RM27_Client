@@ -27,7 +27,11 @@ async function run() {
         const finish = card.getByRole("button", { name: "能量机关完成激活", exact: true });
         await rings.fill("10.00000000000000001");
         await finish.click();
-        await feedback.filter({ hasText: "平均环数须为" }).waitFor();
+        await feedback.filter({ hasText: "平均环数须为 1 到 10" }).waitFor();
+        await rings.focus();
+        await rings.blur();
+        await feedback.filter({ hasText: "平均环数须为 0 到 10" }).waitFor();
+        assert.equal(await rings.inputValue(), "10.00000000000000001", "草稿拒绝后应保留填写的原值");
         await rings.fill("1.0000000000000001");
         await rings.blur();
         await page.waitForFunction(async () => {

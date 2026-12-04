@@ -2289,6 +2289,12 @@ class StateManager:
             self.active_rune_team = team_name
             self.referee_info = dict(rune_status)
 
+    def _check_pending_rune_result(self, team_name, result):
+        pending = self.pending_rune_results.get(team_name)
+        if pending is not None and pending != result:
+            raise ValueError(f"本次结果 {pending} 已提交，请按原值补发机关通知")
+        return pending
+
     def set_rune_metrics(self, activated_arms, average_rings, team, *, expected_round=None):
         with self.lock:
             if expected_round is not None and self.game_status["current_round"] != expected_round:
@@ -2298,6 +2304,7 @@ class StateManager:
             if rune_status["rune_status"] != 2 or rune_status["last_rune_activation"] != self._rune_type_label(2):
                 raise ValueError("请先开始激活大能量机关")
             arms, rings = rune_metrics(activated_arms, average_rings, completed=False)
+            self._check_pending_rune_result(team_name, f"{arms},{average_rings}")
             rune_status["activated_arms"] = arms
             rune_status["average_rings"] = rings
             rune_status["average_rings_text"] = str(average_rings)
@@ -2331,21 +2338,22 @@ class StateManager:
                     raise ValueError("请先开始激活大能量机关")
                 arm_count, average = rune_metrics(arms, rings, completed=True)
                 result = f"{arm_count},{rings}"
-                pending = self.pending_rune_results.get(team_name)
-                if pending is not None and pending != result:
-                    raise ValueError(f"本次结果 {pending} 已提交，请按原值补发机关通知")
+                pending = self._check_pending_rune_result(team_name, result)
                 if publish and pending is None:
                     publish(3, result)
                     # If only the second publication fails, a deliberate retry sends just Event 4.
                     self.pending_rune_results[team_name] = result
                     rune_status.update(activated_arms=arm_count, average_rings=average,
                                        average_rings_text=str(rings))
+                    if self.active_rune_team == team_name:
+                        self.referee_info = dict(rune_status)
             if publish:
                 try:
                     publish(4, param)
                 except ValueError as exc:
                     if team_name in self.pending_rune_results:
-                        raise ValueError(f"事件 3 已提交，事件 4 未提交，请按原值重试：{exc}") from exc
+                        result = self.pending_rune_results[team_name]
+                        raise ValueError(f"事件 3 已提交，事件 4 未提交，请按原值重试（{result}）：{exc}") from exc
                     raise
             self.pending_rune_results.pop(team_name, None)
             rune_status["rune_status"] = 3
