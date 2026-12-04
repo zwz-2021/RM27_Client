@@ -89,6 +89,29 @@ async function operateRune(page, values, capture) {
 }
 
 async function operateForm(page, form, capture, values, mode) {
+    if (form === "assembly-result") {
+        const event = page.locator("#outpost-event-id");
+        const previous = await event.inputValue();
+        await event.selectOption("15");
+        const choices = page.locator("#outpost-event-param");
+        if (previous !== "15") {
+            const codes = await choices.locator("option").evaluateAll(options => options.map(option => option.value));
+            assert.deepEqual(codes, Array.from("012345678"));
+            assert.equal(await choices.inputValue(), "0");
+        }
+        await choices.selectOption(values.param);
+        assert.equal((await choices.locator("option:checked").innerText()).trim(), values.label);
+        await page.locator("#outpost-event-send").click();
+        await page.locator("#outpost-event-feedback").filter({
+            hasText: `已提交第 ${values.round} 局事件 15，参数 ${values.param}`
+        }).waitFor();
+        if (values.param === "0" || values.param === "2") {
+            await page.locator("#outpost-control-event").screenshot({
+                path: capture.replace(/\.png$/, `-assembly-${values.round}-${values.param}.png`)
+            });
+        }
+        return;
+    }
     if (form === "elimination") {
         await page.locator("#outpost-event-id").selectOption("1");
         await page.getByLabel("被淘汰方", { exact: true }).selectOption(values.victim);

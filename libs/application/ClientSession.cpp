@@ -230,6 +230,8 @@ void ClientSession::acceptEvent(const domain::EventData &event, qint64 receivedA
     const auto destroyedTeam = event.destroyedOutpostTeam();
     if (const auto elimination = event.elimination()) {
         basicState_.lastElimination = elimination;
+    } else if (const auto assembly = event.assemblyResult()) {
+        basicState_.lastAssemblyResult = assembly;
     } else if (destroyedTeam) {
         basicState_.lastDestroyedOutpost = destroyedTeam;
     } else if (event.isOpponentOutpostStop()) {

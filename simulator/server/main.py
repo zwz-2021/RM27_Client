@@ -91,8 +91,10 @@ def main(argv=None):
         return 0 if accepted else 1
     try:
         check_environment()
+        from .mqtt_publisher import TRIGGERED_EVENT_IDS
+
         print("RM27 MQTT 默认周期发布六类基础消息。保存样本后，受伤统计、复活状态和全局机制计时按 1 Hz 发布。")
-        print("模拟器网页可触发前哨站摧毁和停转、机关激活及阵地控制变化（Event 2 至 8、12）。")
+        print("模拟器网页已接入的 RM27 全局事件编号：" + "、".join(map(str, TRIGGERED_EVENT_IDS)) + "。")
         if args.check:
             print("Simulator dependency and asset check passed; no listeners or workers started.")
             print(f"FFmpeg: {shutil.which('ffmpeg') or 'not found (required for video)'}")

@@ -53,6 +53,7 @@ TRIGGERED_EVENT_PARAMS = {
     6: ("1", "2", "3", "4"),
     7: ("1", "2"),
     8: ("1", "2"),
+    15: tuple("012345678"),
 }
 TRIGGERED_EVENT_IDS = tuple(sorted((*TRIGGERED_EVENT_PARAMS, 1, 3, 12)))
 # Appendix 2 lists these robot IDs; 2 and 102 are reserved.

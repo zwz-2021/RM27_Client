@@ -357,6 +357,23 @@ ScrollView {
         }
         Label {
           Layout.fillWidth: true
+          objectName: "assemblyResultEventStatus"
+          Accessible.id: objectName
+          text: "最近一次装配结果 · " + root.viewModel.assemblyResultEventStatus
+          font.bold: true
+          wrapMode: Text.Wrap
+        }
+        Label {
+          Layout.fillWidth: true
+          objectName: "assemblyResultEventSummary"
+          Accessible.id: objectName
+          visible: text.length > 0
+          text: root.viewModel.assemblyResultEventSummary
+          textFormat: Text.PlainText
+          wrapMode: Text.Wrap
+        }
+        Label {
+          Layout.fillWidth: true
           objectName: "destroyedOutpostEventStatus"
           Accessible.id: objectName
           text: "最近一次前哨站被摧毁 · " + root.viewModel.destroyedOutpostEventStatus

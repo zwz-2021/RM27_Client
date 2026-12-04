@@ -24,6 +24,7 @@ struct BasicState {
     BasicSample<GlobalSpecialMechanismData> globalSpecialMechanism;
     BasicSample<EventData> event;
     std::optional<Elimination> lastElimination;
+    std::optional<AssemblyResult> lastAssemblyResult;
     std::optional<Team> lastDestroyedOutpost;
     bool receivedOpponentOutpostStop = false;
     std::deque<EventData> eventHistory;
@@ -43,6 +44,7 @@ struct BasicState {
     {
         event = {};
         lastElimination.reset();
+        lastAssemblyResult.reset();
         lastDestroyedOutpost.reset();
         receivedOpponentOutpostStop = false;
         eventHistory.clear();

@@ -148,6 +148,16 @@ def main():
                 path.write_bytes(event.SerializeToString())
                 require(inspect(executable, "Event", path) == {"event_id": event_id, "param": param},
                         "Event: Python -> C++ preserves both fields")
+
+        # §2.2.7: Event 15 has a string parameter, including an explicit ASCII '0' for success.
+        for code in range(9):
+            path.write_bytes(bytes.fromhex("08 0f 12 01") + bytes([0x30 + code]))
+            require(inspect(executable, "Event", path) == {"event_id": 15, "param": str(code)},
+                    f"Assembly result {code} preserves the wire string")
+        for wire in ("080f", "080f1200", "080f120139", "080f12022d31", "080f12023030", "080f1000", "080f1201"):
+            path.write_bytes(bytes.fromhex(wire))
+            rejected = subprocess.run([str(executable), "--decode", "Event", str(path)], capture_output=True)
+            require(rejected.returncode == 1, f"Malformed assembly result was accepted: {wire}")
         cpp_expected = {
             "Event": {"event_id": 6, "param": "1"},
             "GameStatus": {"current_stage": 4, "stage_countdown_sec": -1, "is_paused": False,
@@ -224,7 +234,7 @@ def main():
           "Python -> C++ all fields/missing/zero, C++ -> Python fixtures; no MQTT.")
     print("PASS: Event descriptor and Python-to-C++ samples for both destroyed outposts, three large-rune "
           "results, two activations, eight outpost control changes and four base control changes. "
-          "Checked the C++ Event fixture.")
+          "Checked the C++ Event fixture and nine fixed assembly codes plus seven malformed wire samples.")
     print("PASS: P-003 static roles, red/blue precedence, missing/zero/unknown values; no MQTT.")
     print("PASS: actual simulator payload -> C++ roles for all 12 step-1 robots; no MQTT.")
     return 0

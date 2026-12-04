@@ -37,7 +37,7 @@ def exercise_outpost_events(url, host, port, _videos):
     response.raise_for_status()
     health = response.json()
     assert len(health["basicTopics"]) == 9 and "Event" not in health["basicTopics"]
-    assert health["triggeredTopics"] == {"Event": [1, 2, 3, 4, 5, 6, 7, 8, 12]}
+    assert health["triggeredTopics"] == {"Event": [1, 2, 3, 4, 5, 6, 7, 8, 12, 15]}
     ready = threading.Event()
     subscribed = threading.Event()
     unsubscribed = threading.Event()
@@ -86,6 +86,21 @@ def exercise_outpost_events(url, host, port, _videos):
         assert snapshot["lastEventCommand"] == {"event_id": 1, "param": "101,1"}
         assert snapshot["eliminationRobotIds"] == [str(team + number) for team in (0, 100)
                                                   for number in (1, 3, 4, 5, 6, 7, 8, 9, 10, 11)]
+
+        for param in "012345678":
+            result = trigger(event_id=15, param=param, expected_round=1)
+            assert result["ok"], result
+            assert events.get(timeout=4) == (bytes.fromhex("08 0f 12 01") + param.encode("ascii"), 0, False)
+        for fields in ({}, {"param": ""}, {"param": None}, {"param": 0}, {"param": False},
+                       {"param": "-1"}, {"param": "9"}, {"param": "00"}, {"param": "２"},
+                       {"param": " 2"}, {"param": "2,0"}):
+            result = trigger(event_id=15, expected_round=1, **fields)
+            assert not result["ok"] and "参数" in result["error"], (fields, result)
+        for fields in ({}, {"expected_round": 2}):
+            result = trigger(event_id=15, param="0", **fields)
+            assert not result["ok"] and "局次" in result["error"], (fields, result)
+        snapshot = requests.get(url + "/api/state", timeout=3).json()
+        assert snapshot["lastEventCommand"] == {"event_id": 15, "param": "8"}
 
         for team, param in (("red", "11"), ("blue", "111")):
             result = trigger(event_id=2, param=param, expected_round=1)
@@ -385,7 +400,8 @@ class ControlEventChecks(unittest.TestCase):
         demo_and_recovery = [(bytes.fromhex(wire), 0, False) for wire in (
             "0804120131", "0804120131", "080112053130332c31", "08011205362c313033",
             "080c", "08021203313131", "08021203313131", "0808120132", "080c")]
-        self.assertEqual(incoming, list(ELIMINATION_PACKETS.values()) + direct + expected
+        assembly = [(bytes((8, 15, 18, 1, code)), 0, False) for code in range(0x30, 0x39)]
+        self.assertEqual(incoming, list(ELIMINATION_PACKETS.values()) + assembly + direct + expected
                          + [STOPPED_PACKET] + hp_changes + large_events + demo_and_recovery)
 
     def test_health_change_without_eliminator_only_starts_respawn(self):
@@ -688,6 +704,10 @@ class ControlEventChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "MQTT 未接受"):
             publisher.publish_event(5, "3")
         publisher.client.publish.assert_called_once_with("Event", bytes.fromhex("08 05 12 01 33"), qos=0)
+        publisher.client.publish.reset_mock()
+        with self.assertRaisesRegex(ValueError, "MQTT 未接受"):
+            publisher.publish_event(15, "0", expected_round=1)
+        publisher.client.publish.assert_called_once_with("Event", bytes.fromhex("08 0f 12 01 30"), qos=0)
 
     def test_demo_activation_is_sent_once_or_skipped(self):
         for events_enabled, fail_publish, already_active, attempts in (

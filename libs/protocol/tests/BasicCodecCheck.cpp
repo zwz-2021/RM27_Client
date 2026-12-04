@@ -219,6 +219,24 @@ void checkEvents()
     check(decoded<domain::EventData>("Event", "080c1801").isOpponentOutpostStop(),
           "unrelated unknown fields do not change a valid stop notification");
 
+    // §2.2.7: each assembly outcome is a single decimal digit in string field 2.
+    using Assembly = domain::AssemblyResult;
+    const struct AssemblyFixture { const char *hex; Assembly result; } assemblyResults[] = {
+        {"080f120130", Assembly::Success}, {"080f120131", Assembly::PulledOut},
+        {"080f120132", Assembly::Timeout}, {"080f120133", Assembly::AwayFromAssemblyArea},
+        {"080f120134", Assembly::HeavyRobotDefeated}, {"080f120135", Assembly::LevelFourCooperationTimeout},
+        {"080f120136", Assembly::VoluntaryExit}, {"080f120137", Assembly::EnergyUnitMissing},
+        {"080f120138", Assembly::BufferExpired},
+    };
+    for (const auto &fixture : assemblyResults) {
+        const auto event = decoded<domain::EventData>("Event", fixture.hex);
+        check(event.assemblyResult() == fixture.result, "decode assembly result according to the event table");
+        check(protocol::encode(event).payload == QByteArray::fromHex(fixture.hex), "preserve assembly result bytes");
+    }
+    check(!protocol::encode(domain::EventData{15, "9"}).error.isEmpty(), "reject an undefined assembly result");
+    check(decoded<domain::EventData>("Event", "080f1201301801").assemblyResult() == Assembly::Success,
+          "ignore unrelated future fields on an assembly result");
+
     // §2.2.7 supplies "10,9.6"; the remaining fixed bytes exercise scoring boundaries.
     const struct ResultFixture { const char *hex; const char *param; unsigned arms; const char *rings; } results[] = {
         {"0803120631302c392e36", "10,9.6", 10, "9.6"},
@@ -287,6 +305,8 @@ void checkEvents()
                      "080712023031", "080812023220", "08071002", "0808120232",
                      "0804", "08041200", "0804120130", "0804120133", "080412023031",
                      "080412023220", "08041203312c32", "08041001", "0804120231",
+                     "080f", "080f1200", "080f120139", "080f12022d31", "080f12023030", "080f1201321002",
+                     "080f1002", "080f12023220", "080f1203efbc92", "080f1201",
                      "0803", "08031200", "08031005", "08031203352c", "08031203342c31", "08031204352c3131",
                      "08031218352c31302e30303030303030303030303030303030303031", // above 10
                      "08031217352c2e3939393939393939393939393939393939393939", // below 1

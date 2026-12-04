@@ -2245,7 +2245,7 @@ if (!hasSocketIo || !hasVue) {
         },
         sendEvent(eventId = null, param = null) {
             const resolvedEventId = eventId === null ? this.eventCommand.event_id : eventId;
-            if ([1, 2, 3, 4, 5, 6, 7, 8, 12].includes(Number(resolvedEventId))) return;
+            if ([1, 2, 3, 4, 5, 6, 7, 8, 12, 15].includes(Number(resolvedEventId))) return;
             const resolvedParam = param === null ? this.eventCommand.param : param;
             this.eventCommand.event_id = Number(resolvedEventId);
             this.eventCommand.param = String(resolvedParam ?? '');
@@ -2840,12 +2840,27 @@ if (!hasSocketIo || !hasVue) {
         }
     },
     computed: {
-        controlEventLabels() {
-            if (this.controlEventId === 2) return [];
-            if (this.controlEventId === 4) return ['小能量机关', '大能量机关'];
-            if (this.controlEventId === 7) return ['红方完全控制', '蓝方临时控制'];
-            if (this.controlEventId === 8) return ['蓝方完全控制', '红方临时控制'];
-            return ['红方临时控制', '红方完全控制', '蓝方临时控制', '蓝方完全控制'];
+        controlEventParameters() {
+            switch (this.controlEventId) {
+                case 2:
+                    return { label: '被摧毁的前哨站', options: { 11: '红方前哨站', 111: '蓝方前哨站' } };
+                case 4:
+                    return { label: '机关大小', options: { 1: '小能量机关', 2: '大能量机关' } };
+                case 7:
+                    return { label: '变更后的控制状态', options: { 1: '红方完全控制', 2: '蓝方临时控制' } };
+                case 8:
+                    return { label: '变更后的控制状态', options: { 1: '蓝方完全控制', 2: '红方临时控制' } };
+                case 15:
+                    return { label: '装配结果', options: {
+                        0: '成功', 1: '拔出', 2: '超时', 3: '离开装配区过久', 4: '重装战亡',
+                        5: '四级难度未满足完成协作时限', 6: '主动退出',
+                        7: '完成装配但结算时未检测到有能量单元', 8: '缓冲期到期，装配流程强制结束'
+                    } };
+                default:
+                    return { label: '变更后的控制状态', options: {
+                        1: '红方临时控制', 2: '红方完全控制', 3: '蓝方临时控制', 4: '蓝方完全控制'
+                    } };
+            }
         },
         simulationState() {
             return this.normalizeSimulationState(this.simulationStatus.state, this.simulationStatus);

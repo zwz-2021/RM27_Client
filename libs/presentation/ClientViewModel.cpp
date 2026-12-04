@@ -567,6 +567,28 @@ QString ClientViewModel::eliminationEventSummary() const
     return last ? eliminationText(*last) : QString{};
 }
 
+static QString assemblyResultText(domain::AssemblyResult result)
+{
+    static const std::array<QString, 9> descriptions{
+        QStringLiteral("成功"), QStringLiteral("拔出"), QStringLiteral("超时"),
+        QStringLiteral("离开装配区过久"), QStringLiteral("重装战亡"), QStringLiteral("四级难度未满足完成协作时限"),
+        QStringLiteral("主动退出"), QStringLiteral("完成装配但结算时未检测到有能量单元"),
+        QStringLiteral("缓冲期到期，装配流程强制结束")};
+    return QStringLiteral("装配结果 · ") + descriptions.at(static_cast<std::size_t>(result));
+}
+
+QString ClientViewModel::assemblyResultEventStatus() const
+{
+    const auto &state = session_.basicState();
+    return eventStatus(state, state.lastAssemblyResult.has_value());
+}
+
+QString ClientViewModel::assemblyResultEventSummary() const
+{
+    const auto result = session_.basicState().lastAssemblyResult;
+    return result ? assemblyResultText(*result) : QString{};
+}
+
 static QString positionEventSummary(const domain::EventData &event)
 {
     const auto control = event.positionControl();
@@ -641,6 +663,7 @@ QString ClientViewModel::eventHistorySummary() const
     QStringList rows;
     for (const auto &event : state.eventHistory) {
         if (const auto elimination = event.elimination()) rows.append(eliminationText(*elimination));
+        else if (const auto assembly = event.assemblyResult()) rows.append(assemblyResultText(*assembly));
         else if (const auto team = event.destroyedOutpostTeam()) rows.append(destroyedOutpostText(*team));
         else if (event.isOpponentOutpostStop()) rows.append(stoppedOutpostText(session_.robotId()));
         else if (const auto result = event.largeRuneResult()) rows.append(largeRuneResultText(*result));
@@ -866,6 +889,8 @@ QVariantMap ClientViewModel::basicEvidence() const
             {QStringLiteral("mechanismStatus"), mechanismStatusText()}, {QStringLiteral("mechanismSummary"), mechanismSummary()},
             {QStringLiteral("eliminationEventStatus"), eliminationEventStatus()},
             {QStringLiteral("eliminationEventSummary"), eliminationEventSummary()},
+            {QStringLiteral("assemblyResultEventStatus"), assemblyResultEventStatus()},
+            {QStringLiteral("assemblyResultEventSummary"), assemblyResultEventSummary()},
             {QStringLiteral("destroyedOutpostEventStatus"), destroyedOutpostEventStatus()},
             {QStringLiteral("destroyedOutpostEventSummary"), destroyedOutpostEventSummary()},
             {QStringLiteral("stoppedOutpostEventStatus"), stoppedOutpostEventStatus()},

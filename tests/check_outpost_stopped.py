@@ -30,6 +30,18 @@ EXPLICIT_EMPTY = "080c1200"
 # §2.2.7 Event 1: the eliminated robot's ID comes before the eliminating robot's ID.
 RED_ELIMINATED = (1, "1,101", "08011205312c313031", "蓝方重装（101）淘汰红方重装（1）")
 BLUE_ELIMINATED = (1, "101,1", "080112053130312c31", "红方重装（1）淘汰蓝方重装（101）")
+# §2.2.7 Event 15: a single string digit, with no seat, round or time value.
+ASSEMBLY_RESULTS = (
+    (15, "0", "080f120130", "装配结果 · 成功"),
+    (15, "1", "080f120131", "装配结果 · 拔出"),
+    (15, "2", "080f120132", "装配结果 · 超时"),
+    (15, "3", "080f120133", "装配结果 · 离开装配区过久"),
+    (15, "4", "080f120134", "装配结果 · 重装战亡"),
+    (15, "5", "080f120135", "装配结果 · 四级难度未满足完成协作时限"),
+    (15, "6", "080f120136", "装配结果 · 主动退出"),
+    (15, "7", "080f120137", "装配结果 · 完成装配但结算时未检测到有能量单元"),
+    (15, "8", "080f120138", "装配结果 · 缓冲期到期，装配流程强制结束"),
+)
 
 
 @asynccontextmanager
@@ -106,7 +118,8 @@ async def verify(configuration, evidence, browser):
 
                 async def observe(label, **other):
                     summaries = {}
-                    for row, ids in (("elimination", (1,)), ("stoppedOutpost", (12,)), ("destroyedOutpost", (2,)),
+                    for row, ids in (("assemblyResult", (15,)), ("elimination", (1,)),
+                                     ("stoppedOutpost", (12,)), ("destroyedOutpost", (2,)),
                                      ("outpost", (5, 6)), ("base", (7, 8)), ("rune", (4,)), ("runeResult", (3,))):
                         latest = next((name for event_id, name in reversed(accepted) if event_id in ids), None)
                         summaries[row + "EventStatus"] = "已收到" if latest else "未收到"
@@ -123,6 +136,9 @@ async def verify(configuration, evidence, browser):
                     if browser and event_id == 1:
                         victim, killer = param.split(",")
                         await submit("elimination", {"victim": victim, "killer": killer, "round": current_round})
+                    elif browser and event_id == 15:
+                        await submit("assembly-result", {"param": param, "label": name.removeprefix("装配结果 · "),
+                                                         "round": current_round})
                     elif browser:
                         await submit("outpost-event", {"id": event_id, "param": param})
                     else:
@@ -191,6 +207,16 @@ async def verify(configuration, evidence, browser):
                                     RobotStaticStatus.FromString(bytes.fromhex(wire)).robot_id == robot,
                                     client_id=client_id)
                 await observe("matching static identity reached the seat before its first event")
+                await trigger_notice(ASSEMBLY_RESULTS[0], "a present string zero is assembly success")
+                for wire, cause in (("080f", "缺少 param"), ("080f120139", '"9"'),
+                                    ("080f1201321002", "param 类型错误")):
+                    await broker.internal_message_broadcast("Event", bytes.fromhex(wire), qos=0)
+                    await observe("malformed assembly result preserves success: " + wire,
+                                  diagnosticLabel="Event.*坏包.*装配结果.*" + cause)
+                await trigger_notice(ASSEMBLY_RESULTS[2], "a valid timeout follows success and clears the error",
+                                     diagnosticLabel=r"^(?!.*Event.*坏包)")
+                for index in (1, 3, 4, 5, 6, 7, 8):
+                    await trigger_notice(ASSEMBLY_RESULTS[index], f"assembly result {index} matches the protocol")
                 await trigger_notice(RED_ELIMINATED, "protocol example: blue 101 eliminates red 1")
                 if browser:
                     for victim, killer in (("1", ""), ("", "101")):
@@ -244,7 +270,8 @@ async def verify(configuration, evidence, browser):
                 await command("set_round_config", current_round=current_round, total_rounds=5)
                 accepted.clear()
                 await observe("round change clears history and independent summaries")
-                await trigger_notice(SMALL_RUNE, "small rune is the only history entry in the new round")
+                await trigger_notice(ASSEMBLY_RESULTS[0], "the new round accepts its own assembly success")
+                await trigger_notice(SMALL_RUNE, "a small rune follows new-round assembly success")
                 await trigger_notice(RED_ELIMINATED, "new-round elimination follows the new-round rune")
                 await broker.internal_message_broadcast("Event", bytes.fromhex(ROUND_TWO_RESULT[2]), qos=0)
                 accepted.append((3, ROUND_TWO_RESULT[3]))
@@ -289,6 +316,7 @@ async def verify(configuration, evidence, browser):
                 await trigger_notice(BLUE_CONTROLS[0], "blue position accepts a new control notice after reconnect")
                 await trigger_notice(BLUE_BASE_CONTROLS[1], "blue base accepts a new notice after reconnect")
                 await trigger_notice(BLUE_ELIMINATED, "a fresh elimination is accepted after reconnect")
+                await trigger_notice(ASSEMBLY_RESULTS[2], "a fresh assembly timeout is accepted after reconnect")
                 await broker.internal_message_broadcast("Event", bytes.fromhex(RUNE_RESULT[2]), qos=0)
                 accepted.append((3, RUNE_RESULT[3]))
                 await observe("the reconnected seat accepts a fresh score")
@@ -296,6 +324,7 @@ async def verify(configuration, evidence, browser):
                     await command("set_current_robot", robot_id=103)
                     await window.observe("blue static identity clears the old red seat",
                                          eventHistorySummary="^等待本机器人身份$",
+                                         assemblyResultEventStatus="等待本机器人身份", assemblyResultEventSummary="^$",
                                          eliminationEventStatus="等待本机器人身份", eliminationEventSummary="^$",
                                          runeEventStatus="等待本机器人身份", runeEventSummary="^$",
                                          runeResultEventStatus="等待本机器人身份", runeResultEventSummary="^$",
@@ -305,6 +334,7 @@ async def verify(configuration, evidence, browser):
                     first = len(packets)
                     await broker.internal_message_broadcast("Event", bytes.fromhex(STOPPED), qos=0)
                     await broker.internal_message_broadcast("Event", bytes.fromhex(RED_ELIMINATED[2]), qos=0)
+                    await broker.internal_message_broadcast("Event", bytes.fromhex(ASSEMBLY_RESULTS[1][2]), qos=0)
                     await broker.internal_message_broadcast("Event", bytes.fromhex(RED_CONTROLS[1][2]), qos=0)
                     await broker.internal_message_broadcast("Event", bytes.fromhex(SMALL_RUNE[2]), qos=0)
                     await broker.internal_message_broadcast("Event", bytes.fromhex(ROUND_TWO_RESULT[2]), qos=0)
@@ -313,6 +343,7 @@ async def verify(configuration, evidence, browser):
                                         client_id=client_id)
                     await window.observe("delivered stop, rune, score and control cannot populate the mismatched red seat",
                                          eventHistorySummary="^等待本机器人身份$",
+                                         assemblyResultEventStatus="等待本机器人身份", assemblyResultEventSummary="^$",
                                          eliminationEventStatus="等待本机器人身份", eliminationEventSummary="^$",
                                          runeEventStatus="等待本机器人身份", runeEventSummary="^$",
                                          runeResultEventStatus="等待本机器人身份", runeResultEventSummary="^$",
@@ -324,6 +355,7 @@ async def verify(configuration, evidence, browser):
                     await observe("returning red identity does not recover the blue event")
                 await window.action("stopButton")
                 await window.observe("manual stop clears notices and history", connectionValue="已停止",
+                                     assemblyResultEventSummary="^$",
                                      eliminationEventSummary="^$",
                                      stoppedOutpostEventSummary="^$", outpostEventSummary="^$",
                                      baseEventSummary="^$", runeEventSummary="^$", runeResultEventSummary="^$",

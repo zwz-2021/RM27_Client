@@ -1,5 +1,23 @@
 # 模拟器与 Qt 客户端手动联测
 
+## 手测步兵装配结果通知（T-025）
+
+在项目根目录打开两个 PowerShell。首次安装模拟器依赖可执行 `.\simulator\scripts\start.ps1 -Install`。启动模拟器前准备好本机 3333 端口的 MQTT Broker，或启动 Docker Desktop 让脚本创建 Broker。
+
+```powershell
+# 窗口一：启动红方 3 号模拟器
+.\simulator\scripts\start.ps1 -CurrentRobotId 3
+
+# 窗口二：构建并启动步兵客户端
+.\scripts\run.ps1 -Configuration Release -ConfigFile configs/infantry.example.json
+```
+
+1. 打开[模拟器网页](http://127.0.0.1:8000)，确认顶栏为红 3，保持自动赛事演示停止。等 Qt 显示“订阅就绪”和 ID 3。在工作台向下找到“最近一次装配结果”和“本局比赛通知（最近 5 条，旧到新）”。要从空记录开始，可在网页“局次与流程”选择另一局，点“应用局次”，等窗口显示新局。
+2. 在网页“全局事件通知”选择“装配结果通知”，在“装配结果”选择“成功”，点“触发一次事件”。网页应提示已提交，Qt 最近值和历史末行应同时显示 **装配结果 · 成功**。
+3. 改选“超时”再触发一次。最近值应变为 **装配结果 · 超时**，历史中“成功”在前、“超时”在后。再选“完成装配但结算时未检测到有能量单元”并触发，核对窗口是否显示完整原因。
+4. 再换一局。等局次同步后，最近值和历史都应显示“未收到”。再发一次“超时”，本局应只出现这一条。蓝席可在关闭红席客户端后，将网页切到蓝 103，再按[蓝席配置步骤](#手测对方前哨站停转通知t-025)启动蓝方客户端复测。
+5. 关闭 Qt，用 `.\simulator\scripts\stop.ps1` 停止本次模拟器。已安装项目测试依赖、Edge 和可加载 `playwright-core` 的 Node 时，可用 `.\simulator\.venv\Scripts\python.exe tests/check_outpost_stopped.py --configuration Release --browser` 自动复查红蓝两席、九种原因和异常报文。
+
 ## 手测步兵比赛淘汰通知（T-025）
 
 在仓库根目录打开两个 PowerShell。首次使用模拟器可先运行 `.\simulator\scripts\start.ps1 -Install` 安装依赖。正常启动会使用本机 3333 端口的 Broker，或用 Docker Desktop 启动项目配套的 Broker。若本仓库的旧服务正在运行，先用 `.\simulator\scripts\stop.ps1` 停止旧版本。

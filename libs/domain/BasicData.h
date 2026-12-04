@@ -140,6 +140,10 @@ struct GlobalSpecialMechanismData {
 
 enum class PositionControl { RedTemporary, RedFull, BlueTemporary, BlueFull };
 enum class RuneSize { Small, Large };
+enum class AssemblyResult {
+    Success, PulledOut, Timeout, AwayFromAssemblyArea, HeavyRobotDefeated,
+    LevelFourCooperationTimeout, VoluntaryExit, EnergyUnitMissing, BufferExpired
+};
 
 struct LargeRuneResult {
     unsigned activatedArms;
@@ -156,6 +160,14 @@ struct EventData {
     std::optional<std::string> param;
 
     std::optional<Elimination> elimination() const;
+
+    std::optional<AssemblyResult> assemblyResult() const
+    {
+        if (event_id != 15 || !param || param->size() != 1) return std::nullopt;
+        const char code = param->front();
+        if (code < '0' || code > '8') return std::nullopt;
+        return static_cast<AssemblyResult>(code - '0');
+    }
 
     std::optional<Team> destroyedOutpostTeam() const
     {
