@@ -232,7 +232,7 @@ void ClientSession::acceptEvent(const domain::EventData &event, qint64 receivedA
         if (destroyedTeam) basicState_.lastDestroyedOutpost = destroyedTeam;
         else basicState_.receivedOpponentOutpostStop = true;
 
-        basicState_.appendOutpostEvent(event);
+        basicState_.appendEvent(event);
         clearEventDiagnostic();
         return;
     }
@@ -249,10 +249,10 @@ void ClientSession::acceptEvent(const domain::EventData &event, qint64 receivedA
     if (event.positionControl()) {
         if (event.isOutpostChange()) {
             basicState_.lastOutpostEvent = event;
-            basicState_.appendOutpostEvent(event);
         } else {
             basicState_.lastBaseEvent = event;
         }
+        basicState_.appendEvent(event);
         clearEventDiagnostic();
         return;
     }

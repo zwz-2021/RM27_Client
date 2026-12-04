@@ -67,7 +67,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString destroyedOutpostEventSummary READ destroyedOutpostEventSummary NOTIFY basicStateChanged)
     Q_PROPERTY(QString stoppedOutpostEventStatus READ stoppedOutpostEventStatus NOTIFY basicStateChanged)
     Q_PROPERTY(QString stoppedOutpostEventSummary READ stoppedOutpostEventSummary NOTIFY basicStateChanged)
-    Q_PROPERTY(QString outpostHistorySummary READ outpostHistorySummary NOTIFY basicStateChanged)
+    Q_PROPERTY(QString eventHistorySummary READ eventHistorySummary NOTIFY basicStateChanged)
     Q_PROPERTY(QString outpostEventStatus READ outpostEventStatus NOTIFY basicStateChanged)
     Q_PROPERTY(QString outpostEventSummary READ outpostEventSummary NOTIFY basicStateChanged)
     Q_PROPERTY(QString baseEventStatus READ baseEventStatus NOTIFY basicStateChanged)
@@ -150,7 +150,7 @@ public:
     QString destroyedOutpostEventSummary() const;
     QString stoppedOutpostEventStatus() const;
     QString stoppedOutpostEventSummary() const;
-    QString outpostHistorySummary() const;
+    QString eventHistorySummary() const;
     QString outpostEventStatus() const;
     QString outpostEventSummary() const;
     QString baseEventStatus() const;

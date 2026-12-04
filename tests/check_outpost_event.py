@@ -38,20 +38,27 @@ BLUE_CONTROLS = (
     (6, "3", "0806120133", "蓝方前哨阵地 · 蓝方临时控制"),
     (6, "4", "0806120134", "蓝方前哨阵地 · 蓝方完全控制"),
 )
-RED_BASE = (7, "1", "0807120131", "红方基地阵地 · 红方完全控制")
+RED_BASE_CONTROLS = (
+    (7, "1", "0807120131", "红方基地阵地 · 红方完全控制"),
+    (7, "2", "0807120132", "红方基地阵地 · 蓝方临时控制"),
+)
+BLUE_BASE_CONTROLS = (
+    (8, "1", "0808120131", "蓝方基地阵地 · 蓝方完全控制"),
+    (8, "2", "0808120132", "蓝方基地阵地 · 红方临时控制"),
+)
 CASES = [
     RED_CONTROLS[0],
-    RED_BASE,
+    RED_BASE_CONTROLS[0],
     RED_OUTPOST,
     SMALL_RUNE,
     BLUE_CONTROLS[1],
-    (8, "1", "0808120131", "蓝方基地阵地 · 蓝方完全控制"),
+    BLUE_BASE_CONTROLS[0],
     RED_CONTROLS[2],
     BLUE_OUTPOST,
     LARGE_RUNE,
-    (7, "2", "0807120132", "红方基地阵地 · 蓝方临时控制"),
+    RED_BASE_CONTROLS[1],
     BLUE_CONTROLS[3],
-    (8, "2", "0808120132", "蓝方基地阵地 · 红方临时控制"),
+    BLUE_BASE_CONTROLS[1],
 ]
 
 

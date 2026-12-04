@@ -25,17 +25,17 @@ struct BasicState {
     BasicSample<EventData> event;
     std::optional<Team> lastDestroyedOutpost;
     bool receivedOpponentOutpostStop = false;
-    std::deque<EventData> outpostHistory;
+    std::deque<EventData> eventHistory;
     std::optional<EventData> lastOutpostEvent;
     std::optional<EventData> lastBaseEvent;
     std::optional<RuneSize> lastActivatedRune;
     std::optional<LargeRuneResult> lastLargeRuneResult;
 
-    void appendOutpostEvent(const EventData &notification)
+    void appendEvent(const EventData &notification)
     {
         constexpr std::size_t limit = 5;
-        if (outpostHistory.size() == limit) outpostHistory.pop_front();
-        outpostHistory.push_back(notification);
+        if (eventHistory.size() == limit) eventHistory.pop_front();
+        eventHistory.push_back(notification);
     }
 
     void clearEvents()
@@ -43,7 +43,7 @@ struct BasicState {
         event = {};
         lastDestroyedOutpost.reset();
         receivedOpponentOutpostStop = false;
-        outpostHistory.clear();
+        eventHistory.clear();
         lastOutpostEvent.reset();
         lastBaseEvent.reset();
         lastActivatedRune.reset();

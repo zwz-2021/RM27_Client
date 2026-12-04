@@ -598,15 +598,15 @@ QString ClientViewModel::stoppedOutpostEventSummary() const
     return session_.basicState().receivedOpponentOutpostStop ? stoppedOutpostText(session_.robotId()) : QString{};
 }
 
-QString ClientViewModel::outpostHistorySummary() const
+QString ClientViewModel::eventHistorySummary() const
 {
     const auto &state = session_.basicState();
-    if (state.outpostHistory.empty()) return eventStatus(state, false);
+    if (state.eventHistory.empty()) return eventStatus(state, false);
     QStringList rows;
-    for (const auto &event : state.outpostHistory) {
+    for (const auto &event : state.eventHistory) {
         if (const auto team = event.destroyedOutpostTeam()) rows.append(destroyedOutpostText(*team));
         else if (event.isOpponentOutpostStop()) rows.append(stoppedOutpostText(session_.robotId()));
-        else if (event.isOutpostChange()) rows.append(positionEventSummary(event));
+        else rows.append(positionEventSummary(event));
     }
     return rows.join(u'\n');
 }
@@ -836,7 +836,7 @@ QVariantMap ClientViewModel::basicEvidence() const
             {QStringLiteral("destroyedOutpostEventSummary"), destroyedOutpostEventSummary()},
             {QStringLiteral("stoppedOutpostEventStatus"), stoppedOutpostEventStatus()},
             {QStringLiteral("stoppedOutpostEventSummary"), stoppedOutpostEventSummary()},
-            {QStringLiteral("outpostHistorySummary"), outpostHistorySummary()},
+            {QStringLiteral("eventHistorySummary"), eventHistorySummary()},
             {QStringLiteral("outpostEventStatus"), outpostEventStatus()}, {QStringLiteral("outpostEventSummary"), outpostEventSummary()},
             {QStringLiteral("baseEventStatus"), baseEventStatus()}, {QStringLiteral("baseEventSummary"), baseEventSummary()},
             {QStringLiteral("runeEventStatus"), runeEventStatus()}, {QStringLiteral("runeEventSummary"), runeEventSummary()},
