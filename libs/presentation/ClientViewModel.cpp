@@ -603,6 +603,16 @@ static QString activatedRuneText(domain::RuneSize rune)
     return rune == domain::RuneSize::Small ? QStringLiteral("小能量机关已激活") : QStringLiteral("大能量机关已激活");
 }
 
+static QString largeRuneResultText(const domain::LargeRuneResult &result)
+{
+    // A valid decimal may have arbitrarily many digits. Bound only its UI preview.
+    constexpr std::size_t previewLimit = 96;
+    const auto &rings = result.averageRings;
+    auto display = QString::fromLatin1(rings.data(), qsizetype(std::min(rings.size(), previewLimit)));
+    if (rings.size() > previewLimit) display += QStringLiteral("…");
+    return QStringLiteral("激活灯臂数 %1 · 平均环数 %2").arg(result.activatedArms).arg(display);
+}
+
 QString ClientViewModel::eventHistorySummary() const
 {
     const auto &state = session_.basicState();
@@ -611,6 +621,7 @@ QString ClientViewModel::eventHistorySummary() const
     for (const auto &event : state.eventHistory) {
         if (const auto team = event.destroyedOutpostTeam()) rows.append(destroyedOutpostText(*team));
         else if (event.isOpponentOutpostStop()) rows.append(stoppedOutpostText(session_.robotId()));
+        else if (const auto result = event.largeRuneResult()) rows.append(largeRuneResultText(*result));
         else if (const auto rune = event.activatedRune()) rows.append(activatedRuneText(*rune));
         else rows.append(positionEventSummary(event));
     }
@@ -662,13 +673,7 @@ QString ClientViewModel::runeResultEventStatus() const
 QString ClientViewModel::runeResultEventSummary() const
 {
     const auto &result = session_.basicState().lastLargeRuneResult;
-    if (!result) return {};
-    // A valid decimal may have arbitrarily many digits. Bound only its UI preview.
-    constexpr std::size_t previewLimit = 96;
-    const auto &rings = result->averageRings;
-    auto display = QString::fromLatin1(rings.data(), qsizetype(std::min(rings.size(), previewLimit)));
-    if (rings.size() > previewLimit) display += QStringLiteral("…");
-    return QStringLiteral("激活灯臂数 %1 · 平均环数 %2").arg(result->activatedArms).arg(display);
+    return result ? largeRuneResultText(*result) : QString{};
 }
 
 QString ClientViewModel::injuryStatusText() const

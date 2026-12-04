@@ -218,8 +218,9 @@ static void checkEvents()
     source.send(blueDestroyed);
     source.send(redBase);
     source.send(largeRune);
+    source.send(runeResult);
     require(historyIs({red, redDestroyed, stopped, stoppedEmpty}) && state.lastOutpostEvent->event_id == 5
-            && !state.lastActivatedRune,
+            && !state.lastActivatedRune && !state.lastLargeRuneResult,
             "stale identity accepted or cleared a notification");
     source.send(identity);
     source.send(redBase, 5000);
@@ -237,15 +238,26 @@ static void checkEvents()
     require(state.lastLargeRuneResult && state.lastLargeRuneResult->activatedArms == 10
             && state.lastLargeRuneResult->averageRings == "9.6" && !state.event.stale
             && state.lastActivatedRune == domain::RuneSize::Small, "result replaced the activation or expired");
-    const domain::EventData nextResult{3, "7,8.75"};
-    source.send(nextResult);
+    source.send(largeRune);
+    require(historyIs({stoppedEmpty, redBase, smallRune, runeResult, largeRune}),
+            "large rune result and activation did not occupy two consecutive entries in receipt order");
+    require(state.lastActivatedRune == domain::RuneSize::Large && state.lastLargeRuneResult->activatedArms == 10
+            && state.lastLargeRuneResult->averageRings == "9.6", "activation replaced the scoring result");
+    const domain::EventData nextResult{3, "7,8.7500"};
     source.send(nextResult);
     require(state.lastLargeRuneResult->activatedArms == 7 && state.lastLargeRuneResult->averageRings == "8.75",
             "latest result did not replace both numbers together");
-    require(historyIs({redDestroyed, stopped, stoppedEmpty, redBase, smallRune}),
-            "rune scoring result changed the shared history");
+    source.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：成绩参数错误"));
+    require(historyIs({redBase, smallRune, runeResult, largeRune, nextResult})
+            && state.lastLargeRuneResult->activatedArms == 7 && state.lastLargeRuneResult->averageRings == "8.75",
+            "a rejected result changed a valid score or its raw history entry");
+    source.send(smallRune);
+    require(historyIs({smallRune, runeResult, largeRune, nextResult, smallRune})
+            && state.lastActivatedRune == domain::RuneSize::Small && state.lastLargeRuneResult->activatedArms == 7
+            && state.lastLargeRuneResult->averageRings == "8.75",
+            "small rune activation changed the score or added a result to history");
     source.send(blue);
-    require(historyIs({stopped, stoppedEmpty, redBase, smallRune, blue}),
+    require(historyIs({runeResult, largeRune, nextResult, smallRune, blue}),
             "outpost change lost the order of mixed notifications");
     source.send(blue);
     require(state.lastOutpostEvent->event_id == 6 && state.lastOutpostEvent->positionControl() == domain::PositionControl::BlueFull
@@ -296,27 +308,32 @@ static void checkEvents()
     source.send(game);
     require(state.lastDestroyedOutpost && state.receivedOpponentOutpostStop && state.lastOutpostEvent
             && state.lastBaseEvent && state.lastActivatedRune && state.lastLargeRuneResult
-            && historyIs({largeRune, largeRune, blueDestroyed, stopped, red}),
+            && historyIs({largeRune, blueDestroyed, stopped, runeResult, red}),
             "partial round report erased event");
     game.current_round = 2;
     source.send(game);
     require(eventsCleared(), "changed round retained event");
+    source.send(nextResult);
+    require(historyIs({nextResult}) && state.lastLargeRuneResult && state.lastLargeRuneResult->activatedArms == 7
+            && state.lastLargeRuneResult->averageRings == "8.75" && !state.lastActivatedRune,
+            "first result of the new round did not start a fresh history");
     source.send(largeRune);
-    require(historyIs({largeRune}) && state.lastActivatedRune == domain::RuneSize::Large,
-            "first rune activation of the new round did not start a fresh history");
+    require(historyIs({nextResult, largeRune}) && state.lastActivatedRune == domain::RuneSize::Large,
+            "first activation of the new round did not follow its result");
     sendAll();
     const domain::EventData redBaseFull{7, "1"}, blueBaseTemporary{8, "2"};
     source.send(blueBase);
     source.send(redBaseFull);
     source.send(blueBaseTemporary);
-    require(historyIs({redBase, smallRune, blueBase, redBaseFull, blueBaseTemporary}),
-            "the four base control reports did not share one history with the rune activation");
+    require(historyIs({smallRune, runeResult, blueBase, redBaseFull, blueBaseTemporary}),
+            "base control reports did not share one history with rune activations and results");
     for (int i = 0; i < 5; ++i) source.send(stopped);
     require(historyIs({stopped, stopped, stopped, stopped, stopped}) && state.lastOutpostEvent
             && state.lastOutpostEvent->event_id == red.event_id && state.lastOutpostEvent->param == red.param
             && state.lastBaseEvent && state.lastBaseEvent->event_id == blueBaseTemporary.event_id
             && state.lastBaseEvent->param == blueBaseTemporary.param
-            && state.lastActivatedRune == domain::RuneSize::Small,
+            && state.lastActivatedRune == domain::RuneSize::Small && state.lastLargeRuneResult
+            && state.lastLargeRuneResult->activatedArms == 10 && state.lastLargeRuneResult->averageRings == "9.6",
             "evicting events also cleared an independent latest notification");
     identity.robot_id = 103;
     source.send(identity);

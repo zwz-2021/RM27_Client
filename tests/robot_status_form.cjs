@@ -4,9 +4,10 @@ const { chromium } = require("playwright-core");
 
 async function operateOutpostHp(page, values, capture) {
     const card = page.locator("#outpost-health");
+    const healthFeedback = card.locator('[role="status"]:not(#outpost-status-feedback)');
     await card.getByLabel(values.team === "red" ? "红方" : "蓝方", { exact: true }).check();
     await card.getByRole("button", { name: values.hp === 0 ? "摧毁" : "满血", exact: true }).click();
-    await card.getByRole("status").filter({ hasText: values.event ? "已提交事件 2" : "未触发事件" }).waitFor();
+    await healthFeedback.filter({ hasText: values.event ? "已提交事件 2" : "未触发事件" }).waitFor();
     await card.locator(".hp-text").filter({ hasText: new RegExp(`^\\s*${values.hp} / 1000\\s*$`) }).waitFor();
     await card.screenshot({ path: capture.replace(/\.png$/, `-outpost-${values.team}-${values.hp}-${values.event}.png`) });
     if (values.nextRound) {
@@ -15,7 +16,7 @@ async function operateOutpostHp(page, values, capture) {
         await rounds.getByRole("spinbutton").nth(1).fill("3");
         await rounds.getByRole("button", { name: "应用局次" }).click();
         await page.locator(".scoreboard-meta").getByText(`第 ${values.nextRound} / 3 局`).waitFor();
-        await card.getByRole("status").filter({ hasText: /^\s*$/ }).waitFor({ state: "attached" });
+        await healthFeedback.filter({ hasText: /^\s*$/ }).waitFor({ state: "attached" });
     }
 }
 
@@ -38,9 +39,12 @@ async function operateOutpostStatus(page, values, capture) {
 
 async function operateRune(page, values, capture) {
     const card = page.locator(".rune-panel");
+    if (values.team) {
+        await card.getByLabel(values.team === "red" ? "红方" : "蓝方", { exact: true }).check();
+    }
     await card.getByLabel(values.size === 1 ? "小能量机关" : "大能量机关", { exact: true }).check();
     if (values.action !== "repeat") {
-        if (["edit", "invalid"].includes(values.action) || values.size === 1) {
+        if (values.start || ["edit", "invalid"].includes(values.action) || values.size === 1) {
             await card.getByRole("button", { name: "能量机关激活", exact: true }).click();
         }
         await card.locator(".rune-status-badge").filter({ hasText: "正在激活" }).waitFor();

@@ -238,6 +238,7 @@ void ClientSession::acceptEvent(const domain::EventData &event, qint64 receivedA
     }
     if (const auto result = event.largeRuneResult()) {
         basicState_.lastLargeRuneResult = result;
+        basicState_.appendEvent(event);
         clearEventDiagnostic();
         return;
     }
