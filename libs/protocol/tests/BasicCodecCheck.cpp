@@ -175,6 +175,24 @@ void checkEvents()
     const auto *contract = protocol::contractFor(topic);
     check(contract && contract->frequencyHz == 0 && contract->maximumQos == 1, "Event is triggered, QoS <= 1");
 
+    // §2.2.7 puts the eliminated robot first, including in the "1,101" example.
+    const struct EliminationFixture { const char *hex; unsigned victim; unsigned winner; } eliminations[] = {
+        {"08011205312c313031", 1, 101}, {"080112053130312c31", 101, 1},
+        {"0801120630342c313035", 4, 105}, {"080112063131312c3130", 111, 10},
+    };
+    for (const auto &fixture : eliminations) {
+        const auto event = decoded<domain::EventData>("Event", fixture.hex);
+        const auto pair = event.elimination();
+        check(pair && pair->victim.id == fixture.victim && pair->winner.id == fixture.winner,
+              "decode both absolute robot IDs in wire order");
+        check(protocol::encode(event).payload == QByteArray::fromHex(fixture.hex), "preserve original elimination bytes");
+    }
+    for (const auto param : {"", "1", "1,", ",101", "1,101,3", "1,0", "0,1", "2,101", "1,102",
+                             "1,112", "4294967296,1", "1, 101", "1,101x", "1，101", "-1,101"}) {
+        const auto invalid = protocol::encode(domain::EventData{1, param});
+        check(invalid.error.contains(QStringLiteral("两个机器人编号")), "reject incomplete or invalid elimination pair");
+    }
+
     // §2.2.7: the destroyed outpost ID is an absolute ID encoded as text.
     const struct OutpostFixture { const char *hex; const char *param; domain::Team team; } outposts[] = {
         {"080212023131", "11", domain::Team::Red},
@@ -259,7 +277,8 @@ void checkEvents()
         const auto encoded = protocol::encode(event);
         check(encoded.topic == topic && encoded.payload == bytes, "position event encoding matches fixed bytes");
     }
-    for (auto hex : {"", "120134", "0802", "08021200", "080212023130", "08021203313130",
+    for (auto hex : {"", "120134", "0801", "08011200", "08011202312c", "08011203312c30", "08011001", "08011205312c31",
+                     "0802", "08021200", "080212023130", "08021203313130",
                      "080c120131", "080c120120", "080c120100", "080c1000", "080c12001000", "080c1201",
                      "08021203303131", "08021203313120", "0802120531312c3131", "0802100b", "080212033131",
                      "0805", "08061200", "0805120130", "0806120135",

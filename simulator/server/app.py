@@ -37,7 +37,7 @@ from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from .mqtt_publisher import TRIGGERED_EVENT_IDS, MQTTPublisher
+from .mqtt_publisher import ELIMINATION_ROBOT_IDS, TRIGGERED_EVENT_IDS, MQTTPublisher
 from .match_simulation_engine import MatchSimulationEngine
 from .state_manager import StateManager
 from .udp_receiver import UDPReceiver
@@ -113,6 +113,7 @@ def create_app(args):
     def _build_console_state():
         """构造 Web 控制台统一状态，确保视频与工业相机状态总是一起返回。"""
         state = state_manager.get_state()
+        state["eliminationRobotIds"] = ELIMINATION_ROBOT_IDS
         state["videos"] = video_streamer.get_available_videos()
         state["videoStatus"] = video_streamer.get_status()
         state["industrialCameraStatus"] = industrial_camera_streamer.get_status()

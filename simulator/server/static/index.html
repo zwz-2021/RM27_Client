@@ -191,7 +191,8 @@
                         <h4>全局事件通知</h4>
                         <div class="control-line">
                             <label for="outpost-event-id">事件</label>
-                            <select id="outpost-event-id" v-model.number="controlEventId" :disabled="controlEventBusy" @change="controlEventParam = controlEventId === 2 ? '11' : '1'">
+                            <select id="outpost-event-id" v-model.number="controlEventId" :disabled="controlEventBusy" @change="controlEventParam = controlEventId === 2 ? '11' : '1'; controlEventFeedback = ''">
+                                <option :value="1">比赛淘汰通知</option>
                                 <option :value="2">前哨站被摧毁</option>
                                 <option :value="4">能量机关已激活</option>
                                 <option :value="5">红方前哨阵地</option>
@@ -200,7 +201,23 @@
                                 <option :value="8">蓝方基地阵地</option>
                             </select>
                         </div>
-                        <div class="control-line">
+                        <template v-if="controlEventId === 1">
+                            <div class="control-line">
+                                <label for="elimination-victim">被淘汰方</label>
+                                <select id="elimination-victim" v-model="eliminationVictim" :disabled="controlEventBusy" @change="controlEventFeedback = ''">
+                                    <option value="">请选择被淘汰方</option>
+                                    <option v-for="id in eliminationRobotIds" :key="id" :value="id">{{ getRobotLabel(id) }}（{{ id }}）</option>
+                                </select>
+                            </div>
+                            <div class="control-line">
+                                <label for="elimination-killer">淘汰方</label>
+                                <select id="elimination-killer" v-model="eliminationKiller" :disabled="controlEventBusy" @change="controlEventFeedback = ''">
+                                    <option value="">请选择淘汰方</option>
+                                    <option v-for="id in eliminationRobotIds" :key="id" :value="id">{{ getRobotLabel(id) }}（{{ id }}）</option>
+                                </select>
+                            </div>
+                        </template>
+                        <div v-else class="control-line">
                             <label for="outpost-event-param">{{ controlEventId === 2 ? '被摧毁的前哨站' : controlEventId === 4 ? '机关大小' : '变更后的控制状态' }}</label>
                             <select id="outpost-event-param" v-model="controlEventParam" :disabled="controlEventBusy">
                                 <template v-if="controlEventId === 2">
@@ -1111,14 +1128,14 @@
                         <input v-model="eventCommand.param" placeholder="字符串参数，例如 Event 15 填 0~8" @focus="isEditingEventCommand=true" @blur="isEditingEventCommand=false">
                     </div>
                     <div class="actions">
-                        <button id="legacy-event-send" @click="sendEvent()" :disabled="[2, 3, 4, 5, 6, 7, 8, 12].includes(Number(eventCommand.event_id))">发送事件</button>
+                        <button id="legacy-event-send" @click="sendEvent()" :disabled="[1, 2, 3, 4, 5, 6, 7, 8, 12].includes(Number(eventCommand.event_id))">发送事件</button>
                         <button @click="sendEvent(14, '')">Event 14 对方请求四级装配</button>
                         <button @click="sendEvent(15, '0')">Event 15 成功</button>
                         <button @click="sendEvent(15, '7')">Event 15 未检测到能量单元</button>
                     </div>
                     <p v-if="Number(eventCommand.event_id) === 3" class="hint">事件 3 请在<a href="#rune-control">能量机关控制区</a>填写大机关结果并完成激活。</p>
                     <p v-if="Number(eventCommand.event_id) === 12" class="hint">事件 12 请在<a href="#outpost-health">前哨站状态区</a>选择阵营并设置停转。</p>
-                    <p v-if="[2, 4, 5, 6, 7, 8].includes(Number(eventCommand.event_id))" class="hint">事件 2、4 至 8 请在<a href="#outpost-control-event">全局事件通知</a>表单中触发。</p>
+                    <p v-if="[1, 2, 4, 5, 6, 7, 8].includes(Number(eventCommand.event_id))" class="hint">请在<a href="#outpost-control-event">全局事件通知</a>表单中触发该事件。</p>
                 </div>
             </section>
 

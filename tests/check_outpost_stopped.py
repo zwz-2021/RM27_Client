@@ -1,4 +1,4 @@
-"""AT-025: verify the five most recent outpost, base, rune activation and score notices on both infantry seats."""
+"""AT-025: verify the five most recent match notices and the latest of each kind on both infantry seats."""
 import argparse
 import asyncio
 from contextlib import AsyncExitStack, asynccontextmanager
@@ -27,6 +27,9 @@ from simulator.protocol.rm27_base_pb2 import RobotStaticStatus
 # Fixed communication PDF §2.2.7 (reader page 58). Event 12 has no parameter value.
 STOPPED = "080c"
 EXPLICIT_EMPTY = "080c1200"
+# §2.2.7 Event 1: the eliminated robot's ID comes before the eliminating robot's ID.
+RED_ELIMINATED = (1, "1,101", "08011205312c313031", "蓝方重装（101）淘汰红方重装（1）")
+BLUE_ELIMINATED = (1, "101,1", "080112053130312c31", "红方重装（1）淘汰蓝方重装（101）")
 
 
 @asynccontextmanager
@@ -103,7 +106,7 @@ async def verify(configuration, evidence, browser):
 
                 async def observe(label, **other):
                     summaries = {}
-                    for row, ids in (("stoppedOutpost", (12,)), ("destroyedOutpost", (2,)),
+                    for row, ids in (("elimination", (1,)), ("stoppedOutpost", (12,)), ("destroyedOutpost", (2,)),
                                      ("outpost", (5, 6)), ("base", (7, 8)), ("rune", (4,)), ("runeResult", (3,))):
                         latest = next((name for event_id, name in reversed(accepted) if event_id in ids), None)
                         summaries[row + "EventStatus"] = "已收到" if latest else "未收到"
@@ -114,16 +117,19 @@ async def verify(configuration, evidence, browser):
                                          eventHistorySummary=r"\A" + re.escape(history) + r"\Z",
                                          **summaries, **other)
 
-                async def trigger_notice(case, step):
+                async def trigger_notice(case, step, **expected_rows):
                     event_id, param, wire, name = case
                     first = len(packets)
-                    if browser:
+                    if browser and event_id == 1:
+                        victim, killer = param.split(",")
+                        await submit("elimination", {"victim": victim, "killer": killer, "round": current_round})
+                    elif browser:
                         await submit("outpost-event", {"id": event_id, "param": param})
                     else:
                         await command("send_event", event_id=event_id, param=param, expected_round=current_round)
                     await until_packets(packets, first, "Event", lambda data: data == wire, client_id=client_id)
                     accepted.append((event_id, name))
-                    await observe(step)
+                    await observe(step, **expected_rows)
                     deliveries.append({"seat": robot, "step": step, "wire": wire, "shown": name})
 
                 async def complete_rune(size, expected, step):
@@ -185,12 +191,27 @@ async def verify(configuration, evidence, browser):
                                     RobotStaticStatus.FromString(bytes.fromhex(wire)).robot_id == robot,
                                     client_id=client_id)
                 await observe("matching static identity reached the seat before its first event")
-                await trigger_notice(SMALL_RUNE, "first notice: small rune activated")
+                await trigger_notice(RED_ELIMINATED, "protocol example: blue 101 eliminates red 1")
+                if browser:
+                    for victim, killer in (("1", ""), ("", "101")):
+                        first = len(packets)
+                        await submit("elimination", {"victim": victim, "killer": killer, "round": current_round})
+                        await until_packets(packets, len(packets), "GameStatus", lambda _: True, client_id=client_id)
+                        require(not any(row["topic"] == "Event" for row in packets[first:]
+                                        if row["kind"] in ("broker-publish", "client-publish")),
+                                "Incomplete elimination form published an event")
+                        await observe(f"missing ID on the form ({victim},{killer}) preserves the previous notice")
+                await broker.internal_message_broadcast("Event", bytes.fromhex("0801120131"), qos=0)
+                await observe("a one-ID wire cannot replace the previous notice",
+                              diagnosticLabel="Event.*坏包.*淘汰")
+                await trigger_notice(BLUE_ELIMINATED, "the reversed IDs swap the robots and clear the bad-packet report",
+                                     diagnosticLabel=r"^(?!.*Event.*坏包)")
+                await trigger_notice(SMALL_RUNE, "a small-rune activation follows the two eliminations")
                 await trigger_notice(RED_BASE_CONTROLS[0], "red fully controls the red base")
                 await trigger_notice(LARGE_RUNE, "large rune activation follows the base notice")
                 await trigger_notice(BLUE_CONTROLS[1], "red fully controls the blue outpost position")
                 await trigger_notice(RED_OUTPOST, "destruction alone does not imply a stop")
-                await trigger_notice(BLUE_BASE_CONTROLS[1], "sixth notice evicts only the small rune")
+                await trigger_notice(BLUE_BASE_CONTROLS[1], "blue base notice evicts only the small rune")
                 await broker.internal_message_broadcast("Event", bytes.fromhex("080c120131"), qos=0)
                 await observe("a valued stop is rejected before the first valid notice",
                               diagnosticLabel="Event.*坏包.*对方前哨站停转事件")
@@ -224,6 +245,7 @@ async def verify(configuration, evidence, browser):
                 accepted.clear()
                 await observe("round change clears history and independent summaries")
                 await trigger_notice(SMALL_RUNE, "small rune is the only history entry in the new round")
+                await trigger_notice(RED_ELIMINATED, "new-round elimination follows the new-round rune")
                 await broker.internal_message_broadcast("Event", bytes.fromhex(ROUND_TWO_RESULT[2]), qos=0)
                 accepted.append((3, ROUND_TWO_RESULT[3]))
                 await observe("fresh score enters the new round without changing the small rune activation")
@@ -266,6 +288,7 @@ async def verify(configuration, evidence, browser):
                 await trigger_notice(LARGE_RUNE, "new rune activation is visible after reconnect")
                 await trigger_notice(BLUE_CONTROLS[0], "blue position accepts a new control notice after reconnect")
                 await trigger_notice(BLUE_BASE_CONTROLS[1], "blue base accepts a new notice after reconnect")
+                await trigger_notice(BLUE_ELIMINATED, "a fresh elimination is accepted after reconnect")
                 await broker.internal_message_broadcast("Event", bytes.fromhex(RUNE_RESULT[2]), qos=0)
                 accepted.append((3, RUNE_RESULT[3]))
                 await observe("the reconnected seat accepts a fresh score")
@@ -273,6 +296,7 @@ async def verify(configuration, evidence, browser):
                     await command("set_current_robot", robot_id=103)
                     await window.observe("blue static identity clears the old red seat",
                                          eventHistorySummary="^等待本机器人身份$",
+                                         eliminationEventStatus="等待本机器人身份", eliminationEventSummary="^$",
                                          runeEventStatus="等待本机器人身份", runeEventSummary="^$",
                                          runeResultEventStatus="等待本机器人身份", runeResultEventSummary="^$",
                                          baseEventStatus="等待本机器人身份", baseEventSummary="^$",
@@ -280,6 +304,7 @@ async def verify(configuration, evidence, browser):
                                          outpostEventStatus="等待本机器人身份", outpostEventSummary="^$")
                     first = len(packets)
                     await broker.internal_message_broadcast("Event", bytes.fromhex(STOPPED), qos=0)
+                    await broker.internal_message_broadcast("Event", bytes.fromhex(RED_ELIMINATED[2]), qos=0)
                     await broker.internal_message_broadcast("Event", bytes.fromhex(RED_CONTROLS[1][2]), qos=0)
                     await broker.internal_message_broadcast("Event", bytes.fromhex(SMALL_RUNE[2]), qos=0)
                     await broker.internal_message_broadcast("Event", bytes.fromhex(ROUND_TWO_RESULT[2]), qos=0)
@@ -288,6 +313,7 @@ async def verify(configuration, evidence, browser):
                                         client_id=client_id)
                     await window.observe("delivered stop, rune, score and control cannot populate the mismatched red seat",
                                          eventHistorySummary="^等待本机器人身份$",
+                                         eliminationEventStatus="等待本机器人身份", eliminationEventSummary="^$",
                                          runeEventStatus="等待本机器人身份", runeEventSummary="^$",
                                          runeResultEventStatus="等待本机器人身份", runeResultEventSummary="^$",
                                          baseEventStatus="等待本机器人身份", baseEventSummary="^$",
@@ -298,6 +324,7 @@ async def verify(configuration, evidence, browser):
                     await observe("returning red identity does not recover the blue event")
                 await window.action("stopButton")
                 await window.observe("manual stop clears notices and history", connectionValue="已停止",
+                                     eliminationEventSummary="^$",
                                      stoppedOutpostEventSummary="^$", outpostEventSummary="^$",
                                      baseEventSummary="^$", runeEventSummary="^$", runeResultEventSummary="^$",
                                      eventHistorySummary="^等待本机器人身份$")

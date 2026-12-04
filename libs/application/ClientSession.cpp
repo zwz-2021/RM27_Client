@@ -228,52 +228,43 @@ void ClientSession::acceptEvent(const domain::EventData &event, qint64 receivedA
     // Triggered reports describe an occurrence and have no periodic expiry.
     basicState_.event = {event, false, receivedAtMs};
     const auto destroyedTeam = event.destroyedOutpostTeam();
-    if (destroyedTeam || event.isOpponentOutpostStop()) {
-        if (destroyedTeam) basicState_.lastDestroyedOutpost = destroyedTeam;
-        else basicState_.receivedOpponentOutpostStop = true;
-
-        basicState_.appendEvent(event);
-        clearEventDiagnostic();
-        return;
-    }
-    if (const auto result = event.largeRuneResult()) {
+    if (const auto elimination = event.elimination()) {
+        basicState_.lastElimination = elimination;
+    } else if (destroyedTeam) {
+        basicState_.lastDestroyedOutpost = destroyedTeam;
+    } else if (event.isOpponentOutpostStop()) {
+        basicState_.receivedOpponentOutpostStop = true;
+    } else if (const auto result = event.largeRuneResult()) {
         basicState_.lastLargeRuneResult = result;
-        basicState_.appendEvent(event);
-        clearEventDiagnostic();
-        return;
-    }
-    if (const auto rune = event.activatedRune()) {
+    } else if (const auto rune = event.activatedRune()) {
         basicState_.lastActivatedRune = rune;
-        basicState_.appendEvent(event);
-        clearEventDiagnostic();
-        return;
-    }
-    if (event.positionControl()) {
+    } else if (event.positionControl()) {
         if (event.isOutpostChange()) {
             basicState_.lastOutpostEvent = event;
         } else {
             basicState_.lastBaseEvent = event;
         }
-        basicState_.appendEvent(event);
-        clearEventDiagnostic();
+    } else {
+        const auto id = event.event_id ? QString::number(*event.event_id) : QStringLiteral("未提供");
+        const auto reason = event.event_id >= 1 && event.event_id <= 16
+            ? QStringLiteral("当前工作台尚未展示") : QStringLiteral("未知编号");
+        QString param = QStringLiteral("未提供");
+        if (event.param) {
+            // Keep the complete raw value in BasicState and bound only the UI preview.
+            constexpr size_t previewLimit = 96;
+            const auto &raw = *event.param;
+            size_t length = std::min(raw.size(), previewLimit);
+            if (length < raw.size()) {
+                while (length && (static_cast<unsigned char>(raw[length]) & 0xc0u) == 0x80u) --length;
+            }
+            param = QString::fromUtf8(raw.data(), static_cast<qsizetype>(length));
+            if (length < raw.size()) param += QStringLiteral("…（共 %1 字节）").arg(raw.size());
+        }
+        setDiagnostic(QStringLiteral("Event %1（%2），参数：%3").arg(id, reason, param));
         return;
     }
-    const auto id = event.event_id ? QString::number(*event.event_id) : QStringLiteral("未提供");
-    const auto reason = event.event_id >= 1 && event.event_id <= 16
-        ? QStringLiteral("当前工作台尚未展示") : QStringLiteral("未知编号");
-    QString param = QStringLiteral("未提供");
-    if (event.param) {
-        // Keep the complete raw value in BasicState and bound only the UI preview.
-        constexpr size_t previewLimit = 96;
-        const auto &raw = *event.param;
-        size_t length = std::min(raw.size(), previewLimit);
-        if (length < raw.size()) {
-            while (length && (static_cast<unsigned char>(raw[length]) & 0xc0u) == 0x80u) --length;
-        }
-        param = QString::fromUtf8(raw.data(), static_cast<qsizetype>(length));
-        if (length < raw.size()) param += QStringLiteral("…（共 %1 字节）").arg(raw.size());
-    }
-    setDiagnostic(QStringLiteral("Event %1（%2），参数：%3").arg(id, reason, param));
+    basicState_.appendEvent(event);
+    clearEventDiagnostic();
 }
 
 void ClientSession::clearEventDiagnostic()

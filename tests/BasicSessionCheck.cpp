@@ -167,6 +167,7 @@ static void checkEvents()
     const domain::EventData redBase{7, "2"}, blueBase{8, "1"};
     const domain::EventData smallRune{4, "1"}, largeRune{4, "2"};
     const domain::EventData runeResult{3, "10,9.6"};
+    const domain::EventData blueWin{1, "1,101"}, redWin{1, "101,1"};
     const auto &state = session.basicState();
     const auto historyIs = [&](std::initializer_list<domain::EventData> expected) {
         return std::equal(state.eventHistory.begin(), state.eventHistory.end(),
@@ -175,12 +176,13 @@ static void checkEvents()
         });
     };
     const auto eventsCleared = [&] {
-        return !state.event.value && !state.lastDestroyedOutpost && !state.receivedOpponentOutpostStop
+        return !state.event.value && !state.lastElimination && !state.lastDestroyedOutpost && !state.receivedOpponentOutpostStop
                && state.eventHistory.empty()
                && !state.lastOutpostEvent && !state.lastBaseEvent
                && !state.lastActivatedRune && !state.lastLargeRuneResult;
     };
     const auto sendAll = [&] {
+        source.send(blueWin);
         source.send(redDestroyed);
         source.send(stopped);
         source.send(red);
@@ -214,13 +216,14 @@ static void checkEvents()
             "repeated stop notifications expired or changed other outpost reports");
     require(historyIs({red, redDestroyed, stopped, stoppedEmpty}), "outpost history lost order or parameter presence");
     source.send(identity, 3000);
+    source.send(blueWin);
     source.send(blue);
     source.send(blueDestroyed);
     source.send(redBase);
     source.send(largeRune);
     source.send(runeResult);
     require(historyIs({red, redDestroyed, stopped, stoppedEmpty}) && state.lastOutpostEvent->event_id == 5
-            && !state.lastActivatedRune && !state.lastLargeRuneResult,
+            && !state.lastActivatedRune && !state.lastLargeRuneResult && !state.lastElimination,
             "stale identity accepted or cleared a notification");
     source.send(identity);
     source.send(redBase, 5000);
@@ -310,6 +313,14 @@ static void checkEvents()
             && state.lastBaseEvent && state.lastActivatedRune && state.lastLargeRuneResult
             && historyIs({largeRune, blueDestroyed, stopped, runeResult, red}),
             "partial round report erased event");
+    source.send(blueWin);
+    source.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：缺少淘汰方"));
+    require(state.lastElimination && state.lastElimination->victim.id == 1 && state.lastElimination->winner.id == 101
+            && historyIs({blueDestroyed, stopped, runeResult, red, blueWin}), "rejected pair changed elimination or history");
+    source.send(redWin, 5000);
+    require(state.lastElimination->victim.id == 101 && state.lastElimination->winner.id == 1 && !state.event.stale
+            && session.diagnostic().isEmpty() && historyIs({stopped, runeResult, red, blueWin, redWin}),
+            "reversed pair or event diagnostic recovery incorrect");
     game.current_round = 2;
     source.send(game);
     require(eventsCleared(), "changed round retained event");
@@ -333,7 +344,8 @@ static void checkEvents()
             && state.lastBaseEvent && state.lastBaseEvent->event_id == blueBaseTemporary.event_id
             && state.lastBaseEvent->param == blueBaseTemporary.param
             && state.lastActivatedRune == domain::RuneSize::Small && state.lastLargeRuneResult
-            && state.lastLargeRuneResult->activatedArms == 10 && state.lastLargeRuneResult->averageRings == "9.6",
+            && state.lastLargeRuneResult->activatedArms == 10 && state.lastLargeRuneResult->averageRings == "9.6"
+            && state.lastElimination && state.lastElimination->victim.id == 1 && state.lastElimination->winner.id == 101,
             "evicting events also cleared an independent latest notification");
     identity.robot_id = 103;
     source.send(identity);

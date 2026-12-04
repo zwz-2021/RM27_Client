@@ -546,6 +546,27 @@ static QString eventStatus(const domain::BasicState &state, bool received)
     return fresh(state.robotStatic) ? QStringLiteral("未收到") : QStringLiteral("等待本机器人身份");
 }
 
+static QString eliminationText(const domain::Elimination &elimination)
+{
+    const auto name = [](const domain::RobotIdentity &robot) {
+        const auto team = robot.team == domain::Team::Red ? QStringLiteral("红方") : QStringLiteral("蓝方");
+        return QStringLiteral("%1%2（%3）").arg(team, roleName(robot.role)).arg(robot.id);
+    };
+    return QStringLiteral("%1淘汰%2").arg(name(elimination.winner), name(elimination.victim));
+}
+
+QString ClientViewModel::eliminationEventStatus() const
+{
+    const auto &state = session_.basicState();
+    return eventStatus(state, state.lastElimination.has_value());
+}
+
+QString ClientViewModel::eliminationEventSummary() const
+{
+    const auto &last = session_.basicState().lastElimination;
+    return last ? eliminationText(*last) : QString{};
+}
+
 static QString positionEventSummary(const domain::EventData &event)
 {
     const auto control = event.positionControl();
@@ -619,7 +640,8 @@ QString ClientViewModel::eventHistorySummary() const
     if (state.eventHistory.empty()) return eventStatus(state, false);
     QStringList rows;
     for (const auto &event : state.eventHistory) {
-        if (const auto team = event.destroyedOutpostTeam()) rows.append(destroyedOutpostText(*team));
+        if (const auto elimination = event.elimination()) rows.append(eliminationText(*elimination));
+        else if (const auto team = event.destroyedOutpostTeam()) rows.append(destroyedOutpostText(*team));
         else if (event.isOpponentOutpostStop()) rows.append(stoppedOutpostText(session_.robotId()));
         else if (const auto result = event.largeRuneResult()) rows.append(largeRuneResultText(*result));
         else if (const auto rune = event.activatedRune()) rows.append(activatedRuneText(*rune));
@@ -842,6 +864,8 @@ QVariantMap ClientViewModel::basicEvidence() const
             {QStringLiteral("economy"), economyText()}, {QStringLiteral("logistics"), logisticsSummary()},
             {QStringLiteral("units"), unitsSummary()}, {QStringLiteral("topics"), topicStates()},
             {QStringLiteral("mechanismStatus"), mechanismStatusText()}, {QStringLiteral("mechanismSummary"), mechanismSummary()},
+            {QStringLiteral("eliminationEventStatus"), eliminationEventStatus()},
+            {QStringLiteral("eliminationEventSummary"), eliminationEventSummary()},
             {QStringLiteral("destroyedOutpostEventStatus"), destroyedOutpostEventStatus()},
             {QStringLiteral("destroyedOutpostEventSummary"), destroyedOutpostEventSummary()},
             {QStringLiteral("stoppedOutpostEventStatus"), stoppedOutpostEventStatus()},

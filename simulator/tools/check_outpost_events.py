@@ -26,6 +26,10 @@ OUTPOST_WIRES = {
 STOPPED_PACKET = (bytes.fromhex("08 0c"), 0, False)
 LARGE_SCORE_PACKET = (bytes.fromhex("08 03 12 06 31 30 2c 39 2e 36"), 0, False)
 LARGE_ACTIVATION_PACKET = (bytes.fromhex("08 04 12 01 32"), 0, False)
+ELIMINATION_PACKETS = {
+    "1,101": (bytes.fromhex("08 01 12 05 31 2c 31 30 31"), 0, False),
+    "101,1": (bytes.fromhex("08 01 12 05 31 30 31 2c 31"), 0, False),
+}
 
 
 def exercise_outpost_events(url, host, port, _videos):
@@ -33,7 +37,7 @@ def exercise_outpost_events(url, host, port, _videos):
     response.raise_for_status()
     health = response.json()
     assert len(health["basicTopics"]) == 9 and "Event" not in health["basicTopics"]
-    assert health["triggeredTopics"] == {"Event": [2, 3, 4, 5, 6, 7, 8, 12]}
+    assert health["triggeredTopics"] == {"Event": [1, 2, 3, 4, 5, 6, 7, 8, 12]}
     ready = threading.Event()
     subscribed = threading.Event()
     unsubscribed = threading.Event()
@@ -66,6 +70,22 @@ def exercise_outpost_events(url, host, port, _videos):
 
         def trigger(**fields):
             return console.call("referee_command", {"command": "send_event", **fields}, timeout=5)
+
+        for param, packet in ELIMINATION_PACKETS.items():
+            result = trigger(event_id=1, param=param, expected_round=1)
+            assert result["ok"], result
+            assert events.get(timeout=4) == packet
+        for param in (None, "", 1, "3", "1,", ",101", "1,101,3", "1，101", "１,101",
+                      "1, 101", "0,1", "1,0", "2,101", "1,102", "42,101", "1,257"):
+            result = trigger(event_id=1, param=param, expected_round=1)
+            assert not result["ok"] and "参数" in result["error"], (param, result)
+        for fields in ({}, {"expected_round": 2}):
+            result = trigger(event_id=1, param="1,101", **fields)
+            assert not result["ok"] and "局次" in result["error"], result
+        snapshot = requests.get(url + "/api/state", timeout=3).json()
+        assert snapshot["lastEventCommand"] == {"event_id": 1, "param": "101,1"}
+        assert snapshot["eliminationRobotIds"] == [str(team + number) for team in (0, 100)
+                                                  for number in (1, 3, 4, 5, 6, 7, 8, 9, 10, 11)]
 
         for team, param in (("red", "11"), ("blue", "111")):
             result = trigger(event_id=2, param=param, expected_round=1)
@@ -252,6 +272,8 @@ def check_rune_controls(console, url, events):
     assert all(status["features"].values()), status
     assert events.get(timeout=10) == (bytes.fromhex("08 04 12 01 31"), 0, False)
     assert rune_state("red")["rune_status"] == 3
+    assert events.get(timeout=12) == (bytes.fromhex("08 01 12 05 31 30 33 2c 31"), 0, False)
+    assert events.get(timeout=12) == (bytes.fromhex("08 01 12 05 36 2c 31 30 33"), 0, False)
     assert events.get(timeout=18) == STOPPED_PACKET
     assert events.get(timeout=6) == (OUTPOST_WIRES["blue"], 0, False)
     snapshot = requests.get(url + "/api/state", timeout=3).json()
@@ -360,9 +382,50 @@ class ControlEventChecks(unittest.TestCase):
         hp_changes = [packet for packet in direct for _ in range(2)]
         self.assertEqual(radar, [], "网页演示触发了旧雷达报文")
         large_events = [LARGE_SCORE_PACKET, LARGE_ACTIVATION_PACKET] * 2
-        self.assertEqual(incoming, direct + expected + [STOPPED_PACKET] + hp_changes + large_events + [(bytes.fromhex(wire), 0, False) for wire in
-                                               ("0804120131",
-                                                "0804120131", "080c", "08021203313131", "08021203313131", "0808120132", "080c")])
+        demo_and_recovery = [(bytes.fromhex(wire), 0, False) for wire in (
+            "0804120131", "0804120131", "080112053130332c31", "08011205362c313033",
+            "080c", "08021203313131", "08021203313131", "0808120132", "080c")]
+        self.assertEqual(incoming, list(ELIMINATION_PACKETS.values()) + direct + expected
+                         + [STOPPED_PACKET] + hp_changes + large_events + demo_and_recovery)
+
+    def test_health_change_without_eliminator_only_starts_respawn(self):
+        for action, value in (("set_robot_hp", 0), ("adjust_robot_hp", -10000), ("apply_penalty", 10000)):
+            with self.subTest(action=action):
+                state = StateManager()
+                state.game_status["current_stage"] = 4
+                getattr(state, action)(0, value)
+                self.assertEqual(state.get_state()["globalUnitStatus"]["robot_health"][0], 0)
+                self.assertTrue(state.respawn_info[1]["is_pending"])
+                self.assertEqual([event["type"] for event in state.get_events()], ["robot_respawn_status"])
+
+    def test_elimination_preserves_defined_ids_and_original_text(self):
+        publisher = MQTTPublisher(StateManager())
+        publisher.connected = True
+        publisher._published_round = 1
+        publisher._round_status_receipt = Mock()
+        publisher.client = Mock()
+        publisher.client.publish.return_value.rc = mqtt.MQTT_ERR_SUCCESS
+        for param in ("001,101", "5,5", "104,105", "8,109", "110,11", "111,10"):
+            with self.subTest(param=param):
+                publisher.publish_event(1, param, expected_round=1)
+                wire = bytes((8, 1, 18, len(param))) + param.encode("ascii")
+                publisher.client.publish.assert_called_with("Event", wire, qos=0)
+
+    def test_demo_elimination_uses_current_round_and_emits_once(self):
+        for robot, expected in ((3, ["103,1", "6,103"]), (103, ["3,101", "106,3"])):
+            with self.subTest(robot=robot):
+                state = StateManager()
+                state.select_robot(robot)
+                publisher = Mock()
+                engine = MatchSimulationEngine(state, mqtt_publisher=publisher, clock=lambda: 0)
+                engine.control("start", mode="quick")
+                engine.tick(now=61)
+                engine.tick(now=62)
+                calls = [call for call in publisher.publish_event.call_args_list if call.args[0] == 1]
+                self.assertEqual([call.args[1] for call in calls], expected)
+                self.assertTrue(all(call.kwargs == {"expected_round": 1} for call in calls))
+                self.assertEqual([event["param"] for event in engine.get_status()["recent_events"]
+                                  if event["event_id"] == 1], expected)
 
     def test_outpost_refused_publish_can_retry(self):
         state = StateManager()

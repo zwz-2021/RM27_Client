@@ -146,9 +146,16 @@ struct LargeRuneResult {
     std::string averageRings;
 };
 
+struct Elimination {
+    RobotIdentity victim;
+    RobotIdentity winner;
+};
+
 struct EventData {
     std::optional<std::int32_t> event_id;
     std::optional<std::string> param;
+
+    std::optional<Elimination> elimination() const;
 
     std::optional<Team> destroyedOutpostTeam() const
     {

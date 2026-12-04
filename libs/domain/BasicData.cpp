@@ -6,6 +6,29 @@
 
 namespace rm27::domain {
 
+static std::optional<RobotIdentity> eventRobot(std::string_view text)
+{
+    std::uint32_t id;
+    const auto end = text.data() + text.size();
+    const auto parsed = std::from_chars(text.data(), end, id);
+    if (parsed.ec != std::errc{} || parsed.ptr != end) return std::nullopt;
+    const auto robot = identifyRobot(id);
+    if (!robot || robot->role == RobotRole::Reserved) return std::nullopt;
+    return robot;
+}
+
+std::optional<Elimination> EventData::elimination() const
+{
+    if (event_id != 1 || !param) return std::nullopt;
+    const std::string_view text(*param);
+    const auto comma = text.find(',');
+    if (comma == text.npos) return std::nullopt;
+    const auto victim = eventRobot(text.substr(0, comma));
+    const auto winner = eventRobot(text.substr(comma + 1));
+    if (!victim || !winner) return std::nullopt;
+    return Elimination{*victim, *winner};
+}
+
 // Event 3 carries decimal text. Compare its original digits to avoid rounding
 // a value just outside the scoring range back into [1, 10].
 static std::optional<std::string> parseAverageRings(std::string_view text)

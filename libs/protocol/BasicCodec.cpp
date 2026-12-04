@@ -321,7 +321,10 @@ QString validateEvent(const domain::EventData &value)
     QString reason;
     if (!value.event_id)
         reason = QStringLiteral("缺少事件编号 event_id");
-    else if (value.event_id == 2) {
+    else if (value.event_id == 1) {
+        if (!value.elimination())
+            reason = QStringLiteral("淘汰事件参数应依次提供被淘汰方和淘汰方的两个机器人编号，用英文逗号分隔");
+    } else if (value.event_id == 2) {
         if (!value.param)
             reason = QStringLiteral("前哨站被摧毁事件缺少 param");
         else if (!value.destroyedOutpostTeam())

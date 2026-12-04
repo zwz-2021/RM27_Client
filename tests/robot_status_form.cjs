@@ -89,6 +89,20 @@ async function operateRune(page, values, capture) {
 }
 
 async function operateForm(page, form, capture, values, mode) {
+    if (form === "elimination") {
+        await page.locator("#outpost-event-id").selectOption("1");
+        await page.getByLabel("被淘汰方", { exact: true }).selectOption(values.victim);
+        await page.getByLabel("淘汰方", { exact: true }).selectOption(values.killer);
+        await page.locator("#outpost-event-send").click();
+        const message = values.victim && values.killer
+            ? `已提交第 ${values.round} 局事件 1，参数 ${values.victim},${values.killer}`
+            : "请分别选择被淘汰方和淘汰方";
+        await page.locator("#outpost-event-feedback").filter({ hasText: message }).waitFor();
+        await page.locator("#outpost-control-event").screenshot({
+            path: capture.replace(/\.png$/, `-elimination-${values.round}-${values.victim}-${values.killer}.png`)
+        });
+        return;
+    }
     const section = { injury: "#robot-injury-stat", respawn: "#robot-respawn-status",
         mechanism: "#global-special-mechanism", "outpost-event": "#outpost-event-id",
         "outpost-hp": "#outpost-health", "outpost-status": "#outpost-health", rune: ".rune-panel" }[form];

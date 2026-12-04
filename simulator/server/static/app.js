@@ -187,6 +187,9 @@ if (!hasSocketIo || !hasVue) {
         mechanismFeedback: '',
         controlEventId: 5,
         controlEventParam: '1',
+        eliminationRobotIds: [],
+        eliminationVictim: '',
+        eliminationKiller: '',
         controlEventBusy: false,
         controlEventFeedback: '',
         runeFinishFeedback: '',
@@ -706,6 +709,7 @@ if (!hasSocketIo || !hasVue) {
                 this.deployStatusByTeam = { red: legacy, blue: legacy };
             }
             this.robotIds = data.robotIds || this.robotIds;
+            this.eliminationRobotIds = data.eliminationRobotIds || this.eliminationRobotIds;
             if (data.mechanismFormGeneration != null) {
                 if (this.mechanismGeneration !== data.mechanismFormGeneration) {
                     this.resetMechanismForm(data.mechanismFormGeneration, '');
@@ -1302,7 +1306,8 @@ if (!hasSocketIo || !hasVue) {
             return `红${normalized} ${this.getRobotRole(normalized)}`;
         },
         getRobotRole(robotId) {
-            const roles = { 1: '重装', 2: '保留', 3: '步兵', 4: '步兵', 5: '步兵', 6: '空中', 7: '哨兵' };
+            const roles = { 1: '重装', 2: '保留', 3: '步兵', 4: '步兵', 5: '步兵', 6: '空中', 7: '哨兵',
+                8: '飞镖', 9: '雷达', 10: '基地', 11: '前哨' };
             return roles[Number(robotId) % 100] || '未迁移角色';
         },
         setBasicRobotFields(index) {
@@ -2207,7 +2212,11 @@ if (!hasSocketIo || !hasVue) {
         },
         sendControlEvent() {
             const eventId = this.controlEventId;
-            const param = this.controlEventParam;
+            if (eventId === 1 && (!this.eliminationVictim || !this.eliminationKiller)) {
+                this.controlEventFeedback = '请分别选择被淘汰方和淘汰方';
+                return;
+            }
+            const param = eventId === 1 ? `${this.eliminationVictim},${this.eliminationKiller}` : this.controlEventParam;
             this.submitEvent({ command: 'send_event', event_id: eventId, param }, 'controlEventFeedback',
                 `已提交第 ${this.gameStatus.current_round} 局事件 ${eventId}，参数 ${param}`);
         },
@@ -2236,7 +2245,7 @@ if (!hasSocketIo || !hasVue) {
         },
         sendEvent(eventId = null, param = null) {
             const resolvedEventId = eventId === null ? this.eventCommand.event_id : eventId;
-            if ([2, 3, 4, 5, 6, 7, 8, 12].includes(Number(resolvedEventId))) return;
+            if ([1, 2, 3, 4, 5, 6, 7, 8, 12].includes(Number(resolvedEventId))) return;
             const resolvedParam = param === null ? this.eventCommand.param : param;
             this.eventCommand.event_id = Number(resolvedEventId);
             this.eventCommand.param = String(resolvedParam ?? '');

@@ -340,6 +340,23 @@ ScrollView {
         spacing: 10
         Label {
           Layout.fillWidth: true
+          objectName: "eliminationEventStatus"
+          Accessible.id: objectName
+          text: "最近一次比赛淘汰 · " + root.viewModel.eliminationEventStatus
+          font.bold: true
+          wrapMode: Text.Wrap
+        }
+        Label {
+          Layout.fillWidth: true
+          objectName: "eliminationEventSummary"
+          Accessible.id: objectName
+          visible: text.length > 0
+          text: root.viewModel.eliminationEventSummary
+          textFormat: Text.PlainText
+          wrapMode: Text.Wrap
+        }
+        Label {
+          Layout.fillWidth: true
           objectName: "destroyedOutpostEventStatus"
           Accessible.id: objectName
           text: "最近一次前哨站被摧毁 · " + root.viewModel.destroyedOutpostEventStatus
@@ -374,7 +391,7 @@ ScrollView {
         }
         Label {
           Layout.fillWidth: true
-          text: "本局前哨、基地与能量机关通知（最近 5 条，旧到新）"
+          text: "本局比赛通知（最近 5 条，旧到新）"
           font.bold: true
           wrapMode: Text.Wrap
         }

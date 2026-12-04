@@ -1680,21 +1680,8 @@ class StateManager:
                 next_hp = max(0, min(max_hp, int(hp)))
                 self.global_unit_status["robot_health"][robot_index] = next_hp
                 self.log("Referee", f"Set Robot {robot_index} HP: {old_hp} -> {hp}")
-                # HP 由正数变为 0：入队击杀/阵亡事件（不依赖比赛阶段），并尝试触发复活
+                # HP 归零只能确定被淘汰方；Event 1 需要两个身份。
                 if old_hp > 0 and next_hp <= 0:
-                    # 入队 Event(1) param=被击杀者ID,击杀者ID
-                    try:
-                        rid = self.robot_ids[robot_index]
-                        killer_id = 0
-                        victim_id = int(rid)
-                        self.event_queue.append({
-                            "id": 1,
-                            "param": f"{victim_id},{killer_id}"
-                        })
-                        self.log("Referee", f"Enqueue kill/death event: victim={victim_id}, killer={killer_id}")
-                    except Exception:
-                        pass
-                    # 触发 respawn（仅在比赛阶段推进读条）
                     try:
                         rid = self.robot_ids[robot_index]
                     except Exception:
@@ -1717,12 +1704,6 @@ class StateManager:
                 self.global_unit_status["robot_health"][robot_index] = next_hp
                 self.log("Referee", f"Adjust Robot {robot_index} HP: {old_hp} -> {next_hp} (delta={delta})")
                 if old_hp > 0 and next_hp <= 0:
-                    try:
-                        rid = self.robot_ids[robot_index]
-                        self.event_queue.append({"id": 1, "param": f"0,{rid}"})
-                        self.log("Referee", f"Enqueue kill/death event: victim={rid}")
-                    except Exception:
-                        pass
                     try:
                         rid = self.robot_ids[robot_index]
                     except Exception:
@@ -2712,7 +2693,7 @@ class StateManager:
                         else ""
                     ),
                 }
-                if queued_event["key"] == "rune_activated":
+                if queued_event["id"] == 1 or queued_event["key"] == "rune_activated":
                     notifications.append((queued_event["id"], queued_event["param"]))
                 event_key = queued_event["key"]
                 if event_key != "outpost_stopped":
@@ -2806,21 +2787,7 @@ class StateManager:
                 new_hp = max(0, current - damage)
                 self.global_unit_status["robot_health"][robot_index] = new_hp
                 self.log("Referee", f"Penalty Robot {robot_index}: -{damage} HP")
-                # 若由正数扣到 0：入队击杀/阵亡事件，并尝试触发复活
                 if current > 0 and new_hp <= 0:
-                    # 入队 Event(1) param=被击杀者ID,击杀者ID
-                    try:
-                        rid = self.robot_ids[robot_index]
-                        killer_id = 0
-                        victim_id = int(rid)
-                        self.event_queue.append({
-                            "id": 1,
-                            "param": f"{victim_id},{killer_id}"
-                        })
-                        self.log("Referee", f"Enqueue kill/death event via penalty: victim={victim_id}, killer={killer_id}")
-                    except Exception:
-                        pass
-                    # 触发 respawn（仅在比赛阶段推进读条）
                     try:
                         rid = self.robot_ids[robot_index]
                     except Exception:

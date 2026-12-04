@@ -32,7 +32,7 @@ class MatchSimulationEngine:
     EVENT_TIMELINE = (
         ("rune_activated", 0.12, 4, "1", "己方激活小能量机关"),
         ("air_support", 0.22, None, "", "对方空中支援入场"),
-        ("own_kill", 0.34, 1, "", "己方英雄击毁对方步兵"),
+        ("own_kill", 0.34, 1, "", "己方重装淘汰对方步兵"),
         ("dart_hit", 0.48, 9, "", "己方飞镖命中对方前哨站"),
         ("enemy_kill", 0.62, 1, "", "己方空中机器人阵亡"),
         ("outpost_stopped", 0.68, 12, "", "对方前哨站停转"),
@@ -420,7 +420,7 @@ class MatchSimulationEngine:
             associated_team = own_team
             target_team = enemy_team
             resolved_param = "%d,%d" % (enemy_ids["infantry"], own_ids["hero"])
-            resolved_label = "%s英雄击毁%s步兵" % (
+            resolved_label = "%s重装淘汰%s步兵" % (
                 self._team_label(own_team),
                 self._team_label(enemy_team),
             )
@@ -436,7 +436,7 @@ class MatchSimulationEngine:
             associated_team = enemy_team
             target_team = own_team
             resolved_param = "%d,%d" % (own_ids["aerial"], enemy_ids["infantry"])
-            resolved_label = "%s空中机器人被%s步兵击毁" % (
+            resolved_label = "%s空中系统被%s步兵淘汰" % (
                 self._team_label(own_team),
                 self._team_label(enemy_team),
             )

@@ -23,6 +23,7 @@ struct BasicState {
     BasicSample<RobotRespawnData> robotRespawn;
     BasicSample<GlobalSpecialMechanismData> globalSpecialMechanism;
     BasicSample<EventData> event;
+    std::optional<Elimination> lastElimination;
     std::optional<Team> lastDestroyedOutpost;
     bool receivedOpponentOutpostStop = false;
     std::deque<EventData> eventHistory;
@@ -41,6 +42,7 @@ struct BasicState {
     void clearEvents()
     {
         event = {};
+        lastElimination.reset();
         lastDestroyedOutpost.reset();
         receivedOpponentOutpostStop = false;
         eventHistory.clear();

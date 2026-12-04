@@ -54,7 +54,10 @@ TRIGGERED_EVENT_PARAMS = {
     7: ("1", "2"),
     8: ("1", "2"),
 }
-TRIGGERED_EVENT_IDS = tuple(sorted((*TRIGGERED_EVENT_PARAMS, 3, 12)))
+TRIGGERED_EVENT_IDS = tuple(sorted((*TRIGGERED_EVENT_PARAMS, 1, 3, 12)))
+# Appendix 2 lists these robot IDs; 2 and 102 are reserved.
+ELIMINATION_ROBOT_IDS = tuple(str(team + role) for team in (0, 100)
+                              for role in (1, 3, 4, 5, 6, 7, 8, 9, 10, 11))
 
 
 class MQTTPublisher:
@@ -1176,7 +1179,11 @@ class MQTTPublisher:
 
     def publish_event(self, event_id: int, param: str = "", *, expected_round=None):
         if event_id in TRIGGERED_EVENT_IDS:
-            if event_id == 3:
+            if event_id == 1:
+                ids = param.split(",") if isinstance(param, str) else []
+                if len(ids) != 2 or any(value.lstrip("0") not in ELIMINATION_ROBOT_IDS for value in ids):
+                    raise ValueError("事件 1 参数须为被淘汰方和淘汰方的有效机器人编号，用英文逗号分隔")
+            elif event_id == 3:
                 validate_rune_result(param)
             elif event_id == 12:
                 if param != "":
@@ -1542,7 +1549,7 @@ class MQTTPublisher:
 
         for event in self.state_manager.get_events():
             event_type = event.get("type")
-            if event_type == "robot_respawn_status" or event.get("key") == "rune_activated" or event.get("id") in (2, 12):
+            if event_type == "robot_respawn_status" or event.get("key") == "rune_activated" or event.get("id") in (1, 2, 12):
                 continue
 
             self.publish_event(int(event.get("id", 0)), str(event.get("param", event_type or "")))
