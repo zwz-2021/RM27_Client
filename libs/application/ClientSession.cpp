@@ -243,6 +243,7 @@ void ClientSession::acceptEvent(const domain::EventData &event, qint64 receivedA
     }
     if (const auto rune = event.activatedRune()) {
         basicState_.lastActivatedRune = rune;
+        basicState_.appendEvent(event);
         clearEventDiagnostic();
         return;
     }

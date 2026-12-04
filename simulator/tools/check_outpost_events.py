@@ -34,6 +34,7 @@ def exercise_outpost_events(url, host, port, _videos):
     assert health["triggeredTopics"] == {"Event": [2, 3, 4, 5, 6, 7, 8, 12]}
     ready = threading.Event()
     subscribed = threading.Event()
+    unsubscribed = threading.Event()
     events = queue.Queue()
     peer = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
     console = socketio.Client(reconnection=False)
@@ -50,10 +51,15 @@ def exercise_outpost_events(url, host, port, _videos):
     peer.on_connect = on_connect
     peer.on_message = on_message
     peer.on_subscribe = lambda *_: subscribed.set()
+    peer.on_unsubscribe = lambda *_: unsubscribed.set()
     try:
         peer.connect(host, port)
         peer.loop_start()
         assert subscribed.wait(5) and ready.wait(5), "MQTT subscription or round missing"
+        # GameStatus is only the startup signal. Finish this QoS 1 subscription
+        # while the peer can still acknowledge deliveries, before testing Event.
+        rc, _ = peer.unsubscribe("GameStatus")
+        assert rc == mqtt.MQTT_ERR_SUCCESS and unsubscribed.wait(5)
         console.connect(url, transports=["websocket"], wait_timeout=5)
 
         def trigger(**fields):

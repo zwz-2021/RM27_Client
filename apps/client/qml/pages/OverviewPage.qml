@@ -374,7 +374,7 @@ ScrollView {
         }
         Label {
           Layout.fillWidth: true
-          text: "本局前哨与基地通知（最近 5 条，旧到新）"
+          text: "本局前哨、基地与能量机关通知（最近 5 条，旧到新）"
           font.bold: true
           wrapMode: Text.Wrap
         }
