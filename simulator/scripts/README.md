@@ -1,5 +1,36 @@
 # 模拟器与 Qt 客户端手动联测
 
+## 手测重装进入强制退出缓冲通知（T-025）
+
+在仓库根目录打开两个 PowerShell。首次使用先运行 `.\simulator\scripts\start.ps1 -Install`。准备本机 3333 端口的 MQTT Broker，或打开 Docker Desktop，让启动脚本创建 Broker；旧模拟器仍在运行时，先用 `stop.ps1` 停止后再启动新版本。
+
+```powershell
+# 窗口一：启动红方 3 号模拟器
+.\simulator\scripts\start.ps1 -CurrentRobotId 3
+# 窗口二：构建并启动步兵客户端
+.\scripts\run.ps1 -Configuration Release -ConfigFile configs/infantry.example.json
+```
+
+1. 打开[模拟器网页](http://127.0.0.1:8000)，顶栏选红 3，保持自动赛事演示停止。等 Qt 显示“订阅就绪”和 ID 3。在工作台向下找到“最近一次进入强制退出缓冲期”“最近一次装配结果”及本局最近五条通知。
+2. 在网页“全局事件通知”选择“重装战亡临时激活，进入强制退出缓冲期”。不需要填写参数，点“触发一次事件”。网页应提示第几局已提交事件 14，Qt 独立通知栏和历史末行都应显示同一句话。
+3. 选择“装配结果通知”，结果选“缓冲期到期，装配流程强制结束”，再触发一次。历史应先显示进入缓冲，再显示到期；独立进入通知仍保留，最近装配结果变成到期。它们是收到的历史通知，界面不会自行倒计时，也不会控制机器人。
+4. 再发送六条其他有效通知。历史只保留最后五条，独立进入通知仍可查看。在“局次与流程”选择另一局并“应用局次”，等 Qt 局次更新，两项最近通知及历史应清空为“未收到”。再次发送事件 14，应只出现新局这一条。
+5. 停止客户端接收或关闭窗口后重开，旧通知应清空，需重新触发。要测蓝方，关闭红方窗口，网页顶栏改选蓝 103，运行以下命令后重复步骤 2–4；通知不应凭接收席位添上“红方”或“蓝方”。
+
+```powershell
+# 仅首次建立蓝方个人配置，已有文件保留
+if (!(Test-Path configs/local-infantry-blue.json)) {
+    $blueConfig = Get-Content configs/infantry.example.json -Raw | ConvertFrom-Json
+    $blueConfig.mqtt.robotId = 103
+    $blueConfig | ConvertTo-Json -Depth 8 | Set-Content configs/local-infantry-blue.json -Encoding UTF8
+}
+.\scripts\run.ps1 -Configuration Release -ConfigFile configs/local-infantry-blue.json
+# 测完关闭 Qt，再停止本次模拟器
+.\simulator\scripts\stop.ps1
+```
+
+自动复验沿用 `tests/check_outpost_stopped.py --configuration Release --browser`，依赖安装和 Node 环境见[启动指南](../../docs/planning/12_Build_and_Run.md)。官方席位分发和机器人实际撤离需现场验证。
+
 ## 手测步兵装配结果通知（T-025）
 
 在项目根目录打开两个 PowerShell。首次安装模拟器依赖可执行 `.\simulator\scripts\start.ps1 -Install`。启动模拟器前准备好本机 3333 端口的 MQTT Broker，或启动 Docker Desktop 让脚本创建 Broker。

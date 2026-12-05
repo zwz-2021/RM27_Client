@@ -357,6 +357,23 @@ ScrollView {
         }
         Label {
           Layout.fillWidth: true
+          objectName: "heavyBufferEventStatus"
+          Accessible.id: objectName
+          text: "最近一次进入强制退出缓冲期 · " + root.viewModel.heavyBufferEventStatus
+          font.bold: true
+          wrapMode: Text.Wrap
+        }
+        Label {
+          Layout.fillWidth: true
+          objectName: "heavyBufferEventSummary"
+          Accessible.id: objectName
+          visible: text.length > 0
+          text: root.viewModel.heavyBufferEventSummary
+          textFormat: Text.PlainText
+          wrapMode: Text.Wrap
+        }
+        Label {
+          Layout.fillWidth: true
           objectName: "assemblyResultEventStatus"
           Accessible.id: objectName
           text: "最近一次装配结果 · " + root.viewModel.assemblyResultEventStatus

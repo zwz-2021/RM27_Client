@@ -452,9 +452,8 @@ def create_app(args):
                 remain_time_all=data.get("remain_time_all"),
                 remain_time_step=data.get("remain_time_step"),
             )
-            if data.get("enemy_core_status") == 1 :
-                if mqtt_publisher:
-                    mqtt_publisher.publish_event(14, "")
+            # RM27 Event 14 reports a heavy robot's temporary activation after
+            # defeat. The legacy opponent-core control cannot establish it.
 
         elif cmd == "set_global_special_mechanism":
             state_manager.set_global_special_mechanism(

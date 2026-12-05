@@ -25,6 +25,7 @@ struct BasicState {
     BasicSample<EventData> event;
     std::optional<Elimination> lastElimination;
     std::optional<AssemblyResult> lastAssemblyResult;
+    bool receivedHeavyBufferEntry = false;
     std::optional<Team> lastDestroyedOutpost;
     bool receivedOpponentOutpostStop = false;
     std::deque<EventData> eventHistory;
@@ -45,6 +46,7 @@ struct BasicState {
         event = {};
         lastElimination.reset();
         lastAssemblyResult.reset();
+        receivedHeavyBufferEntry = false;
         lastDestroyedOutpost.reset();
         receivedOpponentOutpostStop = false;
         eventHistory.clear();

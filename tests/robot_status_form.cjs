@@ -89,6 +89,23 @@ async function operateRune(page, values, capture) {
 }
 
 async function operateForm(page, form, capture, values, mode) {
+    if (form === "heavy-buffer") {
+        // Switching from an event with parameters must not reuse its old value.
+        await page.locator("#outpost-event-id").selectOption("15");
+        await page.locator("#outpost-event-param").selectOption("8");
+        await page.locator("#outpost-event-id").selectOption("14");
+        assert.match(await page.locator("#outpost-event-id option:checked").innerText(), /重装战亡.*缓冲/);
+        await page.locator("#outpost-event-param").waitFor({ state: "hidden" });
+        assert.equal(await page.getByText("Event 14 对方请求四级装配", { exact: true }).count(), 0);
+        await page.locator("#outpost-event-send").click();
+        await page.locator("#outpost-event-feedback").filter({
+            hasText: `已提交第 ${values.round} 局事件 14`
+        }).waitFor();
+        await page.locator("#outpost-control-event").screenshot({
+            path: capture.replace(/\.png$/, `-buffer-${values.round}.png`)
+        });
+        return;
+    }
     if (form === "assembly-result") {
         const event = page.locator("#outpost-event-id");
         const previous = await event.inputValue();

@@ -149,6 +149,15 @@ def main():
                 require(inspect(executable, "Event", path) == {"event_id": event_id, "param": param},
                         "Event: Python -> C++ preserves both fields")
 
+        # §2.2.7 defines no argument semantics for event 14; this slice accepts omitted/empty.
+        for wire, expected in (("080e", {"event_id": 14}), ("080e1200", {"event_id": 14, "param": ""})):
+            path.write_bytes(bytes.fromhex(wire))
+            require(inspect(executable, "Event", path) == expected, "Buffer entry preserves optional presence")
+        for wire in ("080e120131", "080e120120", "080e120100", "080e1000", "080e12001000", "080e10001200", "080e1201"):
+            path.write_bytes(bytes.fromhex(wire))
+            rejected = subprocess.run([str(executable), "--decode", "Event", str(path)], capture_output=True)
+            require(rejected.returncode == 1, f"Malformed buffer-entry notification was accepted: {wire}")
+
         # §2.2.7: Event 15 has a string parameter, including an explicit ASCII '0' for success.
         for code in range(9):
             path.write_bytes(bytes.fromhex("08 0f 12 01") + bytes([0x30 + code]))
@@ -234,7 +243,7 @@ def main():
           "Python -> C++ all fields/missing/zero, C++ -> Python fixtures; no MQTT.")
     print("PASS: Event descriptor and Python-to-C++ samples for both destroyed outposts, three large-rune "
           "results, two activations, eight outpost control changes and four base control changes. "
-          "Checked the C++ Event fixture and nine fixed assembly codes plus seven malformed wire samples.")
+          "Checked nine fixed assembly codes and two buffer-entry samples, each with seven malformed wire samples.")
     print("PASS: P-003 static roles, red/blue precedence, missing/zero/unknown values; no MQTT.")
     print("PASS: actual simulator payload -> C++ roles for all 12 step-1 robots; no MQTT.")
     return 0

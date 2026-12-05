@@ -219,6 +219,19 @@ void checkEvents()
     check(decoded<domain::EventData>("Event", "080c1801").isOpponentOutpostStop(),
           "unrelated unknown fields do not change a valid stop notification");
 
+    // §2.2.7 defines no event-14 argument semantics; this slice accepts omitted/empty.
+    for (auto hex : {"080e", "080e1200"}) {
+        const auto event = decoded<domain::EventData>("Event", hex);
+        check(event.isHeavyBufferEntry() && event.param.has_value() == (QByteArray(hex) == "080e1200")
+              && !event.assemblyResult() && !event.isOpponentOutpostStop(),
+              "buffer entry keeps optional presence and is distinct from buffer expiry");
+        check(protocol::encode(event).payload == QByteArray::fromHex(hex), "preserve buffer-entry bytes");
+    }
+    check(!protocol::encode(domain::EventData{14, "15"}).error.isEmpty(),
+          "buffer entry cannot invent a countdown parameter");
+    check(decoded<domain::EventData>("Event", "080e1801").isHeavyBufferEntry(),
+          "unrelated future fields do not change a valid buffer-entry notification");
+
     // §2.2.7: each assembly outcome is a single decimal digit in string field 2.
     using Assembly = domain::AssemblyResult;
     const struct AssemblyFixture { const char *hex; Assembly result; } assemblyResults[] = {
@@ -298,6 +311,7 @@ void checkEvents()
     for (auto hex : {"", "120134", "0801", "08011200", "08011202312c", "08011203312c30", "08011001", "08011205312c31",
                      "0802", "08021200", "080212023130", "08021203313130",
                      "080c120131", "080c120120", "080c120100", "080c1000", "080c12001000", "080c1201",
+                     "080e120131", "080e120120", "080e120100", "080e1000", "080e12001000", "080e10001200", "080e1201",
                      "08021203303131", "08021203313120", "0802120531312c3131", "0802100b", "080212033131",
                      "0805", "08061200", "0805120130", "0806120135",
                      "080612023031", "080512023120", "08051203312c32", "08051003", "0806120231",

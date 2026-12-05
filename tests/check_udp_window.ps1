@@ -29,6 +29,7 @@ function Write-WindowSnapshot {
                       'stoppedOutpostEventStatus', 'stoppedOutpostEventSummary',
                       'eliminationEventStatus', 'eliminationEventSummary',
                       'assemblyResultEventStatus', 'assemblyResultEventSummary',
+                      'heavyBufferEventStatus', 'heavyBufferEventSummary',
                       'eventHistorySummary',
                       'baseEventStatus', 'baseEventSummary', 'runeEventStatus', 'runeEventSummary',
                       'runeResultEventStatus', 'runeResultEventSummary')) {

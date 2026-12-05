@@ -183,6 +183,11 @@ struct EventData {
         return event_id == 12 && (!param || param->empty());
     }
 
+    bool isHeavyBufferEntry() const
+    {
+        return event_id == 14 && (!param || param->empty());
+    }
+
     std::optional<LargeRuneResult> largeRuneResult() const;
 
     std::optional<RuneSize> activatedRune() const

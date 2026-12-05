@@ -589,6 +589,22 @@ QString ClientViewModel::assemblyResultEventSummary() const
     return result ? assemblyResultText(*result) : QString{};
 }
 
+static QString heavyBufferText()
+{
+    return QStringLiteral("重装战亡临时激活，进入强制退出缓冲期");
+}
+
+QString ClientViewModel::heavyBufferEventStatus() const
+{
+    const auto &state = session_.basicState();
+    return eventStatus(state, state.receivedHeavyBufferEntry);
+}
+
+QString ClientViewModel::heavyBufferEventSummary() const
+{
+    return session_.basicState().receivedHeavyBufferEntry ? heavyBufferText() : QString{};
+}
+
 static QString positionEventSummary(const domain::EventData &event)
 {
     const auto control = event.positionControl();
@@ -664,6 +680,7 @@ QString ClientViewModel::eventHistorySummary() const
     for (const auto &event : state.eventHistory) {
         if (const auto elimination = event.elimination()) rows.append(eliminationText(*elimination));
         else if (const auto assembly = event.assemblyResult()) rows.append(assemblyResultText(*assembly));
+        else if (event.isHeavyBufferEntry()) rows.append(heavyBufferText());
         else if (const auto team = event.destroyedOutpostTeam()) rows.append(destroyedOutpostText(*team));
         else if (event.isOpponentOutpostStop()) rows.append(stoppedOutpostText(session_.robotId()));
         else if (const auto result = event.largeRuneResult()) rows.append(largeRuneResultText(*result));
@@ -891,6 +908,8 @@ QVariantMap ClientViewModel::basicEvidence() const
             {QStringLiteral("eliminationEventSummary"), eliminationEventSummary()},
             {QStringLiteral("assemblyResultEventStatus"), assemblyResultEventStatus()},
             {QStringLiteral("assemblyResultEventSummary"), assemblyResultEventSummary()},
+            {QStringLiteral("heavyBufferEventStatus"), heavyBufferEventStatus()},
+            {QStringLiteral("heavyBufferEventSummary"), heavyBufferEventSummary()},
             {QStringLiteral("destroyedOutpostEventStatus"), destroyedOutpostEventStatus()},
             {QStringLiteral("destroyedOutpostEventSummary"), destroyedOutpostEventSummary()},
             {QStringLiteral("stoppedOutpostEventStatus"), stoppedOutpostEventStatus()},

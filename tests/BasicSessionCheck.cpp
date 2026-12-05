@@ -169,6 +169,7 @@ static void checkEvents()
     const domain::EventData runeResult{3, "10,9.6"};
     const domain::EventData blueWin{1, "1,101"}, redWin{1, "101,1"};
     const domain::EventData assemblySuccess{15, "0"}, assemblyTimeout{15, "2"};
+    const domain::EventData heavyBuffer{14, std::nullopt}, heavyBufferEmpty{14, ""};
     const auto &state = session.basicState();
     const auto historyIs = [&](std::initializer_list<domain::EventData> expected) {
         return std::equal(state.eventHistory.begin(), state.eventHistory.end(),
@@ -178,12 +179,14 @@ static void checkEvents()
     };
     const auto eventsCleared = [&] {
         return !state.event.value && !state.lastElimination && !state.lastAssemblyResult
+               && !state.receivedHeavyBufferEntry
                && !state.lastDestroyedOutpost && !state.receivedOpponentOutpostStop
                && state.eventHistory.empty()
                && !state.lastOutpostEvent && !state.lastBaseEvent
                && !state.lastActivatedRune && !state.lastLargeRuneResult;
     };
     const auto sendAll = [&] {
+        source.send(heavyBuffer);
         source.send(assemblySuccess);
         source.send(blueWin);
         source.send(redDestroyed);
@@ -219,6 +222,7 @@ static void checkEvents()
             "repeated stop notifications expired or changed other outpost reports");
     require(historyIs({red, redDestroyed, stopped, stoppedEmpty}), "outpost history lost order or parameter presence");
     source.send(identity, 3000);
+    source.send(heavyBuffer);
     source.send(assemblyTimeout);
     source.send(blueWin);
     source.send(blue);
@@ -227,7 +231,8 @@ static void checkEvents()
     source.send(largeRune);
     source.send(runeResult);
     require(historyIs({red, redDestroyed, stopped, stoppedEmpty}) && state.lastOutpostEvent->event_id == 5
-            && !state.lastActivatedRune && !state.lastLargeRuneResult && !state.lastElimination && !state.lastAssemblyResult,
+            && !state.lastActivatedRune && !state.lastLargeRuneResult && !state.lastElimination && !state.lastAssemblyResult
+            && !state.receivedHeavyBufferEntry,
             "stale identity accepted or cleared a notification");
     source.send(identity);
     source.send(redBase, 5000);
@@ -334,6 +339,25 @@ static void checkEvents()
     require(state.lastAssemblyResult == domain::AssemblyResult::Timeout && session.diagnostic().isEmpty()
             && historyIs({red, blueWin, redWin, assemblySuccess, assemblyTimeout}),
             "new assembly outcome did not update the latest result and history together");
+    require(!state.receivedHeavyBufferEntry, "assembly results fabricated a buffer-entry notification");
+    source.send(heavyBuffer, 5000);
+    require(state.receivedHeavyBufferEntry && !state.event.stale && !state.event.value->param
+            && state.lastAssemblyResult == domain::AssemblyResult::Timeout
+            && historyIs({blueWin, redWin, assemblySuccess, assemblyTimeout, heavyBuffer}),
+            "buffer entry expired or changed the independently received assembly result");
+    source.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：缓冲通知参数错误"));
+    require(state.receivedHeavyBufferEntry && historyIs({blueWin, redWin, assemblySuccess, assemblyTimeout, heavyBuffer}),
+            "invalid buffer-entry payload changed an accepted notification");
+    source.send(heavyBufferEmpty, 5000);
+    require(state.receivedHeavyBufferEntry && !state.event.stale && state.event.value->param == ""
+            && session.diagnostic().isEmpty()
+            && historyIs({redWin, assemblySuccess, assemblyTimeout, heavyBuffer, heavyBufferEmpty}),
+            "explicit-empty buffer entry lost optional presence or retained the prior diagnostic");
+    const domain::EventData bufferExpired{15, "8"};
+    source.send(bufferExpired);
+    require(state.receivedHeavyBufferEntry && state.lastAssemblyResult == domain::AssemblyResult::BufferExpired
+            && historyIs({assemblySuccess, assemblyTimeout, heavyBuffer, heavyBufferEmpty, bufferExpired}),
+            "buffer expiry overwrote entry history or was not independently displayed");
     game.current_round = 2;
     source.send(game);
     require(eventsCleared(), "changed round retained event");
@@ -359,6 +383,7 @@ static void checkEvents()
             && state.lastActivatedRune == domain::RuneSize::Small && state.lastLargeRuneResult
             && state.lastLargeRuneResult->activatedArms == 10 && state.lastLargeRuneResult->averageRings == "9.6"
             && state.lastAssemblyResult == domain::AssemblyResult::Success
+            && state.receivedHeavyBufferEntry
             && state.lastElimination && state.lastElimination->victim.id == 1 && state.lastElimination->winner.id == 101,
             "evicting events also cleared an independent latest notification");
     identity.robot_id = 103;
@@ -378,6 +403,13 @@ static void checkEvents()
     session.stop();
     session.start();
     require(eventsCleared(), "manual restart retained event");
+    source.send(identity);
+    source.send(bufferExpired);
+    require(!state.receivedHeavyBufferEntry && state.lastAssemblyResult == domain::AssemblyResult::BufferExpired
+            && historyIs({bufferExpired}), "buffer expiry fabricated an unreceived entry in the new session");
+    source.send(heavyBuffer);
+    require(state.receivedHeavyBufferEntry && historyIs({bufferExpired, heavyBuffer}),
+            "new session did not record its own buffer-entry notification in arrival order");
 }
 
 static void checkRespawnStatus()

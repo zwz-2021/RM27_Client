@@ -232,6 +232,8 @@ void ClientSession::acceptEvent(const domain::EventData &event, qint64 receivedA
         basicState_.lastElimination = elimination;
     } else if (const auto assembly = event.assemblyResult()) {
         basicState_.lastAssemblyResult = assembly;
+    } else if (event.isHeavyBufferEntry()) {
+        basicState_.receivedHeavyBufferEntry = true;
     } else if (destroyedTeam) {
         basicState_.lastDestroyedOutpost = destroyedTeam;
     } else if (event.isOpponentOutpostStop()) {

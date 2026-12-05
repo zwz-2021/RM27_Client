@@ -27,6 +27,8 @@ from simulator.protocol.rm27_base_pb2 import RobotStaticStatus
 # Fixed communication PDF §2.2.7 (reader page 58). Event 12 has no parameter value.
 STOPPED = "080c"
 EXPLICIT_EMPTY = "080c1200"
+# §2.2.7 Event 14 reports entry; it carries neither a duration nor a robot ID.
+HEAVY_BUFFER = (14, None, "080e", "重装战亡临时激活，进入强制退出缓冲期")
 # §2.2.7 Event 1: the eliminated robot's ID comes before the eliminating robot's ID.
 RED_ELIMINATED = (1, "1,101", "08011205312c313031", "蓝方重装（101）淘汰红方重装（1）")
 BLUE_ELIMINATED = (1, "101,1", "080112053130312c31", "红方重装（1）淘汰蓝方重装（101）")
@@ -118,7 +120,7 @@ async def verify(configuration, evidence, browser):
 
                 async def observe(label, **other):
                     summaries = {}
-                    for row, ids in (("assemblyResult", (15,)), ("elimination", (1,)),
+                    for row, ids in (("heavyBuffer", (14,)), ("assemblyResult", (15,)), ("elimination", (1,)),
                                      ("stoppedOutpost", (12,)), ("destroyedOutpost", (2,)),
                                      ("outpost", (5, 6)), ("base", (7, 8)), ("rune", (4,)), ("runeResult", (3,))):
                         latest = next((name for event_id, name in reversed(accepted) if event_id in ids), None)
@@ -136,13 +138,16 @@ async def verify(configuration, evidence, browser):
                     if browser and event_id == 1:
                         victim, killer = param.split(",")
                         await submit("elimination", {"victim": victim, "killer": killer, "round": current_round})
+                    elif browser and event_id == 14:
+                        await submit("heavy-buffer", {"round": current_round})
                     elif browser and event_id == 15:
                         await submit("assembly-result", {"param": param, "label": name.removeprefix("装配结果 · "),
                                                          "round": current_round})
                     elif browser:
                         await submit("outpost-event", {"id": event_id, "param": param})
                     else:
-                        await command("send_event", event_id=event_id, param=param, expected_round=current_round)
+                        values = {} if param is None else {"param": param}
+                        await command("send_event", event_id=event_id, expected_round=current_round, **values)
                     await until_packets(packets, first, "Event", lambda data: data == wire, client_id=client_id)
                     accepted.append((event_id, name))
                     await observe(step, **expected_rows)
@@ -207,6 +212,16 @@ async def verify(configuration, evidence, browser):
                                     RobotStaticStatus.FromString(bytes.fromhex(wire)).robot_id == robot,
                                     client_id=client_id)
                 await observe("matching static identity reached the seat before its first event")
+                await trigger_notice(HEAVY_BUFFER, "entry into forced-exit buffer is a separate received notice")
+                for wire in ("080e120131", "080e1000", "080e12001000", "080e1201"):
+                    await broker.internal_message_broadcast("Event", bytes.fromhex(wire), qos=0)
+                    await observe("malformed buffer entry preserves the last notice: " + wire,
+                                  diagnosticLabel="Event.*坏包")
+                await broker.internal_message_broadcast("Event", bytes.fromhex("080e1200"), qos=0)
+                accepted.append((14, HEAVY_BUFFER[3]))
+                await observe("explicit empty parameter is valid and clears the error",
+                              diagnosticLabel=r"^(?!.*Event.*坏包)")
+                await trigger_notice(ASSEMBLY_RESULTS[8], "buffer expiry follows entry without replacing its independent row")
                 await trigger_notice(ASSEMBLY_RESULTS[0], "a present string zero is assembly success")
                 for wire, cause in (("080f", "缺少 param"), ("080f120139", '"9"'),
                                     ("080f1201321002", "param 类型错误")):
@@ -270,6 +285,7 @@ async def verify(configuration, evidence, browser):
                 await command("set_round_config", current_round=current_round, total_rounds=5)
                 accepted.clear()
                 await observe("round change clears history and independent summaries")
+                await trigger_notice(HEAVY_BUFFER, "a new-round entry has no previous-round assembly outcome")
                 await trigger_notice(ASSEMBLY_RESULTS[0], "the new round accepts its own assembly success")
                 await trigger_notice(SMALL_RUNE, "a small rune follows new-round assembly success")
                 await trigger_notice(RED_ELIMINATED, "new-round elimination follows the new-round rune")
@@ -312,6 +328,7 @@ async def verify(configuration, evidence, browser):
                 await broker.internal_message_broadcast("Event", bytes.fromhex(STOPPED), qos=0)
                 accepted.append((12, enemy_name))
                 await observe("omitted parameter starts this connection's first notice")
+                await trigger_notice(HEAVY_BUFFER, "entry can be received again after reconnect")
                 await trigger_notice(LARGE_RUNE, "new rune activation is visible after reconnect")
                 await trigger_notice(BLUE_CONTROLS[0], "blue position accepts a new control notice after reconnect")
                 await trigger_notice(BLUE_BASE_CONTROLS[1], "blue base accepts a new notice after reconnect")
@@ -324,6 +341,7 @@ async def verify(configuration, evidence, browser):
                     await command("set_current_robot", robot_id=103)
                     await window.observe("blue static identity clears the old red seat",
                                          eventHistorySummary="^等待本机器人身份$",
+                                         heavyBufferEventStatus="等待本机器人身份", heavyBufferEventSummary="^$",
                                          assemblyResultEventStatus="等待本机器人身份", assemblyResultEventSummary="^$",
                                          eliminationEventStatus="等待本机器人身份", eliminationEventSummary="^$",
                                          runeEventStatus="等待本机器人身份", runeEventSummary="^$",
@@ -333,6 +351,7 @@ async def verify(configuration, evidence, browser):
                                          outpostEventStatus="等待本机器人身份", outpostEventSummary="^$")
                     first = len(packets)
                     await broker.internal_message_broadcast("Event", bytes.fromhex(STOPPED), qos=0)
+                    await broker.internal_message_broadcast("Event", bytes.fromhex(HEAVY_BUFFER[2]), qos=0)
                     await broker.internal_message_broadcast("Event", bytes.fromhex(RED_ELIMINATED[2]), qos=0)
                     await broker.internal_message_broadcast("Event", bytes.fromhex(ASSEMBLY_RESULTS[1][2]), qos=0)
                     await broker.internal_message_broadcast("Event", bytes.fromhex(RED_CONTROLS[1][2]), qos=0)
@@ -343,6 +362,7 @@ async def verify(configuration, evidence, browser):
                                         client_id=client_id)
                     await window.observe("delivered stop, rune, score and control cannot populate the mismatched red seat",
                                          eventHistorySummary="^等待本机器人身份$",
+                                         heavyBufferEventStatus="等待本机器人身份", heavyBufferEventSummary="^$",
                                          assemblyResultEventStatus="等待本机器人身份", assemblyResultEventSummary="^$",
                                          eliminationEventStatus="等待本机器人身份", eliminationEventSummary="^$",
                                          runeEventStatus="等待本机器人身份", runeEventSummary="^$",
@@ -355,6 +375,7 @@ async def verify(configuration, evidence, browser):
                     await observe("returning red identity does not recover the blue event")
                 await window.action("stopButton")
                 await window.observe("manual stop clears notices and history", connectionValue="已停止",
+                                     heavyBufferEventSummary="^$",
                                      assemblyResultEventSummary="^$",
                                      eliminationEventSummary="^$",
                                      stoppedOutpostEventSummary="^$", outpostEventSummary="^$",

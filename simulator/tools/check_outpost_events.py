@@ -24,6 +24,7 @@ OUTPOST_WIRES = {
     "blue": bytes.fromhex("08 02 12 03 31 31 31"),
 }
 STOPPED_PACKET = (bytes.fromhex("08 0c"), 0, False)
+HEAVY_BUFFER_PACKET = (bytes.fromhex("08 0e"), 0, False)
 LARGE_SCORE_PACKET = (bytes.fromhex("08 03 12 06 31 30 2c 39 2e 36"), 0, False)
 LARGE_ACTIVATION_PACKET = (bytes.fromhex("08 04 12 01 32"), 0, False)
 ELIMINATION_PACKETS = {
@@ -37,7 +38,7 @@ def exercise_outpost_events(url, host, port, _videos):
     response.raise_for_status()
     health = response.json()
     assert len(health["basicTopics"]) == 9 and "Event" not in health["basicTopics"]
-    assert health["triggeredTopics"] == {"Event": [1, 2, 3, 4, 5, 6, 7, 8, 12, 15]}
+    assert health["triggeredTopics"] == {"Event": [1, 2, 3, 4, 5, 6, 7, 8, 12, 14, 15]}
     ready = threading.Event()
     subscribed = threading.Event()
     unsubscribed = threading.Event()
@@ -86,6 +87,24 @@ def exercise_outpost_events(url, host, port, _videos):
         assert snapshot["lastEventCommand"] == {"event_id": 1, "param": "101,1"}
         assert snapshot["eliminationRobotIds"] == [str(team + number) for team in (0, 100)
                                                   for number in (1, 3, 4, 5, 6, 7, 8, 9, 10, 11)]
+
+        for fields in ({}, {"param": ""}):
+            result = trigger(event_id=14, expected_round=1, **fields)
+            assert result["ok"], result
+            assert events.get(timeout=4) == HEAVY_BUFFER_PACKET
+        for param in (None, 0, False, [], {}, " ", "0", "1", "15", "red", "1,101"):
+            result = trigger(event_id=14, param=param, expected_round=1)
+            assert not result["ok"] and "未定义参数值" in result["error"], (param, result)
+        for fields in ({}, {"expected_round": 2}, {"expected_round": True}, {"expected_round": "1"}):
+            result = trigger(event_id=14, **fields)
+            assert not result["ok"] and "局次" in result["error"], (fields, result)
+        snapshot = requests.get(url + "/api/state", timeout=3).json()
+        assert snapshot["lastEventCommand"] == {"event_id": 14, "param": ""}
+        # This old control reports the opponent's core state, not a defeated
+        # heavy robot. It must no longer manufacture an Event 14 publication.
+        result = console.call("referee_command", {
+            "command": "set_tech_core_motion_state", "enemy_core_status": 1}, timeout=5)
+        assert result["ok"], result
 
         for param in "012345678":
             result = trigger(event_id=15, param=param, expected_round=1)
@@ -401,8 +420,37 @@ class ControlEventChecks(unittest.TestCase):
             "0804120131", "0804120131", "080112053130332c31", "08011205362c313033",
             "080c", "08021203313131", "08021203313131", "0808120132", "080c")]
         assembly = [(bytes((8, 15, 18, 1, code)), 0, False) for code in range(0x30, 0x39)]
-        self.assertEqual(incoming, list(ELIMINATION_PACKETS.values()) + assembly + direct + expected
+        self.assertEqual(incoming, list(ELIMINATION_PACKETS.values()) + [HEAVY_BUFFER_PACKET] * 2 + assembly + direct + expected
                          + [STOPPED_PACKET] + hp_changes + large_events + demo_and_recovery)
+
+    def test_heavy_buffer_failure_and_explicit_retry(self):
+        state = StateManager()
+        publisher = MQTTPublisher(state)
+        publisher.client = Mock()
+        with self.assertRaisesRegex(ValueError, "MQTT 未连接"):
+            publisher.publish_event(14, expected_round=1)
+        publisher.connected = True
+        with self.assertRaisesRegex(ValueError, "正在同步"):
+            publisher.publish_event(14, expected_round=1)
+        publisher._published_round = 1
+        publisher._round_status_receipt = Mock()
+        publisher._round_status_receipt.is_published.return_value = False
+        with self.assertRaisesRegex(ValueError, "正在同步"):
+            publisher.publish_event(14, expected_round=1)
+        publisher._round_status_receipt.is_published.return_value = True
+        with self.assertRaisesRegex(ValueError, "局次"):
+            publisher.publish_event(14, expected_round=2)
+        publisher.client.publish.assert_not_called()
+        for result_code in (mqtt.MQTT_ERR_QUEUE_SIZE, mqtt.MQTT_ERR_NO_CONN):
+            publisher.client.publish.return_value.rc = result_code
+            with self.assertRaisesRegex(ValueError, "MQTT 未接受"):
+                publisher.publish_event(14, expected_round=1)
+            publisher.client.publish.assert_called_with("Event", HEAVY_BUFFER_PACKET[0], qos=0)
+        publisher.client.publish.reset_mock()
+        publisher.client.publish.return_value.rc = mqtt.MQTT_ERR_SUCCESS
+        publisher.publish_event(14, expected_round=1)
+        publisher.client.publish.assert_called_once_with("Event", HEAVY_BUFFER_PACKET[0], qos=0)
+        self.assertEqual(state.get_events(), [], "entered-buffer notice scheduled another event")
 
     def test_health_change_without_eliminator_only_starts_respawn(self):
         for action, value in (("set_robot_hp", 0), ("adjust_robot_hp", -10000), ("apply_penalty", 10000)):
