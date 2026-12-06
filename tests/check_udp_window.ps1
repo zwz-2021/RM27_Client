@@ -27,6 +27,7 @@ function Write-WindowSnapshot {
                       'mechanismStatus', 'mechanismSummary', 'outpostEventStatus', 'outpostEventSummary',
                       'destroyedOutpostEventStatus', 'destroyedOutpostEventSummary',
                       'stoppedOutpostEventStatus', 'stoppedOutpostEventSummary',
+                      'baseArmorEventStatus', 'baseArmorEventSummary',
                       'eliminationEventStatus', 'eliminationEventSummary',
                       'assemblyResultEventStatus', 'assemblyResultEventSummary',
                       'heavyBufferEventStatus', 'heavyBufferEventSummary',

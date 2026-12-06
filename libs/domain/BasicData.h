@@ -188,6 +188,11 @@ struct EventData {
         return event_id == 14 && (!param || param->empty());
     }
 
+    bool isOpponentBaseArmorOpen() const
+    {
+        return event_id == 13 && (!param || param->empty());
+    }
+
     std::optional<LargeRuneResult> largeRuneResult() const;
 
     std::optional<RuneSize> activatedRune() const

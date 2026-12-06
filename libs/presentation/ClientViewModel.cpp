@@ -657,6 +657,24 @@ QString ClientViewModel::stoppedOutpostEventSummary() const
     return session_.basicState().receivedOpponentOutpostStop ? stoppedOutpostText(session_.robotId()) : QString{};
 }
 
+QString ClientViewModel::baseArmorEventStatus() const
+{
+    const auto &state = session_.basicState();
+    return eventStatus(state, state.receivedOpponentBaseArmorOpen);
+}
+
+static QString baseArmorText(int receiverId)
+{
+    const auto receiver = domain::identifyRobot(static_cast<std::uint32_t>(receiverId));
+    if (!receiver) return QStringLiteral("对方基地护甲展开");
+    return receiver->team == domain::Team::Red ? QStringLiteral("蓝方基地护甲展开") : QStringLiteral("红方基地护甲展开");
+}
+
+QString ClientViewModel::baseArmorEventSummary() const
+{
+    return session_.basicState().receivedOpponentBaseArmorOpen ? baseArmorText(session_.robotId()) : QString{};
+}
+
 static QString activatedRuneText(domain::RuneSize rune)
 {
     return rune == domain::RuneSize::Small ? QStringLiteral("小能量机关已激活") : QStringLiteral("大能量机关已激活");
@@ -683,6 +701,7 @@ QString ClientViewModel::eventHistorySummary() const
         else if (event.isHeavyBufferEntry()) rows.append(heavyBufferText());
         else if (const auto team = event.destroyedOutpostTeam()) rows.append(destroyedOutpostText(*team));
         else if (event.isOpponentOutpostStop()) rows.append(stoppedOutpostText(session_.robotId()));
+        else if (event.isOpponentBaseArmorOpen()) rows.append(baseArmorText(session_.robotId()));
         else if (const auto result = event.largeRuneResult()) rows.append(largeRuneResultText(*result));
         else if (const auto rune = event.activatedRune()) rows.append(activatedRuneText(*rune));
         else rows.append(positionEventSummary(event));
@@ -914,6 +933,8 @@ QVariantMap ClientViewModel::basicEvidence() const
             {QStringLiteral("destroyedOutpostEventSummary"), destroyedOutpostEventSummary()},
             {QStringLiteral("stoppedOutpostEventStatus"), stoppedOutpostEventStatus()},
             {QStringLiteral("stoppedOutpostEventSummary"), stoppedOutpostEventSummary()},
+            {QStringLiteral("baseArmorEventStatus"), baseArmorEventStatus()},
+            {QStringLiteral("baseArmorEventSummary"), baseArmorEventSummary()},
             {QStringLiteral("eventHistorySummary"), eventHistorySummary()},
             {QStringLiteral("outpostEventStatus"), outpostEventStatus()}, {QStringLiteral("outpostEventSummary"), outpostEventSummary()},
             {QStringLiteral("baseEventStatus"), baseEventStatus()}, {QStringLiteral("baseEventSummary"), baseEventSummary()},

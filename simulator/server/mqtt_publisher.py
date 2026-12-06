@@ -55,7 +55,7 @@ TRIGGERED_EVENT_PARAMS = {
     8: ("1", "2"),
     15: tuple("012345678"),
 }
-TRIGGERED_EVENT_IDS = tuple(sorted((*TRIGGERED_EVENT_PARAMS, 1, 3, 12, 14)))
+TRIGGERED_EVENT_IDS = tuple(sorted((*TRIGGERED_EVENT_PARAMS, 1, 3, 12, 13, 14)))
 # Appendix 2 lists these robot IDs; 2 and 102 are reserved.
 ELIMINATION_ROBOT_IDS = tuple(str(team + role) for team in (0, 100)
                               for role in (1, 3, 4, 5, 6, 7, 8, 9, 10, 11))
@@ -1190,6 +1190,10 @@ class MQTTPublisher:
                 if param != "":
                     raise ValueError("事件 12 无参数")
                 raise ValueError("事件 12 请通过对应阵营的前哨站状态触发")
+            elif event_id == 13:
+                if not isinstance(param, str) or param != "":
+                    raise ValueError("事件 13 无参数")
+                raise ValueError("事件 13 请通过对应阵营的基地护甲状态触发")
             elif event_id == 14:
                 if not isinstance(param, str) or param != "":
                     raise ValueError("事件 14 未定义参数值，请省略参数或使用空字符串")
@@ -1243,9 +1247,21 @@ class MQTTPublisher:
         with self._status_publish_lock:
             return self.state_manager.publish_pending_outpost_stop(team, ticket, self._notify_outpost_stopped)
 
+    def update_base_protocol_state(self, team, status, shield, *, expected_round, expected_robot_id):
+        def notify_opened(current_round):
+            self._require_published_round(current_round)
+            if self._static_identity_receipt is None or not self._static_identity_receipt.is_published():
+                raise ValueError("正在同步当前机器人身份，请稍后重新触发")
+            self._send_event(13, "")
+
+        with self._status_publish_lock:
+            return self.state_manager.set_base_protocol_state(
+                team, status, shield, expected_round=expected_round,
+                expected_robot_id=expected_robot_id, notify_opened=notify_opened)
+
     def _send_event(self, event_id, param):
         msg = base_pb.Event(event_id=event_id)
-        if event_id not in (12, 14):
+        if event_id not in (12, 13, 14):
             msg.param = param
         # QoS 0 avoids replaying a failed click after Paho reconnects.
         result = self._publish("Event", msg.SerializeToString(), qos=0)

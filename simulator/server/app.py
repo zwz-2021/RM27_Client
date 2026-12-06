@@ -562,6 +562,8 @@ def create_app(args):
                 raise ValueError("请在能量机关控制区填写大机关结果并完成激活")
             if event_id == 12:
                 raise ValueError("事件 12 无参数，请在前哨站状态区设置指定阵营的停转")
+            if event_id == 13:
+                raise ValueError("事件 13 无参数，请在基地护甲状态区选择阵营并展开护甲")
             if event_id in TRIGGERED_EVENT_IDS and type(data.get("expected_round")) is not int:
                 raise ValueError("请使用全局事件通知表单并提交当前局次")
             if mqtt_publisher is None:
@@ -625,16 +627,14 @@ def create_app(args):
         elif cmd == "set_stage_countdown":
             state_manager.set_stage_countdown(data.get("seconds", 0))
         elif cmd == "set_base_protocol_state":
-            # 对方护甲展开 status为2的时候 发送event=13
-            team = _normalize_team_name(data.get("team", "red"))
-            if team != _current_operator_team() and data.get("status") == 2:
-                if mqtt_publisher:
-                    mqtt_publisher.publish_event(13, "")
-            state_manager.set_base_protocol_state(
-                data.get("team", "red"),
-                status=data.get("status"),
-                shield=data.get("shield"),
-            )
+            if mqtt_publisher is None:
+                raise ValueError("MQTT 未启动，无法提交基地护甲状态修改")
+            if data.get("param", "") != "":
+                raise ValueError("基地护甲展开事件无参数")
+            details["outcome"] = mqtt_publisher.update_base_protocol_state(
+                data.get("team"), data.get("status"), data.get("shield"),
+                expected_round=data.get("expected_round"),
+                expected_robot_id=data.get("expected_robot_id"))
 
         elif cmd == "skip_to_battle":
             state_manager.skip_to_battle()

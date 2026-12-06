@@ -149,6 +149,15 @@ def main():
                 require(inspect(executable, "Event", path) == {"event_id": event_id, "param": param},
                         "Event: Python -> C++ preserves both fields")
 
+        # §2.2.7 explicitly defines event 13 as a no-argument notification.
+        for wire, expected in (("080d", {"event_id": 13}), ("080d1200", {"event_id": 13, "param": ""})):
+            path.write_bytes(bytes.fromhex(wire))
+            require(inspect(executable, "Event", path) == expected, "Base armor preserves optional presence")
+        for wire in ("080d120131", "080d120120", "080d120100", "080d1000", "080d12001000", "080d10001200", "080d1201"):
+            path.write_bytes(bytes.fromhex(wire))
+            rejected = subprocess.run([str(executable), "--decode", "Event", str(path)], capture_output=True)
+            require(rejected.returncode != 0, "Reject malformed base armor notification")
+
         # §2.2.7 defines no argument semantics for event 14; this slice accepts omitted/empty.
         for wire, expected in (("080e", {"event_id": 14}), ("080e1200", {"event_id": 14, "param": ""})):
             path.write_bytes(bytes.fromhex(wire))

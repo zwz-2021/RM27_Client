@@ -121,7 +121,7 @@ async def verify(configuration, evidence, browser):
                 async def observe(label, **other):
                     summaries = {}
                     for row, ids in (("heavyBuffer", (14,)), ("assemblyResult", (15,)), ("elimination", (1,)),
-                                     ("stoppedOutpost", (12,)), ("destroyedOutpost", (2,)),
+                                     ("stoppedOutpost", (12,)), ("baseArmor", (13,)), ("destroyedOutpost", (2,)),
                                      ("outpost", (5, 6)), ("base", (7, 8)), ("rune", (4,)), ("runeResult", (3,))):
                         latest = next((name for event_id, name in reversed(accepted) if event_id in ids), None)
                         summaries[row + "EventStatus"] = "已收到" if latest else "未收到"

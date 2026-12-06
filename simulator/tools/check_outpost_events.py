@@ -24,6 +24,7 @@ OUTPOST_WIRES = {
     "blue": bytes.fromhex("08 02 12 03 31 31 31"),
 }
 STOPPED_PACKET = (bytes.fromhex("08 0c"), 0, False)
+BASE_ARMOR_PACKET = (bytes.fromhex("08 0d"), 0, False)
 HEAVY_BUFFER_PACKET = (bytes.fromhex("08 0e"), 0, False)
 LARGE_SCORE_PACKET = (bytes.fromhex("08 03 12 06 31 30 2c 39 2e 36"), 0, False)
 LARGE_ACTIVATION_PACKET = (bytes.fromhex("08 04 12 01 32"), 0, False)
@@ -38,7 +39,7 @@ def exercise_outpost_events(url, host, port, _videos):
     response.raise_for_status()
     health = response.json()
     assert len(health["basicTopics"]) == 9 and "Event" not in health["basicTopics"]
-    assert health["triggeredTopics"] == {"Event": [1, 2, 3, 4, 5, 6, 7, 8, 12, 14, 15]}
+    assert health["triggeredTopics"] == {"Event": [1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 15]}
     ready = threading.Event()
     subscribed = threading.Event()
     unsubscribed = threading.Event()
@@ -159,6 +160,7 @@ def exercise_outpost_events(url, host, port, _videos):
         legacy = console.call("referee_command", {"command": "trigger_hero_snipe"}, timeout=5)
         assert not legacy["ok"], legacy
         check_stopped_outposts(console, events)
+        check_base_armor(console, events)
         check_outpost_health(console, url, events)
         check_rune_controls(console, url, events)
         check_paho_recovery(host, port, events)
@@ -194,6 +196,27 @@ def check_stopped_outposts(console, events):
     assert events.get(timeout=4) == STOPPED_PACKET
     assert command("trigger_outpost_stopped")["outcome"] == "already_stopped"
     assert not command("set_outpost_status", status=1)["ok"]
+
+
+def check_base_armor(console, events):
+    def command(**fields):
+        return console.call("referee_command", {
+            "command": "set_base_protocol_state", "team": "blue", "status": 2, "shield": 0,
+            "expected_round": 1, "expected_robot_id": 1, **fields}, timeout=5)
+
+    for fields in ({"team": "other"}, {"expected_round": 2}, {"expected_round": True},
+                   {"expected_robot_id": 103}, {"expected_robot_id": True}, {"param": "110"},
+                   {"status": 3}, {"status": "2"}, {"status": True}, {"shield": -1}):
+        assert not command(**fields)["ok"], fields
+    assert not command(command="send_event", event_id=13)["ok"]
+    assert command(team="red")["outcome"] == "own_team"
+    assert command()["outcome"] == "published"
+    assert events.get(timeout=4) == BASE_ARMOR_PACKET
+    assert command()["outcome"] == "already_open"
+    assert command(shield=10)["outcome"] == "already_open"
+    assert command(status=1)["outcome"] == "updated"
+    assert command()["outcome"] == "published"
+    assert events.get(timeout=4) == BASE_ARMOR_PACKET
 
 
 def check_outpost_health(console, url, events):
@@ -421,7 +444,64 @@ class ControlEventChecks(unittest.TestCase):
             "080c", "08021203313131", "08021203313131", "0808120132", "080c")]
         assembly = [(bytes((8, 15, 18, 1, code)), 0, False) for code in range(0x30, 0x39)]
         self.assertEqual(incoming, list(ELIMINATION_PACKETS.values()) + [HEAVY_BUFFER_PACKET] * 2 + assembly + direct + expected
-                         + [STOPPED_PACKET] + hp_changes + large_events + demo_and_recovery)
+                         + [STOPPED_PACKET] + [BASE_ARMOR_PACKET] * 2 + hp_changes + large_events + demo_and_recovery)
+
+    def test_base_armor_failed_publish_identity_and_round(self):
+        for robot, own, opponent in ((3, "red", "blue"), (103, "blue", "red")):
+            with self.subTest(robot=robot):
+                state = StateManager()
+                publisher = MQTTPublisher(state)
+                publisher.select_robot(robot)
+                publisher.client = Mock()
+                original_shield = state.global_unit_status[f"{opponent}_base_shield"]
+
+                def change(**fields):
+                    return publisher.update_base_protocol_state(
+                        fields.get("team", opponent), fields.get("status", 2), fields.get("shield", 0),
+                        expected_round=fields.get("expected_round", 1), expected_robot_id=fields.get("expected_robot_id", robot))
+
+                with self.assertRaisesRegex(ValueError, "MQTT 未连接"):
+                    change()
+                publisher.connected = True
+                with self.assertRaisesRegex(ValueError, "正在同步新局"):
+                    change()
+                publisher.client.publish.return_value.rc = mqtt.MQTT_ERR_SUCCESS
+                publisher._publish_game_status(state.get_state())
+                with self.assertRaisesRegex(ValueError, "机器人身份"):
+                    change()
+                publisher.client.publish.return_value = Mock(rc=mqtt.MQTT_ERR_SUCCESS)
+                publisher.publish_robot_static_status()
+                publisher._static_identity_receipt.is_published.return_value = False
+                with self.assertRaisesRegex(ValueError, "机器人身份"):
+                    change()
+                publisher._static_identity_receipt.is_published.return_value = True
+                for refusal in (mqtt.MQTT_ERR_NO_CONN, mqtt.MQTT_ERR_QUEUE_SIZE):
+                    publisher.client.publish.return_value.rc = refusal
+                    with self.assertRaisesRegex(ValueError, "MQTT 未接受"):
+                        change(shield=123)
+                    self.assertEqual(state.global_unit_status[f"{opponent}_base_status"], 0)
+                    self.assertEqual(state.global_unit_status[f"{opponent}_base_shield"], original_shield)
+                publisher.client.publish.return_value.rc = mqtt.MQTT_ERR_SUCCESS
+                publisher.client.publish.reset_mock()
+                original_hp = state.global_unit_status[f"{opponent}_base_health"]
+                self.assertEqual(change(shield=None), "published")
+                self.assertEqual(state.global_unit_status[f"{opponent}_base_shield"], original_shield)
+                self.assertEqual(state.global_unit_status[f"{opponent}_base_health"], original_hp)
+                self.assertEqual(change(shield=123), "already_open")
+                self.assertEqual(change(team=own), "own_team")
+                publisher.client.publish.assert_called_once_with("Event", BASE_ARMOR_PACKET[0], qos=0)
+                self.assertEqual(state.get_events(), [], "base armor notice entered legacy automatic event queue")
+                state.set_round_config(current_round=2)
+                self.assertEqual(state.global_unit_status[f"{opponent}_base_status"], 0)
+                with self.assertRaisesRegex(ValueError, "局次"):
+                    change()
+                with self.assertRaisesRegex(ValueError, "正在同步新局"):
+                    change(expected_round=2)
+                publisher._publish_game_status(state.get_state())
+                self.assertEqual(change(expected_round=2), "published")
+                for param in ("", "1", None, False):
+                    with self.assertRaisesRegex(ValueError, "事件 13"):
+                        publisher.publish_event(13, param, expected_round=2)
 
     def test_heavy_buffer_failure_and_explicit_retry(self):
         state = StateManager()

@@ -41,6 +41,21 @@ async function operateOutpostStatus(page, values, capture) {
     await card.screenshot({ path: capture.replace(/\.png$/, `-outpost-${values.robot}-${values.step}.png`) });
 }
 
+async function operateBaseArmor(page, values, capture) {
+    const card = page.locator("#base-armor");
+    const feedback = card.locator("#base-armor-feedback");
+    if (values.action === "round") {
+        await setRound(page, values.nextRound, values.totalRounds);
+        await feedback.filter({ hasText: /^\s*$/ }).waitFor({ state: "attached" });
+    } else {
+        assert.equal(await page.locator(".robot-selector select").inputValue(), String(values.robot));
+        await card.getByLabel(values.team === "red" ? "红方" : "蓝方", { exact: true }).check();
+        await card.locator("#base-armor-open").click();
+        await feedback.filter({ hasText: values.feedback }).waitFor();
+    }
+    await card.screenshot({ path: capture.replace(/\.png$/, `-base-armor-${values.robot}-${values.step}.png`) });
+}
+
 async function operateRune(page, values, capture) {
     const card = page.locator(".rune-panel");
     const screenshot = capture.replace(/\.png$/, `-rune-${values.size}-${values.step || values.action}.png`);
@@ -89,6 +104,10 @@ async function operateRune(page, values, capture) {
 }
 
 async function operateForm(page, form, capture, values, mode) {
+    if (form === "base-armor") {
+        await operateBaseArmor(page, values, capture);
+        return;
+    }
     if (form === "heavy-buffer") {
         // Switching from an event with parameters must not reuse its old value.
         await page.locator("#outpost-event-id").selectOption("15");

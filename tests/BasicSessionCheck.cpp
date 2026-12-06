@@ -170,6 +170,7 @@ static void checkEvents()
     const domain::EventData blueWin{1, "1,101"}, redWin{1, "101,1"};
     const domain::EventData assemblySuccess{15, "0"}, assemblyTimeout{15, "2"};
     const domain::EventData heavyBuffer{14, std::nullopt}, heavyBufferEmpty{14, ""};
+    const domain::EventData baseArmor{13, std::nullopt}, baseArmorEmpty{13, ""};
     const auto &state = session.basicState();
     const auto historyIs = [&](std::initializer_list<domain::EventData> expected) {
         return std::equal(state.eventHistory.begin(), state.eventHistory.end(),
@@ -180,12 +181,14 @@ static void checkEvents()
     const auto eventsCleared = [&] {
         return !state.event.value && !state.lastElimination && !state.lastAssemblyResult
                && !state.receivedHeavyBufferEntry
+               && !state.receivedOpponentBaseArmorOpen
                && !state.lastDestroyedOutpost && !state.receivedOpponentOutpostStop
                && state.eventHistory.empty()
                && !state.lastOutpostEvent && !state.lastBaseEvent
                && !state.lastActivatedRune && !state.lastLargeRuneResult;
     };
     const auto sendAll = [&] {
+        source.send(baseArmor);
         source.send(heavyBuffer);
         source.send(assemblySuccess);
         source.send(blueWin);
@@ -222,6 +225,7 @@ static void checkEvents()
             "repeated stop notifications expired or changed other outpost reports");
     require(historyIs({red, redDestroyed, stopped, stoppedEmpty}), "outpost history lost order or parameter presence");
     source.send(identity, 3000);
+    source.send(baseArmor);
     source.send(heavyBuffer);
     source.send(assemblyTimeout);
     source.send(blueWin);
@@ -234,6 +238,7 @@ static void checkEvents()
             && !state.lastActivatedRune && !state.lastLargeRuneResult && !state.lastElimination && !state.lastAssemblyResult
             && !state.receivedHeavyBufferEntry,
             "stale identity accepted or cleared a notification");
+    require(!state.receivedOpponentBaseArmorOpen, "stale identity accepted an armor notification");
     source.send(identity);
     source.send(redBase, 5000);
     require(state.lastBaseEvent && state.lastBaseEvent->positionControl() == domain::PositionControl::BlueTemporary
@@ -358,6 +363,23 @@ static void checkEvents()
     require(state.receivedHeavyBufferEntry && state.lastAssemblyResult == domain::AssemblyResult::BufferExpired
             && historyIs({assemblySuccess, assemblyTimeout, heavyBuffer, heavyBufferEmpty, bufferExpired}),
             "buffer expiry overwrote entry history or was not independently displayed");
+    require(!state.receivedOpponentBaseArmorOpen, "other base or match reports fabricated armor opening");
+    const auto baseBeforeArmor = state.lastBaseEvent;
+    source.send(baseArmor, 5000);
+    require(state.receivedOpponentBaseArmorOpen && !state.event.stale && !state.event.value->param
+            && state.lastBaseEvent->event_id == baseBeforeArmor->event_id
+            && state.lastBaseEvent->param == baseBeforeArmor->param
+            && historyIs({assemblyTimeout, heavyBuffer, heavyBufferEmpty, bufferExpired, baseArmor}),
+            "armor notification expired or replaced base control");
+    source.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：护甲展开应无参数"));
+    require(state.receivedOpponentBaseArmorOpen
+            && historyIs({assemblyTimeout, heavyBuffer, heavyBufferEmpty, bufferExpired, baseArmor}),
+            "invalid armor payload changed valid latest notification or history");
+    source.send(baseArmorEmpty, 5000);
+    require(state.receivedOpponentBaseArmorOpen && !state.event.stale && state.event.value->param == ""
+            && session.diagnostic().isEmpty()
+            && historyIs({heavyBuffer, heavyBufferEmpty, bufferExpired, baseArmor, baseArmorEmpty}),
+            "explicit-empty armor notification lost presence, order or diagnostic recovery");
     game.current_round = 2;
     source.send(game);
     require(eventsCleared(), "changed round retained event");
@@ -384,6 +406,7 @@ static void checkEvents()
             && state.lastLargeRuneResult->activatedArms == 10 && state.lastLargeRuneResult->averageRings == "9.6"
             && state.lastAssemblyResult == domain::AssemblyResult::Success
             && state.receivedHeavyBufferEntry
+            && state.receivedOpponentBaseArmorOpen
             && state.lastElimination && state.lastElimination->victim.id == 1 && state.lastElimination->winner.id == 101,
             "evicting events also cleared an independent latest notification");
     identity.robot_id = 103;
@@ -410,6 +433,10 @@ static void checkEvents()
     source.send(heavyBuffer);
     require(state.receivedHeavyBufferEntry && historyIs({bufferExpired, heavyBuffer}),
             "new session did not record its own buffer-entry notification in arrival order");
+    require(!state.receivedOpponentBaseArmorOpen, "new session retained armor opening without a new event");
+    source.send(baseArmor);
+    require(state.receivedOpponentBaseArmorOpen && historyIs({bufferExpired, heavyBuffer, baseArmor}),
+            "new session did not accept its first armor notification");
 }
 
 static void checkRespawnStatus()

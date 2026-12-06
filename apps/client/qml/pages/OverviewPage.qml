@@ -425,6 +425,23 @@ ScrollView {
         }
         Label {
           Layout.fillWidth: true
+          objectName: "baseArmorEventStatus"
+          Accessible.id: objectName
+          text: "最近一次对方基地护甲展开 · " + root.viewModel.baseArmorEventStatus
+          font.bold: true
+          wrapMode: Text.Wrap
+        }
+        Label {
+          Layout.fillWidth: true
+          objectName: "baseArmorEventSummary"
+          Accessible.id: objectName
+          visible: text.length > 0
+          text: root.viewModel.baseArmorEventSummary
+          textFormat: Text.PlainText
+          wrapMode: Text.Wrap
+        }
+        Label {
+          Layout.fillWidth: true
           text: "本局比赛通知（最近 5 条，旧到新）"
           font.bold: true
           wrapMode: Text.Wrap

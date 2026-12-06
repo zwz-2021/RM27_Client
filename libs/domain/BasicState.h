@@ -28,6 +28,7 @@ struct BasicState {
     bool receivedHeavyBufferEntry = false;
     std::optional<Team> lastDestroyedOutpost;
     bool receivedOpponentOutpostStop = false;
+    bool receivedOpponentBaseArmorOpen = false;
     std::deque<EventData> eventHistory;
     std::optional<EventData> lastOutpostEvent;
     std::optional<EventData> lastBaseEvent;
@@ -49,6 +50,7 @@ struct BasicState {
         receivedHeavyBufferEntry = false;
         lastDestroyedOutpost.reset();
         receivedOpponentOutpostStop = false;
+        receivedOpponentBaseArmorOpen = false;
         eventHistory.clear();
         lastOutpostEvent.reset();
         lastBaseEvent.reset();

@@ -1,5 +1,34 @@
 # 模拟器与 Qt 客户端手动联测
 
+## 手测对方基地护甲展开通知（T-025）
+
+在仓库根目录打开两个 PowerShell。先打开 Docker Desktop（或准备本机3333端口的 Broker）。有旧模拟器时先运行 `.\simulator\scripts\stop.ps1`；首次缺依赖可先运行 `start.ps1 -Install`。
+
+```powershell
+# 窗口一：红方3号模拟器
+.\simulator\scripts\start.ps1 -CurrentRobotId 3
+# 窗口二：构建并启动步兵客户端
+.\scripts\run.ps1 -Configuration Release -ConfigFile configs/infantry.example.json
+```
+
+1. 打开[模拟器网页](http://127.0.0.1:8000)，确认当前机器人红3，自动演示关闭。等Qt工作台显示订阅就绪和ID3。
+2. 网页“基地血量与护甲通知”选**蓝方**，点“无100%防御增益 护甲未展开”，再点“无100%防御增益 护甲展开”。网页提示已提交；Qt“最近一次对方基地护甲展开”和本局历史末行都应显示**蓝方基地护甲展开**。
+3. 再点展开，应提示已展开、未重复发送，历史不增加。改选红方并展开，不应产生对方通知。选回蓝方，先未展开再展开，会新增一条；这是人工模拟新变化，没有自动推演赛事条件。
+4. 在“全局事件通知”另发一条基地阵地控制变化。Qt应分别保留护甲展开和基地阵地变化。连续发送其他已支持通知超过五条，历史最多五行，护甲独立最近值仍在。护甲按钮不会修改基地血量或阵地控制。
+5. 在“局次与流程”应用另一局，Qt应清空上一局通知；重新展开对方基地后只显示新局记录。可临时在Docker Desktop停止本次Broker，再从未展开状态尝试展开，网页应失败、状态不提交；重启Broker，等待身份和局次同步后再次展开应成功。操作前后始终使用同一席位。
+6. 复测蓝席：关闭红席Qt，将网页切换蓝103。复制配置并只改机器人编号：
+
+```powershell
+$blueInfantry = Get-Content -Raw configs/infantry.example.json | ConvertFrom-Json
+$blueInfantry.mqtt.robotId = 103
+$blueInfantry | ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8 configs/local-infantry-blue.json
+.\scripts\run.ps1 -Configuration Release -ConfigFile configs/local-infantry-blue.json
+```
+
+等ID103出现后选择**红方基地**重复步骤2–5，应显示“红方基地护甲展开”。如已有同名个人配置，请保留原配置并另选文件名。
+
+关闭Qt窗口，运行 `.\simulator\scripts\stop.ps1` 停止本次模拟器。自动检查入口：`.\simulator\.venv\Scripts\python.exe tests/check_base_armor.py --configuration Release`，需要测试依赖、Edge及可加载 `playwright-core` 的Node，准备方法见[启动指南](../../docs/planning/12_Build_and_Run.md)。该检查自行启动和回收临时服务，含两席、受控失败重试、坏包、断线和停止；不使用官方设备。
+
 ## 手测重装进入强制退出缓冲通知（T-025）
 
 在仓库根目录打开两个 PowerShell。首次使用先运行 `.\simulator\scripts\start.ps1 -Install`。准备本机 3333 端口的 MQTT Broker，或打开 Docker Desktop，让启动脚本创建 Broker；旧模拟器仍在运行时，先用 `stop.ps1` 停止后再启动新版本。

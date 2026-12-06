@@ -38,6 +38,7 @@ if (!hasSocketIo || !hasVue) {
         currentRobotId: 1, // 当前登录机器人 ID
         statusRobotId: 1,
         baseTeam: 'red',
+        baseArmorFeedback: '',
         outpostTeam: 'red',
         outpostHealthFeedback: '',
         outpostStatusFeedback: '',
@@ -590,6 +591,7 @@ if (!hasSocketIo || !hasVue) {
             this.connected = true;
             this.controlEventFeedback = '';
             this.outpostStatusFeedback = '';
+            this.baseArmorFeedback = '';
             this.runeFinishFeedback = '';
             this.simulationUiMessage = '';
             this.initCanvas();
@@ -609,6 +611,7 @@ if (!hasSocketIo || !hasVue) {
             this.controlEventBusy = false;
             this.outpostHealthFeedback = '与模拟器断开，暂不能修改前哨站血量';
             this.outpostStatusFeedback = '与模拟器断开，暂不能设置前哨站状态';
+            this.baseArmorFeedback = '与模拟器断开，暂不能设置基地护甲状态';
             this.controlEventFeedback = '与模拟器断开，暂不能触发事件';
             this.isEditingRuneMetrics = false;
             this.runeFinishFeedback = this.controlEventFeedback;
@@ -627,6 +630,7 @@ if (!hasSocketIo || !hasVue) {
                     this.robotModuleStatusDirty = false;
                     this.robotModuleFeedback = '';
                     this.outpostStatusFeedback = '';
+                    this.baseArmorFeedback = '';
                     this.statusRobotId = incomingRobotId;
                 }
                 this.currentRobotId = incomingRobotId;
@@ -637,6 +641,7 @@ if (!hasSocketIo || !hasVue) {
                 this.controlEventFeedback = '';
                 this.outpostHealthFeedback = '';
                 this.outpostStatusFeedback = '';
+                this.baseArmorFeedback = '';
                 this.runeFinishFeedback = '';
                 this.isEditingRuneMetrics = false;
             }
@@ -2077,11 +2082,16 @@ if (!hasSocketIo || !hasVue) {
             this.sendCommand('adjust_base_hp', { team: team, delta: delta });
         },
         setBaseProtocolState(team, overrides = {}) {
-            this.sendCommand('set_base_protocol_state', Object.assign({
-                team: team,
-                status: this.getBaseStatus(team),
-                shield: this.getBaseShield(team)
-            }, overrides));
+            const feedback = {
+                published: '对方基地护甲已展开，已提交事件 13',
+                own_team: '己方基地护甲已展开，本席无展开通知',
+                already_open: '护甲已处于展开状态，本次未触发事件',
+                updated: '基地模拟状态已设置，未触发事件'
+            };
+            this.submitEvent(Object.assign({
+                command: 'set_base_protocol_state', team,
+                expected_robot_id: this.currentRobotId
+            }, overrides), 'baseArmorFeedback', reply => feedback[reply.outcome]);
         },
         submitOutpostHp(command, fields) {
             this.submitEvent({ command, team: this.outpostTeam, ...fields }, 'outpostHealthFeedback',
@@ -2237,6 +2247,8 @@ if (!hasSocketIo || !hasVue) {
                     if (feedback === 'outpostHealthFeedback' && payload.team !== this.outpostTeam) return;
                     if (feedback === 'outpostStatusFeedback' &&
                         (payload.team !== this.outpostTeam || payload.expected_robot_id !== this.currentRobotId)) return;
+                    if (feedback === 'baseArmorFeedback' &&
+                        (payload.team !== this.baseTeam || payload.expected_robot_id !== this.currentRobotId)) return;
                     if (payload.command === 'finish_activate_rune' &&
                         (payload.team !== this.runeTeam || payload.rune_type !== this.runeType)) return;
                     if (error || !reply?.ok) {
@@ -2248,7 +2260,7 @@ if (!hasSocketIo || !hasVue) {
         },
         sendEvent(eventId = null, param = null) {
             const resolvedEventId = eventId === null ? this.eventCommand.event_id : eventId;
-            if ([1, 2, 3, 4, 5, 6, 7, 8, 12, 14, 15].includes(Number(resolvedEventId))) return;
+            if ([1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 15].includes(Number(resolvedEventId))) return;
             const resolvedParam = param === null ? this.eventCommand.param : param;
             this.eventCommand.event_id = Number(resolvedEventId);
             this.eventCommand.param = String(resolvedParam ?? '');
@@ -2798,6 +2810,7 @@ if (!hasSocketIo || !hasVue) {
     watch: {
         // 监听baseTeam变化，同步更新baseShieldForm
         baseTeam(newTeam) {
+            this.baseArmorFeedback = '';
             if (!this.isEditingBaseShieldForm) {
                 this.baseShieldForm.shield = this.getBaseShield(newTeam);
             }

@@ -238,6 +238,8 @@ void ClientSession::acceptEvent(const domain::EventData &event, qint64 receivedA
         basicState_.lastDestroyedOutpost = destroyedTeam;
     } else if (event.isOpponentOutpostStop()) {
         basicState_.receivedOpponentOutpostStop = true;
+    } else if (event.isOpponentBaseArmorOpen()) {
+        basicState_.receivedOpponentBaseArmorOpen = true;
     } else if (const auto result = event.largeRuneResult()) {
         basicState_.lastLargeRuneResult = result;
     } else if (const auto rune = event.activatedRune()) {

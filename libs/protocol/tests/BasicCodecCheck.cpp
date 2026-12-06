@@ -219,6 +219,19 @@ void checkEvents()
     check(decoded<domain::EventData>("Event", "080c1801").isOpponentOutpostStop(),
           "unrelated unknown fields do not change a valid stop notification");
 
+    // §2.2.7: event 13 is a no-argument notification, not a periodic base state.
+    for (auto hex : {"080d", "080d1200"}) {
+        const auto event = decoded<domain::EventData>("Event", hex);
+        check(event.isOpponentBaseArmorOpen() && event.param.has_value() == (QByteArray(hex) == "080d1200")
+              && !event.isBaseChange() && !event.isOpponentOutpostStop(),
+              "armor opening preserves optional presence and is separate from position control");
+        check(protocol::encode(event).payload == QByteArray::fromHex(hex), "preserve armor-opening bytes");
+    }
+    check(!protocol::encode(domain::EventData{13, "110"}).error.isEmpty(),
+          "armor opening cannot carry an invented base ID");
+    check(decoded<domain::EventData>("Event", "080d1801").isOpponentBaseArmorOpen(),
+          "unrelated future fields do not change a valid armor notification");
+
     // §2.2.7 defines no event-14 argument semantics; this slice accepts omitted/empty.
     for (auto hex : {"080e", "080e1200"}) {
         const auto event = decoded<domain::EventData>("Event", hex);
@@ -312,6 +325,7 @@ void checkEvents()
                      "0802", "08021200", "080212023130", "08021203313130",
                      "080c120131", "080c120120", "080c120100", "080c1000", "080c12001000", "080c1201",
                      "080e120131", "080e120120", "080e120100", "080e1000", "080e12001000", "080e10001200", "080e1201",
+                     "080d120131", "080d120120", "080d120100", "080d1000", "080d12001000", "080d10001200", "080d1201",
                      "08021203303131", "08021203313120", "0802120531312c3131", "0802100b", "080212033131",
                      "0805", "08061200", "0805120130", "0806120135",
                      "080612023031", "080512023120", "08051203312c32", "08051003", "0806120231",

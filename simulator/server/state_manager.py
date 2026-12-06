@@ -1878,6 +1878,11 @@ class StateManager:
             else:
                 next_round = max(1, min(int(current_round), next_total))
             if next_round != previous_round:
+                # Base armor is a per-round fixture. Do not carry an old open
+                # state into the next round or suppress its first notification.
+                for team in self.TEAM_NAMES:
+                    self.global_unit_status[f"{team}_base_status"] = 0
+                self.global_unit_status["base_status"] = 0
                 for team in self.stopped_outposts:
                     if self.global_unit_status[f"{team}_outpost_status"] == 2:
                         self.global_unit_status[f"{team}_outpost_status"] = 1
@@ -2029,20 +2034,41 @@ class StateManager:
 
             self.log("Referee", f"Set Stage Countdown: {previous} -> {next_value}")
 
-    def set_base_protocol_state(self, team="red", status=None, shield=None):
+    def set_base_protocol_state(self, team, status, shield, *, expected_round, expected_robot_id, notify_opened):
+        """Apply the base fixture only after its opponent-open notice is accepted."""
         with self.lock:
-            team_name = self._normalize_team(team)
+            if team not in self.TEAM_NAMES:
+                raise ValueError("请选择红方或蓝方基地")
+            if type(expected_round) is not int or expected_round != self.game_status["current_round"]:
+                raise ValueError("请核对当前局次后重新设置基地护甲")
+            if type(expected_robot_id) is not int or expected_robot_id != self.current_robot_id:
+                raise ValueError("请核对当前机器人身份后重新设置基地护甲")
+            if status is not None and type(status) is not int:
+                raise ValueError("基地模拟状态须为 0、1 或 2 的整数")
+            if shield is not None and type(shield) is not int:
+                raise ValueError("基地护盾模拟值须为整数")
+            status_value = None if status is None else self._check_basic_uint(status, "基地模拟状态", 2)
+            shield_value = None if shield is None else self._check_basic_uint(shield, "基地护盾模拟值")
+            team_name = team
             updates = []
+            result = "updated"
+
+            if status_value == 2:
+                if self.global_unit_status[f"{team_name}_base_status"] == 2:
+                    result = "already_open"
+                elif team_name != self._current_team_name():
+                    notify_opened(expected_round)
+                    result = "published"
+                else:
+                    result = "own_team"
 
             if status is not None:
-                status_value = max(0, int(status))
                 self.global_unit_status[f"{team_name}_base_status"] = status_value
                 if team_name == "red":
                     self.global_unit_status["base_status"] = status_value
                 updates.append(f"status={status_value}")
 
             if shield is not None:
-                shield_value = max(0, int(shield))
                 self.global_unit_status[f"{team_name}_base_shield"] = shield_value
                 if team_name == "red":
                     self.global_unit_status["base_shield"] = shield_value
@@ -2053,6 +2079,7 @@ class StateManager:
                     "Referee",
                     f"Set {team_name.upper()} base protocol fields: {', '.join(updates)}",
                 )
+            return result
 
     def start_air_support(self, team, mode="free", duration_sec=None):
         with self.lock:
