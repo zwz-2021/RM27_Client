@@ -2226,12 +2226,16 @@ if (!hasSocketIo || !hasVue) {
                 this.controlEventFeedback = '请分别选择被淘汰方和淘汰方';
                 return;
             }
-            const param = eventId === 14 ? '' : eventId === 1
+            const payload = { command: 'send_event', event_id: eventId };
+            const submitted = `已提交第 ${this.gameStatus.current_round} 局事件 ${eventId}`;
+            if (eventId === 14 || eventId === 16) {
+                const description = eventId === 14 ? '：重装战亡临时激活，进入强制退出缓冲期' : '';
+                this.submitEvent(payload, 'controlEventFeedback', submitted + description);
+                return;
+            }
+            payload.param = eventId === 1
                 ? `${this.eliminationVictim},${this.eliminationKiller}` : this.controlEventParam;
-            this.submitEvent({ command: 'send_event', event_id: eventId, param }, 'controlEventFeedback',
-                eventId === 14
-                    ? `已提交第 ${this.gameStatus.current_round} 局事件 14：重装战亡临时激活，进入强制退出缓冲期`
-                    : `已提交第 ${this.gameStatus.current_round} 局事件 ${eventId}，参数 ${param}`);
+            this.submitEvent(payload, 'controlEventFeedback', `${submitted}，参数 ${payload.param}`);
         },
         submitEvent(payload, feedback, success) {
             if (!socket.connected || this.controlEventBusy) return;
@@ -2260,7 +2264,7 @@ if (!hasSocketIo || !hasVue) {
         },
         sendEvent(eventId = null, param = null) {
             const resolvedEventId = eventId === null ? this.eventCommand.event_id : eventId;
-            if ([1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 15].includes(Number(resolvedEventId))) return;
+            if ([1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 15, 16].includes(Number(resolvedEventId))) return;
             const resolvedParam = param === null ? this.eventCommand.param : param;
             this.eventCommand.event_id = Number(resolvedEventId);
             this.eventCommand.param = String(resolvedParam ?? '');
@@ -2867,6 +2871,7 @@ if (!hasSocketIo || !hasVue) {
                 case 8:
                     return { label: '变更后的控制状态', options: { 1: '蓝方完全控制', 2: '红方临时控制' } };
                 case 14:
+                case 16:
                     return { label: '无需参数', options: { '': '无需参数' } };
                 case 15:
                     return { label: '装配结果', options: {

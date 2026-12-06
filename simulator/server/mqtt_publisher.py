@@ -55,7 +55,8 @@ TRIGGERED_EVENT_PARAMS = {
     8: ("1", "2"),
     15: tuple("012345678"),
 }
-TRIGGERED_EVENT_IDS = tuple(sorted((*TRIGGERED_EVENT_PARAMS, 1, 3, 12, 13, 14)))
+PARAMETERLESS_EVENT_IDS = (12, 13, 14, 16)
+TRIGGERED_EVENT_IDS = tuple(sorted((*TRIGGERED_EVENT_PARAMS, *PARAMETERLESS_EVENT_IDS, 1, 3)))
 # Appendix 2 lists these robot IDs; 2 and 102 are reserved.
 ELIMINATION_ROBOT_IDS = tuple(str(team + role) for team in (0, 100)
                               for role in (1, 3, 4, 5, 6, 7, 8, 9, 10, 11))
@@ -1194,9 +1195,9 @@ class MQTTPublisher:
                 if not isinstance(param, str) or param != "":
                     raise ValueError("事件 13 无参数")
                 raise ValueError("事件 13 请通过对应阵营的基地护甲状态触发")
-            elif event_id == 14:
+            elif event_id in PARAMETERLESS_EVENT_IDS:
                 if not isinstance(param, str) or param != "":
-                    raise ValueError("事件 14 未定义参数值，请省略参数或使用空字符串")
+                    raise ValueError(f"事件 {event_id} 未定义参数值，请省略参数或使用空字符串")
             elif param not in TRIGGERED_EVENT_PARAMS[event_id]:
                 raise ValueError(f"事件 {event_id} 的参数须为字符串：{'、'.join(TRIGGERED_EVENT_PARAMS[event_id])}")
             with self._status_publish_lock:
@@ -1261,7 +1262,7 @@ class MQTTPublisher:
 
     def _send_event(self, event_id, param):
         msg = base_pb.Event(event_id=event_id)
-        if event_id not in (12, 13, 14):
+        if event_id not in PARAMETERLESS_EVENT_IDS:
             msg.param = param
         # QoS 0 avoids replaying a failed click after Paho reconnects.
         result = self._publish("Event", msg.SerializeToString(), qos=0)

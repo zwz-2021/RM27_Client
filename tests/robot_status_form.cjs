@@ -108,6 +108,33 @@ async function operateForm(page, form, capture, values, mode) {
         await operateBaseArmor(page, values, capture);
         return;
     }
+    if (form === "module-installation") {
+        const event = page.locator("#outpost-event-id");
+        const feedback = page.locator("#outpost-event-feedback");
+        if (values.action === "round") {
+            await setRound(page, values.nextRound, values.totalRounds);
+            await feedback.filter({ hasText: /^\s*$/ }).waitFor({ state: "attached" });
+        } else {
+            if (values.checkForm) {
+                await page.locator("#legacy-event-id").fill("16");
+                await page.locator("#legacy-event-send:disabled").waitFor({ state: "attached" });
+                // Leave a value in a parameter-bearing event before switching.
+                await event.selectOption("15");
+                await page.locator("#outpost-event-param").selectOption("8");
+            }
+            await event.selectOption("16");
+            assert.equal(await event.locator("option:checked").innerText(), "42 mm 已安装");
+            await page.getByText("模拟裁判通知重装机器人成功安装模块化 42 mm 发射机构。无需参数。",
+                                 { exact: true }).waitFor();
+            await page.locator("#outpost-event-param").waitFor({ state: "hidden" });
+            await page.locator("#outpost-event-send").click();
+            await feedback.filter({ hasText: values.feedback }).waitFor();
+            if (!values.feedback.startsWith("MQTT")) assert.doesNotMatch(await feedback.innerText(), /参数/);
+        }
+        const screenshot = capture.replace(/\.png$/, "-module-installation-" + values.step + ".png");
+        await page.locator("#outpost-control-event").screenshot({ path: screenshot });
+        return;
+    }
     if (form === "heavy-buffer") {
         // Switching from an event with parameters must not reuse its old value.
         await page.locator("#outpost-event-id").selectOption("15");

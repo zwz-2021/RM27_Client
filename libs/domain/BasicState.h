@@ -26,6 +26,7 @@ struct BasicState {
     std::optional<Elimination> lastElimination;
     std::optional<AssemblyResult> lastAssemblyResult;
     bool receivedHeavyBufferEntry = false;
+    bool receivedModularLauncherInstalled = false;
     std::optional<Team> lastDestroyedOutpost;
     bool receivedOpponentOutpostStop = false;
     bool receivedOpponentBaseArmorOpen = false;
@@ -48,6 +49,7 @@ struct BasicState {
         lastElimination.reset();
         lastAssemblyResult.reset();
         receivedHeavyBufferEntry = false;
+        receivedModularLauncherInstalled = false;
         lastDestroyedOutpost.reset();
         receivedOpponentOutpostStop = false;
         receivedOpponentBaseArmorOpen = false;

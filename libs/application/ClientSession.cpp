@@ -234,6 +234,8 @@ void ClientSession::acceptEvent(const domain::EventData &event, qint64 receivedA
         basicState_.lastAssemblyResult = assembly;
     } else if (event.isHeavyBufferEntry()) {
         basicState_.receivedHeavyBufferEntry = true;
+    } else if (event.isModularLauncherInstalled()) {
+        basicState_.receivedModularLauncherInstalled = true;
     } else if (destroyedTeam) {
         basicState_.lastDestroyedOutpost = destroyedTeam;
     } else if (event.isOpponentOutpostStop()) {

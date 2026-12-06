@@ -358,6 +358,8 @@ QString validateEvent(const domain::EventData &value)
             reason = QStringLiteral("装配结果事件缺少 param");
         else if (!value.assemblyResult())
             reason = QStringLiteral("装配结果事件 param 应为字符串 0 至 8 中的一个数字");
+    } else if (value.event_id == 16 && !value.isModularLauncherInstalled()) {
+        reason = QStringLiteral("重装安装 42 mm 模块事件未定义非空参数");
     }
     if (reason.isEmpty()) return {};
 
@@ -423,19 +425,22 @@ DecodeResult parse(const QByteArray &payload)
         if (message.mechanism_id_size() != message.mechanism_time_sec_size())
             return {std::nullopt, QStringLiteral("机制编号与时间的数组长度不一致。")};
     } else if constexpr (std::is_same_v<Wire, wire::Event>) {
-        if (message.event_id() == 12 || message.event_id() == 13 || message.event_id() == 14 || message.event_id() == 15) {
+        const auto id = message.event_id();
+        if (id == 12 || id == 13 || id == 14 || id == 15 || id == 16) {
             // Protobuf keeps occurrences with the wrong wire type as unknown fields,
             // even if another occurrence has the expected type.
             const auto &unknown = message.GetReflection()->GetUnknownFields(message);
             for (int i = 0; i < unknown.field_count(); ++i) {
                 if (unknown.field(i).number() != wire::Event::kParamFieldNumber) continue;
-                const auto reason = message.event_id() == 12
+                const auto reason = id == 12
                     ? QStringLiteral("对方前哨站停转事件 param 类型错误，应为可省略的字符串。")
-                    : message.event_id() == 13
+                    : id == 13
                     ? QStringLiteral("对方基地护甲展开事件 param 类型错误，应为可省略的字符串。")
-                    : message.event_id() == 14
+                    : id == 14
                     ? QStringLiteral("重装进入强制退出缓冲期事件 param 类型错误，应为可省略的字符串。")
-                    : QStringLiteral("装配结果事件 param 类型错误，应为字符串。");
+                    : id == 15
+                    ? QStringLiteral("装配结果事件 param 类型错误，应为字符串。")
+                    : QStringLiteral("重装安装 42 mm 模块事件 param 类型错误，应为可省略的字符串。");
                 return {std::nullopt, reason};
             }
         }

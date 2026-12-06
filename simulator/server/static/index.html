@@ -201,6 +201,7 @@
                                 <option :value="8">蓝方基地阵地</option>
                                 <option :value="14">重装战亡临时激活，进入强制退出缓冲期</option>
                                 <option :value="15">装配结果通知</option>
+                                <option :value="16">42 mm 已安装</option>
                             </select>
                         </div>
                         <template v-if="controlEventId === 1">
@@ -220,6 +221,7 @@
                             </div>
                         </template>
                         <p v-else-if="controlEventId === 14" class="hint">本通知无需参数。模拟缓冲到期时，请另选“装配结果通知”的“缓冲期到期，装配流程强制结束”。</p>
+                        <p v-else-if="controlEventId === 16" class="hint">模拟裁判通知重装机器人成功安装模块化 42 mm 发射机构。无需参数。</p>
                         <div v-else class="control-line">
                             <label for="outpost-event-param">{{ controlEventParameters.label }}</label>
                             <select id="outpost-event-param" v-model="controlEventParam" :disabled="controlEventBusy" @change="controlEventFeedback = ''">
@@ -1129,12 +1131,12 @@
                         <input v-model="eventCommand.param" placeholder="字符串参数" @focus="isEditingEventCommand=true" @blur="isEditingEventCommand=false">
                     </div>
                     <div class="actions">
-                        <button id="legacy-event-send" @click="sendEvent()" :disabled="[1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 15].includes(Number(eventCommand.event_id))">发送事件</button>
+                        <button id="legacy-event-send" @click="sendEvent()" :disabled="[1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 15, 16].includes(Number(eventCommand.event_id))">发送事件</button>
                     </div>
                     <p v-if="Number(eventCommand.event_id) === 3" class="hint">事件 3 请在<a href="#rune-control">能量机关控制区</a>填写大机关结果并完成激活。</p>
                     <p v-if="Number(eventCommand.event_id) === 12" class="hint">事件 12 请在<a href="#outpost-health">前哨站状态区</a>选择阵营并设置停转。</p>
                     <p v-if="Number(eventCommand.event_id) === 13" class="hint">事件 13 请在<a href="#base-armor">基地护甲状态区</a>选择阵营并展开护甲。</p>
-                    <p v-if="[1, 2, 4, 5, 6, 7, 8, 14, 15].includes(Number(eventCommand.event_id))" class="hint">请在<a href="#outpost-control-event">全局事件通知</a>表单中触发该事件。</p>
+                    <p v-if="[1, 2, 4, 5, 6, 7, 8, 14, 15, 16].includes(Number(eventCommand.event_id))" class="hint">请在<a href="#outpost-control-event">全局事件通知</a>表单中触发该事件。</p>
                 </div>
             </section>
 

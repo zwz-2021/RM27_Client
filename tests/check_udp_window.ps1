@@ -31,6 +31,7 @@ function Write-WindowSnapshot {
                       'eliminationEventStatus', 'eliminationEventSummary',
                       'assemblyResultEventStatus', 'assemblyResultEventSummary',
                       'heavyBufferEventStatus', 'heavyBufferEventSummary',
+                      'moduleInstalledEventStatus', 'moduleInstalledEventSummary',
                       'eventHistorySummary',
                       'baseEventStatus', 'baseEventSummary', 'runeEventStatus', 'runeEventSummary',
                       'runeResultEventStatus', 'runeResultEventSummary')) {

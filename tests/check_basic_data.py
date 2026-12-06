@@ -176,6 +176,19 @@ def main():
             path.write_bytes(bytes.fromhex(wire))
             rejected = subprocess.run([str(executable), "--decode", "Event", str(path)], capture_output=True)
             require(rejected.returncode == 1, f"Malformed assembly result was accepted: {wire}")
+        # Event 16 has fixed wire examples independent of either generated codec.
+        for wire, expected in (("0810", {"event_id": 16}), ("08101200", {"event_id": 16, "param": ""})):
+            payload = bytes.fromhex(wire)
+            event = pb.Event.FromString(payload)
+            require(event.event_id == 16 and event.HasField("param") == ("param" in expected),
+                    "Installation notification: Python preserves optional presence")
+            require(event.SerializeToString() == payload, "Installation notification: Python preserves bytes")
+            path.write_bytes(payload)
+            require(inspect(executable, "Event", path) == expected, "Installation notification: C++ preserves fields")
+        for wire in ("0810120131", "0810120120", "0810120100", "08101000", "081012001000", "081010001200", "08101201"):
+            path.write_bytes(bytes.fromhex(wire))
+            rejected = subprocess.run([str(executable), "--decode", "Event", str(path)], capture_output=True)
+            require(rejected.returncode == 1, f"Malformed installation notification was accepted: {wire}")
         cpp_expected = {
             "Event": {"event_id": 6, "param": "1"},
             "GameStatus": {"current_stage": 4, "stage_countdown_sec": -1, "is_paused": False,

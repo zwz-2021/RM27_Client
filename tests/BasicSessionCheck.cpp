@@ -171,6 +171,7 @@ static void checkEvents()
     const domain::EventData assemblySuccess{15, "0"}, assemblyTimeout{15, "2"};
     const domain::EventData heavyBuffer{14, std::nullopt}, heavyBufferEmpty{14, ""};
     const domain::EventData baseArmor{13, std::nullopt}, baseArmorEmpty{13, ""};
+    const domain::EventData moduleInstalled{16, std::nullopt}, moduleInstalledEmpty{16, ""};
     const auto &state = session.basicState();
     const auto historyIs = [&](std::initializer_list<domain::EventData> expected) {
         return std::equal(state.eventHistory.begin(), state.eventHistory.end(),
@@ -180,7 +181,7 @@ static void checkEvents()
     };
     const auto eventsCleared = [&] {
         return !state.event.value && !state.lastElimination && !state.lastAssemblyResult
-               && !state.receivedHeavyBufferEntry
+               && !state.receivedHeavyBufferEntry && !state.receivedModularLauncherInstalled
                && !state.receivedOpponentBaseArmorOpen
                && !state.lastDestroyedOutpost && !state.receivedOpponentOutpostStop
                && state.eventHistory.empty()
@@ -188,6 +189,7 @@ static void checkEvents()
                && !state.lastActivatedRune && !state.lastLargeRuneResult;
     };
     const auto sendAll = [&] {
+        source.send(moduleInstalled);
         source.send(baseArmor);
         source.send(heavyBuffer);
         source.send(assemblySuccess);
@@ -225,6 +227,7 @@ static void checkEvents()
             "repeated stop notifications expired or changed other outpost reports");
     require(historyIs({red, redDestroyed, stopped, stoppedEmpty}), "outpost history lost order or parameter presence");
     source.send(identity, 3000);
+    source.send(moduleInstalled);
     source.send(baseArmor);
     source.send(heavyBuffer);
     source.send(assemblyTimeout);
@@ -239,6 +242,7 @@ static void checkEvents()
             && !state.receivedHeavyBufferEntry,
             "stale identity accepted or cleared a notification");
     require(!state.receivedOpponentBaseArmorOpen, "stale identity accepted an armor notification");
+    require(!state.receivedModularLauncherInstalled, "stale identity accepted an installation notification");
     source.send(identity);
     source.send(redBase, 5000);
     require(state.lastBaseEvent && state.lastBaseEvent->positionControl() == domain::PositionControl::BlueTemporary
@@ -380,6 +384,31 @@ static void checkEvents()
             && session.diagnostic().isEmpty()
             && historyIs({heavyBuffer, heavyBufferEmpty, bufferExpired, baseArmor, baseArmorEmpty}),
             "explicit-empty armor notification lost presence, order or diagnostic recovery");
+    domain::RobotModuleData modules;
+    modules.modular_42mm = 1;
+    modules.big_shooter = 1;
+    source.send(modules);
+    require(!state.receivedModularLauncherInstalled,
+            "module status or prior assembly reports fabricated an installation notification");
+    modules.modular_42mm = 0;
+    modules.big_shooter = 0;
+    source.send(modules);
+    source.send(moduleInstalled, 5000);
+    require(state.receivedModularLauncherInstalled && !state.event.stale && !state.event.value->param
+            && state.lastAssemblyResult == domain::AssemblyResult::BufferExpired
+            && state.robotModule.value && state.robotModule.value->modular_42mm == 0
+            && state.robotModule.value->big_shooter == 0
+            && historyIs({heavyBufferEmpty, bufferExpired, baseArmor, baseArmorEmpty, moduleInstalled}),
+            "installation notification expired or replaced an independent result or module status");
+    source.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：重装安装 42 mm 模块事件未定义非空参数"));
+    require(state.receivedModularLauncherInstalled
+            && historyIs({heavyBufferEmpty, bufferExpired, baseArmor, baseArmorEmpty, moduleInstalled}),
+            "invalid installation payload changed valid latest notification or history");
+    source.send(moduleInstalledEmpty, 5000);
+    require(state.receivedModularLauncherInstalled && !state.event.stale && state.event.value->param == ""
+            && session.diagnostic().isEmpty()
+            && historyIs({bufferExpired, baseArmor, baseArmorEmpty, moduleInstalled, moduleInstalledEmpty}),
+            "explicit-empty installation notification lost presence, order or diagnostic recovery");
     game.current_round = 2;
     source.send(game);
     require(eventsCleared(), "changed round retained event");
@@ -405,7 +434,7 @@ static void checkEvents()
             && state.lastActivatedRune == domain::RuneSize::Small && state.lastLargeRuneResult
             && state.lastLargeRuneResult->activatedArms == 10 && state.lastLargeRuneResult->averageRings == "9.6"
             && state.lastAssemblyResult == domain::AssemblyResult::Success
-            && state.receivedHeavyBufferEntry
+            && state.receivedHeavyBufferEntry && state.receivedModularLauncherInstalled
             && state.receivedOpponentBaseArmorOpen
             && state.lastElimination && state.lastElimination->victim.id == 1 && state.lastElimination->winner.id == 101,
             "evicting events also cleared an independent latest notification");
@@ -437,6 +466,10 @@ static void checkEvents()
     source.send(baseArmor);
     require(state.receivedOpponentBaseArmorOpen && historyIs({bufferExpired, heavyBuffer, baseArmor}),
             "new session did not accept its first armor notification");
+    require(!state.receivedModularLauncherInstalled, "new session retained the previous installation notification");
+    source.send(moduleInstalled);
+    require(state.receivedModularLauncherInstalled && historyIs({bufferExpired, heavyBuffer, baseArmor, moduleInstalled}),
+            "new session did not accept its first installation notification");
 }
 
 static void checkRespawnStatus()

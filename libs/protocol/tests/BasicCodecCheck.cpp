@@ -263,6 +263,18 @@ void checkEvents()
     check(decoded<domain::EventData>("Event", "080f1201301801").assemblyResult() == Assembly::Success,
           "ignore unrelated future fields on an assembly result");
 
+    // §2.2.7 defines no argument semantics for event 16.
+    for (auto hex : {"0810", "08101200"}) {
+        const auto event = decoded<domain::EventData>("Event", hex);
+        check(event.isModularLauncherInstalled() && event.param.has_value() == (QByteArray(hex) == "08101200")
+              && !event.assemblyResult(), "installation notification preserves optional presence");
+        check(protocol::encode(event).payload == QByteArray::fromHex(hex), "preserve installation notification bytes");
+    }
+    check(!protocol::encode(domain::EventData{16, "1"}).error.isEmpty(),
+          "installation notification cannot carry an invented robot ID");
+    check(decoded<domain::EventData>("Event", "08101801").isModularLauncherInstalled(),
+          "unrelated future fields do not change a valid installation notification");
+
     // §2.2.7 supplies "10,9.6"; the remaining fixed bytes exercise scoring boundaries.
     const struct ResultFixture { const char *hex; const char *param; unsigned arms; const char *rings; } results[] = {
         {"0803120631302c392e36", "10,9.6", 10, "9.6"},
@@ -335,6 +347,7 @@ void checkEvents()
                      "080412023220", "08041203312c32", "08041001", "0804120231",
                      "080f", "080f1200", "080f120139", "080f12022d31", "080f12023030", "080f1201321002",
                      "080f1002", "080f12023220", "080f1203efbc92", "080f1201",
+                     "0810120131", "0810120120", "0810120100", "08101000", "081012001000", "081010001200", "08101201",
                      "0803", "08031200", "08031005", "08031203352c", "08031203342c31", "08031204352c3131",
                      "08031218352c31302e30303030303030303030303030303030303031", // above 10
                      "08031217352c2e3939393939393939393939393939393939393939", // below 1

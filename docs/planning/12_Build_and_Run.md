@@ -4,6 +4,8 @@
 
 开发遵守根目录 [AGENTS.md](../../AGENTS.md)，固定使用 `docs/rules/` 的现有文档。
 
+**重装模块安装成功通知。** 红 3 模拟器和步兵客户端就绪后，在网页“全局事件通知”选择事件 16，点“触发一次事件”。工作台的独立最近值和本局历史应出现安装成功通知。切到新局后可再次触发。[红蓝席位、混排、重试和停止步骤](../../simulator/scripts/README.md#手测重装模块安装成功通知t-025)。双席自动复验用 `.\simulator\.venv\Scripts\python.exe tests/check_module_installation.py --configuration Release`，浏览器环境见下方说明。
+
 **对方基地护甲展开通知。** 启动红3模拟器和步兵客户端，在网页“基地血量与护甲通知”选择蓝方，先设置“护甲未展开”再设置“护甲展开”。Qt 的独立最近值和本局历史应显示“蓝方基地护甲展开”，重复展开不会新增记录。蓝103按红方基地测试。[启动、换局、失败重试与停止步骤](../../simulator/scripts/README.md#手测对方基地护甲展开通知t-025)。完整双席自动复验用 `.\simulator\.venv\Scripts\python.exe tests/check_base_armor.py --configuration Release`，浏览器环境同下方说明。
 
 **重装进入强制退出缓冲通知。** 正常启动红 3 模拟器与步兵客户端，在“全局事件通知”选择同名事件并触发，再发送装配结果“缓冲期到期，装配流程强制结束”。Qt 应保留两条独立通知，换局清空；本段不自行倒计时。包含蓝席配置和正常停止的[完整手动步骤](../../simulator/scripts/README.md#手测重装进入强制退出缓冲通知t-025)。自动复验仍用 `tests/check_outpost_stopped.py --configuration Release --browser`。

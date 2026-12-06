@@ -1,5 +1,31 @@
 # 模拟器与 Qt 客户端手动联测
 
+## 手测重装模块安装成功通知（T-025）
+
+在仓库根目录打开两个 PowerShell。准备本机 3333 端口的 MQTT Broker，或打开 Docker Desktop。已有用旧代码启动的模拟器时，先用 `.\simulator\scripts\stop.ps1` 停止。首次缺依赖时执行 `.\simulator\scripts\start.ps1 -Install`。
+
+```powershell
+# 窗口一：启动红 3 模拟器
+.\simulator\scripts\start.ps1 -CurrentRobotId 3
+# 窗口二：构建并启动步兵客户端
+.\scripts\run.ps1 -Configuration Release -ConfigFile configs/infantry.example.json
+```
+
+1. 打开[模拟器网页](http://127.0.0.1:8000)，保持自动演示关闭。等 Qt 工作台显示“订阅就绪”和 ID 3。
+2. 找到网页的“全局事件通知”，选择 **42 mm 已安装**（事件 16），点“触发一次事件”。网页应显示已提交本局事件 16。在 Qt 工作台向下滚动到赛事通知，“最近一次重装安装 42 mm 模块”和本局历史末行应显示 **重装机器人成功安装模块化 42 mm 发射机构**。记录中没有阵营或机器人编号。
+3. 另发一条装配结果，再发数条不同通知，检查历史始终最多五条。安装成功通知移出历史后，独立最近值仍保留。每次等待网页回执和 Qt 更新后再发下一条。
+4. 在“局次与流程”应用另一局。旧通知和历史应清空，等新一局同步后重新触发，历史应只显示新通知。可停掉本轮专用的 Broker，再点触发，网页应提示失败。恢复 Broker，等待客户端订阅、身份和局次重新就绪，再点即可重试。
+5. 复测蓝方时，关闭 Qt，将网页当前机器人切换到蓝 103，再用单独配置启动。以下示例使用新配置名，如该文件已存在，请换一个名字。
+
+```powershell
+$blueInfantry = Get-Content -Raw configs/infantry.example.json | ConvertFrom-Json
+$blueInfantry.mqtt.robotId = 103
+$blueInfantry | ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8 configs/local-infantry-blue-install.json
+.\scripts\run.ps1 -Configuration Release -ConfigFile configs/local-infantry-blue-install.json
+```
+
+等工作台匹配 ID 103 后重复步骤 2–4，应看到相同文字。测试完关闭 Qt，运行 `.\simulator\scripts\stop.ps1` 停止本轮启动的模拟器。自动复验入口为 `.\simulator\.venv\Scripts\python.exe tests/check_module_installation.py --configuration Release`，依赖、Edge 及 `playwright-core` 准备方式见[启动指南](../../docs/planning/12_Build_and_Run.md)。
+
 ## 手测对方基地护甲展开通知（T-025）
 
 在仓库根目录打开两个 PowerShell。先打开 Docker Desktop（或准备本机3333端口的 Broker）。有旧模拟器时先运行 `.\simulator\scripts\stop.ps1`；首次缺依赖可先运行 `start.ps1 -Install`。

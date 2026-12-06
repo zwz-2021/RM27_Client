@@ -391,6 +391,23 @@ ScrollView {
         }
         Label {
           Layout.fillWidth: true
+          objectName: "moduleInstalledEventStatus"
+          Accessible.id: objectName
+          text: "最近一次重装安装 42 mm 模块 · " + root.viewModel.moduleInstalledEventStatus
+          font.bold: true
+          wrapMode: Text.Wrap
+        }
+        Label {
+          Layout.fillWidth: true
+          objectName: "moduleInstalledEventSummary"
+          Accessible.id: objectName
+          visible: text.length > 0
+          text: root.viewModel.moduleInstalledEventSummary
+          textFormat: Text.PlainText
+          wrapMode: Text.Wrap
+        }
+        Label {
+          Layout.fillWidth: true
           objectName: "destroyedOutpostEventStatus"
           Accessible.id: objectName
           text: "最近一次前哨站被摧毁 · " + root.viewModel.destroyedOutpostEventStatus

@@ -67,6 +67,8 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString eliminationEventSummary READ eliminationEventSummary NOTIFY basicStateChanged)
     Q_PROPERTY(QString assemblyResultEventStatus READ assemblyResultEventStatus NOTIFY basicStateChanged)
     Q_PROPERTY(QString assemblyResultEventSummary READ assemblyResultEventSummary NOTIFY basicStateChanged)
+    Q_PROPERTY(QString moduleInstalledEventStatus READ moduleInstalledEventStatus NOTIFY basicStateChanged)
+    Q_PROPERTY(QString moduleInstalledEventSummary READ moduleInstalledEventSummary NOTIFY basicStateChanged)
     Q_PROPERTY(QString heavyBufferEventStatus READ heavyBufferEventStatus NOTIFY basicStateChanged)
     Q_PROPERTY(QString heavyBufferEventSummary READ heavyBufferEventSummary NOTIFY basicStateChanged)
     Q_PROPERTY(QString destroyedOutpostEventStatus READ destroyedOutpostEventStatus NOTIFY basicStateChanged)
@@ -158,6 +160,8 @@ public:
     QString eliminationEventSummary() const;
     QString assemblyResultEventStatus() const;
     QString assemblyResultEventSummary() const;
+    QString moduleInstalledEventStatus() const;
+    QString moduleInstalledEventSummary() const;
     QString heavyBufferEventStatus() const;
     QString heavyBufferEventSummary() const;
     QString destroyedOutpostEventStatus() const;

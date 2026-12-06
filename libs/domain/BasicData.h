@@ -193,6 +193,11 @@ struct EventData {
         return event_id == 13 && (!param || param->empty());
     }
 
+    bool isModularLauncherInstalled() const
+    {
+        return event_id == 16 && (!param || param->empty());
+    }
+
     std::optional<LargeRuneResult> largeRuneResult() const;
 
     std::optional<RuneSize> activatedRune() const
