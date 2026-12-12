@@ -247,8 +247,7 @@ if (!hasSocketIo || !hasVue) {
             robot_type: 1,
             performance_system_shooter: 1,
             performance_system_chassis: 1,
-            level: 1,
-            max_chassis_energy: 120
+            level: 1
         },
         robotStaticStatusForm: {
             connection_state: 1,
@@ -258,8 +257,7 @@ if (!hasSocketIo || !hasVue) {
             robot_type: 1,
             performance_system_shooter: 1,
             performance_system_chassis: 1,
-            level: 1,
-            max_chassis_energy: 120
+            level: 1
         },
         robotStaticStatusDirty: false,
         robotStaticLimits: [
@@ -267,7 +265,8 @@ if (!hasSocketIo || !hasVue) {
             { key: 'max_heat', label: '热量上限', id: 'robot-static-max-heat' },
             { key: 'heat_cooldown_rate', label: '每秒冷却', id: 'robot-static-heat-cooldown-rate', float: true },
             { key: 'max_power', label: '最大功率（W）', id: 'robot-static-max-power' },
-            { key: 'max_buffer_energy', label: '最大缓冲能量（J）', id: 'robot-static-max-buffer-energy' }
+            { key: 'max_buffer_energy', label: '最大缓冲能量（J）', id: 'robot-static-max-buffer-energy' },
+            { key: 'max_chassis_energy', label: '最大底盘能量', id: 'robot-static-max-chassis-energy' }
         ],
         robotLimitDrafts: {}, // An empty string explicitly omits the corresponding field.
         robotStaticFeedback: '',
@@ -1461,8 +1460,7 @@ if (!hasSocketIo || !hasVue) {
                 robot_type: Number(state.robot_type ?? ((state.robot_id ?? this.currentRobotId ?? 1) % 100)),
                 performance_system_shooter: Number(state.performance_system_shooter ?? 1),
                 performance_system_chassis: Number(state.performance_system_chassis ?? 1),
-                level: Number(state.level ?? 1),
-                max_chassis_energy: Number(state.max_chassis_energy ?? 120)
+                level: Number(state.level ?? 1)
             });
             // Vue's deep watcher runs on the next tick. Keep the guard set
             // until that watcher has observed this programmatic synchronization.
@@ -1505,8 +1503,7 @@ if (!hasSocketIo || !hasVue) {
                 && Number(state.robot_type ?? ((state.robot_id ?? this.currentRobotId ?? 1) % 100)) === Number(this.robotStaticStatusForm.robot_type)
                 && Number(state.performance_system_shooter ?? 1) === Number(this.robotStaticStatusForm.performance_system_shooter)
                 && Number(state.performance_system_chassis ?? 1) === Number(this.robotStaticStatusForm.performance_system_chassis)
-                && Number(state.level ?? 1) === Number(this.robotStaticStatusForm.level)
-                && Number(state.max_chassis_energy ?? 120) === Number(this.robotStaticStatusForm.max_chassis_energy);
+                && Number(state.level ?? 1) === Number(this.robotStaticStatusForm.level);
         },
         isRobotDynamicStatusFormEqual(state = {}) {
             return Number(state.current_health ?? 600) === Number(this.robotDynamicStatusForm.current_health)

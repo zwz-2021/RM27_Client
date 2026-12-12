@@ -1106,9 +1106,8 @@ class MQTTPublisher:
             msg.max_power = static_status["max_power"]
         if "max_buffer_energy" in static_status:
             msg.max_buffer_energy = static_status["max_buffer_energy"]
-        msg.max_chassis_energy = max(
-            0, int(static_status.get("max_chassis_energy", 120))
-        )
+        if "max_chassis_energy" in static_status:
+            msg.max_chassis_energy = static_status["max_chassis_energy"]
         receipt = self._publish("RobotStaticStatus", msg.SerializeToString())
         if msg.robot_id != self.current_robot_id or receipt is None or receipt.rc != mqtt.MQTT_ERR_SUCCESS:
             self._static_identity_receipt = None

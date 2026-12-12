@@ -363,9 +363,8 @@ class StateManager:
             "performance_system_shooter": 1,
             "performance_system_chassis": 1,
             "level": 1,
-            "max_chassis_energy": 120,
         }
-
+        # §2.2.10 gives no opening max_chassis_energy for any role.
         if state["robot_type"] in self.OPENING_MAX_HEALTH:
             state["max_health"] = self.OPENING_MAX_HEALTH[state["robot_type"]]
         if state["robot_type"] in self.OPENING_HEAT:
@@ -1391,7 +1390,6 @@ class StateManager:
         self._check_basic_status_fields(source, (
             "connection_state", "field_state", "alive_state", "robot_id", "robot_type",
             "performance_system_shooter", "performance_system_chassis", "level",
-            "max_chassis_energy",
         ), ())
         with self.lock:
             current_robot_id = int(self.current_robot_id or 1)
@@ -1428,7 +1426,8 @@ class StateManager:
                 source.get("level", normalized["level"]), 1
             )
             for key, label in (("max_health", "血量上限"), ("max_heat", "热量上限"),
-                               ("max_power", "最大功率（W）"), ("max_buffer_energy", "最大缓冲能量（J）")):
+                               ("max_power", "最大功率（W）"), ("max_buffer_energy", "最大缓冲能量（J）"),
+                               ("max_chassis_energy", "最大底盘能量")):
                 if key not in source:
                     continue
                 if source[key] is None:
@@ -1441,9 +1440,6 @@ class StateManager:
                     normalized.pop("heat_cooldown_rate", None)
                 else:
                     normalized["heat_cooldown_rate"] = self._check_heat_cooldown_rate(rate)
-            normalized["max_chassis_energy"] = self._normalize_robot_status_uint(
-                source.get("max_chassis_energy", normalized["max_chassis_energy"]), 120
-            )
             if normalized["alive_state"] == 2:
                 self.dead_fixture_robots.add(current_robot_id)
             elif normalized["alive_state"] == 1 and current_robot_id in self.dead_fixture_robots:

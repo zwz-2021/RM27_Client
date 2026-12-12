@@ -118,13 +118,15 @@ async function operateForm(page, form, capture, values, mode) {
         assert.equal(await input.inputValue(), String(values.joules));
         return;
     }
-    if (["max-health", "max-heat", "heat-cooldown-rate", "max-power", "max-buffer-energy"].includes(form)) {
+    if (["max-health", "max-heat", "heat-cooldown-rate", "max-power", "max-buffer-energy", "max-chassis-energy"].includes(form)) {
         const id = `robot-static-${form}`;
         const input = page.locator(`#${id}`);
         if (form === "max-power") {
             assert.equal(await page.locator(`label[for="${id}"]`).innerText(), "最大功率（W）");
         } else if (form === "max-buffer-energy") {
             assert.equal(await page.locator(`label[for="${id}"]`).innerText(), "最大缓冲能量（J）");
+        } else if (form === "max-chassis-energy") {
+            assert.equal(await page.locator(`label[for="${id}"]`).innerText(), "最大底盘能量");
         }
         const feedback = page.locator("#robot-static-feedback");
         if (values.round) {

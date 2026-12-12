@@ -46,9 +46,20 @@ static void checkHeatSamples()
     const auto received = stat.receivedAtMs;
     emit source.diagnosticReceived(QStringLiteral("RobotStaticStatus 坏包"));
     require(stat.value && stat.value->max_heat == 40 && stat.value->heat_cooldown_rate == 12.375f
-                && stat.value->max_power == 45 && stat.value->max_buffer_energy == 53 && stat.receivedAtMs == received,
+                && stat.value->max_power == 45 && stat.value->max_buffer_energy == 53
+                && stat.value->max_chassis_energy == 137 && stat.receivedAtMs == received,
             "diagnostic or dynamic reading refreshed the static sample");
     const auto dynamicTime = dynamic.receivedAtMs;
+    identity.max_chassis_energy = 0;
+    source.send(identity);
+    require(stat.value && stat.value->max_chassis_energy == 0, "explicit zero chassis limit was lost");
+    identity.max_chassis_energy.reset();
+    source.send(identity);
+    require(stat.value && !stat.value->max_chassis_energy && stat.value->max_power == 45
+                && stat.value->max_buffer_energy == 53 && dynamic.value
+                && dynamic.value->current_buffer_energy == 27 && dynamic.receivedAtMs == dynamicTime,
+            "omitting max_chassis_energy retained zero or modified adjacent samples");
+    identity.max_chassis_energy = 137;
     identity.max_buffer_energy = 0;
     source.send(identity);
     require(stat.value && stat.value->max_buffer_energy == 0 && dynamic.value && dynamic.value->current_buffer_energy == 27,

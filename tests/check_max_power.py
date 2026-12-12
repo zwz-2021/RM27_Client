@@ -1,4 +1,4 @@
-"""AT-019: verify static power and buffer energy in Edge, MQTT and both Qt seats."""
+"""AT-019: verify power, buffer energy and the raw chassis limit in Edge, MQTT and both Qt seats."""
 from check_hevc_decode import json_file
 from check_max_heat import intervals, pattern, static_pattern
 from check_mqtt_receive import require
@@ -17,15 +17,19 @@ def buffer_pattern(joules):
     return pattern("最大缓冲能量", None if joules is None else f"{joules} J")
 
 
+def limits(watts, joules, chassis):
+    raw = "—" if chassis is None else chassis
+    return power_pattern(watts) + r"\s+" + buffer_pattern(joules) + rf"\s+最大底盘能量\s+{raw}(?=\r?\n|$)"
+
+
 def static_readings(fields):
     return (static_pattern(fields["max_heat"], format(fields["heat_cooldown_rate"], "g")) + r"\s+"
-            + power_pattern(fields.get("max_power")) + r"\s+"
-            + buffer_pattern(fields.get("max_buffer_energy"))
-            + rf"\s+最大底盘能量\s+{fields['max_chassis_energy']}(?=\s|$)")
+            + limits(fields.get("max_power"), fields.get("max_buffer_energy"), fields.get("max_chassis_energy")))
 
 
 def dynamic_readings(wire):
     sample = RobotDynamicStatus.FromString(bytes.fromhex(wire))
+    require(sample.reserved == 0, "Static energy leaked into reserved dynamic field 4")
     return tuple(getattr(sample, key) if sample.HasField(key) else None
                  for key in ("current_heat", "current_buffer_energy"))
 
@@ -53,10 +57,12 @@ async def verify_seat(robot, configuration, directory, broker, port, packets):
                 start = len(packets)
                 wire = await received(start, STATIC, lambda data: static_fields(data).get("robot_id") == robot)
                 opening = static_fields(wire)
-                require(opening.get("max_power") == 45 and opening.get("max_buffer_energy") == 60,
+                require(opening.get("max_power") == 45 and opening.get("max_buffer_energy") == 60
+                        and "max_chassis_energy" not in opening,
                         f"Unexpected opening limits: {opening}")
                 await browser("max-power", {"expected": 45})
                 await browser("max-buffer-energy", {"expected": 60})
+                await browser("max-chassis-energy", {"expected": None})
                 await received(start, DYNAMIC, lambda data: dynamic_readings(data) == (0, 60))
                 await window.observe("opening infantry limits", staticSummary=static_readings(opening),
                                      dynamicSummary=r"当前缓冲能量\s+60 J\s")
@@ -73,11 +79,13 @@ async def verify_seat(robot, configuration, directory, broker, port, packets):
 
                 async def check_saved(field, label, value, *, reset=False, **options):
                     await browser(field.replace("_", "-"), {"expected": value, **options})
-                    expected = opening if reset else saved
-                    if value is None:
-                        del expected[field]
+                    if reset:
+                        require(opening.get(field) == value, f"Unexpected opening value for {field}")
+                    elif value is None:
+                        del saved[field]
                     else:
-                        expected[field] = value
+                        saved[field] = value
+                    expected = opening if reset else saved
                     snapshot = await state()
                     require(snapshot["robotStaticStatus"] == expected, f"{label}: unexpected static fields")
                     cursor = len(packets)
@@ -93,7 +101,8 @@ async def verify_seat(robot, configuration, directory, broker, port, packets):
 
                 # Test field 13 below the current 27 J as well as above it.
                 for field, first, corrected, next_value, round_no in (
-                        ("max_power", 75, 65, 80, 2), ("max_buffer_energy", 19, 47, 52, 1)):
+                        ("max_power", 75, 65, 80, 2), ("max_buffer_energy", 19, 47, 52, 3),
+                        ("max_chassis_energy", 300, 91, 138, 1)):
                     await check_saved(field, f"edit only {field}", first, edit=str(first))
                     await check_saved(field, f"{field} explicit zero", 0, edit="0", capture="zero")
                     await check_saved(field, f"omit {field}", None, edit="", capture="omitted")
@@ -112,7 +121,7 @@ async def verify_seat(robot, configuration, directory, broker, port, packets):
                 await command("start")
                 await received(new_round, "GameStatus",
                                lambda data: GameStatus.FromString(bytes.fromhex(data)).current_round == 2)
-                await check_saved("max_buffer_energy", "next round restores opening samples", 60, reset=True)
+                await check_saved("max_chassis_energy", "next round restores opening samples", None, reset=True)
                 stat = intervals(packets[start:], STATIC)
                 dyn = intervals(packets[start:], DYNAMIC)
                 require(len(stat) >= 10 and all(.75 <= sec <= 1.5 for sec in stat), f"Static timing: {stat}")
@@ -133,27 +142,37 @@ async def verify_seat(robot, configuration, directory, broker, port, packets):
         await inject(identity + "6001604b")
         await window.observe("last valid power wins", staticSummary=power_pattern(75))
 
-        def limits(watts, joules):
-            return power_pattern(watts) + r"\s+" + buffer_pattern(joules) + r"\s+最大底盘能量\s+137(?=\s|$)"
-
         for suffix, joules in (("6800", 0), ("", None), ("683c", 60)):
             await inject(identity + "604b" + suffix + "708901")
-            await window.observe(f"literal buffer limit {joules}", staticSummary=limits(75, joules))
+            await window.observe(f"literal buffer limit {joules}", staticSummary=limits(75, joules, 137))
         for bad, reason in (("6a0101", "第 13 字段"), ("6880", "格式错误"),
                             ("6880808080106801", "第 13 字段")):
             await inject(identity + "6001" + bad)
-            await window.observe(f"reject {bad}", staticSummary=limits(75, 60),
+            await window.observe(f"reject {bad}", staticSummary=limits(75, 60, 137),
                                  diagnosticLabel=rf"RobotStaticStatus.*坏包.*{reason}")
         await inject(identity + "604b68016813708901")
-        await window.observe("last valid buffer limit wins", staticSummary=limits(75, 19))
-        await inject({3: "2067", 103: "2003"}[robot] + "60016801")
+        await window.observe("last valid buffer limit wins", staticSummary=limits(75, 19, 137))
+
+        for suffix, raw in (("7000", 0), ("", None), ("70ac02", 300)):
+            await inject(identity + "60506834" + suffix)
+            await window.observe(f"literal chassis limit {raw}", staticSummary=limits(80, 52, raw))
+        for bad, reason in (("720101", "第 14 字段"), ("7080", "格式错误"),
+                            ("7080808080107001", "第 14 字段")):
+            await inject(identity + "60016801" + bad)
+            await window.observe(f"reject {bad}", staticSummary=limits(80, 52, 300),
+                                 diagnosticLabel=rf"RobotStaticStatus.*坏包.*{reason}")
+        await inject(identity + "605068347000705b")
+        await window.observe("last valid chassis limit wins", staticSummary=limits(80, 52, 91))
+        await inject({3: "2067", 103: "2003"}[robot] + "600168017001")
         await window.observe("wrong identity clears limits", staticSummary="静态报文|尚未收到本会话的数据")
         await inject(identity + "6041682f708901")
-        await window.observe("matched again", staticSummary=limits(65, 47))
+        await window.observe("matched again", staticSummary=limits(65, 47, 137))
         await broker._sessions[str(robot)][1].writer.close()
         await window.observe("resubscribed without old limits", **waiting)
-        await inject(identity + "602d683c708901")
-        await window.observe("fresh power and buffer limit", staticSummary=limits(45, 60))
+        await inject(identity + "602d683c")
+        await window.observe("new session omits chassis limit", staticSummary=limits(45, 60, None))
+        await inject(identity + "602d683c7000")
+        await window.observe("new session explicit zero", staticSummary=limits(45, 60, 0))
         await window.action("stopButton")
         await window.observe("stopped", **{**waiting, "connectionValue": "^已停止$"})
 

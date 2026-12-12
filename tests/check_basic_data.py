@@ -147,8 +147,8 @@ def check_heat(executable, path):
     print(f"PASS: T-019 heat, {len(fixtures)} literal samples and {len(malformed)} malformed reports.")
 
 
-def check_power_and_buffer_limits(executable, path):
-    # §2.2.10: hand-encoded tags 12 and 13 and independently chosen adjacent values.
+def check_power_and_energy_limits(executable, path):
+    # §2.2.10: hand-encoded tags 12–14 and independently chosen adjacent values.
     power = (
         ("20 03 5d 00 00 46 41 60 2d 68 35 70 89 01",
          {"robot_id": 3, "heat_cooldown_rate": 12.375, "max_power": 45,
@@ -164,7 +164,15 @@ def check_power_and_buffer_limits(executable, path):
         ("20 03 60 2d 70 89 01", {"robot_id": 3, "max_power": 45, "max_chassis_energy": 137}),
         ("20 67 68 ff ff ff ff 0f", {"robot_id": 103, "max_buffer_energy": 4294967295}),
     )
-    for wire, expected in power + buffer_energy:
+    chassis_energy = (
+        ("20 03 60 50 68 34 70 ac 02",
+         {"robot_id": 3, "max_power": 80, "max_buffer_energy": 52, "max_chassis_energy": 300}),
+        ("20 67 70 00", {"robot_id": 103, "max_chassis_energy": 0}),
+        ("20 03 60 50 68 34", {"robot_id": 3, "max_power": 80, "max_buffer_energy": 52}),
+        ("20 67 70 ff ff ff ff 0f", {"robot_id": 103, "max_chassis_energy": 4294967295}),
+    )
+    samples = power + buffer_energy + chassis_energy
+    for wire, expected in samples:
         payload = bytes.fromhex(wire)
         fields = {f.name: v for f, v in pb.RobotStaticStatus.FromString(payload).ListFields()}
         require(fields == expected and pb.RobotStaticStatus(**expected).SerializeToString() == payload,
@@ -174,12 +182,14 @@ def check_power_and_buffer_limits(executable, path):
     malformed = ("2003620101", "206760016500000000", "200362006001", "2003608080808010",
                  "20676080808080106001", "20036080808080808080808002", "20676080",
                  "20036a0101", "206768016d00000000", "20036a006801", "2003688080808010",
-                 "20676880808080106801", "20036880808080808080808002", "20676880")
+                 "20676880808080106801", "20036880808080808080808002", "20676880",
+                 "2003720101", "206770017500000000", "200372007001", "2003708080808010",
+                 "20677080808080107001", "20037080808080808080808002", "20677080")
     for wire in malformed:
         path.write_bytes(bytes.fromhex(wire))
         result = subprocess.run([str(executable), "--decode", "RobotStaticStatus", str(path)], capture_output=True)
         require(result.returncode == 1, f"Malformed static limit accepted: {wire}")
-    print(f"PASS: T-019 power and buffer energy, {len(power + buffer_energy)} literal samples "
+    print(f"PASS: T-019 power and energy limits, {len(samples)} literal samples "
           f"and {len(malformed)} malformed reports.")
 
 
@@ -199,7 +209,7 @@ def main():
         directory = Path(temp)
         check_max_health(executable, directory / "static-health.bin")
         check_heat(executable, directory / "heat.bin")
-        check_power_and_buffer_limits(executable, directory / "power-and-buffer.bin")
+        check_power_and_energy_limits(executable, directory / "power-and-energy.bin")
         for topic, contract in CONTRACT.items():
             message = getattr(pb, topic)()
             fields = message.DESCRIPTOR.fields_by_name

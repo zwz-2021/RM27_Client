@@ -421,7 +421,7 @@ QString validate(const domain::BasicMessage &message)
 QString validateStaticLimits(const QByteArray &payload)
 {
     // A generated uint32 reader can silently narrow a large value or skip a
-    // wrong wire type. Check every occurrence of fields 9 through 13.
+    // wrong wire type. Check every occurrence of fields 9 through 14.
     using Format = google::protobuf::internal::WireFormatLite;
     google::protobuf::io::CodedInputStream stream(
         reinterpret_cast<const std::uint8_t *>(payload.constData()), static_cast<int>(payload.size()));
@@ -445,7 +445,8 @@ QString validateStaticLimits(const QByteArray &payload)
         if (field != wire::RobotStaticStatus::kMaxHealthFieldNumber
             && field != wire::RobotStaticStatus::kMaxHeatFieldNumber
             && field != wire::RobotStaticStatus::kMaxPowerFieldNumber
-            && field != wire::RobotStaticStatus::kMaxBufferEnergyFieldNumber) {
+            && field != wire::RobotStaticStatus::kMaxBufferEnergyFieldNumber
+            && field != wire::RobotStaticStatus::kMaxChassisEnergyFieldNumber) {
             if (!Format::SkipField(&stream, tag)) return malformed;
             continue;
         }

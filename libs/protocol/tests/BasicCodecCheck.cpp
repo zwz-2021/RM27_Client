@@ -455,24 +455,31 @@ void checkStaticMaxPower()
     }
 }
 
-void checkStaticBufferEnergy()
+void checkStaticEnergyLimits()
 {
-    // §2.2.10 field 13 (0x68) is optional, independent of fields 12 and 14.
-    const struct Fixture { const char *hex; std::optional<std::uint32_t> joules; } cases[] = {
-        {"2003602d683c708901", 60}, {"20676800", 0}, {"2003602d708901", std::nullopt},
-        {"206768ffffffff0f", std::numeric_limits<std::uint32_t>::max()},
+    // §2.2.10: field 13 (0x68, J) and field 14 (0x70, raw) are independent.
+    constexpr auto maximum = std::numeric_limits<std::uint32_t>::max();
+    const struct Fixture { const char *hex; std::optional<std::uint32_t> buffer, chassis; } cases[] = {
+        {"2003602d683c708901", 60, 137}, {"20676800", 0, std::nullopt},
+        {"2003602d708901", std::nullopt, 137}, {"206768ffffffff0f", maximum, std::nullopt},
+        {"20036050683470ac02", 52, 300}, {"20677000", std::nullopt, 0},
+        {"200360506834", 52, std::nullopt}, {"206770ffffffff0f", std::nullopt, maximum},
     };
     for (const auto &fixture : cases) {
         const auto data = decoded<domain::RobotStaticData>("RobotStaticStatus", fixture.hex);
-        check(data.max_buffer_energy == fixture.joules, "max_buffer_energy presence or value changed");
-        check(protocol::encode(data).payload == QByteArray::fromHex(fixture.hex), "max_buffer_energy wire round trip");
+        check(data.max_buffer_energy == fixture.buffer, "max_buffer_energy presence or value changed");
+        check(data.max_chassis_energy == fixture.chassis, "max_chassis_energy presence or value changed");
+        check(protocol::encode(data).payload == QByteArray::fromHex(fixture.hex), "energy limits wire round trip");
     }
-    const auto corrected = decoded<domain::RobotStaticData>("RobotStaticStatus", "683c8001016800");
+    const auto corrected = decoded<domain::RobotStaticData>("RobotStaticStatus", "683c7000800101680070ac02");
     check(corrected.max_buffer_energy == 0, "last valid buffer limit must win despite unrelated fields");
+    check(corrected.max_chassis_energy == 300, "last valid chassis limit must win despite unrelated fields");
     for (const char *hex : {"20036a0101", "206768016d00000000", "20036a006801", "2003688080808010",
-                            "20676880808080106801", "20036880808080808080808002", "20676880"}) {
+                            "20676880808080106801", "20036880808080808080808002", "20676880",
+                            "2003720101", "206770017500000000", "200372007001", "2003708080808010",
+                            "20677080808080107001", "20037080808080808080808002", "20677080"}) {
         const auto result = protocol::decode(QStringLiteral("RobotStaticStatus"), QByteArray::fromHex(hex));
-        check(!result.message && !result.error.isEmpty(), "invalid max_buffer_energy must reject the whole report");
+        check(!result.message && !result.error.isEmpty(), "invalid energy limit must reject the whole report");
     }
 }
 
@@ -483,7 +490,7 @@ void selfTest()
     checkStaticMaxHeat();
     checkStaticCooldownRate();
     checkStaticMaxPower();
-    checkStaticBufferEnergy();
+    checkStaticEnergyLimits();
     // Hand-calculated wire bytes, independently checked against the PDF.
     const auto game = decoded<domain::GameData>("GameStatus", "280430c1023806400048ff0150ff01");
     check(game.current_stage == 4 && game.stage_countdown_sec == 321, "stage/countdown field numbers");
