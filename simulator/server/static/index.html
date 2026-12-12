@@ -92,8 +92,7 @@
                                 @input="$set(robotLimitDrafts, field.key, $event.target.value); robotStaticFeedback = ''">
                             <strong :id="field.id + '-value'">{{ robotStaticValue(field.key) ?? '—' }}</strong>
                         </div>
-                        <p class="hint">每秒冷却可填小数。最大功率是底盘功率上限，按整数瓦填写。修改上限或冷却速率不会改变当前血量或当前热量。留空省略字段。血量上限填 0、留空或超过 65535 点时，模拟血条沿用上次有效上限。</p>
-                        <div class="control-line"><label>最大缓冲能量</label><input type="number" v-model.number="robotStaticStatusForm.max_buffer_energy" min="0"></div>
+                        <p class="hint">每秒冷却可填小数。底盘功率上限填整数瓦，最大缓冲能量填整数焦耳。修改上限或冷却速率不会改变当前血量、热量或缓冲能量。留空省略字段。血量上限填 0、留空或超过 65535 点时，模拟血条沿用上次有效上限。</p>
                         <div class="control-line"><label>最大底盘能量</label><input type="number" v-model.number="robotStaticStatusForm.max_chassis_energy" min="0"></div>
                         <div class="actions"><button :disabled="!staticFormReady" @click="sendRobotStaticStatus">发送静态状态</button></div>
                         <p id="robot-static-feedback" class="hint" role="status">{{ robotStaticFeedback }}</p>
@@ -104,7 +103,7 @@
                         <div class="control-line"><label for="robot-current-heat">当前热量</label><input id="robot-current-heat" type="number" v-model.number="robotDynamicStatusForm.current_heat" min="0" step="any"></div>
                         <div class="control-line"><label>上一次弹丸射速</label><input type="number" v-model.number="robotDynamicStatusForm.last_projectile_fire_rate" min="0" step="0.1"></div>
                         <p class="hint">2027 第 4 字段是保留位，不作为底盘能量输入。</p>
-                        <div class="control-line"><label>当前缓冲能量</label><input type="number" v-model.number="robotDynamicStatusForm.current_buffer_energy" min="0"></div>
+                        <div class="control-line"><label for="robot-current-buffer-energy">当前缓冲能量（J）</label><input id="robot-current-buffer-energy" type="number" v-model.number="robotDynamicStatusForm.current_buffer_energy" min="0"></div>
                         <div class="control-line"><label>当前经验值</label><input type="number" v-model.number="robotDynamicStatusForm.current_experience" min="0"></div>
                         <div class="control-line"><label>距离下一次升级仍需获得的经验</label><input type="number" v-model.number="robotDynamicStatusForm.experience_for_upgrade" min="0"></div>
                         <div class="control-line"><label>累计已发弹量 </label><input type="number" v-model.number="robotDynamicStatusForm.total_projectiles_fired" min="0"></div>

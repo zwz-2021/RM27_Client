@@ -111,11 +111,20 @@ async function operateForm(page, form, capture, values, mode) {
         assert.equal(await input.inputValue(), String(values.heat));
         return;
     }
-    if (["max-health", "max-heat", "heat-cooldown-rate", "max-power"].includes(form)) {
+    if (form === "current-buffer-energy") {
+        const input = page.getByLabel("当前缓冲能量（J）", { exact: true });
+        await input.fill(String(values.joules));
+        await page.getByRole("button", { name: "发送动态状态", exact: true }).click();
+        assert.equal(await input.inputValue(), String(values.joules));
+        return;
+    }
+    if (["max-health", "max-heat", "heat-cooldown-rate", "max-power", "max-buffer-energy"].includes(form)) {
         const id = `robot-static-${form}`;
         const input = page.locator(`#${id}`);
         if (form === "max-power") {
             assert.equal(await page.locator(`label[for="${id}"]`).innerText(), "最大功率（W）");
+        } else if (form === "max-buffer-energy") {
+            assert.equal(await page.locator(`label[for="${id}"]`).innerText(), "最大缓冲能量（J）");
         }
         const feedback = page.locator("#robot-static-feedback");
         if (values.round) {

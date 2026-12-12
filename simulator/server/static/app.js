@@ -248,7 +248,6 @@ if (!hasSocketIo || !hasVue) {
             performance_system_shooter: 1,
             performance_system_chassis: 1,
             level: 1,
-            max_buffer_energy: 60,
             max_chassis_energy: 120
         },
         robotStaticStatusForm: {
@@ -260,7 +259,6 @@ if (!hasSocketIo || !hasVue) {
             performance_system_shooter: 1,
             performance_system_chassis: 1,
             level: 1,
-            max_buffer_energy: 60,
             max_chassis_energy: 120
         },
         robotStaticStatusDirty: false,
@@ -268,7 +266,8 @@ if (!hasSocketIo || !hasVue) {
             { key: 'max_health', label: '血量上限（点）', id: 'robot-static-max-health' },
             { key: 'max_heat', label: '热量上限', id: 'robot-static-max-heat' },
             { key: 'heat_cooldown_rate', label: '每秒冷却', id: 'robot-static-heat-cooldown-rate', float: true },
-            { key: 'max_power', label: '最大功率（W）', id: 'robot-static-max-power' }
+            { key: 'max_power', label: '最大功率（W）', id: 'robot-static-max-power' },
+            { key: 'max_buffer_energy', label: '最大缓冲能量（J）', id: 'robot-static-max-buffer-energy' }
         ],
         robotLimitDrafts: {}, // An empty string explicitly omits the corresponding field.
         robotStaticFeedback: '',
@@ -1463,7 +1462,6 @@ if (!hasSocketIo || !hasVue) {
                 performance_system_shooter: Number(state.performance_system_shooter ?? 1),
                 performance_system_chassis: Number(state.performance_system_chassis ?? 1),
                 level: Number(state.level ?? 1),
-                max_buffer_energy: Number(state.max_buffer_energy ?? 60),
                 max_chassis_energy: Number(state.max_chassis_energy ?? 120)
             });
             // Vue's deep watcher runs on the next tick. Keep the guard set
@@ -1508,7 +1506,6 @@ if (!hasSocketIo || !hasVue) {
                 && Number(state.performance_system_shooter ?? 1) === Number(this.robotStaticStatusForm.performance_system_shooter)
                 && Number(state.performance_system_chassis ?? 1) === Number(this.robotStaticStatusForm.performance_system_chassis)
                 && Number(state.level ?? 1) === Number(this.robotStaticStatusForm.level)
-                && Number(state.max_buffer_energy ?? 60) === Number(this.robotStaticStatusForm.max_buffer_energy)
                 && Number(state.max_chassis_energy ?? 120) === Number(this.robotStaticStatusForm.max_chassis_energy);
         },
         isRobotDynamicStatusFormEqual(state = {}) {

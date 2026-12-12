@@ -455,6 +455,27 @@ void checkStaticMaxPower()
     }
 }
 
+void checkStaticBufferEnergy()
+{
+    // §2.2.10 field 13 (0x68) is optional, independent of fields 12 and 14.
+    const struct Fixture { const char *hex; std::optional<std::uint32_t> joules; } cases[] = {
+        {"2003602d683c708901", 60}, {"20676800", 0}, {"2003602d708901", std::nullopt},
+        {"206768ffffffff0f", std::numeric_limits<std::uint32_t>::max()},
+    };
+    for (const auto &fixture : cases) {
+        const auto data = decoded<domain::RobotStaticData>("RobotStaticStatus", fixture.hex);
+        check(data.max_buffer_energy == fixture.joules, "max_buffer_energy presence or value changed");
+        check(protocol::encode(data).payload == QByteArray::fromHex(fixture.hex), "max_buffer_energy wire round trip");
+    }
+    const auto corrected = decoded<domain::RobotStaticData>("RobotStaticStatus", "683c8001016800");
+    check(corrected.max_buffer_energy == 0, "last valid buffer limit must win despite unrelated fields");
+    for (const char *hex : {"20036a0101", "206768016d00000000", "20036a006801", "2003688080808010",
+                            "20676880808080106801", "20036880808080808080808002", "20676880"}) {
+        const auto result = protocol::decode(QStringLiteral("RobotStaticStatus"), QByteArray::fromHex(hex));
+        check(!result.message && !result.error.isEmpty(), "invalid max_buffer_energy must reject the whole report");
+    }
+}
+
 void selfTest()
 {
     checkEvents();
@@ -462,6 +483,7 @@ void selfTest()
     checkStaticMaxHeat();
     checkStaticCooldownRate();
     checkStaticMaxPower();
+    checkStaticBufferEnergy();
     // Hand-calculated wire bytes, independently checked against the PDF.
     const auto game = decoded<domain::GameData>("GameStatus", "280430c1023806400048ff0150ff01");
     check(game.current_stage == 4 && game.stage_countdown_sec == 321, "stage/countdown field numbers");

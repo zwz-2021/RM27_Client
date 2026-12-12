@@ -51,6 +51,11 @@ template<class T> QString number(const std::optional<T> &value)
     }
 }
 
+QString bufferEnergyText(const std::optional<std::uint32_t> &value)
+{
+    return value ? number(value) + QStringLiteral(" J") : missing;
+}
+
 QString cooldownRateText(const std::optional<float> &value)
 {
     if (!value) return missing;
@@ -406,12 +411,12 @@ QString ClientViewModel::dynamicSummary() const
     const auto *value = fresh(sample);
     if (!value) return unavailable(sample);
     return QStringLiteral("当前热量 %1  ·  剩余允许发弹量 %2\n"
-                          "上次弹丸射速 %3  ·  缓冲能量 %4\n"
+                          "上次弹丸射速 %3  ·  当前缓冲能量 %4\n"
                           "当前经验 %5  ·  距下级仍需 %6  ·  累计发弹 %7\n"
                           "脱战 %8  ·  脱战倒计时原值 %9（单位待确认）\n"
                           "可远程回血 %10  ·  可远程补弹 %11")
         .arg(number(value->current_heat), number(value->remaining_ammo),
-             number(value->last_projectile_fire_rate), number(value->current_buffer_energy),
+             number(value->last_projectile_fire_rate), bufferEnergyText(value->current_buffer_energy),
              number(value->current_experience), number(value->experience_for_upgrade),
              number(value->total_projectiles_fired), number(value->is_out_of_combat),
              number(value->out_of_combat_countdown))
@@ -442,7 +447,7 @@ QString ClientViewModel::staticSummary() const
              number(value->level), number(value->robot_type),
              number(value->max_heat), cooldownRateText(value->heat_cooldown_rate),
              value->max_power ? number(value->max_power) + QStringLiteral(" W") : missing)
-        .arg(number(value->max_buffer_energy), number(value->max_chassis_energy),
+        .arg(bufferEnergyText(value->max_buffer_energy), number(value->max_chassis_energy),
              enumeration(value->performance_system_shooter, {QStringLiteral("未知值 0"), QStringLiteral("冷却"), QStringLiteral("爆发")}),
              enumeration(value->performance_system_chassis, {QStringLiteral("未知值 0"), QStringLiteral("血量"), QStringLiteral("功率")}));
 }
