@@ -35,6 +35,9 @@ class StateManager:
     # Opening fixtures: heavy, level-1 health-first infantry, automatic sentry.
     # Rules tables 5-16, 5-17 and 3-6. No static HP is specified for aircraft.
     OPENING_MAX_HEALTH = {1: 400, 3: 200, 4: 200, 5: 200, 7: 400}
+    # Rules tables 3-6, 5-16 and 5-18. Level-1 default infantry and automatic
+    # sentry only. No opening limit is specified for heavy or aircraft.
+    OPENING_MAX_HEAT = {3: 40, 4: 40, 5: 40, 7: 260}
     LEGACY_MAX_HP = 65535  # Compatibility UDP packs a positive simulation limit as uint16.
     _default_robot_max_hp = 600  # Legacy demo fallback only.
     TEAM_NAMES = ("red", "blue")
@@ -351,7 +354,6 @@ class StateManager:
             "performance_system_shooter": 1,
             "performance_system_chassis": 1,
             "level": 1,
-            "max_heat": 240,
             "heat_cooldown_rate": 20.0,
             "max_power": 120,
             "max_buffer_energy": 60,
@@ -360,6 +362,8 @@ class StateManager:
 
         if state["robot_type"] in self.OPENING_MAX_HEALTH:
             state["max_health"] = self.OPENING_MAX_HEALTH[state["robot_type"]]
+        if state["robot_type"] in self.OPENING_MAX_HEAT:
+            state["max_heat"] = self.OPENING_MAX_HEAT[state["robot_type"]]
         return state
 
     def _create_robot_dynamic_status_state(self):
@@ -1355,14 +1359,14 @@ class StateManager:
         self._check_basic_status_fields(source, (
             "connection_state", "field_state", "alive_state", "robot_id", "robot_type",
             "performance_system_shooter", "performance_system_chassis", "level",
-            "max_heat", "max_power", "max_buffer_energy", "max_chassis_energy",
+            "max_power", "max_buffer_energy", "max_chassis_energy",
         ), ("heat_cooldown_rate",))
         with self.lock:
             current_robot_id = int(self.current_robot_id or 1)
             if (source.get("expected_round", self.game_status["current_round"]) != self.game_status["current_round"]
                     or source.get("expected_generation", self.life_form_generation) != self.life_form_generation
                     or source.get("robot_id", current_robot_id) != current_robot_id):
-                raise ValueError("局次或机器人已变化，请重新填写血量上限")
+                raise ValueError("局次或机器人已变化，请重新编辑静态状态")
             expected_type = current_robot_id % 100
             if "robot_type" in source and int(source["robot_type"]) != expected_type:
                 raise ValueError(f"机器人类型与当前编号不匹配：{current_robot_id} 的类型应为 {expected_type}")
@@ -1391,14 +1395,13 @@ class StateManager:
             normalized["level"] = self._normalize_robot_status_uint(
                 source.get("level", normalized["level"]), 1
             )
-            if "max_health" in source:
-                if source["max_health"] is None:
-                    normalized.pop("max_health", None)
+            for key, label in (("max_health", "血量上限"), ("max_heat", "热量上限")):
+                if key not in source:
+                    continue
+                if source[key] is None:
+                    normalized.pop(key, None)
                 else:
-                    normalized["max_health"] = self._check_basic_uint(source["max_health"], "血量上限")
-            normalized["max_heat"] = self._normalize_robot_status_uint(
-                source.get("max_heat", normalized["max_heat"]), 240
-            )
+                    normalized[key] = self._check_basic_uint(source[key], label)
             normalized["heat_cooldown_rate"] = self._normalize_robot_status_float(
                 source.get("heat_cooldown_rate", normalized["heat_cooldown_rate"]), 20.0, 0.0
             )

@@ -418,30 +418,37 @@ QString validate(const domain::BasicMessage &message)
     }, message);
 }
 
-bool validMaxHealthEncoding(const QByteArray &payload)
+QString validateStaticLimits(const QByteArray &payload)
 {
     // A generated uint32 reader can silently narrow a large value or skip a
-    // wrong wire type. Check every occurrence of field 9, including duplicates.
+    // wrong wire type. Check every occurrence of fields 9 and 10.
     using Format = google::protobuf::internal::WireFormatLite;
     google::protobuf::io::CodedInputStream stream(
         reinterpret_cast<const std::uint8_t *>(payload.constData()), static_cast<int>(payload.size()));
+    const auto malformed = QStringLiteral("RobotStaticStatus 负载不完整或格式错误。");
     while (stream.CurrentPosition() < payload.size()) {
-        const auto tag = stream.ReadTag();
-        if (!tag) return false;
-        if (Format::GetTagFieldNumber(tag) != wire::RobotStaticStatus::kMaxHealthFieldNumber) {
-            if (!Format::SkipField(&stream, tag)) return false;
+        const auto tagStart = stream.CurrentPosition();
+        std::uint64_t rawTag = 0;
+        if (!stream.ReadVarint64(&rawTag) || rawTag > std::numeric_limits<std::uint32_t>::max()
+            || stream.CurrentPosition() - tagStart > 5) return malformed;
+        const auto tag = static_cast<std::uint32_t>(rawTag);
+        const auto field = Format::GetTagFieldNumber(tag);
+        if (!field) return malformed;
+        if (field != wire::RobotStaticStatus::kMaxHealthFieldNumber
+            && field != wire::RobotStaticStatus::kMaxHeatFieldNumber) {
+            if (!Format::SkipField(&stream, tag)) return malformed;
             continue;
         }
-        if (Format::GetTagWireType(tag) != Format::WIRETYPE_VARINT) return false;
         const auto start = stream.CurrentPosition();
-        std::uint64_t points = 0;
-        if (!stream.ReadVarint64(&points) || points > std::numeric_limits<std::uint32_t>::max())
-            return false;
+        std::uint64_t value = 0;
         // A nonzero tenth octet is already beyond uint32, even if the
         // varint reader truncated bits above the 64-bit accumulator.
-        if (stream.CurrentPosition() - start == 10 && payload.at(start + 9) != 0) return false;
+        if (Format::GetTagWireType(tag) != Format::WIRETYPE_VARINT || !stream.ReadVarint64(&value)
+            || value > std::numeric_limits<std::uint32_t>::max()
+            || (stream.CurrentPosition() - start == 10 && payload.at(start + 9) != 0))
+            return QStringLiteral("RobotStaticStatus 第 %1 字段应为有效的 uint32。").arg(field);
     }
-    return true;
+    return {};
 }
 
 template<class Wire>
@@ -451,8 +458,8 @@ DecodeResult parse(const QByteArray &payload)
     if (!message.ParseFromArray(payload.constData(), static_cast<int>(payload.size())))
         return {std::nullopt, QStringLiteral("Protobuf 负载不完整或格式错误。")};
     if constexpr (std::is_same_v<Wire, wire::RobotStaticStatus>) {
-        if (!validMaxHealthEncoding(payload))
-            return {std::nullopt, QStringLiteral("RobotStaticStatus 第 9 字段应为有效的 uint32。")};
+        const auto error = validateStaticLimits(payload);
+        if (!error.isEmpty()) return {std::nullopt, error};
     } else if constexpr (std::is_same_v<Wire, wire::GlobalSpecialMechanism>) {
         if (message.mechanism_id_size() != message.mechanism_time_sec_size())
             return {std::nullopt, QStringLiteral("机制编号与时间的数组长度不一致。")};

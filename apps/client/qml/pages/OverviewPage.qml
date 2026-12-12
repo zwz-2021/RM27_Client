@@ -159,6 +159,7 @@ ScrollView {
         value: root.viewModel.healthText
         valueObjectName: "healthValue"
         description: root.viewModel.dynamicSummary
+        summaryObjectName: "dynamicSummary"
       }
       InfoCard {
         Layout.fillWidth: true

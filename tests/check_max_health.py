@@ -1,30 +1,14 @@
 """AT-019: verify static max_health independently of current and team HP, on both Qt seats."""
-import argparse
-import asyncio
-from contextlib import AsyncExitStack, redirect_stderr, redirect_stdout
-from datetime import datetime
-import logging
-import socket
-import traceback
-
-from amqtt.broker import Broker
-
 from check_hevc_decode import json_file
-from check_mqtt_receive import ROOT, TOPICS, require
+from check_mqtt_receive import require
 from check_outpost_stopped import simulator_page
 from check_robot_injury import until_packets
 from check_robot_module_status import console_service
-from check_udp_receive import exclusive_udp, open_window
-from simulator.protocol.rm27_base_pb2 import GameStatus, GlobalUnitStatus, RobotDynamicStatus, RobotStaticStatus
+from simulator.protocol.rm27_base_pb2 import GameStatus, GlobalUnitStatus, RobotDynamicStatus
+from static_limits import DYNAMIC, STATIC, check_closed, limit_window, run_limit_check, static_fields
 
 
-STATIC = "RobotStaticStatus"
-DYNAMIC = "RobotDynamicStatus"
 UNITS = "GlobalUnitStatus"
-
-
-def static_fields(wire):
-    return {field.name: value for field, value in RobotStaticStatus.FromString(bytes.fromhex(wire)).ListFields()}
 
 
 def limit_pattern(limit):
@@ -32,20 +16,7 @@ def limit_pattern(limit):
     return rf"血量上限\s+{value}\s+·"
 
 
-def check_closed(port):
-    with socket.socket() as probe:
-        require(probe.connect_ex(("127.0.0.1", port)) != 0, f"Temporary port {port} still listening")
-
-
 async def verify_seat(robot, configuration, directory, broker, port, packets):
-    directory.mkdir()
-    title = f"RM27 max health {directory.parent.name} {robot}"
-    config = directory / "infantry.json"
-    with exclusive_udp(0) as reservation:
-        udp = reservation.getsockname()[1]
-    json_file(config, {"mode": "simulation", "seat": "infantry", "window": {"title": title},
-                       "mqtt": {"host": "127.0.0.1", "port": port, "robotId": robot},
-                       "video": {"bindAddress": "127.0.0.1", "port": udp}})
     client_id = str(robot)
     waiting = {"connectionValue": "^订阅就绪$", "staticSummary": "尚未收到本会话的数据", "healthValue": "^—$"}
     steps = []
@@ -60,7 +31,7 @@ async def verify_seat(robot, configuration, directory, broker, port, packets):
         await received(start, topic, lambda data: data == wire)
         steps.append({"injected": topic, "wire": wire})
 
-    async with open_window(config, title, configuration) as window:
+    async with limit_window(robot, configuration, directory, port) as window:
         await window.observe("waiting for first matching status", **waiting)
         async with console_service(port) as (url, command, state):
             await command("set_current_robot", robot_id=robot)
@@ -151,57 +122,10 @@ async def verify_seat(robot, configuration, directory, broker, port, packets):
         await window.action("stopButton")
         await window.observe("stop clears the sample", connectionValue="^已停止$", staticSummary="尚未收到本会话的数据")
 
-    with exclusive_udp(udp):
-        pass
     json_file(directory / "steps.json", steps)
     return {"wireAndStateChecks": len(steps), "intervalsSeconds": intervals,
             "windowObservations": len((directory / "window.jsonl").read_text(encoding="utf-8").splitlines())}
 
 
-async def verify(configuration, evidence):
-    broker = Broker({"listeners": {"default": {"type": "tcp", "bind": "127.0.0.1:0"}},
-                     "plugins": {"amqtt.plugins.authentication.AnonymousAuthPlugin": {"allow_anonymous": True},
-                                 "check_mqtt_receive.RecoveryPacketLog": {}}})
-    seats = {}
-    async with AsyncExitStack() as services:
-        await broker.start()
-        services.push_async_callback(broker.shutdown)
-        port = broker._servers["default"].instance.sockets[0].getsockname()[1]
-        packets = broker.plugins_manager.get_plugin("RecoveryPacketLog").packets
-        services.callback(json_file, evidence / "broker.json", packets)
-        for robot in (3, 103):
-            seats[str(robot)] = await verify_seat(robot, configuration, evidence / str(robot), broker, port, packets)
-    check_closed(port)
-    for client in seats:
-        rows = [p for p in packets if p["clientId"] == client]
-        connections = [i for i, p in enumerate(rows) if p["kind"] == "connect"]
-        require(len(connections) == 2, f"Expected a reconnect for {client}")
-        for begin, end in zip(connections, [connections[1], len(rows)]):
-            topics = [tuple(pair) for p in rows[begin:end] if p["kind"] == "subscribe" for pair in p["topics"]]
-            require(sorted(topics) == sorted((topic, 1) for topic in TOPICS), f"Unexpected subscriptions: {topics}")
-        require(not any(p["kind"] == "client-publish" for p in rows), f"Read-only seat {client} published data")
-    sent = [p for p in packets if p["kind"] == "client-publish" and p["topic"] in (STATIC, DYNAMIC, UNITS)]
-    require(sent and all(p["qos"] == 1 and not p["retain"] for p in sent), "Unexpected MQTT flags")
-    return {"seats": seats, "qtConnections": 4, "clientBusinessPublishes": 0,
-            "publications": {topic: sum(p["topic"] == topic for p in sent) for topic in (STATIC, DYNAMIC, UNITS)}}
-
-
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--configuration", choices=("Debug", "Release"), default="Release")
-    args = parser.parse_args()
-    evidence = ROOT / "logs" / datetime.now().strftime("check-max-health-%Y%m%d-%H%M%S-%f")
-    evidence.mkdir(parents=True)
-    print(f"AT-019 evidence: {evidence}", flush=True)
-    logging.basicConfig(level=logging.ERROR)
-    result = {"passed": False, "configuration": args.configuration}
-    try:
-        with (evidence / "service.log").open("w", encoding="utf-8") as log, redirect_stdout(log), redirect_stderr(log):
-            result.update(asyncio.run(verify(args.configuration, evidence)))
-        result["passed"] = True
-        print("PASS: both seats distinguish static limits, current HP and team HP through edits and reconnect.")
-    except Exception:
-        result["error"] = traceback.format_exc()
-        print(result["error"])
-    json_file(evidence / "summary.json", result)
-    raise SystemExit(0 if result["passed"] else 1)
+    run_limit_check("max-health", __doc__, verify_seat, (STATIC, DYNAMIC, UNITS))

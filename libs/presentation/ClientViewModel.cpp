@@ -394,7 +394,7 @@ QString ClientViewModel::dynamicSummary() const
     const auto &sample = session_.basicState().robotDynamic;
     const auto *value = fresh(sample);
     if (!value) return unavailable(sample);
-    return QStringLiteral("热量 %1  ·  剩余允许发弹量 %2\n"
+    return QStringLiteral("当前热量 %1  ·  剩余允许发弹量 %2\n"
                           "上次弹丸射速 %3  ·  缓冲能量 %4\n"
                           "当前经验 %5  ·  距下级仍需 %6  ·  累计发弹 %7\n"
                           "脱战 %8  ·  脱战倒计时原值 %9（单位待确认）\n"

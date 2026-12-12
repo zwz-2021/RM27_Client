@@ -104,9 +104,17 @@ async function operateRune(page, values, capture) {
 }
 
 async function operateForm(page, form, capture, values, mode) {
-    if (form === "max-health") {
-        const input = page.locator("#robot-static-max-health");
-        const saved = page.locator("#robot-static-max-health-value");
+    if (form === "current-heat") {
+        const input = page.getByLabel("当前热量", { exact: true });
+        await input.fill(String(values.heat));
+        await page.getByRole("button", { name: "发送动态状态", exact: true }).click();
+        assert.equal(await input.inputValue(), String(values.heat));
+        return;
+    }
+    if (form === "max-health" || form === "max-heat") {
+        const id = `robot-static-${form}`;
+        const input = page.locator(`#${id}`);
+        const saved = page.locator(`#${id}-value`);
         const feedback = page.locator("#robot-static-feedback");
         if (values.round) {
             await input.fill("333");
@@ -118,13 +126,11 @@ async function operateForm(page, form, capture, values, mode) {
         }
         const expected = values.expected;
         await saved.filter({ hasText: new RegExp(`^\\s*${expected ?? "—"}\\s*$`) }).waitFor();
-        if (!values.invalid) {
-            await page.waitForFunction(value => document.querySelector("#robot-static-max-health").value === value,
-                String(expected ?? ""));
-        }
+        await page.waitForFunction(([id, value]) => document.getElementById(id).value === value,
+            [id, values.invalid ? values.edit : String(expected ?? "")]);
         if (values.capture) {
             await page.locator(".robot-status-card").filter({ has: input }).screenshot({
-                path: capture.replace(/\.png$/, `-max-health-${values.capture}.png`),
+                path: capture.replace(/\.png$/, `-${form}-${values.capture}.png`),
             });
         }
         return;

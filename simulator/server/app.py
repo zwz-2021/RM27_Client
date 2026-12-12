@@ -495,8 +495,7 @@ def create_app(args):
             state_manager.set_robot_static_status(data)
         elif cmd == "send_robot_dynamic_status":
             state_manager.set_robot_dynamic_status(data)
-            if mqtt_publisher:
-                mqtt_publisher.publish_robot_dynamic_status(state_manager.get_state())
+            # The 10 Hz worker publishes the saved sample, including manual heat edits.
         elif cmd == "send_robot_module_status":
             state_manager.set_robot_module_status(data)
             # Save a fixture; the existing 1 Hz worker is the only publish path

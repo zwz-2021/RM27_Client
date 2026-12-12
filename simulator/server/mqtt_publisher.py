@@ -701,6 +701,8 @@ class MQTTPublisher:
 
     def _publish_loop_10hz(self):
         """10Hz RobotDynamicStatus, table 2-1 of the fixed 2027 protocol."""
+        period = 0.1
+        deadline = time.monotonic()
         while self.running:
             try:
                 if self.connected:
@@ -708,7 +710,14 @@ class MQTTPublisher:
                         self._publish_robot_dynamic_status(self.state_manager.get_state())
             except Exception as e:
                 print(f"MQTTPublisher: 10Hz 发布错误 - {e}")
-            self._stop_event.wait(0.1)
+            # Keep processing time and Windows timer jitter out of the next
+            # period. After an overrun resume with fresh data, never a burst.
+            deadline += period
+            now = time.monotonic()
+            if deadline <= now:
+                deadline = now + period
+            if self._stop_event.wait(deadline - now):
+                break
 
     # =========================================================================
     # 消息发布方法
@@ -1089,7 +1098,8 @@ class MQTTPublisher:
         msg.level = max(0, int(static_status.get("level", 1)))
         if "max_health" in static_status:
             msg.max_health = static_status["max_health"]
-        msg.max_heat = max(0, int(static_status.get("max_heat", 240)))
+        if "max_heat" in static_status:
+            msg.max_heat = static_status["max_heat"]
         msg.heat_cooldown_rate = max(
             0.0, float(static_status.get("heat_cooldown_rate", 20.0))
         )
@@ -1115,7 +1125,7 @@ class MQTTPublisher:
                 "MQTTPublisher: RobotStaticStatus sent "
                 f"source={publish_source} robot_id={msg.robot_id} "
                 f"level={msg.level} robot_type={msg.robot_type} "
-                f"max_health={static_status.get('max_health')} max_heat={msg.max_heat}"
+                f"max_health={static_status.get('max_health')} max_heat={static_status.get('max_heat')}"
             )
 
     def publish_robot_static_status(self, state: Optional[dict] = None):

@@ -385,10 +385,32 @@ void checkStaticMaxHealth()
     }
 }
 
+void checkStaticMaxHeat()
+{
+    // §2.2.10: field 10 uses varint (0x50), between health and a float.
+    const struct Fixture { const char *hex; std::optional<std::uint32_t> limit; } cases[] = {
+        {"200348c80150285d00004041", 40}, {"20675000", 0}, {"200348005d00004041", std::nullopt},
+        {"206750ffffffff0f", std::numeric_limits<std::uint32_t>::max()},
+    };
+    for (const auto &fixture : cases) {
+        const auto data = decoded<domain::RobotStaticData>("RobotStaticStatus", fixture.hex);
+        check(data.max_heat == fixture.limit, "max_heat presence or value changed");
+        check(protocol::encode(data).payload == QByteArray::fromHex(fixture.hex), "max_heat wire round trip");
+    }
+    const auto correction = decoded<domain::RobotStaticData>("RobotStaticStatus", "200350285068");
+    check(correction.max_heat == 104, "last valid max_heat must win");
+    for (const char *hex : {"2003520101", "206750015200", "2003508080808010",
+                            "20675080808080105001", "20035080808080808080808002", "20675080"}) {
+        const auto result = protocol::decode(QStringLiteral("RobotStaticStatus"), QByteArray::fromHex(hex));
+        check(!result.message && !result.error.isEmpty(), "invalid max_heat must reject the whole report");
+    }
+}
+
 void selfTest()
 {
     checkEvents();
     checkStaticMaxHealth();
+    checkStaticMaxHeat();
     // Hand-calculated wire bytes, independently checked against the PDF.
     const auto game = decoded<domain::GameData>("GameStatus", "280430c1023806400048ff0150ff01");
     check(game.current_stage == 4 && game.stage_countdown_sec == 321, "stage/countdown field numbers");

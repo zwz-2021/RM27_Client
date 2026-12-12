@@ -248,7 +248,6 @@ if (!hasSocketIo || !hasVue) {
             performance_system_shooter: 1,
             performance_system_chassis: 1,
             level: 1,
-            max_heat: 240,
             heat_cooldown_rate: 20,
             max_power: 120,
             max_buffer_energy: 60,
@@ -263,14 +262,17 @@ if (!hasSocketIo || !hasVue) {
             performance_system_shooter: 1,
             performance_system_chassis: 1,
             level: 1,
-            max_heat: 240,
             heat_cooldown_rate: 20,
             max_power: 120,
             max_buffer_energy: 60,
             max_chassis_energy: 120
         },
         robotStaticStatusDirty: false,
-        robotMaxHealthDraft: null, // null is untouched; an empty input explicitly omits field 9.
+        robotStaticLimits: [
+            { key: 'max_health', label: '血量上限（点）', id: 'robot-static-max-health' },
+            { key: 'max_heat', label: '热量上限', id: 'robot-static-max-heat' }
+        ],
+        robotLimitDrafts: {}, // An empty string explicitly omits the corresponding field.
         robotStaticFeedback: '',
         robotStaticBusy: false,
         isSyncingRobotStaticStatusForm: false,
@@ -1463,7 +1465,6 @@ if (!hasSocketIo || !hasVue) {
                 performance_system_shooter: Number(state.performance_system_shooter ?? 1),
                 performance_system_chassis: Number(state.performance_system_chassis ?? 1),
                 level: Number(state.level ?? 1),
-                max_heat: Number(state.max_heat ?? 240),
                 heat_cooldown_rate: this.toStatusFloat(state.heat_cooldown_rate ?? 20, 20),
                 max_power: Number(state.max_power ?? 120),
                 max_buffer_energy: Number(state.max_buffer_energy ?? 60),
@@ -1511,7 +1512,6 @@ if (!hasSocketIo || !hasVue) {
                 && Number(state.performance_system_shooter ?? 1) === Number(this.robotStaticStatusForm.performance_system_shooter)
                 && Number(state.performance_system_chassis ?? 1) === Number(this.robotStaticStatusForm.performance_system_chassis)
                 && Number(state.level ?? 1) === Number(this.robotStaticStatusForm.level)
-                && Number(state.max_heat ?? 240) === Number(this.robotStaticStatusForm.max_heat)
                 && this.toStatusFloat(state.heat_cooldown_rate ?? 20, 20) === this.toStatusFloat(this.robotStaticStatusForm.heat_cooldown_rate, 20)
                 && Number(state.max_power ?? 120) === Number(this.robotStaticStatusForm.max_power)
                 && Number(state.max_buffer_energy ?? 60) === Number(this.robotStaticStatusForm.max_buffer_energy)
@@ -1926,20 +1926,21 @@ if (!hasSocketIo || !hasVue) {
         },
         resetStaticDraft(feedback = '') {
             this.robotStaticStatusDirty = false;
-            this.robotMaxHealthDraft = null;
+            this.robotLimitDrafts = {};
             this.robotStaticBusy = false;
             this.robotStaticFeedback = feedback;
         },
         sendRobotStaticStatus() {
             if (!this.staticFormReady) return;
-            const draft = this.robotMaxHealthDraft;
             const fields = {};
-            if (draft !== null) {
+            for (const { key, label } of this.robotStaticLimits) {
+                if (!(key in this.robotLimitDrafts)) continue;
+                const draft = this.robotLimitDrafts[key];
                 if (draft !== '' && (!/^\d+$/.test(draft) || Number(draft) > 4294967295)) {
-                    this.robotStaticFeedback = '血量上限必须是 0～4294967295 的整数，或留空以省略';
+                    this.robotStaticFeedback = `${label}必须是 0～4294967295 的整数，或留空以省略`;
                     return;
                 }
-                fields.max_health = draft === '' ? null : Number(draft);
+                fields[key] = draft === '' ? null : Number(draft);
             }
             if (this.robotStaticStatusDirty) {
                 for (const [key, value] of Object.entries(this.robotStaticStatusForm)) {
@@ -1964,7 +1965,7 @@ if (!hasSocketIo || !hasVue) {
                     this.robotStaticFeedback = error ? '保存超时，请检查连接后重试' : reply?.error || '静态状态未保存';
                     return;
                 }
-                this.robotMaxHealthDraft = null;
+                this.robotLimitDrafts = {};
                 this.robotStaticFeedback = '已保存，按 1 Hz 发布';
             });
         },

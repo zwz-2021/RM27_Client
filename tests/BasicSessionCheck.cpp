@@ -23,6 +23,42 @@ public:
     void send(const domain::BasicMessage &message, qint64 ageMs = 0) { emit basicMessageReceived(message, ageMs); }
 };
 
+static void checkHeatSamples()
+{
+    Source source;
+    application::ClientSession session(source);
+    session.configureIdentity(3, "test", domain::OperatorSeat::Infantry);
+    session.start();
+    const auto &stat = session.basicState().robotStatic;
+    const auto &dynamic = session.basicState().robotDynamic;
+    domain::RobotStaticData identity;
+    identity.robot_id = 3;
+    identity.max_heat = 40;
+    source.send(identity, 500);
+    domain::RobotDynamicData reading;
+    reading.current_heat = 65.625f;
+    source.send(reading);
+    const auto received = stat.receivedAtMs;
+    emit source.diagnosticReceived(QStringLiteral("RobotStaticStatus 坏包"));
+    require(stat.value && stat.value->max_heat == 40 && stat.receivedAtMs == received,
+            "diagnostic or dynamic heat refreshed the static limit");
+    const auto dynamicTime = dynamic.receivedAtMs;
+    identity.max_heat = 0;
+    source.send(identity);
+    require(stat.value && stat.value->max_heat == 0, "explicit zero heat limit was lost");
+    identity.max_heat.reset();
+    source.send(identity);
+    require(stat.value && !stat.value->max_heat && dynamic.value && dynamic.value->current_heat == 65.625f
+                && dynamic.receivedAtMs == dynamicTime, "limit omission retained zero or changed the current heat");
+    identity.max_heat = 104;
+    source.send(identity);
+    source.send(domain::RobotDynamicData{});
+    require(stat.value && stat.value->max_heat == 104 && dynamic.value && !dynamic.value->current_heat,
+            "dynamic omission lost the corrected limit or retained a previous heat value");
+    session.stop();
+    require(!stat.value && !dynamic.value, "stopped session retained heat samples");
+}
+
 static void checkInjuryLifetime()
 {
     Source source;
@@ -587,6 +623,7 @@ int main(int argc, char **argv)
     QCoreApplication app(argc, argv);
     try {
         checkReadOnlySeat();
+        checkHeatSamples();
         checkInjuryLifetime();
         checkRespawnStatus();
         checkMechanismTimers();
