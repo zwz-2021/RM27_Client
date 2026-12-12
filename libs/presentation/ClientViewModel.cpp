@@ -440,7 +440,8 @@ QString ClientViewModel::staticSummary() const
              enumeration(value->alive_state, {QStringLiteral("未知"), QStringLiteral("存活"), QStringLiteral("战亡")}),
              value->max_health ? number(value->max_health) + QStringLiteral(" 点") : missing,
              number(value->level), number(value->robot_type),
-             number(value->max_heat), cooldownRateText(value->heat_cooldown_rate), number(value->max_power))
+             number(value->max_heat), cooldownRateText(value->heat_cooldown_rate),
+             value->max_power ? number(value->max_power) + QStringLiteral(" W") : missing)
         .arg(number(value->max_buffer_energy), number(value->max_chassis_energy),
              enumeration(value->performance_system_shooter, {QStringLiteral("未知值 0"), QStringLiteral("冷却"), QStringLiteral("爆发")}),
              enumeration(value->performance_system_chassis, {QStringLiteral("未知值 0"), QStringLiteral("血量"), QStringLiteral("功率")}));

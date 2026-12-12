@@ -92,8 +92,7 @@
                                 @input="$set(robotLimitDrafts, field.key, $event.target.value); robotStaticFeedback = ''">
                             <strong :id="field.id + '-value'">{{ robotStaticValue(field.key) ?? '—' }}</strong>
                         </div>
-                        <p class="hint">每秒冷却可填小数。修改上限或冷却速率不会改变当前血量或当前热量。留空省略字段。血量上限填 0、留空或超过 65535 点时，模拟血条沿用上次有效上限。</p>
-                        <div class="control-line"><label>最大功率</label><input type="number" v-model.number="robotStaticStatusForm.max_power" min="0"></div>
+                        <p class="hint">每秒冷却可填小数。最大功率是底盘功率上限，按整数瓦填写。修改上限或冷却速率不会改变当前血量或当前热量。留空省略字段。血量上限填 0、留空或超过 65535 点时，模拟血条沿用上次有效上限。</p>
                         <div class="control-line"><label>最大缓冲能量</label><input type="number" v-model.number="robotStaticStatusForm.max_buffer_energy" min="0"></div>
                         <div class="control-line"><label>最大底盘能量</label><input type="number" v-model.number="robotStaticStatusForm.max_chassis_energy" min="0"></div>
                         <div class="actions"><button :disabled="!staticFormReady" @click="sendRobotStaticStatus">发送静态状态</button></div>

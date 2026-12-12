@@ -111,9 +111,12 @@ async function operateForm(page, form, capture, values, mode) {
         assert.equal(await input.inputValue(), String(values.heat));
         return;
     }
-    if (["max-health", "max-heat", "heat-cooldown-rate"].includes(form)) {
+    if (["max-health", "max-heat", "heat-cooldown-rate", "max-power"].includes(form)) {
         const id = `robot-static-${form}`;
         const input = page.locator(`#${id}`);
+        if (form === "max-power") {
+            assert.equal(await page.locator(`label[for="${id}"]`).innerText(), "最大功率（W）");
+        }
         const feedback = page.locator("#robot-static-feedback");
         if (values.round) {
             await input.fill("333");

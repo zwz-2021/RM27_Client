@@ -434,12 +434,34 @@ void checkStaticCooldownRate()
     }
 }
 
+void checkStaticMaxPower()
+{
+    // §2.2.10: tag 0x60, optional uint32, between cooldown and two energy limits.
+    const struct Fixture { const char *hex; std::optional<std::uint32_t> watts; } cases[] = {
+        {"20035d00004041602d683c7078", 45}, {"20676000", 0},
+        {"2003683c7078", std::nullopt}, {"206760ffffffff0f", std::numeric_limits<std::uint32_t>::max()},
+    };
+    for (const auto &fixture : cases) {
+        const auto data = decoded<domain::RobotStaticData>("RobotStaticStatus", fixture.hex);
+        check(data.max_power == fixture.watts, "max_power presence or value changed");
+        check(protocol::encode(data).payload == QByteArray::fromHex(fixture.hex), "max_power wire round trip");
+    }
+    const auto corrected = decoded<domain::RobotStaticData>("RobotStaticStatus", "6000602d800101");
+    check(corrected.max_power == 45, "last valid power must win despite unrelated fields");
+    for (const char *hex : {"2003620101", "206760016500000000", "200362006001", "2003608080808010",
+                            "20676080808080106001", "20036080808080808080808002", "20676080"}) {
+        const auto result = protocol::decode(QStringLiteral("RobotStaticStatus"), QByteArray::fromHex(hex));
+        check(!result.message && !result.error.isEmpty(), "invalid max_power must reject the whole report");
+    }
+}
+
 void selfTest()
 {
     checkEvents();
     checkStaticMaxHealth();
     checkStaticMaxHeat();
     checkStaticCooldownRate();
+    checkStaticMaxPower();
     // Hand-calculated wire bytes, independently checked against the PDF.
     const auto game = decoded<domain::GameData>("GameStatus", "280430c1023806400048ff0150ff01");
     check(game.current_stage == 4 && game.stage_countdown_sec == 321, "stage/countdown field numbers");

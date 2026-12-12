@@ -1102,7 +1102,8 @@ class MQTTPublisher:
             msg.max_heat = static_status["max_heat"]
         if "heat_cooldown_rate" in static_status:
             msg.heat_cooldown_rate = static_status["heat_cooldown_rate"]
-        msg.max_power = max(0, int(static_status.get("max_power", 120)))
+        if "max_power" in static_status:
+            msg.max_power = static_status["max_power"]
         msg.max_buffer_energy = max(
             0, int(static_status.get("max_buffer_energy", 60))
         )

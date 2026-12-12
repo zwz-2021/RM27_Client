@@ -155,6 +155,66 @@ class BaseDataChecks(unittest.TestCase):
                 self.assertEqual(struct.unpack(protocol.ROBOT_STATUS_FMT, packet)[:4], (103, 1, 200, 275))
                 self.assertEqual(self.state.get_robot_static_status().get("max_health"), maximum)
 
+    def test_opening_max_power_by_role_and_resets(self):
+        for rid in self.state.robot_ids:
+            with self.subTest(robot=rid):
+                self.state.select_robot(rid)
+                expected = {1: 50, 3: 45, 4: 45, 5: 45, 7: 100}.get(rid % 100)
+                snapshot = self.state.get_state()
+                self.publisher._publish_robot_static_status(snapshot)
+                message = self.decode("RobotStaticStatus")
+                self.assertEqual(snapshot["robotStaticStatus"].get("max_power"), expected)
+                self.assertEqual(message.HasField("max_power"), expected is not None)
+                if expected is not None:
+                    self.assertEqual(message.max_power, expected)
+        self.state.select_robot(103)
+        self.state.set_robot_static_status({"max_power": 75})
+        self.state.select_robot(3)
+        self.assertEqual(self.state.get_robot_static_status()["max_power"], 45)
+        self.state.select_robot(103)
+        self.state.set_round_config(total_rounds=3, current_round=2)
+        self.assertEqual(self.state.get_robot_static_status()["max_power"], 75)
+        self.state.set_match_stage(5)
+        self.state.start_match()
+        self.assertEqual(self.state.get_robot_static_status()["max_power"], 45)
+        self.state.set_robot_static_status({"max_power": None})
+        self.state.reset_all()
+        self.assertEqual(self.state.get_robot_static_status()["max_power"], 45)
+        self.state.set_robot_static_status({"max_power": 0})
+        engine = MatchSimulationEngine(self.state, clock=lambda: 0.0)
+        engine.control("start", mode="quick", features={"events": False})
+        engine.tick(now=0.0)
+        self.assertEqual(self.state.get_robot_static_status()["max_power"], 45)
+
+    def test_max_power_is_optional_and_independent_of_heat_and_energy(self):
+        for rid in (3, 103):
+            self.state.select_robot(rid)
+            self.state.set_robot_static_status({"max_heat": 91, "heat_cooldown_rate": 12.375,
+                                                "max_buffer_energy": 53, "max_chassis_energy": 137})
+            self.state.set_robot_dynamic_status({"current_heat": 65.625, "current_buffer_energy": 27})
+            before = self.state.get_state()
+            expected = dict(before["robotStaticStatus"])
+            for watts in (75, 0, None, 4294967295, 45):
+                with self.subTest(robot=rid, watts=watts):
+                    self.state.set_robot_static_status({"max_power": watts})
+                    if watts is None:
+                        del expected["max_power"]
+                    else:
+                        expected["max_power"] = watts
+                    self.state.select_robot(6)
+                    self.state.select_robot(rid)
+                    self.state.set_robot_static_status({"max_heat": 91})
+                    snapshot = self.state.get_state()
+                    self.assertEqual(snapshot["robotStaticStatus"], expected)
+                    self.assertEqual(snapshot["robotDynamicStatus"], before["robotDynamicStatus"])
+                    self.publisher._publish_robot_static_status(snapshot)
+                    fields = self.decode("RobotStaticStatus").ListFields()
+                    self.assertEqual({field.name: v for field, v in fields}, expected)
+            for bad in (-1, 4294967296, 1.5, True, "", "1e2", "12.0", "abc", [], {}):
+                with self.subTest(robot=rid, invalid=bad), self.assertRaisesRegex(ValueError, "最大功率"):
+                    self.state.set_robot_static_status({"max_heat": 555, "max_power": bad})
+                self.assertEqual(self.state.get_robot_static_status(), expected)
+
     def test_opening_max_heat_by_role_and_resets(self):
         for rid in self.state.robot_ids:
             with self.subTest(robot=rid):
@@ -409,7 +469,7 @@ class BaseDataChecks(unittest.TestCase):
 
 
 class ConsoleEventChecks(unittest.IsolatedAsyncioTestCase):
-    async def test_heat_edits_only_update_periodic_snapshots(self):
+    async def test_heat_and_power_edits_only_update_periodic_snapshots(self):
         from simulator.server.app import create_app
         from simulator.server.main import build_parser
         with contextlib.redirect_stdout(io.StringIO()), patch.object(MQTTPublisher, "start", return_value=False):
@@ -436,6 +496,13 @@ class ConsoleEventChecks(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(saved.get("heat_cooldown_rate"), {"0": 0, None: None}.get(rate, 12.375))
                         self.assertEqual(saved["max_heat"], 104)
                         self.assertEqual(state.get_robot_dynamic_status()["current_heat"], 65.625)
+                    for watts in (0, None, 75, -1):
+                        result = await command("offline-test", {"command": "send_robot_static_status",
+                                                                 "max_power": watts})
+                        self.assertEqual(result["ok"], watts != -1, result)
+                        saved = state.get_robot_static_status()
+                        self.assertEqual(saved.get("max_power"), 75 if watts == -1 else watts)
+                        self.assertEqual((saved["max_heat"], saved["heat_cooldown_rate"]), (104, 12.375))
                     publish.assert_not_called()
 
     async def test_basic_commands_and_invalid_input_ack(self):

@@ -41,6 +41,9 @@ class StateManager:
     # sentry only. No opening limit is specified for heavy or aircraft.
     # Pairs of (max_heat, heat_cooldown_rate per second).
     OPENING_HEAT = {3: (40, 12.0), 4: (40, 12.0), 5: (40, 12.0), 7: (260, 30.0)}
+    # Chassis limit in W (rules tables 5-16, 5-17, 3-6). Default infantry
+    # chassis is health-first. No opening chassis limit is given for aircraft.
+    OPENING_MAX_POWER = {1: 50, 3: 45, 4: 45, 5: 45, 7: 100}
     LEGACY_MAX_HP = 65535  # Compatibility UDP packs a positive simulation limit as uint16.
     _default_robot_max_hp = 600  # Legacy demo fallback only.
     TEAM_NAMES = ("red", "blue")
@@ -357,7 +360,6 @@ class StateManager:
             "performance_system_shooter": 1,
             "performance_system_chassis": 1,
             "level": 1,
-            "max_power": 120,
             "max_buffer_energy": 60,
             "max_chassis_energy": 120,
         }
@@ -366,6 +368,8 @@ class StateManager:
             state["max_health"] = self.OPENING_MAX_HEALTH[state["robot_type"]]
         if state["robot_type"] in self.OPENING_HEAT:
             state["max_heat"], state["heat_cooldown_rate"] = self.OPENING_HEAT[state["robot_type"]]
+        if state["robot_type"] in self.OPENING_MAX_POWER:
+            state["max_power"] = self.OPENING_MAX_POWER[state["robot_type"]]
         return state
 
     def _create_robot_dynamic_status_state(self):
@@ -1383,7 +1387,7 @@ class StateManager:
         self._check_basic_status_fields(source, (
             "connection_state", "field_state", "alive_state", "robot_id", "robot_type",
             "performance_system_shooter", "performance_system_chassis", "level",
-            "max_power", "max_buffer_energy", "max_chassis_energy",
+            "max_buffer_energy", "max_chassis_energy",
         ), ())
         with self.lock:
             current_robot_id = int(self.current_robot_id or 1)
@@ -1419,7 +1423,7 @@ class StateManager:
             normalized["level"] = self._normalize_robot_status_uint(
                 source.get("level", normalized["level"]), 1
             )
-            for key, label in (("max_health", "血量上限"), ("max_heat", "热量上限")):
+            for key, label in (("max_health", "血量上限"), ("max_heat", "热量上限"), ("max_power", "最大功率（W）")):
                 if key not in source:
                     continue
                 if source[key] is None:
@@ -1432,9 +1436,6 @@ class StateManager:
                     normalized.pop("heat_cooldown_rate", None)
                 else:
                     normalized["heat_cooldown_rate"] = self._check_heat_cooldown_rate(rate)
-            normalized["max_power"] = self._normalize_robot_status_uint(
-                source.get("max_power", normalized["max_power"]), 120
-            )
             normalized["max_buffer_energy"] = self._normalize_robot_status_uint(
                 source.get("max_buffer_energy", normalized["max_buffer_energy"]), 60
             )

@@ -147,6 +147,32 @@ def check_heat(executable, path):
     print(f"PASS: T-019 heat, {len(fixtures)} literal samples and {len(malformed)} malformed reports.")
 
 
+def check_max_power(executable, path):
+    # §2.2.10: hand-encoded tag 12 and independently chosen adjacent values.
+    fixtures = (
+        ("20 03 5d 00 00 46 41 60 2d 68 35 70 89 01",
+         {"robot_id": 3, "heat_cooldown_rate": 12.375, "max_power": 45,
+          "max_buffer_energy": 53, "max_chassis_energy": 137}),
+        ("20 67 60 00", {"robot_id": 103, "max_power": 0}),
+        ("20 03 68 35 70 89 01", {"robot_id": 3, "max_buffer_energy": 53, "max_chassis_energy": 137}),
+        ("20 67 60 ff ff ff ff 0f", {"robot_id": 103, "max_power": 4294967295}),
+    )
+    for wire, expected in fixtures:
+        payload = bytes.fromhex(wire)
+        fields = {f.name: v for f, v in pb.RobotStaticStatus.FromString(payload).ListFields()}
+        require(fields == expected and pb.RobotStaticStatus(**expected).SerializeToString() == payload,
+                f"Python max_power mismatch: {wire}")
+        path.write_bytes(payload)
+        require(inspect(executable, "RobotStaticStatus", path) == expected, f"C++ max_power mismatch: {wire}")
+    malformed = ("2003620101", "206760016500000000", "200362006001", "2003608080808010",
+                 "20676080808080106001", "20036080808080808080808002", "20676080")
+    for wire in malformed:
+        path.write_bytes(bytes.fromhex(wire))
+        result = subprocess.run([str(executable), "--decode", "RobotStaticStatus", str(path)], capture_output=True)
+        require(result.returncode == 1, f"Malformed max_power accepted: {wire}")
+    print(f"PASS: T-019 max_power, {len(fixtures)} literal samples and {len(malformed)} malformed reports.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client-check", type=Path, required=True)
@@ -163,6 +189,7 @@ def main():
         directory = Path(temp)
         check_max_health(executable, directory / "static-health.bin")
         check_heat(executable, directory / "heat.bin")
+        check_max_power(executable, directory / "power.bin")
         for topic, contract in CONTRACT.items():
             message = getattr(pb, topic)()
             fields = message.DESCRIPTOR.fields_by_name
