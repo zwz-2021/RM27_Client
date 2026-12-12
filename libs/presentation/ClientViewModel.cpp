@@ -427,7 +427,8 @@ QString ClientViewModel::staticSummary() const
         .arg(enumeration(value->connection_state, {QStringLiteral("未连接"), QStringLiteral("连接")}),
              enumeration(value->field_state, {QStringLiteral("上场"), QStringLiteral("未上场")}),
              enumeration(value->alive_state, {QStringLiteral("未知"), QStringLiteral("存活"), QStringLiteral("战亡")}),
-             number(value->max_health), number(value->level), number(value->robot_type),
+             value->max_health ? number(value->max_health) + QStringLiteral(" 点") : missing,
+             number(value->level), number(value->robot_type),
              number(value->max_heat), number(value->heat_cooldown_rate), number(value->max_power))
         .arg(number(value->max_buffer_energy), number(value->max_chassis_energy),
              enumeration(value->performance_system_shooter, {QStringLiteral("未知值 0"), QStringLiteral("冷却"), QStringLiteral("爆发")}),

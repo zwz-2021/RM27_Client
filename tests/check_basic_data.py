@@ -85,6 +85,28 @@ def inspect(executable, topic, path, *, with_role=False):
     return json.loads(result.stdout)
 
 
+def check_max_health(executable, path):
+    # §2.2.10: raw field 9, independent of the value and presence of adjacent fields.
+    for wire, expected in (
+        ("20 03 48 c8 01", {"robot_id": 3, "max_health": 200}),
+        ("20 67 48 00", {"robot_id": 103, "max_health": 0}),
+        ("20 67 50 01", {"robot_id": 103, "max_heat": 1}),
+        ("20 03 48 ff ff ff ff 0f", {"robot_id": 3, "max_health": 4294967295}),
+    ):
+        payload = bytes.fromhex(wire)
+        fields = {f.name: v for f, v in pb.RobotStaticStatus.FromString(payload).ListFields()}
+        require(fields == expected and pb.RobotStaticStatus(**expected).SerializeToString() == payload,
+                f"Python max_health mismatch: {wire}")
+        path.write_bytes(payload)
+        require(inspect(executable, "RobotStaticStatus", path) == expected, f"C++ max_health mismatch: {wire}")
+    for wire in ("20034a0101", "206748014a00", "2003488080808010",
+                 "20674880808080104801", "20034880808080808080808002", "20674880"):
+        path.write_bytes(bytes.fromhex(wire))
+        result = subprocess.run([str(executable), "--decode", "RobotStaticStatus", str(path)], capture_output=True)
+        require(result.returncode == 1, f"Malformed max_health accepted: {wire}")
+    print("PASS: T-019 max_health, four literal samples and six malformed reports.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client-check", type=Path, required=True)
@@ -99,6 +121,7 @@ def main():
     }
     with tempfile.TemporaryDirectory(prefix="rm27-basic-data-") as temp:
         directory = Path(temp)
+        check_max_health(executable, directory / "static-health.bin")
         for topic, contract in CONTRACT.items():
             message = getattr(pb, topic)()
             fields = message.DESCRIPTOR.fields_by_name

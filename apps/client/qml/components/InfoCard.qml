@@ -8,6 +8,7 @@ Frame {
   property string value: ""
   property string description: ""
   property string valueObjectName: ""
+  property alias summaryObjectName: summaryLabel.objectName
   padding: 20
 
   background: Rectangle {
@@ -37,8 +38,10 @@ Frame {
       wrapMode: Text.Wrap
     }
     Label {
+      id: summaryLabel
       Layout.fillWidth: true
       text: root.description
+      Accessible.name: text
       textFormat: Text.PlainText
       color: "#526078"
       wrapMode: Text.Wrap

@@ -167,6 +167,7 @@ ScrollView {
         value: root.viewModel.robotIdentityText
         valueObjectName: "identityValue"
         description: root.viewModel.staticSummary
+        summaryObjectName: "staticSummary"
       }
       InfoCard {
         Layout.fillWidth: true
@@ -302,6 +303,7 @@ ScrollView {
       visible: !root.viewModel.preview
       heading: "全局血量与剩余累计发弹量"
       description: root.viewModel.unitsSummary
+      summaryObjectName: "unitsSummary"
     }
 
     Frame {

@@ -366,9 +366,29 @@ void checkEvents()
     check(!noParam.param && !noParam.positionControl(), "another event may omit its parameter");
 }
 
+void checkStaticMaxHealth()
+{
+    // Communication §2.2.10: max_health is optional uint32, field 9 (tag 0x48).
+    const struct Fixture { const char *hex; std::optional<std::uint32_t> points; } cases[] = {
+        {"200348c801", 200}, {"20674800", 0}, {"20675001", std::nullopt},
+        {"200348ffffffff0f", std::numeric_limits<std::uint32_t>::max()},
+    };
+    for (const auto &fixture : cases) {
+        const auto data = decoded<domain::RobotStaticData>("RobotStaticStatus", fixture.hex);
+        check(data.max_health == fixture.points, "max_health presence or value changed");
+        check(protocol::encode(data).payload == QByteArray::fromHex(fixture.hex), "max_health wire round trip");
+    }
+    for (const char *hex : {"20034a0101", "206748014a00", "2003488080808010",
+                            "20674880808080104801", "20034880808080808080808002", "20674880"}) {
+        const auto result = protocol::decode(QStringLiteral("RobotStaticStatus"), QByteArray::fromHex(hex));
+        check(!result.message && !result.error.isEmpty(), "invalid max_health must reject the whole report");
+    }
+}
+
 void selfTest()
 {
     checkEvents();
+    checkStaticMaxHealth();
     // Hand-calculated wire bytes, independently checked against the PDF.
     const auto game = decoded<domain::GameData>("GameStatus", "280430c1023806400048ff0150ff01");
     check(game.current_stage == 4 && game.stage_countdown_sec == 321, "stage/countdown field numbers");

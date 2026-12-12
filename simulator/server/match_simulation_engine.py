@@ -289,7 +289,9 @@ class MatchSimulationEngine:
     def _apply_current_frame(self):
         stage, countdown, stage_elapsed, phase, battle_progress = self._timeline_state()
         positions = self._build_positions(battle_progress)
-        robot_health = self._build_robot_health(battle_progress)
+        robot_health, limits = self.state_manager.demo_robot_health(self._robot_indices)
+        if self._features["hp"]:
+            robot_health = self._build_robot_health(battle_progress, limits)
         events = self._collect_due_events(battle_progress, stage)
         structure_health = self._build_structure_health(battle_progress)
         status = self.get_status()
@@ -297,9 +299,6 @@ class MatchSimulationEngine:
         if not self._features["positions"]:
             current_positions = self.state_manager.get_positions()
             positions = [current_positions[index] for index in self._robot_indices]
-        if not self._features["hp"]:
-            current_health = self.state_manager.get_state()["globalUnitStatus"]["robot_health"]
-            robot_health = [current_health[index] for index in self._robot_indices]
 
         frame_round, notifications, pending_stop = self.state_manager.apply_match_simulation_frame(
             robot_indices=self._robot_indices,
@@ -343,7 +342,7 @@ class MatchSimulationEngine:
                     self.state_manager.log("MatchSimulation", f"事件 {event_id} 未发送：{exc}", "error")
 
         frame = dict(status)
-        frame["robots"] = self._build_robot_payload(positions, robot_health)
+        frame["robots"] = self._build_robot_payload(positions, robot_health, limits)
         frame["recent_events"] = list(self._recent_events)
         frame["sequence_time"] = round(self._elapsed_sec, 3)
         self._last_stage = stage
@@ -503,7 +502,7 @@ class MatchSimulationEngine:
             )
         return positions
 
-    def _build_robot_health(self, battle_progress):
+    def _build_robot_health(self, battle_progress, limits):
         damage_ramp = min(1.0, max(0.0, battle_progress / 0.08))
         health = []
         for index, profile in enumerate(self._path_profiles):
@@ -511,12 +510,9 @@ class MatchSimulationEngine:
                 math.tau * (battle_progress * (2.0 + (index % 3) * 0.35))
                 + profile["phase"]
             )
-            hp = max(
-                140,
-                600
-                - int((250 + 20 * (index % 4)) * wave * damage_ramp),
-            )
-            health.append(hp)
+            # Preserve the existing demo curve as a fraction of each robot's HP.
+            damage_fraction = (250 + 20 * (index % 4)) / 600 * wave * damage_ramp
+            health.append(limits[index] - int(limits[index] * damage_fraction))
 
         own_is_blue = self._operator_team == "blue"
         enemy_infantry_index = 1 if own_is_blue else 5
@@ -524,22 +520,13 @@ class MatchSimulationEngine:
 
         # 两段可见的阵亡/复活窗口与相对击杀事件对应：先由己方英雄击毁对方步兵，
         # 再由对方步兵击毁己方空中机器人。
-        if 0.34 <= battle_progress < 0.38:
-            health[enemy_infantry_index] = 0
-        elif 0.38 <= battle_progress < 0.43:
-            health[enemy_infantry_index] = min(
-                600,
-                500 + int((battle_progress - 0.38) * 2000),
-            )
-
-        if 0.62 <= battle_progress < 0.66:
-            health[own_aerial_index] = 0
-        elif 0.66 <= battle_progress < 0.71:
-            health[own_aerial_index] = min(
-                600,
-                500 + int((battle_progress - 0.66) * 2000),
-            )
-        return [max(0, min(600, int(value))) for value in health]
+        for index, death, recovery in ((enemy_infantry_index, 0.34, 0.38), (own_aerial_index, 0.62, 0.66)):
+            if death <= battle_progress < recovery:
+                health[index] = 0
+            elif recovery <= battle_progress < recovery + 0.05:
+                fraction = (5 + (battle_progress - recovery) / 0.05) / 6
+                health[index] = max(1, int(limits[index] * fraction))
+        return health
 
     def _build_structure_health(self, battle_progress):
         own_team = self._operator_team
@@ -583,7 +570,7 @@ class MatchSimulationEngine:
             "blue_base_health": base_health["blue"],
         }
 
-    def _build_robot_payload(self, positions, robot_health):
+    def _build_robot_payload(self, positions, robot_health, limits):
         payload = []
         for index, pose in enumerate(positions):
             robot_id = self.DEMO_ROBOT_IDS[index]
@@ -596,7 +583,7 @@ class MatchSimulationEngine:
                     "y": pose["y"],
                     "angle": pose["angle"],
                     "hp": int(robot_health[index]),
-                    "max_hp": 600,
+                    "max_hp": limits[index],
                 }
             )
         return payload

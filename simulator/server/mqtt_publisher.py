@@ -495,12 +495,10 @@ class MQTTPublisher:
                                         "robot_health", []
                                     )
                                     if 0 <= robot_index < len(hp_list):
-                                        max_hp = getattr(
-                                            self.state_manager,
-                                            "_default_robot_max_hp",
-                                            1000,
-                                        )
-                                        hp_list[robot_index] = int(max_hp * 0.10)
+                                        limits = self.state_manager.global_unit_status.get("robot_max_hp", [])
+                                        max_hp = (limits[robot_index] if robot_index < len(limits)
+                                                  else getattr(self.state_manager, "_default_robot_max_hp", 1000))
+                                        hp_list[robot_index] = (max_hp + 5) // 10
                                         self.state_manager.global_unit_status[
                                             "robot_health"
                                         ] = hp_list
@@ -1089,7 +1087,8 @@ class MQTTPublisher:
             0, int(static_status.get("performance_system_chassis", 1))
         )
         msg.level = max(0, int(static_status.get("level", 1)))
-        msg.max_health = max(0, int(static_status.get("max_health", 600)))
+        if "max_health" in static_status:
+            msg.max_health = static_status["max_health"]
         msg.max_heat = max(0, int(static_status.get("max_heat", 240)))
         msg.heat_cooldown_rate = max(
             0.0, float(static_status.get("heat_cooldown_rate", 20.0))
@@ -1116,7 +1115,7 @@ class MQTTPublisher:
                 "MQTTPublisher: RobotStaticStatus sent "
                 f"source={publish_source} robot_id={msg.robot_id} "
                 f"level={msg.level} robot_type={msg.robot_type} "
-                f"max_health={msg.max_health} max_heat={msg.max_heat}"
+                f"max_health={static_status.get('max_health')} max_heat={msg.max_heat}"
             )
 
     def publish_robot_static_status(self, state: Optional[dict] = None):

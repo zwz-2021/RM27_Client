@@ -438,8 +438,6 @@ def create_app(args):
                 data.get("bullets", 0),
                 data.get("hold_heat", False),
             )
-            if mqtt_publisher:
-                mqtt_publisher.publish_robot_static_status()
         elif cmd == "set_tech_core_motion_state":
             state_manager.set_tech_core_motion_state(
                 maximum_difficulty_level=data.get("maximum_difficulty_level"),
@@ -493,9 +491,8 @@ def create_app(args):
             if mqtt_publisher:
                 mqtt_publisher._publish_robot_path_plan_info(state_manager.get_state())
         elif cmd == "send_robot_static_status":
+            # The 1 Hz worker publishes the saved snapshot for both static editors.
             state_manager.set_robot_static_status(data)
-            if mqtt_publisher:
-                mqtt_publisher.publish_robot_static_status()
         elif cmd == "send_robot_dynamic_status":
             state_manager.set_robot_dynamic_status(data)
             if mqtt_publisher:
@@ -878,9 +875,8 @@ def create_app(args):
                     if info.get("is_pending") and info.get(
                         "current_progress", 0
                     ) >= info.get("total_progress", 0):
-                        state_manager.global_unit_status["robot_health"][robot_index] = int(
-                            state_manager._default_robot_max_hp * 0.10
-                        )
+                        max_hp = state_manager.global_unit_status["robot_max_hp"][robot_index]
+                        state_manager.global_unit_status["robot_health"][robot_index] = (max_hp + 5) // 10
                         info["is_dead"] = False
                         info["is_pending"] = False
                         info["current_progress"] = info.get("total_progress", 0)

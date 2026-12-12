@@ -85,13 +85,21 @@
                         <div class="control-line"><label>发射机构</label><input type="number" v-model.number="robotStaticStatusForm.performance_system_shooter" min="0"></div>
                         <div class="control-line"><label>底盘</label><input type="number" v-model.number="robotStaticStatusForm.performance_system_chassis" min="0"></div>
                         <div class="control-line"><label>当前等级</label><input type="number" v-model.number="robotStaticStatusForm.level" min="0"></div>
-                        <div class="control-line"><label>最大血量</label><input type="number" v-model.number="robotStaticStatusForm.max_health" min="0"></div>
+                        <div class="control-line">
+                            <label for="robot-static-max-health">血量上限（点）</label>
+                            <input id="robot-static-max-health" type="text" inputmode="numeric" placeholder="省略字段"
+                                :disabled="!staticFormReady" :value="robotMaxHealthDraft === null ? robotStaticStatus.max_health : robotMaxHealthDraft"
+                                @input="robotMaxHealthDraft = $event.target.value; robotStaticFeedback = ''">
+                            <strong id="robot-static-max-health-value">{{ robotStaticStatus.max_health == null ? '—' : robotStaticStatus.max_health }}</strong>
+                        </div>
+                        <p class="hint">修改血量上限不会改变当前血量。留空省略字段。填 0、留空或超过 65535 点时，模拟血条沿用上次有效上限。</p>
                         <div class="control-line"><label>最大热量</label><input type="number" v-model.number="robotStaticStatusForm.max_heat" min="0"></div>
                         <div class="control-line"><label>热量冷却速率</label><input type="number" v-model.number="robotStaticStatusForm.heat_cooldown_rate" min="0" step="0.1"></div>
                         <div class="control-line"><label>最大功率</label><input type="number" v-model.number="robotStaticStatusForm.max_power" min="0"></div>
                         <div class="control-line"><label>最大缓冲能量</label><input type="number" v-model.number="robotStaticStatusForm.max_buffer_energy" min="0"></div>
                         <div class="control-line"><label>最大底盘能量</label><input type="number" v-model.number="robotStaticStatusForm.max_chassis_energy" min="0"></div>
-                        <div class="actions"><button @click="sendRobotStaticStatus">发送静态状态</button></div>
+                        <div class="actions"><button :disabled="!staticFormReady" @click="sendRobotStaticStatus">发送静态状态</button></div>
+                        <p id="robot-static-feedback" class="hint" role="status">{{ robotStaticFeedback }}</p>
                     </div>
                     <div class="score-control-card robot-status-card">
                         <h4>RobotDynamicStatus</h4>
@@ -866,7 +874,7 @@
                                 <button :class="{ primary: deployStatusByTeam.red === 0 }" @click="toggleHeroDeploy('red', deployStatusByTeam.red === 1 ? 0 : 1)">{{ deployStatusByTeam.red === 1 ? '退出部署' : 'Hero 部署' }}</button>
                             </div>
                             <div class="hp-bar">
-                                <div class="fill" :style="{ width: ((globalUnitStatus.robot_health[card.index] || 0) / getRobotMaxHp(card.index) * 100) + '%' }"></div>
+                                <div class="fill" :style="{ width: robotHpPercent(card.index) + '%' }"></div>
                             </div>
                             <div class="hp-text">{{ globalUnitStatus.robot_health[card.index] || 0 }} / {{ getRobotMaxHp(card.index) }}</div>
                             <div class="actions">
@@ -924,7 +932,7 @@
                                 <button :class="{ primary: deployStatusByTeam.blue === 0 }" @click="toggleHeroDeploy('blue', deployStatusByTeam.blue === 1 ? 0 : 1)">{{ deployStatusByTeam.blue === 1 ? '退出部署' : 'Hero 部署' }}</button>
                             </div>
                             <div class="hp-bar">
-                                <div class="fill" :style="{ width: ((globalUnitStatus.robot_health[card.index] || 0) / getRobotMaxHp(card.index) * 100) + '%' }"></div>
+                                <div class="fill" :style="{ width: robotHpPercent(card.index) + '%' }"></div>
                             </div>
                             <div class="hp-text">{{ globalUnitStatus.robot_health[card.index] || 0 }} / {{ getRobotMaxHp(card.index) }}</div>
                             <div class="actions">

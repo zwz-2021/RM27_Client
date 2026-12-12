@@ -14,7 +14,7 @@ $ErrorActionPreference = 'Stop'
 function Write-WindowSnapshot {
     $view = @{}
     $controls = Get-Controls
-    foreach ($id in @('connectionValue', 'seatLabel', 'identityValue', 'healthValue',
+    foreach ($id in @('connectionValue', 'seatLabel', 'identityValue', 'healthValue', 'staticSummary', 'unitsSummary',
                        'udpBindingLabel', 'udpCountersLabel', 'udpHeaderLabel', 'udpPacketAgeLabel', 'udpPacketRateLabel',
                        'udpFrameRateLabel', 'udpAssemblyLabel', 'udpLastFrameLabel', 'videoDecodeLabel', 'videoDecodeRateLabel',
                        'videoPresentationRateLabel', 'videoPreviewStatus')) {

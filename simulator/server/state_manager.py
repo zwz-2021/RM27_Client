@@ -32,6 +32,11 @@ class StateManager:
     ECONOMY_MAX = 4294967295
     # Appendix 2 IDs; robot_health on MQTT is a separate, documented 8-item view.
     BASIC_ROBOT_IDS = (1, 3, 4, 5, 6, 7, 101, 103, 104, 105, 106, 107)
+    # Opening fixtures: heavy, level-1 health-first infantry, automatic sentry.
+    # Rules tables 5-16, 5-17 and 3-6. No static HP is specified for aircraft.
+    OPENING_MAX_HEALTH = {1: 400, 3: 200, 4: 200, 5: 200, 7: 400}
+    LEGACY_MAX_HP = 65535  # Compatibility UDP packs a positive simulation limit as uint16.
+    _default_robot_max_hp = 600  # Legacy demo fallback only.
     TEAM_NAMES = ("red", "blue")
     # Fixed 2027 communication protocol §2.2.12, PDF 63–64. Armor is one
     # optional scalar; the message does not identify individual armor plates.
@@ -229,8 +234,6 @@ class StateManager:
 
         # 进度推进时间基准
         self._last_respawn_tick = time.time()
-        # 默认最大 HP（与初始化 robot_health 保持一致）
-        self._default_robot_max_hp = 600
         self._default_respawn_gold_cost = 100
 
         # --- 飞镖相关 ---
@@ -333,8 +336,12 @@ class StateManager:
             "buff_left_time": 30,
         }
 
+    @classmethod
+    def _opening_hp(cls, robot_id):
+        return cls.OPENING_MAX_HEALTH.get(robot_id % 100, cls._default_robot_max_hp)
+
     def _create_robot_static_status_state(self):
-        return {
+        state = {
             "connection_state": 1,
             "field_state": 0,
             "alive_state": 1,
@@ -344,7 +351,6 @@ class StateManager:
             "performance_system_shooter": 1,
             "performance_system_chassis": 1,
             "level": 1,
-            "max_health": 600,
             "max_heat": 240,
             "heat_cooldown_rate": 20.0,
             "max_power": 120,
@@ -352,10 +358,13 @@ class StateManager:
             "max_chassis_energy": 120,
         }
 
-    @staticmethod
-    def _create_robot_dynamic_status_state():
+        if state["robot_type"] in self.OPENING_MAX_HEALTH:
+            state["max_health"] = self.OPENING_MAX_HEALTH[state["robot_type"]]
+        return state
+
+    def _create_robot_dynamic_status_state(self):
         return {
-            "current_health": 600,
+            "current_health": self._opening_hp(self.current_robot_id),
             "current_heat": 0.0,
             "last_projectile_fire_rate": 0.0,
             "reserved": 0,
@@ -435,6 +444,7 @@ class StateManager:
         }
 
     def _create_global_unit_status_state(self):
+        opening_hp = [self._opening_hp(rid) for rid in self.BASIC_ROBOT_IDS]
         return {
             "base_health": 5000,
             "base_status": 0,
@@ -455,8 +465,8 @@ class StateManager:
             "blue_outpost_status": 1,
             "red_outpost_destroyed": False,
             "blue_outpost_destroyed": False,
-            "robot_health": [600] * 12,
-            "robot_max_hp": [600] * 12,
+            "robot_health": opening_hp.copy(),
+            "robot_max_hp": opening_hp,
             "robot_bullets": [0] * 12,
             "robot_heat": [0.0] * 12,
             "robot_heat_manual_hold": [True] * 12,
@@ -923,7 +933,7 @@ class StateManager:
         self.yellow_count = {rid: 0 for rid in self.robot_ids}
         self.double_yellow_count = 0
         # 重置血量
-        self.global_unit_status["robot_max_hp"] = [self._default_robot_max_hp] * len(self.global_unit_status["robot_health"])
+        self.global_unit_status["robot_max_hp"] = [self._opening_hp(rid) for rid in self.robot_ids]
         for i in range(len(self.global_unit_status["robot_health"])):
             self.global_unit_status["robot_health"][i] = int(self.global_unit_status["robot_max_hp"][i])
             self.global_unit_status["robot_bullets"][i] = 0
@@ -1288,7 +1298,6 @@ class StateManager:
         self.robot_static_status.update({
             "robot_id": rid, "robot_type": rid % 100,
             "level": self.global_unit_status["robot_level"][index],
-            "max_health": self.global_unit_status["robot_max_hp"][index],
         })
         self.robot_dynamic_status.update({
             "current_health": self.global_unit_status["robot_health"][index],
@@ -1346,10 +1355,14 @@ class StateManager:
         self._check_basic_status_fields(source, (
             "connection_state", "field_state", "alive_state", "robot_id", "robot_type",
             "performance_system_shooter", "performance_system_chassis", "level",
-            "max_health", "max_heat", "max_power", "max_buffer_energy", "max_chassis_energy",
+            "max_heat", "max_power", "max_buffer_energy", "max_chassis_energy",
         ), ("heat_cooldown_rate",))
         with self.lock:
             current_robot_id = int(self.current_robot_id or 1)
+            if (source.get("expected_round", self.game_status["current_round"]) != self.game_status["current_round"]
+                    or source.get("expected_generation", self.life_form_generation) != self.life_form_generation
+                    or source.get("robot_id", current_robot_id) != current_robot_id):
+                raise ValueError("局次或机器人已变化，请重新填写血量上限")
             expected_type = current_robot_id % 100
             if "robot_type" in source and int(source["robot_type"]) != expected_type:
                 raise ValueError(f"机器人类型与当前编号不匹配：{current_robot_id} 的类型应为 {expected_type}")
@@ -1378,9 +1391,11 @@ class StateManager:
             normalized["level"] = self._normalize_robot_status_uint(
                 source.get("level", normalized["level"]), 1
             )
-            normalized["max_health"] = self._normalize_robot_status_uint(
-                source.get("max_health", normalized["max_health"]), 600
-            )
+            if "max_health" in source:
+                if source["max_health"] is None:
+                    normalized.pop("max_health", None)
+                else:
+                    normalized["max_health"] = self._check_basic_uint(source["max_health"], "血量上限")
             normalized["max_heat"] = self._normalize_robot_status_uint(
                 source.get("max_heat", normalized["max_heat"]), 240
             )
@@ -1404,7 +1419,11 @@ class StateManager:
             self.robot_static_by_id[current_robot_id] = normalized
             index = self.robot_ids.index(current_robot_id)
             self.global_unit_status["robot_level"][index] = normalized["level"]
-            self.global_unit_status["robot_max_hp"][index] = normalized["max_health"]
+            # Raw MQTT samples may be absent, zero or wider than the legacy HP bar.
+            # Editing a limit alone is not a level-up or a change of current HP.
+            maximum = normalized.get("max_health")
+            if "max_health" in source and maximum is not None and 0 < maximum <= self.LEGACY_MAX_HP:
+                self.global_unit_status["robot_max_hp"][index] = maximum
             self.log("Referee", f"Set RobotStaticStatus: {normalized}")
             return dict(self.robot_static_status)
 
@@ -1424,7 +1443,7 @@ class StateManager:
             normalized = dict(self.robot_dynamic_status)
             source = dict(payload or {})
             normalized["current_health"] = self._normalize_robot_status_uint(
-                source.get("current_health", normalized["current_health"]), 600
+                source.get("current_health", normalized["current_health"]), self._opening_hp(self.current_robot_id)
             )
             normalized["current_heat"] = self._normalize_robot_status_float(
                 source.get("current_heat", normalized["current_heat"]), 0.0, 0.0
@@ -2587,6 +2606,12 @@ class StateManager:
             self.positions = [dict(position) for position in self._initial_positions]
             self._match_simulation_clock_active = False
 
+    def demo_robot_health(self, indices):
+        with self.lock:
+            units = self.global_unit_status
+            return ([units["robot_health"][i] for i in indices],
+                    [units["robot_max_hp"][i] for i in indices])
+
     def apply_match_simulation_frame(
         self,
         *,
@@ -3025,10 +3050,7 @@ class StateManager:
             info["immediate_exchange_count"] = int(info.get("immediate_exchange_count", 0)) + 1
             info["last_immediate_ts"] = time.time()
             # 立即复活：恢复满血，取消 pending
-            try:
-                self.global_unit_status["robot_health"][robot_index] = int(self._default_robot_max_hp * 1.0)
-            except Exception:
-                pass
+            self.global_unit_status["robot_health"][robot_index] = self.global_unit_status["robot_max_hp"][robot_index]
             info["is_dead"] = False
             info["is_pending"] = False
             info["current_progress"] = info.get("total_progress", 0)

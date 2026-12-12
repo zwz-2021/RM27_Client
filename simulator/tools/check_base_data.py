@@ -9,14 +9,18 @@ import asyncio
 from collections import Counter
 import contextlib
 import io
+import struct
 import time
 import unittest
 from unittest.mock import patch
 from paho.mqtt.client import MQTTMessageInfo
 
 from simulator.protocol import rm27_base_pb2 as pb
+from simulator.server import protocol
+from simulator.server.match_simulation_engine import MatchSimulationEngine
 from simulator.server.mqtt_publisher import MQTTPublisher
 from simulator.server.state_manager import StateManager
+from simulator.server.udp_sender import UDPSender
 
 
 class BaseDataChecks(unittest.TestCase):
@@ -57,6 +61,99 @@ class BaseDataChecks(unittest.TestCase):
             self.publisher._publish_global_unit_status(self.state.get_state())
             message = self.decode("GlobalUnitStatus")
             self.assertEqual((message.outpost_R_health, message.outpost_B_health), (123, 456))
+
+    def test_opening_health_by_role_and_demo(self):
+        # Rules tables 3-6, 5-16 and 5-17. Aircraft have no defined static HP here.
+        for rid in self.state.robot_ids:
+            self.state.select_robot(rid)
+            expected = {1: 400, 3: 200, 4: 200, 5: 200, 7: 400}.get(rid % 100)
+            snapshot = self.state.get_state()
+            self.publisher._publish_robot_static_status(snapshot)
+            message = self.decode("RobotStaticStatus")
+            self.assertEqual(message.HasField("max_health"), expected is not None)
+            if expected is not None:
+                self.assertEqual(message.max_health, expected)
+                self.assertEqual(snapshot["robotDynamicStatus"]["current_health"], expected)
+                self.assertEqual(snapshot["globalUnitStatus"]["robot_health"][self.state.robot_ids.index(rid)], expected)
+        self.state.select_robot(3)
+        self.state.set_robot_static_status({"max_health": 275})
+        self.state.reset_all()
+        self.assertEqual(self.state.get_robot_static_status()["max_health"], 200)
+        engine = MatchSimulationEngine(self.state, clock=lambda: 0.0)
+        engine.control("start", mode="quick", features={"events": False})
+        for now in (0.0, 20.0, 35.0, 40.0):
+            frame = engine.tick(now=now)
+            units = self.state.get_state()["globalUnitStatus"]
+            for robot in frame["robots"]:
+                idx = robot["index"]
+                self.assertEqual(robot["max_hp"], units["robot_max_hp"][idx])
+                self.assertEqual(robot["hp"], units["robot_health"][idx])
+                self.assertLessEqual(robot["hp"], robot["max_hp"])
+                if now == 0:
+                    self.assertEqual(robot["hp"], robot["max_hp"])
+
+    def test_optional_static_max_health_does_not_write_current_or_team_health(self):
+        for rid in (3, 103):
+            self.state.select_robot(rid)
+            self.publisher.current_robot_id = rid
+            index = self.state.robot_ids.index(rid)
+            self.state.set_robot_dynamic_status({"current_health": 137})
+            baseline = list(self.state.get_state()["globalUnitStatus"]["robot_health"])
+            for sample, legacy in ((275, 275), (0, 275), (None, 275), (65535, 65535),
+                                   (65536, 65535), (4294967295, 65535), (100, 100)):
+                self.state.set_robot_static_status({"max_health": sample})
+                self.state.select_robot(1)
+                self.state.select_robot(rid)
+                self.state.set_robot_static_status({"max_heat": 301})
+                snapshot = self.state.get_state()
+                self.publisher._publish_robot_static_status(snapshot)
+                self.publisher._publish_robot_dynamic_status(snapshot)
+                self.publisher._publish_global_unit_status(snapshot)
+                report = self.decode("RobotStaticStatus")
+                self.assertEqual(report.HasField("max_health"), sample is not None)
+                self.assertEqual(report.max_health, sample or 0)
+                self.assertEqual(report.max_heat, 301)
+                self.assertEqual(snapshot["globalUnitStatus"]["robot_max_hp"][index], legacy)
+                self.assertEqual(snapshot["globalUnitStatus"]["robot_health"], baseline)
+                self.assertEqual(self.decode("RobotDynamicStatus").current_health, 137)
+                self.assertEqual(self.decode("GlobalUnitStatus").robot_health[1], 137)
+            self.state.set_robot_hp(index, 150)
+            self.assertEqual(self.state.get_state()["robotDynamicStatus"]["current_health"], 100)
+            before = self.state.get_robot_static_status()
+            for value in (True, -1, 1.5, "1e3", "4294967296"):
+                with self.assertRaises(ValueError):
+                    self.state.set_robot_static_status({"max_health": value, "max_heat": 222})
+                self.assertEqual(self.state.get_robot_static_status(), before)
+
+    def test_max_health_resets_only_on_new_game(self):
+        self.state.select_robot(103)
+        self.state.set_robot_static_status({"max_health": 275})
+        self.state.set_robot_dynamic_status({"current_health": 137})
+        self.state.set_round_config(total_rounds=3, current_round=2)
+        self.assertEqual(self.state.get_robot_static_status()["max_health"], 275)
+        self.assertEqual(self.state.get_state()["robotDynamicStatus"]["current_health"], 137)
+        self.state.set_match_stage(5)
+        self.state.start_match()
+        new_game = self.state.get_state()
+        self.assertEqual(new_game["gameStatus"]["current_round"], 3)
+        self.assertEqual(new_game["robotStaticStatus"]["max_health"], 200)
+        self.assertEqual(new_game["robotDynamicStatus"]["current_health"], 200)
+        self.assertEqual(new_game["globalUnitStatus"]["robot_max_hp"][self.state.robot_ids.index(103)], 200)
+
+    def test_legacy_status_uses_a_representable_limit_without_narrowing_mqtt(self):
+        self.state.select_robot(103)
+        self.state.set_robot_static_status({"max_health": 275})
+        sender = UDPSender(self.state)
+        self.addCleanup(sender.stop)
+        with patch.object(sender, "_send_packet") as send:
+            for maximum in (0, None, 4294967295):
+                send.reset_mock()
+                self.state.set_robot_static_status({"max_health": maximum})
+                sender._send_robot_status(self.state.get_state()["globalUnitStatus"])
+                self.assertEqual(send.call_count, len(self.state.robot_ids))
+                packet = send.call_args_list[self.state.robot_ids.index(103)].args[1]
+                self.assertEqual(struct.unpack(protocol.ROBOT_STATUS_FMT, packet)[:4], (103, 1, 200, 275))
+                self.assertEqual(self.state.get_robot_static_status().get("max_health"), maximum)
 
     def test_selected_robot_core_and_switches_share_authority(self):
         self.state.select_robot(104)

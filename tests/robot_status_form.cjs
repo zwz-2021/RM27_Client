@@ -104,6 +104,31 @@ async function operateRune(page, values, capture) {
 }
 
 async function operateForm(page, form, capture, values, mode) {
+    if (form === "max-health") {
+        const input = page.locator("#robot-static-max-health");
+        const saved = page.locator("#robot-static-max-health-value");
+        const feedback = page.locator("#robot-static-feedback");
+        if (values.round) {
+            await input.fill("333");
+            await setRound(page, values.round, 3);
+        } else if ("edit" in values) {
+            await input.fill(values.edit);
+            await page.getByRole("button", { name: "发送静态状态", exact: true }).click();
+            await feedback.filter({ hasText: values.invalid ? /整数|4294967295/ : "已保存" }).waitFor();
+        }
+        const expected = values.expected;
+        await saved.filter({ hasText: new RegExp(`^\\s*${expected ?? "—"}\\s*$`) }).waitFor();
+        if (!values.invalid) {
+            await page.waitForFunction(value => document.querySelector("#robot-static-max-health").value === value,
+                String(expected ?? ""));
+        }
+        if (values.capture) {
+            await page.locator(".robot-status-card").filter({ has: input }).screenshot({
+                path: capture.replace(/\.png$/, `-max-health-${values.capture}.png`),
+            });
+        }
+        return;
+    }
     if (form === "base-armor") {
         await operateBaseArmor(page, values, capture);
         return;

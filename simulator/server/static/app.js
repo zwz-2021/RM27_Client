@@ -248,7 +248,6 @@ if (!hasSocketIo || !hasVue) {
             performance_system_shooter: 1,
             performance_system_chassis: 1,
             level: 1,
-            max_health: 600,
             max_heat: 240,
             heat_cooldown_rate: 20,
             max_power: 120,
@@ -264,7 +263,6 @@ if (!hasSocketIo || !hasVue) {
             performance_system_shooter: 1,
             performance_system_chassis: 1,
             level: 1,
-            max_health: 600,
             max_heat: 240,
             heat_cooldown_rate: 20,
             max_power: 120,
@@ -272,6 +270,9 @@ if (!hasSocketIo || !hasVue) {
             max_chassis_energy: 120
         },
         robotStaticStatusDirty: false,
+        robotMaxHealthDraft: null, // null is untouched; an empty input explicitly omits field 9.
+        robotStaticFeedback: '',
+        robotStaticBusy: false,
         isSyncingRobotStaticStatusForm: false,
         robotDynamicStatus: {
             current_health: 600,
@@ -602,6 +603,8 @@ if (!hasSocketIo || !hasVue) {
 
         socket.on('disconnect', () => {
             this.connected = false;
+            this.robotStaticStatus = {};
+            this.resetStaticDraft('与模拟器断开，静态状态暂不可保存');
             this.robotModuleFeedback = '与模拟器断开，模块修改暂不可保存';
             this.robotInjuryDirty = false;
             this.injuryFormGeneration = null;
@@ -727,6 +730,8 @@ if (!hasSocketIo || !hasVue) {
                 }
             }
             if (data.injuryFormGeneration !== this.injuryFormGeneration) {
+                // This generation also changes when switching away and back to the same seat or round.
+                this.resetStaticDraft();
                 this.injuryFormGeneration = data.injuryFormGeneration;
                 this.robotInjuryDirty = false;
                 this.robotInjuryFeedback = '';
@@ -866,7 +871,7 @@ if (!hasSocketIo || !hasVue) {
     methods: {
         // 当前机器人改变时触发
         onCurrentRobotChanged() {
-            this.robotStaticStatusDirty = false;
+            this.resetStaticDraft();
             this.robotDynamicStatusDirty = false;
             // 保存到 localStorage
             localStorage.setItem('currentRobotId', this.currentRobotId.toString());
@@ -1348,6 +1353,11 @@ if (!hasSocketIo || !hasVue) {
             const values = this.globalUnitStatus.robot_max_hp || [];
             return Number(values[index] ?? 600);
         },
+        robotHpPercent(index) {
+            const maximum = this.getRobotMaxHp(index);
+            const current = this.globalUnitStatus.robot_health[index] || 0;
+            return maximum > 0 ? Math.min(100, Math.max(0, current / maximum * 100)) : 0;
+        },
         getBaseHp(team) {
             const teamName = team === 'blue' ? 'blue' : 'red';
             const key = `${teamName}_base_health`;
@@ -1453,7 +1463,6 @@ if (!hasSocketIo || !hasVue) {
                 performance_system_shooter: Number(state.performance_system_shooter ?? 1),
                 performance_system_chassis: Number(state.performance_system_chassis ?? 1),
                 level: Number(state.level ?? 1),
-                max_health: Number(state.max_health ?? 600),
                 max_heat: Number(state.max_heat ?? 240),
                 heat_cooldown_rate: this.toStatusFloat(state.heat_cooldown_rate ?? 20, 20),
                 max_power: Number(state.max_power ?? 120),
@@ -1502,7 +1511,6 @@ if (!hasSocketIo || !hasVue) {
                 && Number(state.performance_system_shooter ?? 1) === Number(this.robotStaticStatusForm.performance_system_shooter)
                 && Number(state.performance_system_chassis ?? 1) === Number(this.robotStaticStatusForm.performance_system_chassis)
                 && Number(state.level ?? 1) === Number(this.robotStaticStatusForm.level)
-                && Number(state.max_health ?? 600) === Number(this.robotStaticStatusForm.max_health)
                 && Number(state.max_heat ?? 240) === Number(this.robotStaticStatusForm.max_heat)
                 && this.toStatusFloat(state.heat_cooldown_rate ?? 20, 20) === this.toStatusFloat(this.robotStaticStatusForm.heat_cooldown_rate, 20)
                 && Number(state.max_power ?? 120) === Number(this.robotStaticStatusForm.max_power)
@@ -1916,23 +1924,48 @@ if (!hasSocketIo || !hasVue) {
                 sender_id: this.clampPathPlanSenderId(this.robotPathPlanForm.sender_id)
             });
         },
+        resetStaticDraft(feedback = '') {
+            this.robotStaticStatusDirty = false;
+            this.robotMaxHealthDraft = null;
+            this.robotStaticBusy = false;
+            this.robotStaticFeedback = feedback;
+        },
         sendRobotStaticStatus() {
-            this.robotStaticStatusDirty = true;
-            this.sendCommand('send_robot_static_status', {
-                connection_state: this.toNonNegativeInt(this.robotStaticStatusForm.connection_state),
-                field_state: this.toNonNegativeInt(this.robotStaticStatusForm.field_state),
-                alive_state: this.toNonNegativeInt(this.robotStaticStatusForm.alive_state),
-                robot_id: this.toNonNegativeInt(this.robotStaticStatusForm.robot_id),
-                robot_type: this.toNonNegativeInt(this.robotStaticStatusForm.robot_type),
-                performance_system_shooter: this.toNonNegativeInt(this.robotStaticStatusForm.performance_system_shooter),
-                performance_system_chassis: this.toNonNegativeInt(this.robotStaticStatusForm.performance_system_chassis),
-                level: this.toNonNegativeInt(this.robotStaticStatusForm.level),
-                max_health: this.toNonNegativeInt(this.robotStaticStatusForm.max_health),
-                max_heat: this.toNonNegativeInt(this.robotStaticStatusForm.max_heat),
-                heat_cooldown_rate: this.toStatusFloat(this.robotStaticStatusForm.heat_cooldown_rate, 20),
-                max_power: this.toNonNegativeInt(this.robotStaticStatusForm.max_power),
-                max_buffer_energy: this.toNonNegativeInt(this.robotStaticStatusForm.max_buffer_energy),
-                max_chassis_energy: this.toNonNegativeInt(this.robotStaticStatusForm.max_chassis_energy)
+            if (!this.staticFormReady) return;
+            const draft = this.robotMaxHealthDraft;
+            const fields = {};
+            if (draft !== null) {
+                if (draft !== '' && (!/^\d+$/.test(draft) || Number(draft) > 4294967295)) {
+                    this.robotStaticFeedback = '血量上限必须是 0～4294967295 的整数，或留空以省略';
+                    return;
+                }
+                fields.max_health = draft === '' ? null : Number(draft);
+            }
+            if (this.robotStaticStatusDirty) {
+                for (const [key, value] of Object.entries(this.robotStaticStatusForm)) {
+                    if (value === this.robotStaticStatus[key]) continue;
+                    fields[key] = key === 'heat_cooldown_rate' ? this.toStatusFloat(value, 20) : this.toNonNegativeInt(value);
+                }
+            }
+            if (!Object.keys(fields).length) return;
+            const { robot_id, robot_type } = this.robotStaticStatus;
+            const expected_round = this.gameStatus.current_round;
+            const expected_generation = this.injuryFormGeneration;
+            const connection = socket.id;
+            this.robotStaticBusy = true;
+            this.robotStaticFeedback = '正在保存…';
+            socket.volatile.timeout(5000).emit('referee_command', {
+                command: 'send_robot_static_status', ...fields, robot_id, robot_type, expected_round, expected_generation
+            }, (error, reply) => {
+                if (connection !== socket.id || robot_id !== this.currentRobotId
+                        || expected_generation !== this.injuryFormGeneration) return;
+                this.robotStaticBusy = false;
+                if (error || !reply?.ok) {
+                    this.robotStaticFeedback = error ? '保存超时，请检查连接后重试' : reply?.error || '静态状态未保存';
+                    return;
+                }
+                this.robotMaxHealthDraft = null;
+                this.robotStaticFeedback = '已保存，按 1 Hz 发布';
             });
         },
         sendRobotDynamicStatus() {
@@ -2860,6 +2893,10 @@ if (!hasSocketIo || !hasVue) {
         }
     },
     computed: {
+        staticFormReady() {
+            return this.connected && !this.robotStaticBusy && this.injuryFormGeneration != null
+                && this.robotStaticStatus.robot_id === this.currentRobotId;
+        },
         controlEventParameters() {
             switch (this.controlEventId) {
                 case 2:
