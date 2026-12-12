@@ -221,19 +221,24 @@ class BaseDataChecks(unittest.TestCase):
             snapshot = self.state.get_state()
             self.publisher._publish_robot_static_status(snapshot)
             report = self.decode("RobotStaticStatus")
+            self.publisher._publish_robot_dynamic_status(snapshot)
+            current = self.decode("RobotDynamicStatus")
             if rid in (6, 106):
+                self.assertNotIn("current_buffer_energy", snapshot["robotDynamicStatus"])
+                self.assertFalse(current.HasField("current_buffer_energy"))
                 self.assertNotIn("max_buffer_energy", snapshot["robotStaticStatus"])
                 self.assertFalse(report.HasField("max_buffer_energy"))
             else:
                 self.assertEqual(snapshot["robotStaticStatus"]["max_buffer_energy"], 60)
                 self.assertEqual(report.max_buffer_energy, 60)
-                self.publisher._publish_robot_dynamic_status(snapshot)
-                self.assertEqual(self.decode("RobotDynamicStatus").current_buffer_energy, 60)
+                self.assertEqual(snapshot["robotDynamicStatus"]["current_buffer_energy"], 60)
+                self.assertEqual(current.current_buffer_energy, 60)
 
         for rid in self.state.robot_ids:
             with self.subTest(robot=rid):
                 check_opening(rid)
         self.state.select_robot(106)
+        self.state.set_robot_dynamic_status({"current_buffer_energy": 0})
         self.state.set_robot_static_status({"max_buffer_energy": 0})
         self.state.select_robot(103)
         self.state.set_robot_static_status({"max_buffer_energy": None})
@@ -246,13 +251,68 @@ class BaseDataChecks(unittest.TestCase):
         check_opening(106)
         check_opening(103)
         self.state.set_robot_static_status({"max_buffer_energy": 0})
+        self.state.set_robot_dynamic_status({"current_buffer_energy": None})
         self.state.reset_all()
         check_opening(103)
         self.state.set_robot_static_status({"max_buffer_energy": 19})
+        self.state.set_robot_dynamic_status({"current_buffer_energy": 0})
         engine = MatchSimulationEngine(self.state, clock=lambda: 0.0)
         engine.control("start", mode="quick", features={"events": False})
         engine.tick(now=0.0)
         check_opening(103)
+
+    def test_current_energy_is_independent_and_optional(self):
+        for rid in (3, 103):
+            self.state.select_robot(rid)
+            self.state.set_robot_static_status({"max_power": 75, "max_buffer_energy": 52, "max_chassis_energy": 137})
+            self.state.set_robot_dynamic_status({"current_heat": 65.625, "current_experience": 17})
+            index = self.state.robot_ids.index(rid)
+            self.state.global_unit_status["robot_heat_manual_hold"][index] = False
+            before = self.state.get_state()
+            expected = dict(before["robotDynamicStatus"])
+            for value in (300, 0, None, 4294967295, 27):
+                with self.subTest(robot=rid, joules=value):
+                    self.state.set_robot_dynamic_status({"current_buffer_energy": value})
+                    if value is None:
+                        del expected["current_buffer_energy"]
+                    else:
+                        expected["current_buffer_energy"] = value
+                    self.state.select_robot(6)
+                    self.assertNotIn("current_buffer_energy", self.state.get_robot_dynamic_status())
+                    self.state.select_robot(rid)
+                    self.state.set_robot_dynamic_status({"current_experience": 17})
+                    snapshot = self.state.get_state()
+                    self.assertEqual(snapshot["robotDynamicStatus"], expected)
+                    self.assertEqual(snapshot["robotStaticStatus"], before["robotStaticStatus"])
+                    self.assertFalse(self.state.global_unit_status["robot_heat_manual_hold"][index])
+                    self.publisher._publish_robot_dynamic_status(snapshot)
+                    fields = self.decode("RobotDynamicStatus").ListFields()
+                    self.assertEqual({field.name: v for field, v in fields}, expected)
+            for bad in (-1, 4294967296, 1.5, True, "", "1e2", "12.0", "abc", [], {}):
+                with self.subTest(robot=rid, invalid=bad), self.assertRaisesRegex(ValueError, "当前缓冲能量"):
+                    self.state.set_robot_dynamic_status({"current_heat": 5, "current_buffer_energy": bad})
+                self.assertEqual(self.state.get_robot_dynamic_status(), expected)
+
+    def test_current_energy_rejects_old_context_even_after_return(self):
+        self.state.select_robot(3)
+        self.state.set_robot_dynamic_status({"current_buffer_energy": None})
+        def context():
+            snapshot = self.state.get_state()
+            return {"robot_id": 3, "expected_round": snapshot["gameStatus"]["current_round"],
+                    "expected_generation": snapshot["robotDynamicStatusGeneration"], "current_buffer_energy": 12}
+
+        old_robot = context()
+        self.state.select_robot(103)
+        self.state.select_robot(3)
+        old_round = context()
+        self.state.set_round_config(total_rounds=3, current_round=2)
+        self.state.set_round_config(total_rounds=3, current_round=1)
+        for stale in (old_robot, old_round, {**context(), "robot_id": 103},
+                      {**context(), "expected_round": 2}, {**context(), "expected_generation": None}):
+            with self.subTest(stale=stale), self.assertRaisesRegex(ValueError, "局次或机器人"):
+                self.state.set_robot_dynamic_status(stale)
+            self.assertNotIn("current_buffer_energy", self.state.get_robot_dynamic_status())
+        self.assertEqual(self.state.set_robot_dynamic_status(context())["current_buffer_energy"], 12)
 
     def test_no_assumed_chassis_limit_at_opening_or_reset(self):
         def check_omitted(rid):
@@ -585,6 +645,13 @@ class ConsoleEventChecks(unittest.IsolatedAsyncioTestCase):
                         result = await command("offline-test", {"command": "send_robot_dynamic_status",
                                                                  "current_heat": number})
                         self.assertTrue(result["ok"], result)
+                    for joules in (0, None, 300, -1):
+                        result = await command("offline-test", {"command": "send_robot_dynamic_status",
+                                                                 "current_buffer_energy": joules})
+                        self.assertEqual(result["ok"], joules != -1, result)
+                        saved = state.get_robot_dynamic_status()
+                        self.assertEqual(saved.get("current_buffer_energy"), 300 if joules == -1 else joules)
+                        self.assertEqual(saved["current_heat"], 65.625)
                     for limit in (0, None, 104):
                         result = await command("offline-test", {"command": "send_robot_static_status",
                                                                  "max_heat": limit})

@@ -483,6 +483,28 @@ void checkStaticEnergyLimits()
     }
 }
 
+void checkCurrentBufferEnergy()
+{
+    // §2.2.11: 0x20 is reserved, 0x28 is current energy, 0x30 is experience.
+    const struct Fixture { const char *hex; std::optional<std::uint32_t> joules; } cases[] = {
+        {"200028ac023011", 300}, {"200028003011", 0}, {"20003011", std::nullopt},
+        {"200028ffffffff0f3011", std::numeric_limits<std::uint32_t>::max()},
+    };
+    for (const auto &fixture : cases) {
+        const auto data = decoded<domain::RobotDynamicData>("RobotDynamicStatus", fixture.hex);
+        check(data.reserved == 0 && data.current_buffer_energy == fixture.joules && data.current_experience == 17,
+              "current energy presence, value or adjacent fields changed");
+        check(protocol::encode(data).payload == QByteArray::fromHex(fixture.hex), "dynamic energy wire round trip");
+    }
+    const auto corrected = decoded<domain::RobotDynamicData>("RobotDynamicStatus", "2800800101281b");
+    check(corrected.current_buffer_energy == 27, "last valid energy wins despite unrelated fields");
+    for (const char *hex : {"2a0101", "28012d00000000", "2a002801", "288080808010",
+                            "2880808080102801", "2880808080808080808002", "2880"}) {
+        const auto result = protocol::decode(QStringLiteral("RobotDynamicStatus"), QByteArray::fromHex(hex));
+        check(!result.message && !result.error.isEmpty(), "bad current energy must reject the whole report");
+    }
+}
+
 void selfTest()
 {
     checkEvents();
@@ -491,6 +513,7 @@ void selfTest()
     checkStaticCooldownRate();
     checkStaticMaxPower();
     checkStaticEnergyLimits();
+    checkCurrentBufferEnergy();
     // Hand-calculated wire bytes, independently checked against the PDF.
     const auto game = decoded<domain::GameData>("GameStatus", "280430c1023806400048ff0150ff01");
     check(game.current_stage == 4 && game.stage_countdown_sec == 321, "stage/countdown field numbers");

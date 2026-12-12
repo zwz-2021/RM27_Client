@@ -418,14 +418,17 @@ QString validate(const domain::BasicMessage &message)
     }, message);
 }
 
-QString validateStaticLimits(const QByteArray &payload)
+template<class Wire>
+QString validateRobotEnergyAndLimits(const QByteArray &payload)
 {
     // A generated uint32 reader can silently narrow a large value or skip a
-    // wrong wire type. Check every occurrence of fields 9 through 14.
+    // wrong wire type. Check each occurrence before keeping the last one.
+    constexpr bool dynamic = std::is_same_v<Wire, wire::RobotDynamicStatus>;
+    const auto topic = dynamic ? QStringLiteral("RobotDynamicStatus") : QStringLiteral("RobotStaticStatus");
     using Format = google::protobuf::internal::WireFormatLite;
     google::protobuf::io::CodedInputStream stream(
         reinterpret_cast<const std::uint8_t *>(payload.constData()), static_cast<int>(payload.size()));
-    const auto malformed = QStringLiteral("RobotStaticStatus 负载不完整或格式错误。");
+    const auto malformed = topic + QStringLiteral(" 负载不完整或格式错误。");
     while (stream.CurrentPosition() < payload.size()) {
         const auto tagStart = stream.CurrentPosition();
         std::uint64_t rawTag = 0;
@@ -435,18 +438,18 @@ QString validateStaticLimits(const QByteArray &payload)
         const auto field = Format::GetTagFieldNumber(tag);
         if (!field) return malformed;
         // A later finite value must not mask an invalid occurrence of field 11.
-        if (field == wire::RobotStaticStatus::kHeatCooldownRateFieldNumber) {
+        if (!dynamic && field == wire::RobotStaticStatus::kHeatCooldownRateFieldNumber) {
             std::uint32_t bits = 0;
             if (Format::GetTagWireType(tag) != Format::WIRETYPE_FIXED32
                 || !stream.ReadLittleEndian32(&bits) || !std::isfinite(Format::DecodeFloat(bits)))
                 return QStringLiteral("RobotStaticStatus 第 11 字段应为有限的 float。");
             continue;
         }
-        if (field != wire::RobotStaticStatus::kMaxHealthFieldNumber
-            && field != wire::RobotStaticStatus::kMaxHeatFieldNumber
-            && field != wire::RobotStaticStatus::kMaxPowerFieldNumber
-            && field != wire::RobotStaticStatus::kMaxBufferEnergyFieldNumber
-            && field != wire::RobotStaticStatus::kMaxChassisEnergyFieldNumber) {
+        const bool checked = dynamic
+            ? field == wire::RobotDynamicStatus::kCurrentBufferEnergyFieldNumber
+            : field >= wire::RobotStaticStatus::kMaxHealthFieldNumber
+                && field <= wire::RobotStaticStatus::kMaxChassisEnergyFieldNumber;
+        if (!checked) {
             if (!Format::SkipField(&stream, tag)) return malformed;
             continue;
         }
@@ -457,7 +460,7 @@ QString validateStaticLimits(const QByteArray &payload)
         if (Format::GetTagWireType(tag) != Format::WIRETYPE_VARINT || !stream.ReadVarint64(&value)
             || value > std::numeric_limits<std::uint32_t>::max()
             || (stream.CurrentPosition() - start == 10 && payload.at(start + 9) != 0))
-            return QStringLiteral("RobotStaticStatus 第 %1 字段应为有效的 uint32。").arg(field);
+            return QStringLiteral("%1 第 %2 字段应为有效的 uint32。").arg(topic).arg(field);
     }
     return {};
 }
@@ -468,8 +471,8 @@ DecodeResult parse(const QByteArray &payload)
     Wire message;
     if (!message.ParseFromArray(payload.constData(), static_cast<int>(payload.size())))
         return {std::nullopt, QStringLiteral("Protobuf 负载不完整或格式错误。")};
-    if constexpr (std::is_same_v<Wire, wire::RobotStaticStatus>) {
-        const auto error = validateStaticLimits(payload);
+    if constexpr (std::is_same_v<Wire, wire::RobotStaticStatus> || std::is_same_v<Wire, wire::RobotDynamicStatus>) {
+        const auto error = validateRobotEnergyAndLimits<Wire>(payload);
         if (!error.isEmpty()) return {std::nullopt, error};
     } else if constexpr (std::is_same_v<Wire, wire::GlobalSpecialMechanism>) {
         if (message.mechanism_id_size() != message.mechanism_time_sec_size())

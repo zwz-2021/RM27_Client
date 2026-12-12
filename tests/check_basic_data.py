@@ -193,6 +193,31 @@ def check_power_and_energy_limits(executable, path):
           f"and {len(malformed)} malformed reports.")
 
 
+def check_current_buffer_energy(executable, path):
+    topic = "RobotDynamicStatus"
+    neighbors = {"reserved": 0, "current_experience": 17}
+    samples = (
+        ("20 00 28 ac 02 30 11", {**neighbors, "current_buffer_energy": 300}),
+        ("20 00 28 00 30 11", {**neighbors, "current_buffer_energy": 0}),
+        ("20 00 30 11", neighbors),
+        ("20 00 28 ff ff ff ff 0f 30 11", {**neighbors, "current_buffer_energy": 4294967295}),
+    )
+    for wire, expected in samples:
+        payload = bytes.fromhex(wire)
+        fields = {f.name: v for f, v in pb.RobotDynamicStatus.FromString(payload).ListFields()}
+        require(fields == expected and pb.RobotDynamicStatus(**expected).SerializeToString() == payload,
+                f"Python current energy mismatch: {wire}")
+        path.write_bytes(payload)
+        require(inspect(executable, topic, path) == expected, f"C++ current energy mismatch: {wire}")
+    malformed = ("2a0101", "28012d00000000", "2a002801", "288080808010",
+                 "2880808080102801", "2880808080808080808002", "2880")
+    for wire in malformed:
+        path.write_bytes(bytes.fromhex(wire))
+        result = subprocess.run([str(executable), "--decode", topic, str(path)], capture_output=True)
+        require(result.returncode == 1, f"Malformed current energy accepted: {wire}")
+    print(f"PASS: T-020 current energy, {len(samples)} literal samples and {len(malformed)} malformed reports.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client-check", type=Path, required=True)
@@ -210,6 +235,7 @@ def main():
         check_max_health(executable, directory / "static-health.bin")
         check_heat(executable, directory / "heat.bin")
         check_power_and_energy_limits(executable, directory / "power-and-energy.bin")
+        check_current_buffer_energy(executable, directory / "current-buffer-energy.bin")
         for topic, contract in CONTRACT.items():
             message = getattr(pb, topic)()
             fields = message.DESCRIPTOR.fields_by_name

@@ -98,20 +98,21 @@
                     </div>
                     <div class="score-control-card robot-status-card">
                         <h4>RobotDynamicStatus</h4>
-                        <div class="control-line"><label>当前血量</label><input type="number" v-model.number="robotDynamicStatusForm.current_health" min="0"></div>
-                        <div class="control-line"><label for="robot-current-heat">当前热量</label><input id="robot-current-heat" type="number" v-model.number="robotDynamicStatusForm.current_heat" min="0" step="any"></div>
-                        <div class="control-line"><label>上一次弹丸射速</label><input type="number" v-model.number="robotDynamicStatusForm.last_projectile_fire_rate" min="0" step="0.1"></div>
-                        <p class="hint">2027 第 4 字段是保留位，不作为底盘能量输入。</p>
-                        <div class="control-line"><label for="robot-current-buffer-energy">当前缓冲能量（J）</label><input id="robot-current-buffer-energy" type="number" v-model.number="robotDynamicStatusForm.current_buffer_energy" min="0"></div>
-                        <div class="control-line"><label>当前经验值</label><input type="number" v-model.number="robotDynamicStatusForm.current_experience" min="0"></div>
-                        <div class="control-line"><label>距离下一次升级仍需获得的经验</label><input type="number" v-model.number="robotDynamicStatusForm.experience_for_upgrade" min="0"></div>
-                        <div class="control-line"><label>累计已发弹量 </label><input type="number" v-model.number="robotDynamicStatusForm.total_projectiles_fired" min="0"></div>
-                        <div class="control-line"><label>剩余允许发弹量</label><input type="number" v-model.number="robotDynamicStatusForm.remaining_ammo" min="0"></div>
-                        <div class="control-line"><label>是否处于脱战状态</label><select v-model.number="robotDynamicStatusForm.is_out_of_combat"><option :value="0">0</option><option :value="1">1</option></select></div>
-                        <div class="control-line"><label>脱战状态倒计时</label><input type="number" v-model.number="robotDynamicStatusForm.out_of_combat_countdown" min="0"></div>
-                        <div class="control-line"><label>是否可以远程补血</label><select v-model.number="robotDynamicStatusForm.can_remote_heal"><option :value="0">0</option><option :value="1">1</option></select></div>
-                        <div class="control-line"><label>是否可以远程补弹</label><select v-model.number="robotDynamicStatusForm.can_remote_ammo"><option :value="0">0</option><option :value="1">1</option></select></div>
-                        <div class="actions"><button @click="sendRobotDynamicStatus">发送动态状态</button></div>
+                        <p class="hint">只保存修改过的项。当前缓冲能量填整数焦耳，留空表示省略。第 4 字段为保留位。</p>
+                        <div class="control-line" v-for="field in robotDynamicFields" :key="field.key">
+                            <label :for="dynamicFieldId(field.key)">{{ field.label }}</label>
+                            <select v-if="field.boolean" :id="dynamicFieldId(field.key)" :value="dynamicInput(field.key)"
+                                @change="editDynamicField(field.key, $event.target.value)">
+                                <option value="0">0</option><option value="1">1</option>
+                            </select>
+                            <input v-else-if="field.optional" :id="dynamicFieldId(field.key)" type="text" inputmode="numeric"
+                                placeholder="省略字段" :value="dynamicInput(field.key)" @input="editDynamicField(field.key, $event.target.value)">
+                            <input v-else :id="dynamicFieldId(field.key)" type="number" min="0" :step="field.step || 1"
+                                :value="dynamicInput(field.key)" @input="editDynamicField(field.key, $event.target.value)">
+                        </div>
+                        <p class="hint">已保存的当前缓冲能量　<strong id="robot-current-buffer-energy-value">{{ robotDynamicStatus.current_buffer_energy == null ? '—' : robotDynamicStatus.current_buffer_energy + ' J' }}</strong></p>
+                        <div class="actions"><button :disabled="!canSendRobotDynamicStatus" @click="sendRobotDynamicStatus">发送动态状态</button></div>
+                        <p id="robot-dynamic-feedback" class="hint" role="status">{{ robotDynamicFeedback }}</p>
                     </div>
                     <div id="robot-module-status" class="score-control-card robot-status-card">
                         <h4>RobotModuleStatus</h4>

@@ -100,6 +100,22 @@ static void checkHeatSamples()
                 && dynamic.receivedAtMs == dynamicTime, "limit omission retained zero or changed the current heat");
     identity.max_heat = 104;
     source.send(identity);
+    const auto limitTime = stat.receivedAtMs;
+    reading.current_buffer_energy = 300;
+    source.send(reading, 600);
+    const auto energyTime = dynamic.receivedAtMs;
+    emit source.diagnosticReceived(QStringLiteral("RobotDynamicStatus 坏包"));
+    require(dynamic.value && dynamic.value->current_buffer_energy == 300 && dynamic.receivedAtMs == energyTime,
+            "bad dynamic report refreshed or clamped the current energy");
+    reading.current_buffer_energy = 0;
+    source.send(reading);
+    require(dynamic.value && dynamic.value->current_buffer_energy == 0 && dynamic.receivedAtMs > energyTime,
+            "explicit zero did not correct the previous current energy");
+    reading.current_buffer_energy.reset();
+    source.send(reading);
+    require(dynamic.value && !dynamic.value->current_buffer_energy && dynamic.value->current_heat == 65.625f
+                && stat.value && stat.value->max_buffer_energy == 53 && stat.receivedAtMs == limitTime,
+            "omission retained zero, lost the current heat or refreshed the static limit");
     source.send(domain::RobotDynamicData{});
     require(stat.value && stat.value->max_heat == 104 && dynamic.value && !dynamic.value->current_heat,
             "dynamic omission lost the corrected limit or retained a previous heat value");

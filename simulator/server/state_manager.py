@@ -376,12 +376,11 @@ class StateManager:
         return state
 
     def _create_robot_dynamic_status_state(self):
-        return {
+        state = {
             "current_health": self._opening_hp(self.current_robot_id),
             "current_heat": 0.0,
             "last_projectile_fire_rate": 0.0,
             "reserved": 0,
-            "current_buffer_energy": self.OPENING_BUFFER_ENERGY.get(self.current_robot_id % 100, 0),
             "current_experience": 100,
             "experience_for_upgrade": 1000,
             "total_projectiles_fired": 0,
@@ -391,6 +390,11 @@ class StateManager:
             "can_remote_heal": True,
             "can_remote_ammo": True,
         }
+        # Only ground robots have a defined opening value (rules §5.1.4).
+        role = self.current_robot_id % 100
+        if role in self.OPENING_BUFFER_ENERGY:
+            state["current_buffer_energy"] = self.OPENING_BUFFER_ENERGY[role]
+        return state
 
     @classmethod
     def _create_robot_module_status_state(cls):
@@ -1463,60 +1467,40 @@ class StateManager:
 
     def set_robot_dynamic_status(self, payload=None):
         source = dict(payload or {})
-        self._check_basic_status_fields(source, (
-            "current_health", "reserved", "current_buffer_energy", "current_experience",
-            "experience_for_upgrade", "total_projectiles_fired", "remaining_ammo", "out_of_combat_countdown",
-        ), ("current_heat", "last_projectile_fire_rate"))
+        updates = {}
+        # Missing key preserves the fixture. An explicit null removes field 5.
+        if "current_buffer_energy" in source and source["current_buffer_energy"] is not None:
+            updates["current_buffer_energy"] = self._check_basic_uint(
+                source["current_buffer_energy"], "当前缓冲能量（J）"
+            )
+        uint_fields = ("current_health", "current_experience", "experience_for_upgrade",
+                       "total_projectiles_fired", "remaining_ammo", "out_of_combat_countdown")
+        float_fields = ("current_heat", "last_projectile_fire_rate")
+        self._check_basic_status_fields(source, (*uint_fields, "reserved"), float_fields)
+        updates.update({key: int(source[key]) for key in uint_fields if key in source})
+        updates.update({key: float(source[key]) for key in float_fields if key in source})
+        for key, default in (("is_out_of_combat", False), ("can_remote_heal", True), ("can_remote_ammo", True)):
+            if key in source:
+                updates[key] = self._normalize_robot_status_bool(source[key], default)
+
         with self.lock:
+            context = {"expected_round": self.game_status["current_round"],
+                       "expected_generation": self.life_form_generation, "robot_id": self.current_robot_id}
+            for key, expected in context.items():
+                if key in source and (type(source[key]) is not int or source[key] != expected):
+                    raise ValueError("局次或机器人已变化，请重新编辑动态状态")
             self._sync_basic_robot_locked()
-            normalized = dict(self.robot_dynamic_status)
-            source = dict(payload or {})
-            normalized["current_health"] = self._normalize_robot_status_uint(
-                source.get("current_health", normalized["current_health"]), self._opening_hp(self.current_robot_id)
-            )
-            normalized["current_heat"] = self._normalize_robot_status_float(
-                source.get("current_heat", normalized["current_heat"]), 0.0, 0.0
-            )
-            normalized["last_projectile_fire_rate"] = self._normalize_robot_status_float(
-                source.get("last_projectile_fire_rate", normalized["last_projectile_fire_rate"]),
-                0.0,
-                0.0,
-            )
-            normalized["reserved"] = 0
-            normalized["current_buffer_energy"] = self._normalize_robot_status_uint(
-                source.get("current_buffer_energy", normalized["current_buffer_energy"]), 0
-            )
-            normalized["current_experience"] = self._normalize_robot_status_uint(
-                source.get("current_experience", normalized["current_experience"]), 100
-            )
-            normalized["experience_for_upgrade"] = self._normalize_robot_status_uint(
-                source.get("experience_for_upgrade", normalized["experience_for_upgrade"]), 1000
-            )
-            normalized["total_projectiles_fired"] = self._normalize_robot_status_uint(
-                source.get("total_projectiles_fired", normalized["total_projectiles_fired"]), 0
-            )
-            normalized["remaining_ammo"] = self._normalize_robot_status_uint(
-                source.get("remaining_ammo", normalized["remaining_ammo"]), 0
-            )
-            normalized["is_out_of_combat"] = self._normalize_robot_status_bool(
-                source.get("is_out_of_combat", normalized["is_out_of_combat"]), False
-            )
-            normalized["out_of_combat_countdown"] = self._normalize_robot_status_uint(
-                source.get("out_of_combat_countdown", normalized["out_of_combat_countdown"]), 0
-            )
-            normalized["can_remote_heal"] = self._normalize_robot_status_bool(
-                source.get("can_remote_heal", normalized["can_remote_heal"]), True
-            )
-            normalized["can_remote_ammo"] = self._normalize_robot_status_bool(
-                source.get("can_remote_ammo", normalized["can_remote_ammo"]), True
-            )
-            self.robot_dynamic_status = normalized
-            self.robot_dynamic_by_id[int(self.current_robot_id)] = normalized
-            index = self.robot_ids.index(int(self.current_robot_id))
-            self.global_unit_status["robot_health"][index] = normalized["current_health"]
-            self.global_unit_status["robot_heat"][index] = normalized["current_heat"]
-            self.global_unit_status["robot_fire_rate"][index] = normalized["last_projectile_fire_rate"]
-            self.global_unit_status["robot_heat_manual_hold"][index] = True
+            normalized = self.robot_dynamic_status
+            if "current_buffer_energy" in source and source["current_buffer_energy"] is None:
+                normalized.pop("current_buffer_energy", None)
+            normalized.update(updates)
+            index = self.robot_ids.index(self.current_robot_id)
+            for key, target in (("current_health", "robot_health"), ("current_heat", "robot_heat"),
+                                ("last_projectile_fire_rate", "robot_fire_rate")):
+                if key in updates:
+                    self.global_unit_status[target][index] = updates[key]
+            if "current_heat" in updates:
+                self.global_unit_status["robot_heat_manual_hold"][index] = True
             self.log("Referee", f"Set RobotDynamicStatus: {normalized}")
             return dict(self.robot_dynamic_status)
 
@@ -3151,6 +3135,7 @@ class StateManager:
                 ),
                 "robotStaticStatus": dict(self.robot_static_status),
                 "robotDynamicStatus": dict(self.robot_dynamic_status),
+                "robotDynamicStatusGeneration": self.life_form_generation,
                 "robotModuleStatus": dict(self.robot_module_status),
                 "robotModulePublishing": self.robot_module_publishing,
                 "sentryStatusSync": dict(self.sentry_status_sync),

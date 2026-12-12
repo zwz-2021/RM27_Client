@@ -108,14 +108,38 @@ async function operateForm(page, form, capture, values, mode) {
         const input = page.getByLabel("当前热量", { exact: true });
         await input.fill(String(values.heat));
         await page.getByRole("button", { name: "发送动态状态", exact: true }).click();
+        await page.locator("#robot-dynamic-feedback").filter({ hasText: "已保存，按 10 Hz 发布" }).waitFor();
         assert.equal(await input.inputValue(), String(values.heat));
         return;
     }
     if (form === "current-buffer-energy") {
         const input = page.getByLabel("当前缓冲能量（J）", { exact: true });
-        await input.fill(String(values.joules));
-        await page.getByRole("button", { name: "发送动态状态", exact: true }).click();
-        assert.equal(await input.inputValue(), String(values.joules));
+        const feedback = page.locator("#robot-dynamic-feedback");
+        const expected = values.joules;
+        if (values.round) {
+            await input.fill("333");
+            await setRound(page, values.round, 3);
+        } else if (values.draft) {
+            await input.fill(values.draft);
+            return;
+        } else if (!values.read) {
+            if (!values.submitDraft) await input.fill(values.invalid ?? String(expected ?? ""));
+            if (values.heat !== undefined) {
+                assert.equal(await page.locator("#robot-current-heat").inputValue(), String(values.heat));
+            }
+            await page.getByRole("button", { name: "发送动态状态", exact: true }).click();
+            const message = values.invalid ? /当前缓冲能量.*整数/ : "已保存，按 10 Hz 发布";
+            await feedback.filter({ hasText: message }).waitFor();
+        }
+        await page.waitForFunction(([raw, saved]) =>
+            document.querySelector("#robot-current-buffer-energy").value === raw &&
+            document.querySelector("#robot-current-buffer-energy-value").textContent.trim() === saved,
+        [values.invalid ?? String(expected ?? ""), expected == null ? "—" : expected + " J"]);
+        if (values.capture) {
+            await page.locator(".robot-status-card").filter({ has: input }).screenshot({
+                path: capture.replace(/\.png$/, '-current-buffer-' + values.capture + '.png'),
+            });
+        }
         return;
     }
     if (["max-health", "max-heat", "heat-cooldown-rate", "max-power", "max-buffer-energy", "max-chassis-energy"].includes(form)) {

@@ -1,4 +1,4 @@
-"""Shared loopback Broker, Qt window and publication checks for AT-019 limits."""
+"""Shared loopback Broker, Qt window and publication checks for AT-019 and AT-020."""
 import argparse
 import asyncio
 from contextlib import AsyncExitStack, asynccontextmanager, redirect_stderr, redirect_stdout
@@ -73,13 +73,13 @@ async def verify(configuration, evidence, verify_seat, monitored):
             "publications": {topic: sum(p["topic"] == topic for p in sent) for topic in monitored}}
 
 
-def run_limit_check(name, description, verify_seat, monitored):
+def run_limit_check(name, description, verify_seat, monitored, *, acceptance="AT-019"):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--configuration", choices=("Debug", "Release"), default="Release")
     args = parser.parse_args()
     evidence = ROOT / "logs" / datetime.now().strftime(f"check-{name}-%Y%m%d-%H%M%S-%f")
     evidence.mkdir(parents=True)
-    print(f"AT-019 evidence: {evidence}", flush=True)
+    print(f"{acceptance} evidence: {evidence}", flush=True)
     logging.basicConfig(level=logging.ERROR)
     result = {"passed": False, "configuration": args.configuration}
     try:

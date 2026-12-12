@@ -272,38 +272,25 @@ if (!hasSocketIo || !hasVue) {
         robotStaticFeedback: '',
         robotStaticBusy: false,
         isSyncingRobotStaticStatusForm: false,
-        robotDynamicStatus: {
-            current_health: 600,
-            current_heat: 0,
-            last_projectile_fire_rate: 0,
-            reserved: 0,
-            current_buffer_energy: 0,
-            current_experience: 100,
-            experience_for_upgrade: 1000,
-            total_projectiles_fired: 0,
-            remaining_ammo: 0,
-            is_out_of_combat: false,
-            out_of_combat_countdown: 0,
-            can_remote_heal: true,
-            can_remote_ammo: true
-        },
-        robotDynamicStatusForm: {
-            current_health: 600,
-            current_heat: 0,
-            last_projectile_fire_rate: 0,
-            reserved: 0,
-            current_buffer_energy: 0,
-            current_experience: 100,
-            experience_for_upgrade: 1000,
-            total_projectiles_fired: 0,
-            remaining_ammo: 0,
-            is_out_of_combat: 0,
-            out_of_combat_countdown: 0,
-            can_remote_heal: 1,
-            can_remote_ammo: 1
-        },
-        robotDynamicStatusDirty: false,
-        isSyncingRobotDynamicStatusForm: false,
+        robotDynamicFields: [
+            { key: 'current_health', label: '当前血量' },
+            { key: 'current_heat', label: '当前热量', step: 'any' },
+            { key: 'last_projectile_fire_rate', label: '上一次弹丸射速', step: '0.1' },
+            { key: 'current_buffer_energy', label: '当前缓冲能量（J）', optional: true },
+            { key: 'current_experience', label: '当前经验值' },
+            { key: 'experience_for_upgrade', label: '距离下一次升级仍需获得的经验' },
+            { key: 'total_projectiles_fired', label: '累计已发弹量' },
+            { key: 'remaining_ammo', label: '剩余允许发弹量' },
+            { key: 'is_out_of_combat', label: '是否处于脱战状态', boolean: true },
+            { key: 'out_of_combat_countdown', label: '脱战状态倒计时' },
+            { key: 'can_remote_heal', label: '是否可以远程补血', boolean: true },
+            { key: 'can_remote_ammo', label: '是否可以远程补弹', boolean: true }
+        ],
+        robotDynamicStatus: {},
+        robotDynamicEdits: {},
+        robotDynamicGeneration: null,
+        robotDynamicBusy: false,
+        robotDynamicFeedback: '',
         robotModuleStatus: {},
         robotModuleStatusForm: {},
         robotModuleFields: [
@@ -602,6 +589,9 @@ if (!hasSocketIo || !hasVue) {
         socket.on('disconnect', () => {
             this.connected = false;
             this.robotStaticStatus = {};
+            this.robotDynamicStatus = {};
+            this.robotDynamicGeneration = null;
+            this.resetDynamicEdits('与模拟器断开，动态状态暂不可保存');
             this.resetStaticDraft('与模拟器断开，静态状态暂不可保存');
             this.robotModuleFeedback = '与模拟器断开，模块修改暂不可保存';
             this.robotInjuryDirty = false;
@@ -627,7 +617,6 @@ if (!hasSocketIo || !hasVue) {
                     // A different robot owns a different form; discard the old
                     // robot's drafts only when the server confirms the switch.
                     this.robotStaticStatusDirty = false;
-                    this.robotDynamicStatusDirty = false;
                     this.robotModuleStatusDirty = false;
                     this.robotModuleFeedback = '';
                     this.outpostStatusFeedback = '';
@@ -761,14 +750,11 @@ if (!hasSocketIo || !hasVue) {
             } else {
                 this.syncRobotStaticStatusFormFromState(this.robotStaticStatus);
             }
-            this.robotDynamicStatus = data.robotDynamicStatus || this.robotDynamicStatus;
-            if (this.robotDynamicStatusDirty) {
-                if (this.isRobotDynamicStatusFormEqual(this.robotDynamicStatus)) {
-                    this.robotDynamicStatusDirty = false;
-                }
-            } else {
-                this.syncRobotDynamicStatusFormFromState(this.robotDynamicStatus);
+            if (this.robotDynamicGeneration !== data.robotDynamicStatusGeneration) {
+                this.resetDynamicEdits();
+                this.robotDynamicGeneration = data.robotDynamicStatusGeneration;
             }
+            this.robotDynamicStatus = data.robotDynamicStatus || {};
             this.robotModuleStatus = data.robotModuleStatus || this.robotModuleStatus;
             this.robotModulePublishing = data.robotModulePublishing !== false;
             if (this.robotModuleStatusDirty) {
@@ -870,7 +856,7 @@ if (!hasSocketIo || !hasVue) {
         // 当前机器人改变时触发
         onCurrentRobotChanged() {
             this.resetStaticDraft();
-            this.robotDynamicStatusDirty = false;
+            this.resetDynamicEdits();
             // 保存到 localStorage
             localStorage.setItem('currentRobotId', this.currentRobotId.toString());
             // 发送给服务器
@@ -1466,26 +1452,21 @@ if (!hasSocketIo || !hasVue) {
             // until that watcher has observed this programmatic synchronization.
             this.$nextTick(() => { this.isSyncingRobotStaticStatusForm = false; });
         },
-        syncRobotDynamicStatusFormFromState(state = {}) {
-            this.isSyncingRobotDynamicStatusForm = true;
-            this.robotDynamicStatusForm = Object.assign({}, this.robotDynamicStatusForm, {
-                current_health: Number(state.current_health ?? 600),
-                current_heat: this.toStatusFloat(state.current_heat ?? 0, 0),
-                last_projectile_fire_rate: this.toStatusFloat(state.last_projectile_fire_rate ?? 0, 0),
-                reserved: Number(state.reserved ?? 0),
-                current_buffer_energy: Number(state.current_buffer_energy ?? 0),
-                current_experience: Number(state.current_experience ?? 100),
-                experience_for_upgrade: Number(state.experience_for_upgrade ?? 1000),
-                total_projectiles_fired: Number(state.total_projectiles_fired ?? 0),
-                remaining_ammo: Number(state.remaining_ammo ?? 0),
-                is_out_of_combat: state.is_out_of_combat ? 1 : 0,
-                out_of_combat_countdown: Number(state.out_of_combat_countdown ?? 0),
-                can_remote_heal: state.can_remote_heal ? 1 : 0,
-                can_remote_ammo: state.can_remote_ammo ? 1 : 0
-            });
-            // Vue's deep watcher runs on the next tick. Keep the guard set
-            // until that watcher has observed this programmatic synchronization.
-            this.$nextTick(() => { this.isSyncingRobotDynamicStatusForm = false; });
+        resetDynamicEdits(feedback = '') {
+            this.robotDynamicEdits = {};
+            this.robotDynamicBusy = false;
+            this.robotDynamicFeedback = feedback;
+        },
+        dynamicFieldId(key) {
+            return 'robot-' + key.replaceAll('_', '-');
+        },
+        dynamicInput(key) {
+            const saved = this.robotDynamicStatus[key];
+            return this.robotDynamicEdits[key] ?? (typeof saved === 'boolean' ? Number(saved) : saved) ?? '';
+        },
+        editDynamicField(key, value) {
+            this.$set(this.robotDynamicEdits, key, value);
+            this.robotDynamicFeedback = '';
         },
         syncRobotModuleStatusFormFromState(state = {}) {
             this.isSyncingRobotModuleStatusForm = true;
@@ -1504,21 +1485,6 @@ if (!hasSocketIo || !hasVue) {
                 && Number(state.performance_system_shooter ?? 1) === Number(this.robotStaticStatusForm.performance_system_shooter)
                 && Number(state.performance_system_chassis ?? 1) === Number(this.robotStaticStatusForm.performance_system_chassis)
                 && Number(state.level ?? 1) === Number(this.robotStaticStatusForm.level);
-        },
-        isRobotDynamicStatusFormEqual(state = {}) {
-            return Number(state.current_health ?? 600) === Number(this.robotDynamicStatusForm.current_health)
-                && this.toStatusFloat(state.current_heat ?? 0, 0) === this.toStatusFloat(this.robotDynamicStatusForm.current_heat, 0)
-                && this.toStatusFloat(state.last_projectile_fire_rate ?? 0, 0) === this.toStatusFloat(this.robotDynamicStatusForm.last_projectile_fire_rate, 0)
-                && Number(state.reserved ?? 0) === Number(this.robotDynamicStatusForm.reserved)
-                && Number(state.current_buffer_energy ?? 0) === Number(this.robotDynamicStatusForm.current_buffer_energy)
-                && Number(state.current_experience ?? 100) === Number(this.robotDynamicStatusForm.current_experience)
-                && Number(state.experience_for_upgrade ?? 1000) === Number(this.robotDynamicStatusForm.experience_for_upgrade)
-                && Number(state.total_projectiles_fired ?? 0) === Number(this.robotDynamicStatusForm.total_projectiles_fired)
-                && Number(state.remaining_ammo ?? 0) === Number(this.robotDynamicStatusForm.remaining_ammo)
-                && Number(state.is_out_of_combat ? 1 : 0) === Number(this.robotDynamicStatusForm.is_out_of_combat)
-                && Number(state.out_of_combat_countdown ?? 0) === Number(this.robotDynamicStatusForm.out_of_combat_countdown)
-                && Number(state.can_remote_heal ? 1 : 0) === Number(this.robotDynamicStatusForm.can_remote_heal)
-                && Number(state.can_remote_ammo ? 1 : 0) === Number(this.robotDynamicStatusForm.can_remote_ammo);
         },
         isRobotModuleStatusFormEqual(state = {}) {
             return this.robotModuleFields.every(field =>
@@ -1973,21 +1939,44 @@ if (!hasSocketIo || !hasVue) {
             });
         },
         sendRobotDynamicStatus() {
-            this.robotDynamicStatusDirty = true;
-            this.sendCommand('send_robot_dynamic_status', {
-                current_health: this.toNonNegativeInt(this.robotDynamicStatusForm.current_health),
-                current_heat: this.toStatusFloat(this.robotDynamicStatusForm.current_heat, 0),
-                last_projectile_fire_rate: this.toStatusFloat(this.robotDynamicStatusForm.last_projectile_fire_rate, 0),
-                reserved: 0,
-                current_buffer_energy: this.toNonNegativeInt(this.robotDynamicStatusForm.current_buffer_energy),
-                current_experience: this.toNonNegativeInt(this.robotDynamicStatusForm.current_experience),
-                experience_for_upgrade: this.toNonNegativeInt(this.robotDynamicStatusForm.experience_for_upgrade),
-                total_projectiles_fired: this.toNonNegativeInt(this.robotDynamicStatusForm.total_projectiles_fired),
-                remaining_ammo: this.toNonNegativeInt(this.robotDynamicStatusForm.remaining_ammo),
-                is_out_of_combat: this.toStatusBool(this.robotDynamicStatusForm.is_out_of_combat),
-                out_of_combat_countdown: this.toNonNegativeInt(this.robotDynamicStatusForm.out_of_combat_countdown),
-                can_remote_heal: this.toStatusBool(this.robotDynamicStatusForm.can_remote_heal),
-                can_remote_ammo: this.toStatusBool(this.robotDynamicStatusForm.can_remote_ammo)
+            if (!this.canSendRobotDynamicStatus) return;
+            const edits = { ...this.robotDynamicEdits };
+            const fields = {};
+            for (const { key, label, optional, boolean, step } of this.robotDynamicFields) {
+                if (!(key in edits)) continue;
+                const text = edits[key];
+                if (optional) {
+                    if (text !== '' && (!/^\d+$/.test(text) || Number(text) > 4294967295)) {
+                        this.robotDynamicFeedback = label + '必须是 0～4294967295 的整数，或留空以省略';
+                        return;
+                    }
+                    fields[key] = text === '' ? null : Number(text);
+                } else if (boolean) {
+                    fields[key] = this.toStatusBool(text);
+                } else {
+                    fields[key] = step ? this.toStatusFloat(text, 0) : this.toNonNegativeInt(text);
+                }
+            }
+            const robot_id = this.statusRobotId;
+            const expected_generation = this.robotDynamicGeneration;
+            const expected_round = this.gameStatus.current_round;
+            const connection = socket.id;
+            this.robotDynamicBusy = true;
+            this.robotDynamicFeedback = '正在保存…';
+            socket.volatile.timeout(5000).emit('referee_command', {
+                command: 'send_robot_dynamic_status', robot_id, expected_round, expected_generation, ...fields
+            }, (error, reply) => {
+                if (connection !== socket.id || robot_id !== this.currentRobotId
+                        || expected_generation !== this.robotDynamicGeneration) return;
+                this.robotDynamicBusy = false;
+                if (error || !reply?.ok) {
+                    this.robotDynamicFeedback = error ? '保存超时，请检查连接后重试' : reply?.error || '动态状态未保存';
+                    return;
+                }
+                for (const [key, value] of Object.entries(edits)) {
+                    if (this.robotDynamicEdits[key] === value) this.$delete(this.robotDynamicEdits, key);
+                }
+                this.robotDynamicFeedback = '已保存，按 10 Hz 发布';
             });
         },
         sendRobotModuleStatus() {
@@ -2879,14 +2868,6 @@ if (!hasSocketIo || !hasVue) {
             },
             deep: true
         },
-        robotDynamicStatusForm: {
-            handler() {
-                if (!this.isSyncingRobotDynamicStatusForm) {
-                    this.robotDynamicStatusDirty = true;
-                }
-            },
-            deep: true
-        },
         robotModuleStatusForm: {
             handler() {
                 if (!this.isSyncingRobotModuleStatusForm) {
@@ -2897,6 +2878,10 @@ if (!hasSocketIo || !hasVue) {
         }
     },
     computed: {
+        canSendRobotDynamicStatus() {
+            return this.connected && !this.robotDynamicBusy && this.robotDynamicGeneration != null
+                && this.statusRobotId === this.currentRobotId && Object.keys(this.robotDynamicEdits).length > 0;
+        },
         staticFormReady() {
             return this.connected && !this.robotStaticBusy && this.injuryFormGeneration != null
                 && this.robotStaticStatus.robot_id === this.currentRobotId;

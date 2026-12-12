@@ -1144,9 +1144,8 @@ class MQTTPublisher:
         )
         # #4 is reserved in 2027 and carries no chassis-energy meaning.
         msg.reserved = 0
-        msg.current_buffer_energy = max(
-            0, int(dynamic_status.get("current_buffer_energy", 0))
-        )
+        if "current_buffer_energy" in dynamic_status:
+            msg.current_buffer_energy = dynamic_status["current_buffer_energy"]
         msg.current_experience = max(
             0, int(dynamic_status.get("current_experience", 0))
         )
