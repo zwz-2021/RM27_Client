@@ -2,6 +2,7 @@
 
 #include <QStringList>
 #include <algorithm>
+#include <charconv>
 #include <type_traits>
 #include <utility>
 
@@ -48,6 +49,16 @@ template<class T> QString number(const std::optional<T> &value)
     } else {
         return QString::number(static_cast<qulonglong>(*value));
     }
+}
+
+QString cooldownRateText(const std::optional<float> &value)
+{
+    if (!value) return missing;
+    if (*value == 0) return QStringLiteral("0");
+    // Shortest decimal that round-trips to this float, without widening to double.
+    char buffer[32];
+    const auto result = std::to_chars(buffer, buffer + sizeof buffer, *value, std::chars_format::general);
+    return QString::fromLatin1(buffer, result.ptr - buffer);
 }
 
 template<class T> QString status(const domain::BasicSample<T> &sample)
@@ -429,7 +440,7 @@ QString ClientViewModel::staticSummary() const
              enumeration(value->alive_state, {QStringLiteral("未知"), QStringLiteral("存活"), QStringLiteral("战亡")}),
              value->max_health ? number(value->max_health) + QStringLiteral(" 点") : missing,
              number(value->level), number(value->robot_type),
-             number(value->max_heat), number(value->heat_cooldown_rate), number(value->max_power))
+             number(value->max_heat), cooldownRateText(value->heat_cooldown_rate), number(value->max_power))
         .arg(number(value->max_buffer_energy), number(value->max_chassis_energy),
              enumeration(value->performance_system_shooter, {QStringLiteral("未知值 0"), QStringLiteral("冷却"), QStringLiteral("爆发")}),
              enumeration(value->performance_system_chassis, {QStringLiteral("未知值 0"), QStringLiteral("血量"), QStringLiteral("功率")}));

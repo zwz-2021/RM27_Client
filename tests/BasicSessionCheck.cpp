@@ -34,18 +34,29 @@ static void checkHeatSamples()
     domain::RobotStaticData identity;
     identity.robot_id = 3;
     identity.max_heat = 40;
+    identity.heat_cooldown_rate = 12.375f;
     source.send(identity, 500);
     domain::RobotDynamicData reading;
     reading.current_heat = 65.625f;
     source.send(reading);
     const auto received = stat.receivedAtMs;
     emit source.diagnosticReceived(QStringLiteral("RobotStaticStatus 坏包"));
-    require(stat.value && stat.value->max_heat == 40 && stat.receivedAtMs == received,
-            "diagnostic or dynamic heat refreshed the static limit");
+    require(stat.value && stat.value->max_heat == 40 && stat.value->heat_cooldown_rate == 12.375f
+                && stat.receivedAtMs == received, "diagnostic or dynamic heat refreshed the static sample");
     const auto dynamicTime = dynamic.receivedAtMs;
+    identity.heat_cooldown_rate = 0.0f;
+    source.send(identity);
+    require(stat.value && stat.value->heat_cooldown_rate == 0.0f, "explicit zero rate was lost");
+    identity.heat_cooldown_rate.reset();
+    source.send(identity);
+    require(stat.value && !stat.value->heat_cooldown_rate && stat.value->max_heat == 40
+                && dynamic.value && dynamic.value->current_heat == 65.625f && dynamic.receivedAtMs == dynamicTime,
+            "rate omission retained zero or changed another heat sample");
+    identity.heat_cooldown_rate = 0.1f;
     identity.max_heat = 0;
     source.send(identity);
-    require(stat.value && stat.value->max_heat == 0, "explicit zero heat limit was lost");
+    require(stat.value && stat.value->max_heat == 0 && stat.value->heat_cooldown_rate == 0.1f,
+            "explicit zero heat limit or corrected cooldown rate was lost");
     identity.max_heat.reset();
     source.send(identity);
     require(stat.value && !stat.value->max_heat && dynamic.value && dynamic.value->current_heat == 65.625f

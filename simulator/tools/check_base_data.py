@@ -160,34 +160,77 @@ class BaseDataChecks(unittest.TestCase):
             with self.subTest(robot=rid):
                 self.state.select_robot(rid)
                 expected = {3: 40, 4: 40, 5: 40, 7: 260}.get(rid % 100)
+                rate = {3: 12, 4: 12, 5: 12, 7: 30}.get(rid % 100)
                 snapshot = self.state.get_state()
                 self.publisher._publish_robot_static_status(snapshot)
                 message = self.decode("RobotStaticStatus")
                 self.assertEqual(message.HasField("max_heat"), expected is not None)
                 self.assertEqual(snapshot["robotStaticStatus"].get("max_heat"), expected)
+                self.assertEqual(message.HasField("heat_cooldown_rate"), rate is not None)
+                self.assertEqual(snapshot["robotStaticStatus"].get("heat_cooldown_rate"), rate)
                 if expected is not None:
                     self.assertEqual(message.max_heat, expected)
+                    self.assertEqual(message.heat_cooldown_rate, rate)
         self.state.select_robot(103)
-        self.state.set_robot_static_status({"max_heat": 104})
+        self.state.set_robot_static_status({"max_heat": 104, "heat_cooldown_rate": 12.375})
         self.state.set_robot_dynamic_status({"current_heat": 65.625})
         self.state.select_robot(3)
         self.assertEqual(self.state.get_robot_static_status()["max_heat"], 40)
+        self.assertEqual(self.state.get_robot_static_status()["heat_cooldown_rate"], 12)
         self.state.select_robot(103)
         self.state.set_round_config(total_rounds=3, current_round=2)
         self.assertEqual(self.state.get_robot_static_status()["max_heat"], 104)
+        self.assertEqual(self.state.get_robot_static_status()["heat_cooldown_rate"], 12.375)
         self.assertEqual(self.state.get_robot_dynamic_status()["current_heat"], 65.625)
         self.state.set_match_stage(5)
         self.state.start_match()
         self.assertEqual(self.state.get_robot_static_status()["max_heat"], 40)
+        self.assertEqual(self.state.get_robot_static_status()["heat_cooldown_rate"], 12)
         self.assertEqual(self.state.get_robot_dynamic_status()["current_heat"], 0.0)
-        self.state.set_robot_static_status({"max_heat": None})
+        self.state.set_robot_static_status({"max_heat": None, "heat_cooldown_rate": None})
         self.state.reset_all()
         self.assertEqual(self.state.get_robot_static_status()["max_heat"], 40)
-        self.state.set_robot_static_status({"max_heat": 0})
+        self.assertEqual(self.state.get_robot_static_status()["heat_cooldown_rate"], 12)
+        self.state.set_robot_static_status({"max_heat": 0, "heat_cooldown_rate": 0})
         engine = MatchSimulationEngine(self.state, clock=lambda: 0.0)
         engine.control("start", mode="quick", features={"events": False})
         engine.tick(now=0.0)
         self.assertEqual(self.state.get_robot_static_status()["max_heat"], 40)
+        self.assertEqual(self.state.get_robot_static_status()["heat_cooldown_rate"], 12)
+
+    def test_cooldown_rate_preserves_float32_and_other_samples(self):
+        for rid in (3, 103):
+            self.state.select_robot(rid)
+            self.state.set_robot_dynamic_status({"current_heat": 65.625})
+            before = self.state.get_state()
+            expected = dict(before["robotStaticStatus"])
+            for value, saved in (("12.375", 12.375), ("0.1", 0.10000000149011612), (0, 0.0), (None, None),
+                                 ("1e-45", 2.0 ** -149), ("3.4028234663852886e38", 3.4028234663852886e38)):
+                with self.subTest(robot=rid, rate=value):
+                    self.state.set_robot_static_status({"heat_cooldown_rate": value})
+                    if saved is None:
+                        del expected["heat_cooldown_rate"]
+                    else:
+                        expected["heat_cooldown_rate"] = saved
+                    self.state.select_robot(1)
+                    self.state.select_robot(rid)
+                    self.state.set_robot_static_status({"max_heat": 40})
+                    snapshot = self.state.get_state()
+                    self.assertEqual(snapshot["robotStaticStatus"], expected)
+                    self.assertEqual(snapshot["robotDynamicStatus"], before["robotDynamicStatus"])
+                    self.assertEqual(snapshot["globalUnitStatus"]["robot_heat"], before["globalUnitStatus"]["robot_heat"])
+                    self.publisher._publish_robot_static_status(snapshot)
+                    fields = self.decode("RobotStaticStatus").ListFields()
+                    self.assertEqual({field.name: v for field, v in fields}, expected)
+
+    def test_invalid_cooldown_rejects_entire_static_edit(self):
+        self.state.select_robot(3)
+        before = self.state.get_robot_static_status()
+        for value in (True, -1, "", " ", "1_2", "0x10", "nan", "Infinity", float("nan"), float("inf"),
+                      -float("inf"), 1e50, "3.5e38", 1e-46, "1e-500", "1.2.3", [], {}):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "每秒冷却"):
+                self.state.set_robot_static_status({"heat_cooldown_rate": value, "max_heat": 555})
+            self.assertEqual(self.state.get_robot_static_status(), before)
 
     def test_optional_max_heat_is_independent_of_dynamic_heat(self):
         for rid in (3, 103):
@@ -384,6 +427,14 @@ class ConsoleEventChecks(unittest.IsolatedAsyncioTestCase):
                                                                  "max_heat": limit})
                         self.assertTrue(result["ok"], result)
                         self.assertEqual(state.get_robot_static_status().get("max_heat"), limit)
+                        self.assertEqual(state.get_robot_dynamic_status()["current_heat"], 65.625)
+                    for rate in ("0", None, "12.375", "NaN"):
+                        result = await command("offline-test", {"command": "send_robot_static_status",
+                                                                 "heat_cooldown_rate": rate})
+                        self.assertEqual(result["ok"], rate != "NaN", result)
+                        saved = state.get_robot_static_status()
+                        self.assertEqual(saved.get("heat_cooldown_rate"), {"0": 0, None: None}.get(rate, 12.375))
+                        self.assertEqual(saved["max_heat"], 104)
                         self.assertEqual(state.get_robot_dynamic_status()["current_heat"], 65.625)
                     publish.assert_not_called()
 

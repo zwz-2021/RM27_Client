@@ -19,6 +19,8 @@
 import time
 import threading
 import math
+import re
+import struct
 from datetime import datetime
 from .rune_result import rune_metrics
 
@@ -37,7 +39,8 @@ class StateManager:
     OPENING_MAX_HEALTH = {1: 400, 3: 200, 4: 200, 5: 200, 7: 400}
     # Rules tables 3-6, 5-16 and 5-18. Level-1 default infantry and automatic
     # sentry only. No opening limit is specified for heavy or aircraft.
-    OPENING_MAX_HEAT = {3: 40, 4: 40, 5: 40, 7: 260}
+    # Pairs of (max_heat, heat_cooldown_rate per second).
+    OPENING_HEAT = {3: (40, 12.0), 4: (40, 12.0), 5: (40, 12.0), 7: (260, 30.0)}
     LEGACY_MAX_HP = 65535  # Compatibility UDP packs a positive simulation limit as uint16.
     _default_robot_max_hp = 600  # Legacy demo fallback only.
     TEAM_NAMES = ("red", "blue")
@@ -354,7 +357,6 @@ class StateManager:
             "performance_system_shooter": 1,
             "performance_system_chassis": 1,
             "level": 1,
-            "heat_cooldown_rate": 20.0,
             "max_power": 120,
             "max_buffer_energy": 60,
             "max_chassis_energy": 120,
@@ -362,8 +364,8 @@ class StateManager:
 
         if state["robot_type"] in self.OPENING_MAX_HEALTH:
             state["max_health"] = self.OPENING_MAX_HEALTH[state["robot_type"]]
-        if state["robot_type"] in self.OPENING_MAX_HEAT:
-            state["max_heat"] = self.OPENING_MAX_HEAT[state["robot_type"]]
+        if state["robot_type"] in self.OPENING_HEAT:
+            state["max_heat"], state["heat_cooldown_rate"] = self.OPENING_HEAT[state["robot_type"]]
         return state
 
     def _create_robot_dynamic_status_state(self):
@@ -1354,13 +1356,35 @@ class StateManager:
                     or not 0 <= value <= 3.4028234663852886e38):
                 raise ValueError(f"{key} 必须是有限的非负 float32 数值")
 
+    @staticmethod
+    def _check_heat_cooldown_rate(value):
+        """Keep the actual binary32 sample, never turn invalid input into omission or zero."""
+        error = "每秒冷却必须是可用 float32 表示的有限非负数，或留空以省略"
+        if isinstance(value, str):
+            match = re.fullmatch(r"([0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", value)
+            if not match:
+                raise ValueError(error)
+            nonzero = any(digit in "123456789" for digit in match[1])
+        elif type(value) in (int, float):
+            nonzero = value != 0
+        else:
+            raise ValueError(error)
+        try:
+            number = float(value)
+            rate, = struct.unpack("<f", struct.pack("<f", number))
+        except (ValueError, OverflowError, struct.error) as exc:
+            raise ValueError(error) from exc
+        if not math.isfinite(rate) or rate < 0 or (nonzero and rate == 0):
+            raise ValueError(error)
+        return rate
+
     def set_robot_static_status(self, payload=None):
         source = dict(payload or {})
         self._check_basic_status_fields(source, (
             "connection_state", "field_state", "alive_state", "robot_id", "robot_type",
             "performance_system_shooter", "performance_system_chassis", "level",
             "max_power", "max_buffer_energy", "max_chassis_energy",
-        ), ("heat_cooldown_rate",))
+        ), ())
         with self.lock:
             current_robot_id = int(self.current_robot_id or 1)
             if (source.get("expected_round", self.game_status["current_round"]) != self.game_status["current_round"]
@@ -1402,9 +1426,12 @@ class StateManager:
                     normalized.pop(key, None)
                 else:
                     normalized[key] = self._check_basic_uint(source[key], label)
-            normalized["heat_cooldown_rate"] = self._normalize_robot_status_float(
-                source.get("heat_cooldown_rate", normalized["heat_cooldown_rate"]), 20.0, 0.0
-            )
+            if "heat_cooldown_rate" in source:
+                rate = source["heat_cooldown_rate"]
+                if rate is None:
+                    normalized.pop("heat_cooldown_rate", None)
+                else:
+                    normalized["heat_cooldown_rate"] = self._check_heat_cooldown_rate(rate)
             normalized["max_power"] = self._normalize_robot_status_uint(
                 source.get("max_power", normalized["max_power"]), 120
             )

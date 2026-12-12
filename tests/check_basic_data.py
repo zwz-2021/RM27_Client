@@ -107,8 +107,8 @@ def check_max_health(executable, path):
     print("PASS: T-019 max_health, four literal samples and six malformed reports.")
 
 
-def check_max_heat(executable, path):
-    # Protocol §§2.2.10–11. The two heat fields have different tags and types.
+def check_heat(executable, path):
+    # Protocol §§2.2.10–11. Independent bytes for both static fields and the dynamic reading.
     fixtures = (
         ("RobotStaticStatus", "20 03 48 c8 01 50 28 5d 00 00 40 41",
          {"robot_id": 3, "max_health": 200, "max_heat": 40, "heat_cooldown_rate": 12}),
@@ -116,6 +116,14 @@ def check_max_heat(executable, path):
         ("RobotStaticStatus", "20 03 48 00 5d 00 00 40 41",
          {"robot_id": 3, "max_health": 0, "heat_cooldown_rate": 12}),
         ("RobotStaticStatus", "20 67 50 ff ff ff ff 0f", {"robot_id": 103, "max_heat": 4294967295}),
+        ("RobotStaticStatus", "20 03 50 28 5d 00 00 46 41 60 01",
+         {"robot_id": 3, "max_heat": 40, "heat_cooldown_rate": 12.375, "max_power": 1}),
+        ("RobotStaticStatus", "20 67 5d 00 00 00 00", {"robot_id": 103, "heat_cooldown_rate": 0.0}),
+        ("RobotStaticStatus", "20 03 50 28 60 01", {"robot_id": 3, "max_heat": 40, "max_power": 1}),
+        ("RobotStaticStatus", "20 67 5d cd cc cc 3d", {"robot_id": 103, "heat_cooldown_rate": 0.10000000149011612}),
+        ("RobotStaticStatus", "20 03 5d 01 00 00 00", {"robot_id": 3, "heat_cooldown_rate": 2.0 ** -149}),
+        ("RobotStaticStatus", "20 67 5d ff ff 7f 7f", {"robot_id": 103, "heat_cooldown_rate": 3.4028234663852886e38}),
+        ("RobotStaticStatus", "20 03 5d 00 00 00 bf", {"robot_id": 3, "heat_cooldown_rate": -0.5}),
         ("RobotDynamicStatus", "08 89 01 15 00 40 83 42", {"current_health": 137, "current_heat": 65.625}),
         ("RobotDynamicStatus", "15 00 00 00 00", {"current_heat": 0.0}),
         ("RobotDynamicStatus", "08 00", {"current_health": 0}),
@@ -129,11 +137,13 @@ def check_max_heat(executable, path):
         path.write_bytes(payload)
         require(inspect(executable, topic, path) == expected, f"C++ heat fields mismatch: {wire}")
     malformed = ("2003520101", "206750015200", "2003508080808010",
-                 "20675080808080105001", "20035080808080808080808002", "20675080")
+                 "20675080808080105001", "20035080808080808080808002", "20675080",
+                 "20035801", "20675a0400004641", "20035d000046", "20675d0000807f", "20035d000080ff",
+                 "20675d0000c07f", "20035d0000c07f5d00004641", "20675d000046415800", "200358005d00004641")
     for wire in malformed:
         path.write_bytes(bytes.fromhex(wire))
         result = subprocess.run([str(executable), "--decode", "RobotStaticStatus", str(path)], capture_output=True)
-        require(result.returncode == 1, f"Malformed max_heat accepted: {wire}")
+        require(result.returncode == 1, f"Malformed static heat sample accepted: {wire}")
     print(f"PASS: T-019 heat, {len(fixtures)} literal samples and {len(malformed)} malformed reports.")
 
 
@@ -152,7 +162,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="rm27-basic-data-") as temp:
         directory = Path(temp)
         check_max_health(executable, directory / "static-health.bin")
-        check_max_heat(executable, directory / "heat.bin")
+        check_heat(executable, directory / "heat.bin")
         for topic, contract in CONTRACT.items():
             message = getattr(pb, topic)()
             fields = message.DESCRIPTOR.fields_by_name

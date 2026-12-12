@@ -111,10 +111,9 @@ async function operateForm(page, form, capture, values, mode) {
         assert.equal(await input.inputValue(), String(values.heat));
         return;
     }
-    if (form === "max-health" || form === "max-heat") {
+    if (["max-health", "max-heat", "heat-cooldown-rate"].includes(form)) {
         const id = `robot-static-${form}`;
         const input = page.locator(`#${id}`);
-        const saved = page.locator(`#${id}-value`);
         const feedback = page.locator("#robot-static-feedback");
         if (values.round) {
             await input.fill("333");
@@ -122,10 +121,12 @@ async function operateForm(page, form, capture, values, mode) {
         } else if ("edit" in values) {
             await input.fill(values.edit);
             await page.getByRole("button", { name: "发送静态状态", exact: true }).click();
-            await feedback.filter({ hasText: values.invalid ? /整数|4294967295/ : "已保存" }).waitFor();
+            const invalid = form === "heat-cooldown-rate" ? /每秒冷却.*float32/ : /整数|4294967295/;
+            await feedback.filter({ hasText: values.invalid ? invalid : "已保存" }).waitFor();
         }
         const expected = values.expected;
-        await saved.filter({ hasText: new RegExp(`^\\s*${expected ?? "—"}\\s*$`) }).waitFor();
+        await page.waitForFunction(([id, value]) => document.getElementById(id).textContent.trim() === value,
+            [id + "-value", String(expected ?? "—")]);
         await page.waitForFunction(([id, value]) => document.getElementById(id).value === value,
             [id, values.invalid ? values.edit : String(expected ?? "")]);
         if (values.capture) {

@@ -248,7 +248,6 @@ if (!hasSocketIo || !hasVue) {
             performance_system_shooter: 1,
             performance_system_chassis: 1,
             level: 1,
-            heat_cooldown_rate: 20,
             max_power: 120,
             max_buffer_energy: 60,
             max_chassis_energy: 120
@@ -262,7 +261,6 @@ if (!hasSocketIo || !hasVue) {
             performance_system_shooter: 1,
             performance_system_chassis: 1,
             level: 1,
-            heat_cooldown_rate: 20,
             max_power: 120,
             max_buffer_energy: 60,
             max_chassis_energy: 120
@@ -270,7 +268,8 @@ if (!hasSocketIo || !hasVue) {
         robotStaticStatusDirty: false,
         robotStaticLimits: [
             { key: 'max_health', label: '血量上限（点）', id: 'robot-static-max-health' },
-            { key: 'max_heat', label: '热量上限', id: 'robot-static-max-heat' }
+            { key: 'max_heat', label: '热量上限', id: 'robot-static-max-heat' },
+            { key: 'heat_cooldown_rate', label: '每秒冷却', id: 'robot-static-heat-cooldown-rate', float: true }
         ],
         robotLimitDrafts: {}, // An empty string explicitly omits the corresponding field.
         robotStaticFeedback: '',
@@ -1465,7 +1464,6 @@ if (!hasSocketIo || !hasVue) {
                 performance_system_shooter: Number(state.performance_system_shooter ?? 1),
                 performance_system_chassis: Number(state.performance_system_chassis ?? 1),
                 level: Number(state.level ?? 1),
-                heat_cooldown_rate: this.toStatusFloat(state.heat_cooldown_rate ?? 20, 20),
                 max_power: Number(state.max_power ?? 120),
                 max_buffer_energy: Number(state.max_buffer_energy ?? 60),
                 max_chassis_energy: Number(state.max_chassis_energy ?? 120)
@@ -1512,7 +1510,6 @@ if (!hasSocketIo || !hasVue) {
                 && Number(state.performance_system_shooter ?? 1) === Number(this.robotStaticStatusForm.performance_system_shooter)
                 && Number(state.performance_system_chassis ?? 1) === Number(this.robotStaticStatusForm.performance_system_chassis)
                 && Number(state.level ?? 1) === Number(this.robotStaticStatusForm.level)
-                && this.toStatusFloat(state.heat_cooldown_rate ?? 20, 20) === this.toStatusFloat(this.robotStaticStatusForm.heat_cooldown_rate, 20)
                 && Number(state.max_power ?? 120) === Number(this.robotStaticStatusForm.max_power)
                 && Number(state.max_buffer_energy ?? 60) === Number(this.robotStaticStatusForm.max_buffer_energy)
                 && Number(state.max_chassis_energy ?? 120) === Number(this.robotStaticStatusForm.max_chassis_energy);
@@ -1924,6 +1921,16 @@ if (!hasSocketIo || !hasVue) {
                 sender_id: this.clampPathPlanSenderId(this.robotPathPlanForm.sender_id)
             });
         },
+        robotStaticValue(key) {
+            const value = this.robotStaticStatus[key];
+            if (key !== 'heat_cooldown_rate' || value == null) return value;
+            // Show the shortest decimal that still gives the saved float32 sample.
+            for (let digits = 1; digits <= 9; ++digits) {
+                const rounded = Number(value.toPrecision(digits));
+                if (Math.fround(rounded) === value) return rounded;
+            }
+            return value;
+        },
         resetStaticDraft(feedback = '') {
             this.robotStaticStatusDirty = false;
             this.robotLimitDrafts = {};
@@ -1933,9 +1940,14 @@ if (!hasSocketIo || !hasVue) {
         sendRobotStaticStatus() {
             if (!this.staticFormReady) return;
             const fields = {};
-            for (const { key, label } of this.robotStaticLimits) {
+            for (const { key, label, float } of this.robotStaticLimits) {
                 if (!(key in this.robotLimitDrafts)) continue;
                 const draft = this.robotLimitDrafts[key];
+                if (float) {
+                    // Let the server validate the decimal before JSON can turn NaN/Infinity into null.
+                    fields[key] = draft === '' ? null : draft;
+                    continue;
+                }
                 if (draft !== '' && (!/^\d+$/.test(draft) || Number(draft) > 4294967295)) {
                     this.robotStaticFeedback = `${label}必须是 0～4294967295 的整数，或留空以省略`;
                     return;
@@ -1945,7 +1957,7 @@ if (!hasSocketIo || !hasVue) {
             if (this.robotStaticStatusDirty) {
                 for (const [key, value] of Object.entries(this.robotStaticStatusForm)) {
                     if (value === this.robotStaticStatus[key]) continue;
-                    fields[key] = key === 'heat_cooldown_rate' ? this.toStatusFloat(value, 20) : this.toNonNegativeInt(value);
+                    fields[key] = this.toNonNegativeInt(value);
                 }
             }
             if (!Object.keys(fields).length) return;

@@ -406,11 +406,40 @@ void checkStaticMaxHeat()
     }
 }
 
+void checkStaticCooldownRate()
+{
+    // §2.2.10: optional field 11, tag 0x5d followed by one little-endian binary32.
+    const struct Fixture { const char *hex; std::optional<float> rate; } cases[] = {
+        {"200350285d000046416001", 12.375f}, {"20675d00000000", 0.0f},
+        {"200350286001", std::nullopt}, {"20675dcdcccc3d", 0.1f},
+        {"20035d01000000", std::numeric_limits<float>::denorm_min()},
+        {"20675dffff7f7f", std::numeric_limits<float>::max()}, {"20035d000000bf", -0.5f}
+    };
+    for (const auto &fixture : cases) {
+        const auto data = decoded<domain::RobotStaticData>("RobotStaticStatus", fixture.hex);
+        check(data.heat_cooldown_rate == fixture.rate, "cooldown presence or precision changed");
+        check(protocol::encode(data).payload == QByteArray::fromHex(fixture.hex), "cooldown wire round trip");
+    }
+    const auto corrected = decoded<domain::RobotStaticData>("RobotStaticStatus", "5d000000005d00004641");
+    check(corrected.heat_cooldown_rate == 12.375f, "last valid cooldown must win");
+    for (const char *hex : {"5801", "5a0400004641", "5d000046", "5d0000807f", "5d000080ff",
+                            "5d0000c07f", "5d0000807f5d00004641", "5d000046415800", "58005d00004641"}) {
+        const auto result = protocol::decode(QStringLiteral("RobotStaticStatus"), QByteArray::fromHex(hex));
+        check(!result.message && !result.error.isEmpty(), "invalid cooldown must reject the entire report");
+    }
+    for (const auto invalid : {std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
+        domain::RobotStaticData data;
+        data.heat_cooldown_rate = invalid;
+        check(!protocol::encode(data).error.isEmpty(), "encoder accepted non-finite cooldown");
+    }
+}
+
 void selfTest()
 {
     checkEvents();
     checkStaticMaxHealth();
     checkStaticMaxHeat();
+    checkStaticCooldownRate();
     // Hand-calculated wire bytes, independently checked against the PDF.
     const auto game = decoded<domain::GameData>("GameStatus", "280430c1023806400048ff0150ff01");
     check(game.current_stage == 4 && game.stage_countdown_sec == 321, "stage/countdown field numbers");
