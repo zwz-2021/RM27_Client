@@ -282,7 +282,7 @@ if (!hasSocketIo || !hasVue) {
             { key: 'total_projectiles_fired', label: '累计已发弹量' },
             { key: 'remaining_ammo', label: '剩余允许发弹量' },
             { key: 'is_out_of_combat', label: '是否处于脱战状态', boolean: true },
-            { key: 'out_of_combat_countdown', label: '脱战状态倒计时' },
+            { key: 'out_of_combat_countdown', label: '脱战倒计时（秒）', optional: true },
             { key: 'can_remote_heal', label: '是否可以远程补血', boolean: true },
             { key: 'can_remote_ammo', label: '是否可以远程补弹', boolean: true }
         ],

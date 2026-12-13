@@ -234,6 +234,16 @@ def check_dynamic_samples(executable, path):
         ("28 1b 30 a6 04 38 ff ff ff ff 0f", {**neighbors, "experience_for_upgrade": 4294967295}),
     ), ("3a0101", "38013d00000000", "3a003801", "388080808010",
         "3880808080103801", "3880808080808080808002", "3880"))
+    neighbors = {"is_out_of_combat": False, "can_remote_heal": True}
+    check_dynamic_uint(executable, path, "out-of-combat countdown", (
+        ("50 00 58 06 60 01", {**neighbors, "out_of_combat_countdown": 6}),
+        ("50 00 58 00 60 01", {**neighbors, "out_of_combat_countdown": 0}),
+        ("50 00 60 01", neighbors),
+        ("50 00 58 ff ff ff ff 0f 60 01", {**neighbors, "out_of_combat_countdown": 4294967295}),
+        ("50 01 58 03", {"is_out_of_combat": True, "out_of_combat_countdown": 3}),
+        ("58 00", {"out_of_combat_countdown": 0}),
+    ), ("5a0101", "58015d00000000", "5a005801", "588080808010",
+        "5880808080105801", "5880808080808080808002", "5880"))
 
 
 def main():

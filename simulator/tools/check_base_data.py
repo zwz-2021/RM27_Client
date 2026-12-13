@@ -333,12 +333,41 @@ class BaseDataChecks(unittest.TestCase):
         check_opening()
 
     def test_current_experience_is_optional_and_independent(self):
-        self.check_experience_field("current_experience", "当前经验值", {"experience_for_upgrade": 37}, 550)
+        self.check_optional_dynamic_uint("current_experience", "当前经验值", {"experience_for_upgrade": 37}, 550)
 
     def test_experience_for_upgrade_is_optional_and_independent(self):
-        self.check_experience_field("experience_for_upgrade", "距下级仍需", {"current_experience": 550}, 300)
+        self.check_optional_dynamic_uint("experience_for_upgrade", "距下级仍需", {"current_experience": 550}, 300)
 
-    def check_experience_field(self, key, label, other, sample):
+    def test_countdown_is_optional_and_independent(self):
+        self.check_optional_dynamic_uint("out_of_combat_countdown", "脱战倒计时",
+                                         {"is_out_of_combat": False, "can_remote_ammo": False}, 6)
+
+    def test_opening_combat_state_and_resets(self):
+        def check_opening():
+            for rid in self.state.robot_ids:
+                with self.subTest(robot=rid):
+                    self.state.select_robot(rid)
+                    snapshot = self.state.get_state()
+                    self.assertIs(snapshot["robotDynamicStatus"]["is_out_of_combat"], True)
+                    self.assertNotIn("out_of_combat_countdown", snapshot["robotDynamicStatus"])
+                    self.publisher._publish_robot_dynamic_status(snapshot)
+                    report = self.decode("RobotDynamicStatus")
+                    self.assertTrue(report.is_out_of_combat)
+                    self.assertFalse(report.HasField("out_of_combat_countdown"))
+                    self.state.set_robot_dynamic_status({"is_out_of_combat": False, "out_of_combat_countdown": 6})
+
+        check_opening()
+        self.state.set_match_stage(5)
+        self.state.start_match()
+        check_opening()
+        self.state.reset_all()
+        check_opening()
+        engine = MatchSimulationEngine(self.state, clock=lambda: 0.0)
+        engine.control("start", mode="quick", features={"events": False})
+        engine.tick(now=0.0)
+        check_opening()
+
+    def check_optional_dynamic_uint(self, key, label, other, sample):
         for rid in (3, 103):
             self.state.select_robot(rid)
             self.state.set_robot_static_status({"level": 4})
@@ -346,7 +375,7 @@ class BaseDataChecks(unittest.TestCase):
             before = self.state.get_state()
             expected = dict(before["robotDynamicStatus"])
             for value in (sample, 0, None, 4294967295, 27):
-                with self.subTest(robot=rid, field=key, experience=value):
+                with self.subTest(robot=rid, field=key, value=value):
                     self.state.set_robot_dynamic_status({key: value})
                     if value is None:
                         del expected[key]
@@ -373,12 +402,13 @@ class BaseDataChecks(unittest.TestCase):
     def test_dynamic_edits_reject_old_context_even_after_return(self):
         self.state.select_robot(3)
         self.state.set_robot_dynamic_status({"current_buffer_energy": None, "current_experience": None,
-                                             "experience_for_upgrade": None})
+                                             "experience_for_upgrade": None, "out_of_combat_countdown": None})
         def context():
             snapshot = self.state.get_state()
             return {"robot_id": 3, "expected_round": snapshot["gameStatus"]["current_round"],
                     "expected_generation": snapshot["robotDynamicStatusGeneration"],
-                    "current_buffer_energy": 12, "current_experience": 41, "experience_for_upgrade": 37}
+                    "current_buffer_energy": 12, "current_experience": 41, "experience_for_upgrade": 37,
+                    "out_of_combat_countdown": 4}
 
         old_robot = context()
         self.state.select_robot(103)
@@ -393,10 +423,12 @@ class BaseDataChecks(unittest.TestCase):
             self.assertNotIn("current_buffer_energy", self.state.get_robot_dynamic_status())
             self.assertNotIn("current_experience", self.state.get_robot_dynamic_status())
             self.assertNotIn("experience_for_upgrade", self.state.get_robot_dynamic_status())
+            self.assertNotIn("out_of_combat_countdown", self.state.get_robot_dynamic_status())
         saved = self.state.set_robot_dynamic_status(context())
         self.assertEqual(saved["current_buffer_energy"], 12)
         self.assertEqual(saved["current_experience"], 41)
         self.assertEqual(saved["experience_for_upgrade"], 37)
+        self.assertEqual(saved["out_of_combat_countdown"], 4)
 
     def test_no_assumed_chassis_limit_at_opening_or_reset(self):
         def check_omitted(rid):

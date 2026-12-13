@@ -169,6 +169,40 @@ static void checkExperienceSamples()
     session.stop();
 }
 
+static void checkCountdownSamples()
+{
+    Source source;
+    application::ClientSession session(source);
+    session.configureIdentity(3, "test", domain::OperatorSeat::Infantry);
+    session.start();
+    domain::RobotStaticData identity;
+    identity.robot_id = 3;
+    source.send(identity);
+    const auto &sample = session.basicState().robotDynamic;
+    domain::RobotDynamicData reading;
+    reading.is_out_of_combat = false;
+    reading.out_of_combat_countdown = 6;
+    source.send(reading, 600);
+    const auto received = sample.receivedAtMs;
+    emit source.diagnosticReceived(QStringLiteral("RobotDynamicStatus 坏包"));
+    require(sample.value && sample.value->out_of_combat_countdown == 6 && sample.value->is_out_of_combat == false
+                && sample.receivedAtMs == received, "bad report replaced or refreshed the countdown");
+    reading.out_of_combat_countdown = 0;
+    source.send(reading, 200);
+    require(sample.value && sample.value->out_of_combat_countdown == 0 && sample.value->is_out_of_combat == false
+                && sample.receivedAtMs > received, "zero seconds must not change the combat flag");
+    reading.out_of_combat_countdown.reset();
+    source.send(reading);
+    require(sample.value && !sample.value->out_of_combat_countdown && sample.value->is_out_of_combat == false,
+            "omitted countdown retained zero or cleared the flag");
+    reading.is_out_of_combat.reset();
+    reading.out_of_combat_countdown = 3;
+    source.send(reading);
+    require(sample.value && !sample.value->is_out_of_combat && sample.value->out_of_combat_countdown == 3,
+            "seconds must not imply a missing combat flag");
+    session.stop();
+}
+
 static void checkInjuryLifetime()
 {
     Source source;
@@ -735,6 +769,7 @@ int main(int argc, char **argv)
         checkReadOnlySeat();
         checkHeatSamples();
         checkExperienceSamples();
+        checkCountdownSamples();
         checkInjuryLifetime();
         checkRespawnStatus();
         checkMechanismTimers();

@@ -413,13 +413,13 @@ QString ClientViewModel::dynamicSummary() const
     return QStringLiteral("当前热量 %1  ·  剩余允许发弹量 %2\n"
                           "上次弹丸射速 %3  ·  当前缓冲能量 %4\n"
                           "当前经验 %5  ·  距下级仍需 %6  ·  累计发弹 %7\n"
-                          "脱战 %8  ·  脱战倒计时原值 %9（单位待确认）\n"
+                          "脱战 %8  ·  脱战倒计时 %9\n"
                           "可远程回血 %10  ·  可远程补弹 %11")
         .arg(number(value->current_heat), number(value->remaining_ammo),
              number(value->last_projectile_fire_rate), bufferEnergyText(value->current_buffer_energy),
              number(value->current_experience), number(value->experience_for_upgrade),
              number(value->total_projectiles_fired), number(value->is_out_of_combat),
-             number(value->out_of_combat_countdown))
+             value->out_of_combat_countdown ? number(value->out_of_combat_countdown) + QStringLiteral(" 秒") : missing)
         .arg(number(value->can_remote_heal), number(value->can_remote_ammo));
 }
 

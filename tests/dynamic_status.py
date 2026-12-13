@@ -22,7 +22,7 @@ def dynamic_fields(wire):
 class EditCase:
     field: str
     label: str
-    opening: int
+    opening: int | None
     opening_view: dict
     static_edit: dict
     dynamic_edit: dict

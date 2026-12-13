@@ -383,8 +383,8 @@ class StateManager:
             "reserved": 0,
             "total_projectiles_fired": 0,
             "remaining_ammo": 0,
-            "is_out_of_combat": False,
-            "out_of_combat_countdown": 0,
+            # Rules table 2-1 defines the opening flag, not an initial countdown.
+            "is_out_of_combat": True,
             "can_remote_heal": True,
             "can_remote_ammo": True,
         }
@@ -1471,10 +1471,10 @@ class StateManager:
         source = dict(payload or {})
         # Missing keys preserve saved values. Only explicit nulls remove optional fields.
         optional_uint = {"current_buffer_energy": "当前缓冲能量（J）", "current_experience": "当前经验值",
-                         "experience_for_upgrade": "距下级仍需经验"}
+                         "experience_for_upgrade": "距下级仍需经验", "out_of_combat_countdown": "脱战倒计时（秒）"}
         updates = {key: self._check_basic_uint(source[key], label)
                    for key, label in optional_uint.items() if source.get(key) is not None}
-        uint_fields = ("current_health", "total_projectiles_fired", "remaining_ammo", "out_of_combat_countdown")
+        uint_fields = ("current_health", "total_projectiles_fired", "remaining_ammo")
         float_fields = ("current_heat", "last_projectile_fire_rate")
         self._check_basic_status_fields(source, (*uint_fields, "reserved"), float_fields)
         updates.update({key: int(source[key]) for key in uint_fields if key in source})

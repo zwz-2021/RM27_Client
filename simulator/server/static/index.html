@@ -98,7 +98,7 @@
                     </div>
                     <div class="score-control-card robot-status-card">
                         <h4>RobotDynamicStatus</h4>
-                        <p class="hint">只保存修改过的项。当前缓冲能量和两项经验都填非负整数，留空表示省略。第 4 字段为保留位。</p>
+                        <p class="hint">只保存修改过的项。当前缓冲能量、两项经验和脱战倒计时填非负整数，留空表示省略。第 4 字段为保留位。</p>
                         <div class="control-line" v-for="field in robotDynamicFields" :key="field.key">
                             <label :for="dynamicFieldId(field.key)">{{ field.label }}</label>
                             <select v-if="field.boolean" :id="dynamicFieldId(field.key)" :value="dynamicInput(field.key)"
@@ -114,6 +114,9 @@
                         <p class="hint">已保存的经验（修改不会自动升级）<br>
                             当前经验值　<strong id="robot-current-experience-value">{{ robotDynamicStatus.current_experience ?? '—' }}</strong><br>
                             距下级仍需　<strong id="robot-experience-for-upgrade-value">{{ robotDynamicStatus.experience_for_upgrade ?? '—' }}</strong>
+                        </p>
+                        <p class="hint">已保存的脱战倒计时　<strong id="robot-out-of-combat-countdown-value">{{ robotDynamicStatus.out_of_combat_countdown == null ? '—' : robotDynamicStatus.out_of_combat_countdown + ' 秒' }}</strong><br>
+                            秒数固定，脱战状态单独设置。
                         </p>
                         <div class="actions"><button :disabled="!canSendRobotDynamicStatus" @click="sendRobotDynamicStatus">发送动态状态</button></div>
                         <p id="robot-dynamic-feedback" class="hint" role="status">{{ robotDynamicFeedback }}</p>

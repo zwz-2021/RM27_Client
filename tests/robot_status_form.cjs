@@ -113,12 +113,13 @@ async function operateForm(page, form, capture, values, mode) {
         return;
     }
     const dynamicInputs = {
-        "current-buffer-energy": ["当前缓冲能量（J）", "joules"],
+        "current-buffer-energy": ["当前缓冲能量（J）", "joules", " J"],
         "current-experience": ["当前经验值", "experience"],
         "experience-for-upgrade": ["距下级仍需经验", "needed"],
+        "out-of-combat-countdown": ["脱战倒计时（秒）", "seconds", " 秒"],
     };
     if (Object.hasOwn(dynamicInputs, form)) {
-        const [label, valueKey] = dynamicInputs[form];
+        const [label, valueKey, unit = ""] = dynamicInputs[form];
         const expected = values[valueKey];
         const energy = form === "current-buffer-energy";
         const input = page.getByLabel(label, { exact: true });
@@ -133,7 +134,7 @@ async function operateForm(page, form, capture, values, mode) {
             if (!values.submitDraft) await input.fill(values.invalid ?? String(expected ?? ""));
             for (const [key, value] of Object.entries(values.neighbors ?? {})) {
                 await page.waitForFunction(([id, text]) => document.getElementById(id).value === text,
-                    ["robot-" + key.replaceAll("_", "-"), String(value)]);
+                    ["robot-" + key.replaceAll("_", "-"), String(typeof value === "boolean" ? Number(value) : value)]);
             }
             await page.getByRole("button", { name: "发送动态状态", exact: true }).click();
             const message = values.invalid ? label + "必须是 0～4294967295 的整数" : "已保存，按 10 Hz 发布";
@@ -141,7 +142,7 @@ async function operateForm(page, form, capture, values, mode) {
         }
         await page.waitForFunction(([id, raw, saved]) =>
             document.getElementById(id).value === raw && document.getElementById(id + "-value").textContent.trim() === saved,
-        ["robot-" + form, values.invalid ?? String(expected ?? ""), expected == null ? "—" : expected + (energy ? " J" : "")]);
+        ["robot-" + form, values.invalid ?? String(expected ?? ""), expected == null ? "—" : expected + unit]);
         if (values.capture) {
             const card = page.locator(".robot-status-card").filter({ has: input });
             await card.evaluate(element => element.scrollIntoView({ block: "center", behavior: "instant" }));
