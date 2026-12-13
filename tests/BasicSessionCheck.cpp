@@ -180,6 +180,7 @@ static void checkCombatSamples()
     source.send(identity);
     const auto &sample = session.basicState().robotDynamic;
     domain::RobotDynamicData reading;
+    reading.current_health = 137;
     reading.is_out_of_combat = false;
     reading.out_of_combat_countdown = 6;
     reading.can_remote_heal = false;
@@ -189,7 +190,8 @@ static void checkCombatSamples()
     emit source.diagnosticReceived(QStringLiteral("RobotDynamicStatus 坏包"));
     require(sample.value && sample.value->out_of_combat_countdown == 6 && sample.value->is_out_of_combat == false
                 && sample.value->can_remote_heal == false && sample.value->can_remote_ammo == true
-                && sample.receivedAtMs == received, "bad report replaced or refreshed combat data");
+                && sample.value->current_health == 137 && sample.receivedAtMs == received,
+            "bad report replaced or refreshed combat data");
     reading.out_of_combat_countdown = 0;
     source.send(reading, 500);
     require(sample.value && sample.value->out_of_combat_countdown == 0 && sample.value->is_out_of_combat == false
@@ -209,10 +211,20 @@ static void checkCombatSamples()
     require(sample.value && !sample.value->is_out_of_combat && sample.value->out_of_combat_countdown == 3,
             "seconds must not imply a missing combat flag");
     reading.is_out_of_combat = true;
-    source.send(reading);
+    source.send(reading, 100);
     require(sample.value && sample.value->is_out_of_combat == true && sample.value->out_of_combat_countdown == 3
                 && sample.value->can_remote_heal == false && sample.value->can_remote_ammo == true
                 && sample.receivedAtMs > absentAt, "corrected flag changed other fields or failed to refresh");
+    reading.can_remote_heal.reset();
+    source.send(reading, 50);
+    const auto missingHealAt = sample.receivedAtMs;
+    require(sample.value && !sample.value->can_remote_heal && sample.value->can_remote_ammo == true
+                && sample.value->current_health == 137 && sample.value->is_out_of_combat == true
+                && sample.value->out_of_combat_countdown == 3, "missing heal permission retained false or changed neighbors");
+    reading.can_remote_heal = true;
+    source.send(reading);
+    require(sample.value && sample.value->can_remote_heal == true && sample.value->current_health == 137
+                && sample.receivedAtMs > missingHealAt, "corrected heal permission changed health or failed to refresh");
     session.stop();
 }
 

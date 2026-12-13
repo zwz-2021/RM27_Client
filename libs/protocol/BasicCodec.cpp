@@ -445,11 +445,12 @@ QString validateRobotEnergyAndLimits(const QByteArray &payload)
                 return QStringLiteral("RobotStaticStatus 第 11 字段应为有限的 float。");
             continue;
         }
-        const bool combatFlag = dynamic && field == wire::RobotDynamicStatus::kIsOutOfCombatFieldNumber;
+        const bool dynamicFlag = dynamic && (field == wire::RobotDynamicStatus::kIsOutOfCombatFieldNumber
+            || field == wire::RobotDynamicStatus::kCanRemoteHealFieldNumber);
         const bool checked = dynamic
             ? (field >= wire::RobotDynamicStatus::kCurrentBufferEnergyFieldNumber
                 && field <= wire::RobotDynamicStatus::kExperienceForUpgradeFieldNumber)
-                || combatFlag || field == wire::RobotDynamicStatus::kOutOfCombatCountdownFieldNumber
+                || dynamicFlag || field == wire::RobotDynamicStatus::kOutOfCombatCountdownFieldNumber
             : field >= wire::RobotStaticStatus::kMaxHealthFieldNumber
                 && field <= wire::RobotStaticStatus::kMaxChassisEnergyFieldNumber;
         if (!checked) {
@@ -461,10 +462,10 @@ QString validateRobotEnergyAndLimits(const QByteArray &payload)
         // A nonzero tenth octet exceeds either range, even if the
         // varint reader truncated bits above the 64-bit accumulator.
         if (Format::GetTagWireType(tag) != Format::WIRETYPE_VARINT || !stream.ReadVarint64(&value)
-            || value > (combatFlag ? 1u : std::numeric_limits<std::uint32_t>::max())
+            || value > (dynamicFlag ? 1u : std::numeric_limits<std::uint32_t>::max())
             || (stream.CurrentPosition() - start == 10 && payload.at(start + 9) != 0))
             return QStringLiteral("%1 第 %2 字段应为有效的 %3。").arg(topic).arg(field)
-                .arg(combatFlag ? QStringLiteral("bool") : QStringLiteral("uint32"));
+                .arg(dynamicFlag ? QStringLiteral("bool") : QStringLiteral("uint32"));
     }
     return {};
 }

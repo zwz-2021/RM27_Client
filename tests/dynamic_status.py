@@ -108,16 +108,18 @@ async def verify_seat(robot, configuration, directory, broker, port, packets, *,
                     steps.append({"check": label, case.label: value, DYNAMIC: wire})
                     json_file(directory / "steps.json", steps)
 
-                await check_saved("keep concurrent edit", case.draft, submitDraft=True, neighbors=case.concurrent_edit)
+                await check_saved("keep concurrent edit", case.draft, submitDraft=True, saved=case.opening,
+                                  neighbors=case.concurrent_edit)
                 if boolean:
                     await check_saved("explicit true", True, capture="true")
                 await check_saved("explicit false" if boolean else "explicit zero", zero, capture="zero")
                 await check_saved("absent", None, capture="omitted")
                 await check_saved("discard draft on round edit", None, round=2)
                 if boolean:
+                    # Pair each bad flag with a valid edit to exercise atomic rejection.
+                    revert = {key: opening["robotDynamicStatus"].get(key) for key in case.concurrent_edit}
                     for bad in (1, 2, "false", [], {}):
-                        reply = await command("send_robot_dynamic_status", ok=False,
-                                              **{case.field: bad, **dict.fromkeys(case.concurrent_edit)})
+                        reply = await command("send_robot_dynamic_status", ok=False, **{case.field: bad, **revert})
                         require("布尔值" in reply.get("error", ""), f"Missing boolean diagnostic: {reply}")
                         await check_saved(f"reject {bad!r}", None, read=True)
                     await check_saved("reject invalid option", None, invalid="2")

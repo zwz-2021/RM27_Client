@@ -283,7 +283,7 @@ if (!hasSocketIo || !hasVue) {
             { key: 'remaining_ammo', label: '剩余允许发弹量' },
             { key: 'is_out_of_combat', label: '是否处于脱战状态', boolean: true, optional: true },
             { key: 'out_of_combat_countdown', label: '脱战倒计时（秒）', optional: true },
-            { key: 'can_remote_heal', label: '是否可以远程补血', boolean: true },
+            { key: 'can_remote_heal', label: '是否可以远程回血', boolean: true, optional: true },
             { key: 'can_remote_ammo', label: '是否可以远程补弹', boolean: true }
         ],
         robotDynamicStatus: {},
@@ -1460,6 +1460,10 @@ if (!hasSocketIo || !hasVue) {
         dynamicInput(key) {
             const saved = this.robotDynamicStatus[key];
             return this.robotDynamicEdits[key] ?? (typeof saved === 'boolean' ? Number(saved) : saved) ?? '';
+        },
+        savedDynamicFlag(key) {
+            const saved = this.robotDynamicStatus[key];
+            return saved == null ? '—' : (saved ? '是' : '否');
         },
         editDynamicField(key, value) {
             this.$set(this.robotDynamicEdits, key, value);

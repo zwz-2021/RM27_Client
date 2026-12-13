@@ -118,6 +118,7 @@ async function operateForm(page, form, capture, values, mode) {
         "experience-for-upgrade": ["距下级仍需经验", "needed"],
         "is-out-of-combat": ["是否处于脱战状态", "flag"],
         "out-of-combat-countdown": ["脱战倒计时（秒）", "seconds", " 秒"],
+        "can-remote-heal": ["是否可以远程回血", "flag"],
     };
     if (Object.hasOwn(dynamicInputs, form)) {
         const [label, valueKey, unit = ""] = dynamicInputs[form];
@@ -146,6 +147,13 @@ async function operateForm(page, form, capture, values, mode) {
             for (const [key, value] of Object.entries(values.neighbors ?? {})) {
                 await page.waitForFunction(([id, text]) => document.getElementById(id).value === text,
                     ["robot-" + key.replaceAll("_", "-"), rawValue(value)]);
+            }
+            if (values.submitDraft) {
+                assert.equal(await input.inputValue(), rawValue(expected), "Concurrent edit replaced the draft");
+                if (boolean) {
+                    const saved = await page.locator("#robot-" + form + "-value").innerText();
+                    assert.equal(saved, values.saved == null ? "—" : values.saved ? "是" : "否");
+                }
             }
             await page.getByRole("button", { name: "发送动态状态", exact: true }).click();
             const error = boolean ? "选项无效" : "必须是 0～4294967295 的整数";

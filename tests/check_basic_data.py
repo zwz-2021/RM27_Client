@@ -253,6 +253,16 @@ def check_dynamic_samples(executable, path):
         ("58 00", {"out_of_combat_countdown": 0}),
     ), ("5a0101", "58015d00000000", "5a005801", "588080808010",
         "5880808080105801", "5880808080808080808002", "5880"))
+    neighbors = {"current_health": 137, "is_out_of_combat": False, "out_of_combat_countdown": 6,
+                 "can_remote_ammo": False}
+    check_dynamic_scalar(executable, path, "remote heal permission", (
+        ("08 89 01 50 00 58 06 60 01 68 00", {**neighbors, "can_remote_heal": True}),
+        ("08 89 01 50 00 58 06 60 00 68 00", {**neighbors, "can_remote_heal": False}),
+        ("08 89 01 50 00 58 06 68 00", neighbors),
+        ("60 00", {"can_remote_heal": False}),
+        ("60 01", {"can_remote_heal": True}),
+    ), ("620101", "60016500000000", "62006001", "6002", "60026000", "60006002",
+        "6080808080808080808002", "6080"))
 
 
 def main():

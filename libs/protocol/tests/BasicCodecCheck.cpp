@@ -540,15 +540,17 @@ void checkOutOfCombat()
         const char *hex;
         std::optional<bool> flag;
         std::optional<std::uint32_t> seconds;
+        std::optional<bool> heal = true;
     } cases[] = {
         {"5001580660016800", true, 6}, {"5000580660016800", false, 6}, {"580660016800", std::nullopt, 6},
         {"5000580060016800", false, 0}, {"500060016800", false, std::nullopt},
         {"500058ffffffff0f60016800", false, std::numeric_limits<std::uint32_t>::max()},
+        {"5000580660006800", false, 6, false}, {"500058066800", false, 6, std::nullopt},
     };
     for (const auto &fixture : cases) {
         const auto data = decoded<domain::RobotDynamicData>("RobotDynamicStatus", fixture.hex);
         check(data.is_out_of_combat == fixture.flag && data.out_of_combat_countdown == fixture.seconds
-                  && data.can_remote_heal == true && data.can_remote_ammo == false,
+                  && data.can_remote_heal == fixture.heal && data.can_remote_ammo == false,
               "combat flag, countdown or permissions changed");
         check(protocol::encode(data).payload == QByteArray::fromHex(fixture.hex), "combat status wire round trip");
     }
@@ -558,12 +560,17 @@ void checkOutOfCombat()
     const auto corrected = decoded<domain::RobotDynamicData>("RobotDynamicStatus", "58008001015803");
     check(corrected.out_of_combat_countdown == 3 && !corrected.is_out_of_combat,
           "last valid countdown wins without supplying a missing flag");
+    const auto heal = decoded<domain::RobotDynamicData>("RobotDynamicStatus", "600168016000");
+    check(heal.can_remote_heal == false && heal.can_remote_ammo == true && !heal.is_out_of_combat,
+          "last valid heal permission wins without supplying a missing flag");
     for (const char *hex : {"520101", "50015500000000", "52005001", "5002", "50025000",
                             "50005002", "5080808080808080808002", "5080",
                             "5a0101", "58015d00000000", "5a005801", "588080808010",
-                            "5880808080105801", "5880808080808080808002", "5880"}) {
+                            "5880808080105801", "5880808080808080808002", "5880",
+                            "620101", "60016500000000", "62006001", "6002", "60026000",
+                            "60006002", "6080808080808080808002", "6080"}) {
         const auto result = protocol::decode(QStringLiteral("RobotDynamicStatus"), QByteArray::fromHex(hex));
-        check(!result.message && !result.error.isEmpty(), "bad flag or countdown must reject the whole report");
+        check(!result.message && !result.error.isEmpty(), "bad combat field must reject the whole report");
     }
 }
 

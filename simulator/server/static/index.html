@@ -117,9 +117,11 @@
                             当前经验值　<strong id="robot-current-experience-value">{{ robotDynamicStatus.current_experience ?? '—' }}</strong><br>
                             距下级仍需　<strong id="robot-experience-for-upgrade-value">{{ robotDynamicStatus.experience_for_upgrade ?? '—' }}</strong>
                         </p>
-                        <p class="hint">已保存的脱战状态　<strong id="robot-is-out-of-combat-value">{{ robotDynamicStatus.is_out_of_combat == null ? '—' : (robotDynamicStatus.is_out_of_combat ? '是' : '否') }}</strong><br>
+                        <p class="hint">已保存的状态和许可<br>
+                            脱战状态　<strong id="robot-is-out-of-combat-value">{{ savedDynamicFlag('is_out_of_combat') }}</strong><br>
                             脱战倒计时　<strong id="robot-out-of-combat-countdown-value">{{ robotDynamicStatus.out_of_combat_countdown == null ? '—' : robotDynamicStatus.out_of_combat_countdown + ' 秒' }}</strong><br>
-                            选「未填」省略脱战状态。倒计时和两项许可单独设置。
+                            远程回血许可　<strong id="robot-can-remote-heal-value">{{ savedDynamicFlag('can_remote_heal') }}</strong><br>
+                            未填即省略。修改许可不影响血量。
                         </p>
                         <div class="actions"><button :disabled="!canSendRobotDynamicStatus" @click="sendRobotDynamicStatus">发送动态状态</button></div>
                         <p id="robot-dynamic-feedback" class="hint" role="status">{{ robotDynamicFeedback }}</p>

@@ -385,6 +385,7 @@ class StateManager:
             "remaining_ammo": 0,
             # Rules table 2-1 defines the opening flag, not an initial countdown.
             "is_out_of_combat": True,
+            # The two permissions are independent simulator fixtures.
             "can_remote_heal": True,
             "can_remote_ammo": True,
         }
@@ -1479,14 +1480,15 @@ class StateManager:
         self._check_basic_status_fields(source, (*uint_fields, "reserved"), float_fields)
         updates.update({key: int(source[key]) for key in uint_fields if key in source})
         updates.update({key: float(source[key]) for key in float_fields if key in source})
-        flag = source.get("is_out_of_combat")
-        if flag is not None:
-            if not isinstance(flag, bool):
-                raise ValueError("脱战状态必须是布尔值，或用 null 表示未填")
-            updates["is_out_of_combat"] = flag
-        for key in ("can_remote_heal", "can_remote_ammo"):
-            if key in source:
-                updates[key] = self._normalize_robot_status_bool(source[key], True)
+        optional_bool = {"is_out_of_combat": "脱战状态", "can_remote_heal": "远程回血许可"}
+        for key, label in optional_bool.items():
+            value = source.get(key)
+            if value is not None:
+                if not isinstance(value, bool):
+                    raise ValueError(f"{label}必须是布尔值，或用 null 表示未填")
+                updates[key] = value
+        if "can_remote_ammo" in source:
+            updates["can_remote_ammo"] = self._normalize_robot_status_bool(source["can_remote_ammo"], True)
 
         with self.lock:
             context = {"expected_round": self.game_status["current_round"],
@@ -1496,7 +1498,7 @@ class StateManager:
                     raise ValueError("局次或机器人已变化，请重新编辑动态状态")
             self._sync_basic_robot_locked()
             normalized = self.robot_dynamic_status
-            for key in (*optional_uint, "is_out_of_combat"):
+            for key in (*optional_uint, *optional_bool):
                 if key in source and source[key] is None:
                     normalized.pop(key, None)
             normalized.update(updates)

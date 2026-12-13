@@ -343,11 +343,18 @@ class BaseDataChecks(unittest.TestCase):
                                          {"is_out_of_combat": False, "can_remote_ammo": False}, 6)
 
     def test_combat_flag_is_optional_and_independent(self):
-        key = "is_out_of_combat"
+        self.check_optional_dynamic_bool("is_out_of_combat", "脱战状态", {"can_remote_heal": False})
+
+    def test_remote_heal_permission_is_optional_and_independent(self):
+        self.check_optional_dynamic_bool("can_remote_heal", "远程回血许可",
+                                         {"current_health": 137, "is_out_of_combat": False, "can_remote_ammo": False})
+
+    def check_optional_dynamic_bool(self, key, label, neighbors):
         for rid in (3, 103):
             self.state.select_robot(rid)
-            self.state.set_robot_dynamic_status({"out_of_combat_countdown": 6, "can_remote_heal": False})
+            self.state.set_robot_dynamic_status({"out_of_combat_countdown": 6, **neighbors})
             before = self.state.get_state()
+            health = list(before["globalUnitStatus"]["robot_health"])
             expected = dict(before["robotDynamicStatus"])
             for value in (False, None, True, None, False):
                 with self.subTest(robot=rid, flag=value):
@@ -362,6 +369,7 @@ class BaseDataChecks(unittest.TestCase):
                     self.state.set_robot_dynamic_status({"out_of_combat_countdown": 6})
                     snapshot = self.state.get_state()
                     self.assertEqual(snapshot["robotStaticStatus"], before["robotStaticStatus"])
+                    self.assertEqual(snapshot["globalUnitStatus"]["robot_health"], health)
                     self.assertEqual(snapshot["robotDynamicStatus"], expected)
                     self.assertIs(snapshot["robotDynamicStatus"].get(key), value)
                     self.publisher._publish_robot_dynamic_status(snapshot)
@@ -369,9 +377,11 @@ class BaseDataChecks(unittest.TestCase):
                     self.assertEqual(report.HasField(key), value is not None)
                     self.assertEqual({f.name: v for f, v in report.ListFields()}, expected)
             for bad in (0, 1, -1, 2, 1.0, "", "0", "false", "yes", "abc", [], {}):
-                with self.subTest(robot=rid, invalid=bad), self.assertRaisesRegex(ValueError, "脱战状态"):
-                    self.state.set_robot_dynamic_status({key: bad, "out_of_combat_countdown": None, "current_heat": 5})
+                with self.subTest(robot=rid, invalid=bad), self.assertRaisesRegex(ValueError, label):
+                    self.state.set_robot_dynamic_status({key: bad, "out_of_combat_countdown": None,
+                                                         "current_heat": 5, "current_health": 99})
                 self.assertEqual(self.state.get_robot_dynamic_status(), expected)
+                self.assertEqual(self.state.get_state()["globalUnitStatus"]["robot_health"], health)
             with self.assertRaises(ValueError):
                 self.state.set_robot_dynamic_status({key: None, "out_of_combat_countdown": -1})
             self.assertEqual(self.state.get_robot_dynamic_status(), expected)
@@ -383,12 +393,15 @@ class BaseDataChecks(unittest.TestCase):
                     self.state.select_robot(rid)
                     snapshot = self.state.get_state()
                     self.assertIs(snapshot["robotDynamicStatus"]["is_out_of_combat"], True)
+                    self.assertIs(snapshot["robotDynamicStatus"]["can_remote_heal"], True)
                     self.assertNotIn("out_of_combat_countdown", snapshot["robotDynamicStatus"])
                     self.publisher._publish_robot_dynamic_status(snapshot)
                     report = self.decode("RobotDynamicStatus")
                     self.assertTrue(report.is_out_of_combat)
+                    self.assertTrue(report.can_remote_heal)
                     self.assertFalse(report.HasField("out_of_combat_countdown"))
                     self.state.set_robot_dynamic_status({"is_out_of_combat": False if rid < 100 else None,
+                                                         "can_remote_heal": None if rid < 100 else False,
                                                          "out_of_combat_countdown": 6})
 
         check_opening()
@@ -438,13 +451,13 @@ class BaseDataChecks(unittest.TestCase):
         self.state.select_robot(3)
         self.state.set_robot_dynamic_status({"current_buffer_energy": None, "current_experience": None,
                                              "experience_for_upgrade": None, "is_out_of_combat": None,
-                                             "out_of_combat_countdown": None})
+                                             "out_of_combat_countdown": None, "can_remote_heal": None})
         def context():
             snapshot = self.state.get_state()
             return {"robot_id": 3, "expected_round": snapshot["gameStatus"]["current_round"],
                     "expected_generation": snapshot["robotDynamicStatusGeneration"],
                     "current_buffer_energy": 12, "current_experience": 41, "experience_for_upgrade": 37,
-                    "is_out_of_combat": False, "out_of_combat_countdown": 4}
+                    "is_out_of_combat": False, "out_of_combat_countdown": 4, "can_remote_heal": False}
 
         old_robot = context()
         self.state.select_robot(103)
@@ -461,12 +474,14 @@ class BaseDataChecks(unittest.TestCase):
             self.assertNotIn("experience_for_upgrade", self.state.get_robot_dynamic_status())
             self.assertNotIn("is_out_of_combat", self.state.get_robot_dynamic_status())
             self.assertNotIn("out_of_combat_countdown", self.state.get_robot_dynamic_status())
+            self.assertNotIn("can_remote_heal", self.state.get_robot_dynamic_status())
         saved = self.state.set_robot_dynamic_status(context())
         self.assertEqual(saved["current_buffer_energy"], 12)
         self.assertEqual(saved["current_experience"], 41)
         self.assertEqual(saved["experience_for_upgrade"], 37)
         self.assertIs(saved["is_out_of_combat"], False)
         self.assertEqual(saved["out_of_combat_countdown"], 4)
+        self.assertIs(saved["can_remote_heal"], False)
 
     def test_no_assumed_chassis_limit_at_opening_or_reset(self):
         def check_omitted(rid):
