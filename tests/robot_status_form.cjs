@@ -112,11 +112,17 @@ async function operateForm(page, form, capture, values, mode) {
         assert.equal(await input.inputValue(), String(values.heat));
         return;
     }
-    if (form === "current-buffer-energy" || form === "current-experience") {
+    const dynamicInputs = {
+        "current-buffer-energy": ["当前缓冲能量（J）", "joules"],
+        "current-experience": ["当前经验值", "experience"],
+        "experience-for-upgrade": ["距下级仍需经验", "needed"],
+    };
+    if (Object.hasOwn(dynamicInputs, form)) {
+        const [label, valueKey] = dynamicInputs[form];
+        const expected = values[valueKey];
         const energy = form === "current-buffer-energy";
-        const input = page.getByLabel(energy ? "当前缓冲能量（J）" : "当前经验值", { exact: true });
+        const input = page.getByLabel(label, { exact: true });
         const feedback = page.locator("#robot-dynamic-feedback");
-        const expected = energy ? values.joules : values.experience;
         if (values.round) {
             await input.fill("333");
             await setRound(page, values.round, 3);
@@ -130,8 +136,7 @@ async function operateForm(page, form, capture, values, mode) {
                     ["robot-" + key.replaceAll("_", "-"), String(value)]);
             }
             await page.getByRole("button", { name: "发送动态状态", exact: true }).click();
-            const invalid = energy ? /当前缓冲能量.*整数/ : /当前经验值.*整数/;
-            const message = values.invalid ? invalid : "已保存，按 10 Hz 发布";
+            const message = values.invalid ? label + "必须是 0～4294967295 的整数" : "已保存，按 10 Hz 发布";
             await feedback.filter({ hasText: message }).waitFor();
         }
         await page.waitForFunction(([id, raw, saved]) =>

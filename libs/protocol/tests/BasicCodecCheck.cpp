@@ -505,23 +505,29 @@ void checkCurrentBufferEnergy()
     }
 }
 
-void checkCurrentExperience()
+void checkExperience()
 {
-    // §2.2.11: current experience lies between 27 J and 37 still needed.
-    const struct Fixture { const char *hex; std::optional<std::uint32_t> experience; } cases[] = {
-        {"281b30a6043825", 550}, {"281b30003825", 0}, {"281b3825", std::nullopt},
-        {"281b30ffffffff0f3825", std::numeric_limits<std::uint32_t>::max()},
+    // §2.2.11: 27 J, current experience (0x30), experience still needed (0x38).
+    constexpr auto maximum = std::numeric_limits<std::uint32_t>::max();
+    const struct Fixture { const char *hex; std::optional<std::uint32_t> current, needed; } cases[] = {
+        {"281b30a6043825", 550, 37}, {"281b30003825", 0, 37}, {"281b3825", std::nullopt, 37},
+        {"281b30ffffffff0f3825", maximum, 37}, {"281b30a60438ac02", 550, 300},
+        {"281b30a6043800", 550, 0}, {"281b30a604", 550, std::nullopt},
+        {"281b30a60438ffffffff0f", 550, maximum}, {"281b", std::nullopt, std::nullopt},
     };
     for (const auto &fixture : cases) {
         const auto data = decoded<domain::RobotDynamicData>("RobotDynamicStatus", fixture.hex);
-        check(data.current_buffer_energy == 27 && data.current_experience == fixture.experience
-                  && data.experience_for_upgrade == 37, "current experience presence, value or neighbors changed");
+        check(data.current_buffer_energy == 27 && data.current_experience == fixture.current
+                  && data.experience_for_upgrade == fixture.needed, "experience presence, value or neighbors changed");
         check(protocol::encode(data).payload == QByteArray::fromHex(fixture.hex), "experience wire round trip");
     }
-    const auto corrected = decoded<domain::RobotDynamicData>("RobotDynamicStatus", "30008001013011");
-    check(corrected.current_experience == 17, "last valid current experience wins");
+    const auto corrected = decoded<domain::RobotDynamicData>("RobotDynamicStatus", "3000382580010130113800");
+    check(corrected.current_experience == 17 && corrected.experience_for_upgrade == 0,
+          "last valid occurrence of each experience field wins");
     for (const char *hex : {"320101", "30013500000000", "32003001", "308080808010",
-                            "3080808080103001", "3080808080808080808002", "3080"}) {
+                            "3080808080103001", "3080808080808080808002", "3080",
+                            "3a0101", "38013d00000000", "3a003801", "388080808010",
+                            "3880808080103801", "3880808080808080808002", "3880"}) {
         const auto result = protocol::decode(QStringLiteral("RobotDynamicStatus"), QByteArray::fromHex(hex));
         check(!result.message && !result.error.isEmpty(), "bad experience must reject the whole report");
     }
@@ -536,7 +542,7 @@ void selfTest()
     checkStaticMaxPower();
     checkStaticEnergyLimits();
     checkCurrentBufferEnergy();
-    checkCurrentExperience();
+    checkExperience();
     // Hand-calculated wire bytes, independently checked against the PDF.
     const auto game = decoded<domain::GameData>("GameStatus", "280430c1023806400048ff0150ff01");
     check(game.current_stage == 4 && game.stage_countdown_sec == 321, "stage/countdown field numbers");

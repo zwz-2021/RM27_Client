@@ -1470,11 +1470,11 @@ class StateManager:
     def set_robot_dynamic_status(self, payload=None):
         source = dict(payload or {})
         # Missing keys preserve saved values. Only explicit nulls remove optional fields.
-        optional_uint = {"current_buffer_energy": "当前缓冲能量（J）", "current_experience": "当前经验值"}
+        optional_uint = {"current_buffer_energy": "当前缓冲能量（J）", "current_experience": "当前经验值",
+                         "experience_for_upgrade": "距下级仍需经验"}
         updates = {key: self._check_basic_uint(source[key], label)
                    for key, label in optional_uint.items() if source.get(key) is not None}
-        uint_fields = ("current_health", "experience_for_upgrade",
-                       "total_projectiles_fired", "remaining_ammo", "out_of_combat_countdown")
+        uint_fields = ("current_health", "total_projectiles_fired", "remaining_ammo", "out_of_combat_countdown")
         float_fields = ("current_heat", "last_projectile_fire_rate")
         self._check_basic_status_fields(source, (*uint_fields, "reserved"), float_fields)
         updates.update({key: int(source[key]) for key in uint_fields if key in source})

@@ -278,7 +278,7 @@ if (!hasSocketIo || !hasVue) {
             { key: 'last_projectile_fire_rate', label: '上一次弹丸射速', step: '0.1' },
             { key: 'current_buffer_energy', label: '当前缓冲能量（J）', optional: true },
             { key: 'current_experience', label: '当前经验值', optional: true },
-            { key: 'experience_for_upgrade', label: '距离下一次升级仍需获得的经验' },
+            { key: 'experience_for_upgrade', label: '距下级仍需经验', optional: true },
             { key: 'total_projectiles_fired', label: '累计已发弹量' },
             { key: 'remaining_ammo', label: '剩余允许发弹量' },
             { key: 'is_out_of_combat', label: '是否处于脱战状态', boolean: true },

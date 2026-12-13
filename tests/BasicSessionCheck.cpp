@@ -143,11 +143,23 @@ static void checkExperienceSamples()
     source.send(reading, 600);
     const auto received = dynamic.receivedAtMs;
     emit source.diagnosticReceived(QStringLiteral("RobotDynamicStatus 坏包"));
-    require(dynamic.value && dynamic.value->current_experience == 550 && dynamic.receivedAtMs == received,
-            "bad report replaced or refreshed current experience");
+    require(dynamic.value && dynamic.value->current_experience == 550 && dynamic.value->experience_for_upgrade == 37
+                && dynamic.receivedAtMs == received, "bad report replaced or refreshed experience");
+    reading.experience_for_upgrade = 0;
+    source.send(reading, 400);
+    require(dynamic.value && dynamic.value->experience_for_upgrade == 0 && dynamic.receivedAtMs > received,
+            "explicit zero did not correct the previous experience for upgrade");
+    reading.experience_for_upgrade.reset();
+    source.send(reading, 200);
+    require(dynamic.value && !dynamic.value->experience_for_upgrade && dynamic.value->current_experience == 550
+                && dynamic.value->current_buffer_energy == 27 && stat.value && stat.value->level == 4
+                && stat.receivedAtMs == levelTime, "missing experience for upgrade retained zero or changed other readings");
+    const auto omittedAt = dynamic.receivedAtMs;
+    reading.experience_for_upgrade = 37;
     reading.current_experience = 0;
     source.send(reading);
-    require(dynamic.value && dynamic.value->current_experience == 0 && dynamic.receivedAtMs > received,
+    require(dynamic.value && dynamic.value->current_experience == 0 && dynamic.value->experience_for_upgrade == 37
+                && dynamic.receivedAtMs > omittedAt,
             "explicit zero did not correct the previous experience");
     reading.current_experience.reset();
     source.send(reading);

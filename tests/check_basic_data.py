@@ -226,6 +226,14 @@ def check_dynamic_samples(executable, path):
         ("28 1b 30 ff ff ff ff 0f 38 25", {**neighbors, "current_experience": 4294967295}),
     ), ("320101", "30013500000000", "32003001", "308080808010",
         "3080808080103001", "3080808080808080808002", "3080"))
+    neighbors = {"current_buffer_energy": 27, "current_experience": 550}
+    check_dynamic_uint(executable, path, "experience for upgrade", (
+        ("28 1b 30 a6 04 38 ac 02", {**neighbors, "experience_for_upgrade": 300}),
+        ("28 1b 30 a6 04 38 00", {**neighbors, "experience_for_upgrade": 0}),
+        ("28 1b 30 a6 04", neighbors),
+        ("28 1b 30 a6 04 38 ff ff ff ff 0f", {**neighbors, "experience_for_upgrade": 4294967295}),
+    ), ("3a0101", "38013d00000000", "3a003801", "388080808010",
+        "3880808080103801", "3880808080808080808002", "3880"))
 
 
 def main():

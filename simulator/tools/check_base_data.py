@@ -317,36 +317,43 @@ class BaseDataChecks(unittest.TestCase):
         for rid in self.state.robot_ids:
             self.state.select_robot(rid)
             self.assertEqual(self.state.get_robot_dynamic_status()["current_experience"], rid)
+            self.assertEqual(self.state.get_robot_dynamic_status()["experience_for_upgrade"], 37)
         self.state.set_match_stage(5)
         self.state.start_match()
         check_opening()
         self.state.select_robot(3)
-        self.state.set_robot_dynamic_status({"current_experience": None})
+        self.state.set_robot_dynamic_status({"current_experience": None, "experience_for_upgrade": None})
         self.state.reset_all()
         check_opening()
         self.state.select_robot(103)
-        self.state.set_robot_dynamic_status({"current_experience": 412})
+        self.state.set_robot_dynamic_status({"current_experience": 412, "experience_for_upgrade": 138})
         engine = MatchSimulationEngine(self.state, clock=lambda: 0.0)
         engine.control("start", mode="quick", features={"events": False})
         engine.tick(now=0.0)
         check_opening()
 
     def test_current_experience_is_optional_and_independent(self):
+        self.check_experience_field("current_experience", "当前经验值", {"experience_for_upgrade": 37}, 550)
+
+    def test_experience_for_upgrade_is_optional_and_independent(self):
+        self.check_experience_field("experience_for_upgrade", "距下级仍需", {"current_experience": 550}, 300)
+
+    def check_experience_field(self, key, label, other, sample):
         for rid in (3, 103):
             self.state.select_robot(rid)
             self.state.set_robot_static_status({"level": 4})
-            self.state.set_robot_dynamic_status({"experience_for_upgrade": 37, "current_buffer_energy": 27})
+            self.state.set_robot_dynamic_status({**other, "current_buffer_energy": 27})
             before = self.state.get_state()
             expected = dict(before["robotDynamicStatus"])
-            for value in (550, 0, None, 4294967295, 27):
-                with self.subTest(robot=rid, experience=value):
-                    self.state.set_robot_dynamic_status({"current_experience": value})
+            for value in (sample, 0, None, 4294967295, 27):
+                with self.subTest(robot=rid, field=key, experience=value):
+                    self.state.set_robot_dynamic_status({key: value})
                     if value is None:
-                        del expected["current_experience"]
+                        del expected[key]
                     else:
-                        expected["current_experience"] = value
+                        expected[key] = value
                     self.state.select_robot(6)
-                    self.assertNotIn("current_experience", self.state.get_robot_dynamic_status())
+                    self.assertNotIn(key, self.state.get_robot_dynamic_status())
                     self.state.select_robot(rid)
                     self.state.set_robot_dynamic_status({"current_buffer_energy": 27})
                     snapshot = self.state.get_state()
@@ -356,21 +363,22 @@ class BaseDataChecks(unittest.TestCase):
                     fields = self.decode("RobotDynamicStatus").ListFields()
                     self.assertEqual({field.name: v for field, v in fields}, expected)
             for bad in (-1, 4294967296, 1.5, True, "", "1e2", "12.0", "abc", [], {}):
-                with self.subTest(robot=rid, invalid=bad), self.assertRaisesRegex(ValueError, "当前经验值"):
-                    self.state.set_robot_dynamic_status({"current_buffer_energy": None, "current_experience": bad})
+                with self.subTest(robot=rid, field=key, invalid=bad), self.assertRaisesRegex(ValueError, label):
+                    self.state.set_robot_dynamic_status({"current_buffer_energy": None, key: bad})
                 self.assertEqual(self.state.get_robot_dynamic_status(), expected)
             with self.assertRaises(ValueError):
-                self.state.set_robot_dynamic_status({"current_experience": None, "current_heat": -1})
+                self.state.set_robot_dynamic_status({key: None, "current_heat": -1})
             self.assertEqual(self.state.get_robot_dynamic_status(), expected)
 
     def test_dynamic_edits_reject_old_context_even_after_return(self):
         self.state.select_robot(3)
-        self.state.set_robot_dynamic_status({"current_buffer_energy": None, "current_experience": None})
+        self.state.set_robot_dynamic_status({"current_buffer_energy": None, "current_experience": None,
+                                             "experience_for_upgrade": None})
         def context():
             snapshot = self.state.get_state()
             return {"robot_id": 3, "expected_round": snapshot["gameStatus"]["current_round"],
                     "expected_generation": snapshot["robotDynamicStatusGeneration"],
-                    "current_buffer_energy": 12, "current_experience": 41}
+                    "current_buffer_energy": 12, "current_experience": 41, "experience_for_upgrade": 37}
 
         old_robot = context()
         self.state.select_robot(103)
@@ -384,9 +392,11 @@ class BaseDataChecks(unittest.TestCase):
                 self.state.set_robot_dynamic_status(stale)
             self.assertNotIn("current_buffer_energy", self.state.get_robot_dynamic_status())
             self.assertNotIn("current_experience", self.state.get_robot_dynamic_status())
+            self.assertNotIn("experience_for_upgrade", self.state.get_robot_dynamic_status())
         saved = self.state.set_robot_dynamic_status(context())
         self.assertEqual(saved["current_buffer_energy"], 12)
         self.assertEqual(saved["current_experience"], 41)
+        self.assertEqual(saved["experience_for_upgrade"], 37)
 
     def test_no_assumed_chassis_limit_at_opening_or_reset(self):
         def check_omitted(rid):
