@@ -98,7 +98,7 @@
                     </div>
                     <div class="score-control-card robot-status-card">
                         <h4>RobotDynamicStatus</h4>
-                        <p class="hint">只保存修改过的项。当前缓冲能量填整数焦耳，留空表示省略。第 4 字段为保留位。</p>
+                        <p class="hint">只保存修改过的项。当前缓冲能量和当前经验值填非负整数，留空表示省略。第 4 字段为保留位。</p>
                         <div class="control-line" v-for="field in robotDynamicFields" :key="field.key">
                             <label :for="dynamicFieldId(field.key)">{{ field.label }}</label>
                             <select v-if="field.boolean" :id="dynamicFieldId(field.key)" :value="dynamicInput(field.key)"
@@ -111,6 +111,7 @@
                                 :value="dynamicInput(field.key)" @input="editDynamicField(field.key, $event.target.value)">
                         </div>
                         <p class="hint">已保存的当前缓冲能量　<strong id="robot-current-buffer-energy-value">{{ robotDynamicStatus.current_buffer_energy == null ? '—' : robotDynamicStatus.current_buffer_energy + ' J' }}</strong></p>
+                        <p class="hint">已保存的当前经验值　<strong id="robot-current-experience-value">{{ robotDynamicStatus.current_experience ?? '—' }}</strong><br>单改当前经验不影响等级或升级差额。</p>
                         <div class="actions"><button :disabled="!canSendRobotDynamicStatus" @click="sendRobotDynamicStatus">发送动态状态</button></div>
                         <p id="robot-dynamic-feedback" class="hint" role="status">{{ robotDynamicFeedback }}</p>
                     </div>

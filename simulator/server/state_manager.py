@@ -381,8 +381,6 @@ class StateManager:
             "current_heat": 0.0,
             "last_projectile_fire_rate": 0.0,
             "reserved": 0,
-            "current_experience": 100,
-            "experience_for_upgrade": 1000,
             "total_projectiles_fired": 0,
             "remaining_ammo": 0,
             "is_out_of_combat": False,
@@ -394,6 +392,10 @@ class StateManager:
         role = self.current_robot_id % 100
         if role in self.OPENING_BUFFER_ENERGY:
             state["current_buffer_energy"] = self.OPENING_BUFFER_ENERGY[role]
+        # Rules §5.5.1, table 5-15. Only infantry uses experience. The two
+        # opening fixtures are independent once the operator starts editing.
+        if role in (3, 4, 5):
+            state.update(current_experience=0, experience_for_upgrade=550)
         return state
 
     @classmethod
@@ -1467,13 +1469,11 @@ class StateManager:
 
     def set_robot_dynamic_status(self, payload=None):
         source = dict(payload or {})
-        updates = {}
-        # Missing key preserves the fixture. An explicit null removes field 5.
-        if "current_buffer_energy" in source and source["current_buffer_energy"] is not None:
-            updates["current_buffer_energy"] = self._check_basic_uint(
-                source["current_buffer_energy"], "当前缓冲能量（J）"
-            )
-        uint_fields = ("current_health", "current_experience", "experience_for_upgrade",
+        # Missing keys preserve saved values. Only explicit nulls remove optional fields.
+        optional_uint = {"current_buffer_energy": "当前缓冲能量（J）", "current_experience": "当前经验值"}
+        updates = {key: self._check_basic_uint(source[key], label)
+                   for key, label in optional_uint.items() if source.get(key) is not None}
+        uint_fields = ("current_health", "experience_for_upgrade",
                        "total_projectiles_fired", "remaining_ammo", "out_of_combat_countdown")
         float_fields = ("current_heat", "last_projectile_fire_rate")
         self._check_basic_status_fields(source, (*uint_fields, "reserved"), float_fields)
@@ -1491,8 +1491,9 @@ class StateManager:
                     raise ValueError("局次或机器人已变化，请重新编辑动态状态")
             self._sync_basic_robot_locked()
             normalized = self.robot_dynamic_status
-            if "current_buffer_energy" in source and source["current_buffer_energy"] is None:
-                normalized.pop("current_buffer_energy", None)
+            for key in optional_uint:
+                if key in source and source[key] is None:
+                    normalized.pop(key, None)
             normalized.update(updates)
             index = self.robot_ids.index(self.current_robot_id)
             for key, target in (("current_health", "robot_health"), ("current_heat", "robot_heat"),

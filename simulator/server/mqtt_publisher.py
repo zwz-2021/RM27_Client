@@ -1146,12 +1146,10 @@ class MQTTPublisher:
         msg.reserved = 0
         if "current_buffer_energy" in dynamic_status:
             msg.current_buffer_energy = dynamic_status["current_buffer_energy"]
-        msg.current_experience = max(
-            0, int(dynamic_status.get("current_experience", 0))
-        )
-        msg.experience_for_upgrade = max(
-            0, int(dynamic_status.get("experience_for_upgrade", 1000))
-        )
+        if "current_experience" in dynamic_status:
+            msg.current_experience = dynamic_status["current_experience"]
+        if "experience_for_upgrade" in dynamic_status:
+            msg.experience_for_upgrade = dynamic_status["experience_for_upgrade"]
         msg.total_projectiles_fired = max(
             0, int(dynamic_status.get("total_projectiles_fired", 0))
         )

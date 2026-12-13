@@ -112,10 +112,11 @@ async function operateForm(page, form, capture, values, mode) {
         assert.equal(await input.inputValue(), String(values.heat));
         return;
     }
-    if (form === "current-buffer-energy") {
-        const input = page.getByLabel("当前缓冲能量（J）", { exact: true });
+    if (form === "current-buffer-energy" || form === "current-experience") {
+        const energy = form === "current-buffer-energy";
+        const input = page.getByLabel(energy ? "当前缓冲能量（J）" : "当前经验值", { exact: true });
         const feedback = page.locator("#robot-dynamic-feedback");
-        const expected = values.joules;
+        const expected = energy ? values.joules : values.experience;
         if (values.round) {
             await input.fill("333");
             await setRound(page, values.round, 3);
@@ -124,20 +125,23 @@ async function operateForm(page, form, capture, values, mode) {
             return;
         } else if (!values.read) {
             if (!values.submitDraft) await input.fill(values.invalid ?? String(expected ?? ""));
-            if (values.heat !== undefined) {
-                assert.equal(await page.locator("#robot-current-heat").inputValue(), String(values.heat));
+            for (const [key, value] of Object.entries(values.neighbors ?? {})) {
+                await page.waitForFunction(([id, text]) => document.getElementById(id).value === text,
+                    ["robot-" + key.replaceAll("_", "-"), String(value)]);
             }
             await page.getByRole("button", { name: "发送动态状态", exact: true }).click();
-            const message = values.invalid ? /当前缓冲能量.*整数/ : "已保存，按 10 Hz 发布";
+            const invalid = energy ? /当前缓冲能量.*整数/ : /当前经验值.*整数/;
+            const message = values.invalid ? invalid : "已保存，按 10 Hz 发布";
             await feedback.filter({ hasText: message }).waitFor();
         }
-        await page.waitForFunction(([raw, saved]) =>
-            document.querySelector("#robot-current-buffer-energy").value === raw &&
-            document.querySelector("#robot-current-buffer-energy-value").textContent.trim() === saved,
-        [values.invalid ?? String(expected ?? ""), expected == null ? "—" : expected + " J"]);
+        await page.waitForFunction(([id, raw, saved]) =>
+            document.getElementById(id).value === raw && document.getElementById(id + "-value").textContent.trim() === saved,
+        ["robot-" + form, values.invalid ?? String(expected ?? ""), expected == null ? "—" : expected + (energy ? " J" : "")]);
         if (values.capture) {
-            await page.locator(".robot-status-card").filter({ has: input }).screenshot({
-                path: capture.replace(/\.png$/, '-current-buffer-' + values.capture + '.png'),
+            const card = page.locator(".robot-status-card").filter({ has: input });
+            await card.evaluate(element => element.scrollIntoView({ block: "center", behavior: "instant" }));
+            await card.screenshot({
+                path: capture.replace(/\.png$/, '-' + (energy ? 'current-buffer' : form) + '-' + values.capture + '.png'),
             });
         }
         return;

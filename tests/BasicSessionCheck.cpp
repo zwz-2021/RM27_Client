@@ -123,6 +123,40 @@ static void checkHeatSamples()
     require(!stat.value && !dynamic.value, "stopped session retained heat samples");
 }
 
+static void checkExperienceSamples()
+{
+    Source source;
+    application::ClientSession session(source);
+    session.configureIdentity(103, "test", domain::OperatorSeat::Infantry);
+    session.start();
+    domain::RobotStaticData identity;
+    identity.robot_id = 103;
+    identity.level = 4;
+    source.send(identity, 500);
+    const auto &stat = session.basicState().robotStatic;
+    const auto &dynamic = session.basicState().robotDynamic;
+    const auto levelTime = stat.receivedAtMs;
+    domain::RobotDynamicData reading;
+    reading.current_buffer_energy = 27;
+    reading.current_experience = 550;
+    reading.experience_for_upgrade = 37;
+    source.send(reading, 600);
+    const auto received = dynamic.receivedAtMs;
+    emit source.diagnosticReceived(QStringLiteral("RobotDynamicStatus 坏包"));
+    require(dynamic.value && dynamic.value->current_experience == 550 && dynamic.receivedAtMs == received,
+            "bad report replaced or refreshed current experience");
+    reading.current_experience = 0;
+    source.send(reading);
+    require(dynamic.value && dynamic.value->current_experience == 0 && dynamic.receivedAtMs > received,
+            "explicit zero did not correct the previous experience");
+    reading.current_experience.reset();
+    source.send(reading);
+    require(dynamic.value && !dynamic.value->current_experience && dynamic.value->experience_for_upgrade == 37
+                && dynamic.value->current_buffer_energy == 27 && stat.value && stat.value->level == 4
+                && stat.receivedAtMs == levelTime, "missing experience retained zero or changed other readings");
+    session.stop();
+}
+
 static void checkInjuryLifetime()
 {
     Source source;
@@ -688,6 +722,7 @@ int main(int argc, char **argv)
     try {
         checkReadOnlySeat();
         checkHeatSamples();
+        checkExperienceSamples();
         checkInjuryLifetime();
         checkRespawnStatus();
         checkMechanismTimers();
