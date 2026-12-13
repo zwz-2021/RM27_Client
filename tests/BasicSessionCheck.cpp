@@ -169,7 +169,7 @@ static void checkExperienceSamples()
     session.stop();
 }
 
-static void checkCountdownSamples()
+static void checkCombatSamples()
 {
     Source source;
     application::ClientSession session(source);
@@ -182,24 +182,37 @@ static void checkCountdownSamples()
     domain::RobotDynamicData reading;
     reading.is_out_of_combat = false;
     reading.out_of_combat_countdown = 6;
+    reading.can_remote_heal = false;
+    reading.can_remote_ammo = true;
     source.send(reading, 600);
     const auto received = sample.receivedAtMs;
     emit source.diagnosticReceived(QStringLiteral("RobotDynamicStatus 坏包"));
     require(sample.value && sample.value->out_of_combat_countdown == 6 && sample.value->is_out_of_combat == false
-                && sample.receivedAtMs == received, "bad report replaced or refreshed the countdown");
+                && sample.value->can_remote_heal == false && sample.value->can_remote_ammo == true
+                && sample.receivedAtMs == received, "bad report replaced or refreshed combat data");
     reading.out_of_combat_countdown = 0;
-    source.send(reading, 200);
+    source.send(reading, 500);
     require(sample.value && sample.value->out_of_combat_countdown == 0 && sample.value->is_out_of_combat == false
                 && sample.receivedAtMs > received, "zero seconds must not change the combat flag");
     reading.out_of_combat_countdown.reset();
-    source.send(reading);
+    source.send(reading, 400);
     require(sample.value && !sample.value->out_of_combat_countdown && sample.value->is_out_of_combat == false,
             "omitted countdown retained zero or cleared the flag");
     reading.is_out_of_combat.reset();
+    source.send(reading, 300);
+    const auto absentAt = sample.receivedAtMs;
+    require(sample.value && !sample.value->is_out_of_combat && !sample.value->out_of_combat_countdown
+                && sample.value->can_remote_heal == false && sample.value->can_remote_ammo == true,
+            "omitted flag retained false or changed permissions");
     reading.out_of_combat_countdown = 3;
-    source.send(reading);
+    source.send(reading, 150);
     require(sample.value && !sample.value->is_out_of_combat && sample.value->out_of_combat_countdown == 3,
             "seconds must not imply a missing combat flag");
+    reading.is_out_of_combat = true;
+    source.send(reading);
+    require(sample.value && sample.value->is_out_of_combat == true && sample.value->out_of_combat_countdown == 3
+                && sample.value->can_remote_heal == false && sample.value->can_remote_ammo == true
+                && sample.receivedAtMs > absentAt, "corrected flag changed other fields or failed to refresh");
     session.stop();
 }
 
@@ -769,7 +782,7 @@ int main(int argc, char **argv)
         checkReadOnlySeat();
         checkHeatSamples();
         checkExperienceSamples();
-        checkCountdownSamples();
+        checkCombatSamples();
         checkInjuryLifetime();
         checkRespawnStatus();
         checkMechanismTimers();

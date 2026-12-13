@@ -533,26 +533,37 @@ void checkExperience()
     }
 }
 
-void checkOutOfCombatCountdown()
+void checkOutOfCombat()
 {
-    // §2.2.11: the flag (0x50), seconds (0x58) and permission (0x60) are independent.
-    const struct Fixture { const char *hex; std::optional<std::uint32_t> seconds; } cases[] = {
-        {"500058066001", 6}, {"500058006001", 0}, {"50006001", std::nullopt},
-        {"500058ffffffff0f6001", std::numeric_limits<std::uint32_t>::max()},
+    // §2.2.11: flag, seconds and both permissions are independent.
+    const struct Fixture {
+        const char *hex;
+        std::optional<bool> flag;
+        std::optional<std::uint32_t> seconds;
+    } cases[] = {
+        {"5001580660016800", true, 6}, {"5000580660016800", false, 6}, {"580660016800", std::nullopt, 6},
+        {"5000580060016800", false, 0}, {"500060016800", false, std::nullopt},
+        {"500058ffffffff0f60016800", false, std::numeric_limits<std::uint32_t>::max()},
     };
     for (const auto &fixture : cases) {
         const auto data = decoded<domain::RobotDynamicData>("RobotDynamicStatus", fixture.hex);
-        check(data.is_out_of_combat == false && data.out_of_combat_countdown == fixture.seconds
-                  && data.can_remote_heal == true, "countdown presence, seconds or neighbors changed");
-        check(protocol::encode(data).payload == QByteArray::fromHex(fixture.hex), "countdown wire round trip");
+        check(data.is_out_of_combat == fixture.flag && data.out_of_combat_countdown == fixture.seconds
+                  && data.can_remote_heal == true && data.can_remote_ammo == false,
+              "combat flag, countdown or permissions changed");
+        check(protocol::encode(data).payload == QByteArray::fromHex(fixture.hex), "combat status wire round trip");
     }
+    const auto flag = decoded<domain::RobotDynamicData>("RobotDynamicStatus", "50018001015000");
+    check(flag.is_out_of_combat == false && !flag.out_of_combat_countdown,
+          "last valid flag wins without supplying a countdown");
     const auto corrected = decoded<domain::RobotDynamicData>("RobotDynamicStatus", "58008001015803");
     check(corrected.out_of_combat_countdown == 3 && !corrected.is_out_of_combat,
           "last valid countdown wins without supplying a missing flag");
-    for (const char *hex : {"5a0101", "58015d00000000", "5a005801", "588080808010",
+    for (const char *hex : {"520101", "50015500000000", "52005001", "5002", "50025000",
+                            "50005002", "5080808080808080808002", "5080",
+                            "5a0101", "58015d00000000", "5a005801", "588080808010",
                             "5880808080105801", "5880808080808080808002", "5880"}) {
         const auto result = protocol::decode(QStringLiteral("RobotDynamicStatus"), QByteArray::fromHex(hex));
-        check(!result.message && !result.error.isEmpty(), "bad countdown must reject the whole report");
+        check(!result.message && !result.error.isEmpty(), "bad flag or countdown must reject the whole report");
     }
 }
 
@@ -566,7 +577,7 @@ void selfTest()
     checkStaticEnergyLimits();
     checkCurrentBufferEnergy();
     checkExperience();
-    checkOutOfCombatCountdown();
+    checkOutOfCombat();
     // Hand-calculated wire bytes, independently checked against the PDF.
     const auto game = decoded<domain::GameData>("GameStatus", "280430c1023806400048ff0150ff01");
     check(game.current_stage == 4 && game.stage_countdown_sec == 321, "stage/countdown field numbers");

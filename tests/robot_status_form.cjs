@@ -116,33 +116,49 @@ async function operateForm(page, form, capture, values, mode) {
         "current-buffer-energy": ["当前缓冲能量（J）", "joules", " J"],
         "current-experience": ["当前经验值", "experience"],
         "experience-for-upgrade": ["距下级仍需经验", "needed"],
+        "is-out-of-combat": ["是否处于脱战状态", "flag"],
         "out-of-combat-countdown": ["脱战倒计时（秒）", "seconds", " 秒"],
     };
     if (Object.hasOwn(dynamicInputs, form)) {
         const [label, valueKey, unit = ""] = dynamicInputs[form];
         const expected = values[valueKey];
         const energy = form === "current-buffer-energy";
+        const boolean = valueKey === "flag";
         const input = page.getByLabel(label, { exact: true });
         const feedback = page.locator("#robot-dynamic-feedback");
+        const rawValue = value => String(typeof value === "boolean" ? Number(value) : value ?? "");
+        const edit = value => boolean ? input.selectOption(rawValue(value)) : input.fill(rawValue(value));
+        if (boolean && values.read) {
+            assert.deepEqual(await input.locator("option").allTextContents(), ["未填", "否", "是"]);
+        }
         if (values.round) {
-            await input.fill("333");
+            await edit(boolean ? !expected : 333);
             await setRound(page, values.round, 3);
-        } else if (values.draft) {
-            await input.fill(values.draft);
+        } else if ("draft" in values) {
+            await edit(values.draft);
             return;
         } else if (!values.read) {
-            if (!values.submitDraft) await input.fill(values.invalid ?? String(expected ?? ""));
+            if (boolean && values.invalid) {
+                // A normal select only offers valid choices. Exercise rejection before sending.
+                await input.evaluate((select, value) => select.add(new Option(value, value)), values.invalid);
+            }
+            if (!values.submitDraft) await edit(values.invalid ?? expected);
             for (const [key, value] of Object.entries(values.neighbors ?? {})) {
                 await page.waitForFunction(([id, text]) => document.getElementById(id).value === text,
-                    ["robot-" + key.replaceAll("_", "-"), String(typeof value === "boolean" ? Number(value) : value)]);
+                    ["robot-" + key.replaceAll("_", "-"), rawValue(value)]);
             }
             await page.getByRole("button", { name: "发送动态状态", exact: true }).click();
-            const message = values.invalid ? label + "必须是 0～4294967295 的整数" : "已保存，按 10 Hz 发布";
+            const error = boolean ? "选项无效" : "必须是 0～4294967295 的整数";
+            const message = values.invalid ? label + error : "已保存，按 10 Hz 发布";
             await feedback.filter({ hasText: message }).waitFor();
         }
+        const saved = expected == null ? "—" : boolean ? (expected ? "是" : "否") : expected + unit;
         await page.waitForFunction(([id, raw, saved]) =>
             document.getElementById(id).value === raw && document.getElementById(id + "-value").textContent.trim() === saved,
-        ["robot-" + form, values.invalid ?? String(expected ?? ""), expected == null ? "—" : expected + unit]);
+        ["robot-" + form, values.invalid ?? rawValue(expected), saved]);
+        if (boolean && values.invalid) {
+            await input.locator(`option[value="${values.invalid}"]`).evaluate(option => option.remove());
+        }
         if (values.capture) {
             const card = page.locator(".robot-status-card").filter({ has: input });
             await card.evaluate(element => element.scrollIntoView({ block: "center", behavior: "instant" }));

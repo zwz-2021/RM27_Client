@@ -193,7 +193,7 @@ def check_power_and_energy_limits(executable, path):
           f"and {len(malformed)} malformed reports.")
 
 
-def check_dynamic_uint(executable, path, label, samples, malformed):
+def check_dynamic_scalar(executable, path, label, samples, malformed):
     topic = "RobotDynamicStatus"
     for wire, expected in samples:
         payload = bytes.fromhex(wire)
@@ -211,7 +211,7 @@ def check_dynamic_uint(executable, path, label, samples, malformed):
 
 def check_dynamic_samples(executable, path):
     neighbors = {"reserved": 0, "current_experience": 17}
-    check_dynamic_uint(executable, path, "current energy", (
+    check_dynamic_scalar(executable, path, "current energy", (
         ("20 00 28 ac 02 30 11", {**neighbors, "current_buffer_energy": 300}),
         ("20 00 28 00 30 11", {**neighbors, "current_buffer_energy": 0}),
         ("20 00 30 11", neighbors),
@@ -219,7 +219,7 @@ def check_dynamic_samples(executable, path):
     ), ("2a0101", "28012d00000000", "2a002801", "288080808010",
         "2880808080102801", "2880808080808080808002", "2880"))
     neighbors = {"current_buffer_energy": 27, "experience_for_upgrade": 37}
-    check_dynamic_uint(executable, path, "current experience", (
+    check_dynamic_scalar(executable, path, "current experience", (
         ("28 1b 30 a6 04 38 25", {**neighbors, "current_experience": 550}),
         ("28 1b 30 00 38 25", {**neighbors, "current_experience": 0}),
         ("28 1b 38 25", neighbors),
@@ -227,15 +227,24 @@ def check_dynamic_samples(executable, path):
     ), ("320101", "30013500000000", "32003001", "308080808010",
         "3080808080103001", "3080808080808080808002", "3080"))
     neighbors = {"current_buffer_energy": 27, "current_experience": 550}
-    check_dynamic_uint(executable, path, "experience for upgrade", (
+    check_dynamic_scalar(executable, path, "experience for upgrade", (
         ("28 1b 30 a6 04 38 ac 02", {**neighbors, "experience_for_upgrade": 300}),
         ("28 1b 30 a6 04 38 00", {**neighbors, "experience_for_upgrade": 0}),
         ("28 1b 30 a6 04", neighbors),
         ("28 1b 30 a6 04 38 ff ff ff ff 0f", {**neighbors, "experience_for_upgrade": 4294967295}),
     ), ("3a0101", "38013d00000000", "3a003801", "388080808010",
         "3880808080103801", "3880808080808080808002", "3880"))
+    neighbors = {"out_of_combat_countdown": 6, "can_remote_heal": True, "can_remote_ammo": False}
+    check_dynamic_scalar(executable, path, "out-of-combat flag", (
+        ("50 01 58 06 60 01 68 00", {"is_out_of_combat": True, **neighbors}),
+        ("50 00 58 06 60 01 68 00", {"is_out_of_combat": False, **neighbors}),
+        ("58 06 60 01 68 00", neighbors),
+        ("50 00", {"is_out_of_combat": False}),
+        ("50 01", {"is_out_of_combat": True}),
+    ), ("520101", "50015500000000", "52005001", "5002", "50025000", "50005002",
+        "5080808080808080808002", "5080"))
     neighbors = {"is_out_of_combat": False, "can_remote_heal": True}
-    check_dynamic_uint(executable, path, "out-of-combat countdown", (
+    check_dynamic_scalar(executable, path, "out-of-combat countdown", (
         ("50 00 58 06 60 01", {**neighbors, "out_of_combat_countdown": 6}),
         ("50 00 58 00 60 01", {**neighbors, "out_of_combat_countdown": 0}),
         ("50 00 60 01", neighbors),

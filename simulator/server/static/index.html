@@ -103,7 +103,9 @@
                             <label :for="dynamicFieldId(field.key)">{{ field.label }}</label>
                             <select v-if="field.boolean" :id="dynamicFieldId(field.key)" :value="dynamicInput(field.key)"
                                 @change="editDynamicField(field.key, $event.target.value)">
-                                <option value="0">0</option><option value="1">1</option>
+                                <option v-if="field.optional" value="">未填</option>
+                                <option value="0">{{ field.optional ? '否' : '0' }}</option>
+                                <option value="1">{{ field.optional ? '是' : '1' }}</option>
                             </select>
                             <input v-else-if="field.optional" :id="dynamicFieldId(field.key)" type="text" inputmode="numeric"
                                 placeholder="省略字段" :value="dynamicInput(field.key)" @input="editDynamicField(field.key, $event.target.value)">
@@ -115,8 +117,9 @@
                             当前经验值　<strong id="robot-current-experience-value">{{ robotDynamicStatus.current_experience ?? '—' }}</strong><br>
                             距下级仍需　<strong id="robot-experience-for-upgrade-value">{{ robotDynamicStatus.experience_for_upgrade ?? '—' }}</strong>
                         </p>
-                        <p class="hint">已保存的脱战倒计时　<strong id="robot-out-of-combat-countdown-value">{{ robotDynamicStatus.out_of_combat_countdown == null ? '—' : robotDynamicStatus.out_of_combat_countdown + ' 秒' }}</strong><br>
-                            秒数固定，脱战状态单独设置。
+                        <p class="hint">已保存的脱战状态　<strong id="robot-is-out-of-combat-value">{{ robotDynamicStatus.is_out_of_combat == null ? '—' : (robotDynamicStatus.is_out_of_combat ? '是' : '否') }}</strong><br>
+                            脱战倒计时　<strong id="robot-out-of-combat-countdown-value">{{ robotDynamicStatus.out_of_combat_countdown == null ? '—' : robotDynamicStatus.out_of_combat_countdown + ' 秒' }}</strong><br>
+                            选「未填」省略脱战状态。倒计时和两项许可单独设置。
                         </p>
                         <div class="actions"><button :disabled="!canSendRobotDynamicStatus" @click="sendRobotDynamicStatus">发送动态状态</button></div>
                         <p id="robot-dynamic-feedback" class="hint" role="status">{{ robotDynamicFeedback }}</p>

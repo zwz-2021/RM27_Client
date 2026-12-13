@@ -281,7 +281,7 @@ if (!hasSocketIo || !hasVue) {
             { key: 'experience_for_upgrade', label: '距下级仍需经验', optional: true },
             { key: 'total_projectiles_fired', label: '累计已发弹量' },
             { key: 'remaining_ammo', label: '剩余允许发弹量' },
-            { key: 'is_out_of_combat', label: '是否处于脱战状态', boolean: true },
+            { key: 'is_out_of_combat', label: '是否处于脱战状态', boolean: true, optional: true },
             { key: 'out_of_combat_countdown', label: '脱战倒计时（秒）', optional: true },
             { key: 'can_remote_heal', label: '是否可以远程补血', boolean: true },
             { key: 'can_remote_ammo', label: '是否可以远程补弹', boolean: true }
@@ -1433,9 +1433,6 @@ if (!hasSocketIo || !hasVue) {
             }
             return normalized;
         },
-        toStatusBool(value) {
-            return Number(value) === 1;
-        },
         syncRobotStaticStatusFormFromState(state = {}) {
             this.isSyncingRobotStaticStatusForm = true;
             this.robotStaticStatusForm = Object.assign({}, this.robotStaticStatusForm, {
@@ -1945,14 +1942,20 @@ if (!hasSocketIo || !hasVue) {
             for (const { key, label, optional, boolean, step } of this.robotDynamicFields) {
                 if (!(key in edits)) continue;
                 const text = edits[key];
-                if (optional) {
-                    if (text !== '' && (!/^\d+$/.test(text) || Number(text) > 4294967295)) {
+                if (optional && text === '') {
+                    fields[key] = null;
+                } else if (boolean) {
+                    if (text !== '0' && text !== '1') {
+                        this.robotDynamicFeedback = label + '选项无效，请重新选择';
+                        return;
+                    }
+                    fields[key] = text === '1';
+                } else if (optional) {
+                    if (!/^\d+$/.test(text) || Number(text) > 4294967295) {
                         this.robotDynamicFeedback = label + '必须是 0～4294967295 的整数，或留空以省略';
                         return;
                     }
-                    fields[key] = text === '' ? null : Number(text);
-                } else if (boolean) {
-                    fields[key] = this.toStatusBool(text);
+                    fields[key] = Number(text);
                 } else {
                     fields[key] = step ? this.toStatusFloat(text, 0) : this.toNonNegativeInt(text);
                 }

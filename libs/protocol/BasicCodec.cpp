@@ -421,8 +421,8 @@ QString validate(const domain::BasicMessage &message)
 template<class Wire>
 QString validateRobotEnergyAndLimits(const QByteArray &payload)
 {
-    // A generated uint32 reader can silently narrow a large value or skip a
-    // wrong wire type. Check each occurrence before keeping the last one.
+    // A generated reader can narrow large values, coerce nonzero values to
+    // true or skip a wrong wire type. Check each occurrence before merging.
     constexpr bool dynamic = std::is_same_v<Wire, wire::RobotDynamicStatus>;
     const auto topic = dynamic ? QStringLiteral("RobotDynamicStatus") : QStringLiteral("RobotStaticStatus");
     using Format = google::protobuf::internal::WireFormatLite;
@@ -445,10 +445,11 @@ QString validateRobotEnergyAndLimits(const QByteArray &payload)
                 return QStringLiteral("RobotStaticStatus 第 11 字段应为有限的 float。");
             continue;
         }
+        const bool combatFlag = dynamic && field == wire::RobotDynamicStatus::kIsOutOfCombatFieldNumber;
         const bool checked = dynamic
             ? (field >= wire::RobotDynamicStatus::kCurrentBufferEnergyFieldNumber
                 && field <= wire::RobotDynamicStatus::kExperienceForUpgradeFieldNumber)
-                || field == wire::RobotDynamicStatus::kOutOfCombatCountdownFieldNumber
+                || combatFlag || field == wire::RobotDynamicStatus::kOutOfCombatCountdownFieldNumber
             : field >= wire::RobotStaticStatus::kMaxHealthFieldNumber
                 && field <= wire::RobotStaticStatus::kMaxChassisEnergyFieldNumber;
         if (!checked) {
@@ -457,12 +458,13 @@ QString validateRobotEnergyAndLimits(const QByteArray &payload)
         }
         const auto start = stream.CurrentPosition();
         std::uint64_t value = 0;
-        // A nonzero tenth octet is already beyond uint32, even if the
+        // A nonzero tenth octet exceeds either range, even if the
         // varint reader truncated bits above the 64-bit accumulator.
         if (Format::GetTagWireType(tag) != Format::WIRETYPE_VARINT || !stream.ReadVarint64(&value)
-            || value > std::numeric_limits<std::uint32_t>::max()
+            || value > (combatFlag ? 1u : std::numeric_limits<std::uint32_t>::max())
             || (stream.CurrentPosition() - start == 10 && payload.at(start + 9) != 0))
-            return QStringLiteral("%1 第 %2 字段应为有效的 uint32。").arg(topic).arg(field);
+            return QStringLiteral("%1 第 %2 字段应为有效的 %3。").arg(topic).arg(field)
+                .arg(combatFlag ? QStringLiteral("bool") : QStringLiteral("uint32"));
     }
     return {};
 }

@@ -342,6 +342,40 @@ class BaseDataChecks(unittest.TestCase):
         self.check_optional_dynamic_uint("out_of_combat_countdown", "脱战倒计时",
                                          {"is_out_of_combat": False, "can_remote_ammo": False}, 6)
 
+    def test_combat_flag_is_optional_and_independent(self):
+        key = "is_out_of_combat"
+        for rid in (3, 103):
+            self.state.select_robot(rid)
+            self.state.set_robot_dynamic_status({"out_of_combat_countdown": 6, "can_remote_heal": False})
+            before = self.state.get_state()
+            expected = dict(before["robotDynamicStatus"])
+            for value in (False, None, True, None, False):
+                with self.subTest(robot=rid, flag=value):
+                    self.state.set_robot_dynamic_status({key: value})
+                    if value is None:
+                        del expected[key]
+                    else:
+                        expected[key] = value
+                    self.state.select_robot(6)
+                    self.assertIs(self.state.get_robot_dynamic_status()[key], True)
+                    self.state.select_robot(rid)
+                    self.state.set_robot_dynamic_status({"out_of_combat_countdown": 6})
+                    snapshot = self.state.get_state()
+                    self.assertEqual(snapshot["robotStaticStatus"], before["robotStaticStatus"])
+                    self.assertEqual(snapshot["robotDynamicStatus"], expected)
+                    self.assertIs(snapshot["robotDynamicStatus"].get(key), value)
+                    self.publisher._publish_robot_dynamic_status(snapshot)
+                    report = self.decode("RobotDynamicStatus")
+                    self.assertEqual(report.HasField(key), value is not None)
+                    self.assertEqual({f.name: v for f, v in report.ListFields()}, expected)
+            for bad in (0, 1, -1, 2, 1.0, "", "0", "false", "yes", "abc", [], {}):
+                with self.subTest(robot=rid, invalid=bad), self.assertRaisesRegex(ValueError, "脱战状态"):
+                    self.state.set_robot_dynamic_status({key: bad, "out_of_combat_countdown": None, "current_heat": 5})
+                self.assertEqual(self.state.get_robot_dynamic_status(), expected)
+            with self.assertRaises(ValueError):
+                self.state.set_robot_dynamic_status({key: None, "out_of_combat_countdown": -1})
+            self.assertEqual(self.state.get_robot_dynamic_status(), expected)
+
     def test_opening_combat_state_and_resets(self):
         def check_opening():
             for rid in self.state.robot_ids:
@@ -354,7 +388,8 @@ class BaseDataChecks(unittest.TestCase):
                     report = self.decode("RobotDynamicStatus")
                     self.assertTrue(report.is_out_of_combat)
                     self.assertFalse(report.HasField("out_of_combat_countdown"))
-                    self.state.set_robot_dynamic_status({"is_out_of_combat": False, "out_of_combat_countdown": 6})
+                    self.state.set_robot_dynamic_status({"is_out_of_combat": False if rid < 100 else None,
+                                                         "out_of_combat_countdown": 6})
 
         check_opening()
         self.state.set_match_stage(5)
@@ -402,13 +437,14 @@ class BaseDataChecks(unittest.TestCase):
     def test_dynamic_edits_reject_old_context_even_after_return(self):
         self.state.select_robot(3)
         self.state.set_robot_dynamic_status({"current_buffer_energy": None, "current_experience": None,
-                                             "experience_for_upgrade": None, "out_of_combat_countdown": None})
+                                             "experience_for_upgrade": None, "is_out_of_combat": None,
+                                             "out_of_combat_countdown": None})
         def context():
             snapshot = self.state.get_state()
             return {"robot_id": 3, "expected_round": snapshot["gameStatus"]["current_round"],
                     "expected_generation": snapshot["robotDynamicStatusGeneration"],
                     "current_buffer_energy": 12, "current_experience": 41, "experience_for_upgrade": 37,
-                    "out_of_combat_countdown": 4}
+                    "is_out_of_combat": False, "out_of_combat_countdown": 4}
 
         old_robot = context()
         self.state.select_robot(103)
@@ -423,11 +459,13 @@ class BaseDataChecks(unittest.TestCase):
             self.assertNotIn("current_buffer_energy", self.state.get_robot_dynamic_status())
             self.assertNotIn("current_experience", self.state.get_robot_dynamic_status())
             self.assertNotIn("experience_for_upgrade", self.state.get_robot_dynamic_status())
+            self.assertNotIn("is_out_of_combat", self.state.get_robot_dynamic_status())
             self.assertNotIn("out_of_combat_countdown", self.state.get_robot_dynamic_status())
         saved = self.state.set_robot_dynamic_status(context())
         self.assertEqual(saved["current_buffer_energy"], 12)
         self.assertEqual(saved["current_experience"], 41)
         self.assertEqual(saved["experience_for_upgrade"], 37)
+        self.assertIs(saved["is_out_of_combat"], False)
         self.assertEqual(saved["out_of_combat_countdown"], 4)
 
     def test_no_assumed_chassis_limit_at_opening_or_reset(self):

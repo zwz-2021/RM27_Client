@@ -1,4 +1,4 @@
-"""AT-020: compare a single optional uint32 edit with its neighbors on the wire and in Qt."""
+"""AT-020: compare a single optional scalar edit with its neighbors on the wire and in Qt."""
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
@@ -22,14 +22,14 @@ def dynamic_fields(wire):
 class EditCase:
     field: str
     label: str
-    opening: int | None
+    opening: int | bool | None
     opening_view: dict
     static_edit: dict
     dynamic_edit: dict
-    draft: int
+    draft: int | bool
     concurrent_edit: dict
-    corrected: int
-    readings: Callable[[int | None], dict[str, str]]
+    corrected: int | bool
+    readings: Callable[[int | bool | None], dict[str, str]]
 
 
 @dataclass(frozen=True)
@@ -41,11 +41,13 @@ class WireCase:
     draft: str
     malformed: dict[str, str]
     corrected: str
-    fresh: tuple[str, int]
+    fresh: tuple[str, int | bool]
 
 
 async def verify_seat(robot, configuration, directory, broker, port, packets, *, case: EditCase, wire_case: WireCase):
     form = case.field.replace("_", "-")
+    boolean = isinstance(case.draft, bool)
+    zero = False if boolean else 0
     waiting = {"connectionValue": "^订阅就绪$", "staticSummary": "尚未收到本会话的数据",
                "dynamicSummary": "尚未收到本会话的数据"}
     steps = []
@@ -79,7 +81,7 @@ async def verify_seat(robot, configuration, directory, broker, port, packets, *,
                 await check_opening("opening")
                 await command("send_robot_static_status", **case.static_edit)
                 await command("send_robot_dynamic_status", **case.dynamic_edit)
-                await browser(form, {"draft": str(case.draft)})
+                await browser(form, {"draft": case.draft})
                 # Updating a different field must neither erase the draft nor get lost on save.
                 await command("send_robot_dynamic_status", **case.concurrent_edit)
                 saved = await state()
@@ -107,14 +109,26 @@ async def verify_seat(robot, configuration, directory, broker, port, packets, *,
                     json_file(directory / "steps.json", steps)
 
                 await check_saved("keep concurrent edit", case.draft, submitDraft=True, neighbors=case.concurrent_edit)
-                await check_saved("explicit zero", 0, capture="zero")
+                if boolean:
+                    await check_saved("explicit true", True, capture="true")
+                await check_saved("explicit false" if boolean else "explicit zero", zero, capture="zero")
                 await check_saved("absent", None, capture="omitted")
                 await check_saved("discard draft on round edit", None, round=2)
-                await check_saved("uint32 maximum", 4294967295, capture="maximum")
-                for bad in ("-1", "1.5", "1e2", "4294967296", "abc"):
-                    await check_saved(f"reject {bad}", 4294967295, invalid=bad)
+                if boolean:
+                    for bad in (1, 2, "false", [], {}):
+                        reply = await command("send_robot_dynamic_status", ok=False,
+                                              **{case.field: bad, **dict.fromkeys(case.concurrent_edit)})
+                        require("布尔值" in reply.get("error", ""), f"Missing boolean diagnostic: {reply}")
+                        await check_saved(f"reject {bad!r}", None, read=True)
+                    await check_saved("reject invalid option", None, invalid="2")
+                else:
+                    await check_saved("uint32 maximum", 4294967295, capture="maximum")
+                    for bad in ("-1", "1.5", "1e2", "4294967296", "abc"):
+                        await check_saved(f"reject {bad}", 4294967295, invalid=bad)
                 await check_saved("corrected", case.corrected)
                 await check_saved("keep saved value on round edit", case.corrected, round=1)
+                if boolean:
+                    await check_saved("omit before next round", None)
                 await receive(len(packets), STATIC)
                 reports = [p for p in packets[stable:] if p["kind"] == "broker-publish" and p["clientId"] == str(robot)]
                 fixed = [static_fields(p["hex"]) for p in reports if p["topic"] == STATIC]
@@ -136,7 +150,7 @@ async def verify_seat(robot, configuration, directory, broker, port, packets, *,
         await window.observe("stale after service stop", connectionValue="^订阅就绪$", dynamicSummary="数据已过期")
         identity = {3: "20032803", 103: "20672803"}[robot] + wire_case.static_suffix
         await inject(STATIC, identity)
-        for raw, value in ((wire_case.zero, 0), (wire_case.missing, None), (wire_case.draft, case.draft)):
+        for raw, value in ((wire_case.zero, zero), (wire_case.missing, None), (wire_case.draft, case.draft)):
             await inject(DYNAMIC, raw)
             await window.observe(f"literal {value}", **case.readings(value))
         for bad, reason in wire_case.malformed.items():
@@ -152,7 +166,7 @@ async def verify_seat(robot, configuration, directory, broker, port, packets, *,
         async def check_unbound(label):
             await inject(DYNAMIC, wire_case.draft)
             await inject(STATIC, identity)
-            await window.observe(label, staticSummary=case.readings(0)["staticSummary"],
+            await window.observe(label, staticSummary=case.readings(zero)["staticSummary"],
                                  dynamicSummary=waiting["dynamicSummary"])
 
         await check_unbound("matched again")
@@ -163,7 +177,7 @@ async def verify_seat(robot, configuration, directory, broker, port, packets, *,
         await window.observe("resubscribed", **waiting)
         await check_unbound("unbound sample ignored")
         await inject(DYNAMIC, wire_case.zero)
-        await window.observe("zero on new connection", **case.readings(0))
+        await window.observe("zero on new connection", **case.readings(zero))
         await window.action("stopButton")
         await window.observe("stopped", **{**waiting, "connectionValue": "^已停止$"})
 

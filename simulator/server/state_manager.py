@@ -1479,9 +1479,14 @@ class StateManager:
         self._check_basic_status_fields(source, (*uint_fields, "reserved"), float_fields)
         updates.update({key: int(source[key]) for key in uint_fields if key in source})
         updates.update({key: float(source[key]) for key in float_fields if key in source})
-        for key, default in (("is_out_of_combat", False), ("can_remote_heal", True), ("can_remote_ammo", True)):
+        flag = source.get("is_out_of_combat")
+        if flag is not None:
+            if not isinstance(flag, bool):
+                raise ValueError("脱战状态必须是布尔值，或用 null 表示未填")
+            updates["is_out_of_combat"] = flag
+        for key in ("can_remote_heal", "can_remote_ammo"):
             if key in source:
-                updates[key] = self._normalize_robot_status_bool(source[key], default)
+                updates[key] = self._normalize_robot_status_bool(source[key], True)
 
         with self.lock:
             context = {"expected_round": self.game_status["current_round"],
@@ -1491,7 +1496,7 @@ class StateManager:
                     raise ValueError("局次或机器人已变化，请重新编辑动态状态")
             self._sync_basic_robot_locked()
             normalized = self.robot_dynamic_status
-            for key in optional_uint:
+            for key in (*optional_uint, "is_out_of_combat"):
                 if key in source and source[key] is None:
                     normalized.pop(key, None)
             normalized.update(updates)

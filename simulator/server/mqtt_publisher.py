@@ -1154,7 +1154,8 @@ class MQTTPublisher:
             0, int(dynamic_status.get("total_projectiles_fired", 0))
         )
         msg.remaining_ammo = max(0, int(dynamic_status.get("remaining_ammo", 0)))
-        msg.is_out_of_combat = bool(dynamic_status.get("is_out_of_combat", False))
+        if "is_out_of_combat" in dynamic_status:
+            msg.is_out_of_combat = dynamic_status["is_out_of_combat"]
         if "out_of_combat_countdown" in dynamic_status:
             msg.out_of_combat_countdown = dynamic_status["out_of_combat_countdown"]
         msg.can_remote_heal = bool(dynamic_status.get("can_remote_heal", True))
