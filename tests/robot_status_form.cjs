@@ -119,6 +119,7 @@ async function operateForm(page, form, capture, values, mode) {
         "is-out-of-combat": ["是否处于脱战状态", "flag"],
         "out-of-combat-countdown": ["脱战倒计时（秒）", "seconds", " 秒"],
         "can-remote-heal": ["是否可以远程回血", "flag"],
+        "can-remote-ammo": ["是否可以远程补弹", "flag"],
     };
     if (Object.hasOwn(dynamicInputs, form)) {
         const [label, valueKey, unit = ""] = dynamicInputs[form];

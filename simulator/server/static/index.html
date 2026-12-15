@@ -103,9 +103,9 @@
                             <label :for="dynamicFieldId(field.key)">{{ field.label }}</label>
                             <select v-if="field.boolean" :id="dynamicFieldId(field.key)" :value="dynamicInput(field.key)"
                                 @change="editDynamicField(field.key, $event.target.value)">
-                                <option v-if="field.optional" value="">未填</option>
-                                <option value="0">{{ field.optional ? '否' : '0' }}</option>
-                                <option value="1">{{ field.optional ? '是' : '1' }}</option>
+                                <option value="">未填</option>
+                                <option value="0">否</option>
+                                <option value="1">是</option>
                             </select>
                             <input v-else-if="field.optional" :id="dynamicFieldId(field.key)" type="text" inputmode="numeric"
                                 placeholder="省略字段" :value="dynamicInput(field.key)" @input="editDynamicField(field.key, $event.target.value)">
@@ -121,7 +121,8 @@
                             脱战状态　<strong id="robot-is-out-of-combat-value">{{ savedDynamicFlag('is_out_of_combat') }}</strong><br>
                             脱战倒计时　<strong id="robot-out-of-combat-countdown-value">{{ robotDynamicStatus.out_of_combat_countdown == null ? '—' : robotDynamicStatus.out_of_combat_countdown + ' 秒' }}</strong><br>
                             远程回血许可　<strong id="robot-can-remote-heal-value">{{ savedDynamicFlag('can_remote_heal') }}</strong><br>
-                            未填即省略。修改许可不影响血量。
+                            远程补弹许可　<strong id="robot-can-remote-ammo-value">{{ savedDynamicFlag('can_remote_ammo') }}</strong><br>
+                            未填即省略。修改许可不影响血量和剩余允许发弹量。
                         </p>
                         <div class="actions"><button :disabled="!canSendRobotDynamicStatus" @click="sendRobotDynamicStatus">发送动态状态</button></div>
                         <p id="robot-dynamic-feedback" class="hint" role="status">{{ robotDynamicFeedback }}</p>

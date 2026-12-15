@@ -1160,7 +1160,8 @@ class MQTTPublisher:
             msg.out_of_combat_countdown = dynamic_status["out_of_combat_countdown"]
         if "can_remote_heal" in dynamic_status:
             msg.can_remote_heal = dynamic_status["can_remote_heal"]
-        msg.can_remote_ammo = bool(dynamic_status.get("can_remote_ammo", True))
+        if "can_remote_ammo" in dynamic_status:
+            msg.can_remote_ammo = dynamic_status["can_remote_ammo"]
         self._publish("RobotDynamicStatus", msg.SerializeToString())
 
     def publish_robot_dynamic_status(self, state: Optional[dict] = None):

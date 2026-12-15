@@ -222,9 +222,26 @@ static void checkCombatSamples()
                 && sample.value->current_health == 137 && sample.value->is_out_of_combat == true
                 && sample.value->out_of_combat_countdown == 3, "missing heal permission retained false or changed neighbors");
     reading.can_remote_heal = true;
-    source.send(reading);
+    reading.remaining_ammo = 137;
+    source.send(reading, 40);
     require(sample.value && sample.value->can_remote_heal == true && sample.value->current_health == 137
                 && sample.receivedAtMs > missingHealAt, "corrected heal permission changed health or failed to refresh");
+    reading.can_remote_ammo = false;
+    source.send(reading, 30);
+    const auto deniedAt = sample.receivedAtMs;
+    emit source.diagnosticReceived(QStringLiteral("RobotDynamicStatus 坏包"));
+    require(sample.value && sample.value->can_remote_ammo == false && sample.receivedAtMs == deniedAt
+                && sample.value->remaining_ammo == 137, "bad report replaced or refreshed denied permission");
+    reading.can_remote_ammo.reset();
+    source.send(reading, 15);
+    require(sample.value && !sample.value->can_remote_ammo && sample.receivedAtMs > deniedAt
+                && sample.value->can_remote_heal == true && sample.value->remaining_ammo == 137
+                && sample.value->is_out_of_combat == true && sample.value->out_of_combat_countdown == 3,
+            "missing ammo permission retained false or changed neighbors");
+    reading.can_remote_ammo = true;
+    source.send(reading);
+    require(sample.value && sample.value->can_remote_ammo == true && sample.value->remaining_ammo == 137,
+            "corrected permission changed remaining allowance");
     session.stop();
 }
 

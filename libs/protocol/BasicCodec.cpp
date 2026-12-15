@@ -446,7 +446,8 @@ QString validateRobotEnergyAndLimits(const QByteArray &payload)
             continue;
         }
         const bool dynamicFlag = dynamic && (field == wire::RobotDynamicStatus::kIsOutOfCombatFieldNumber
-            || field == wire::RobotDynamicStatus::kCanRemoteHealFieldNumber);
+            || field == wire::RobotDynamicStatus::kCanRemoteHealFieldNumber
+            || field == wire::RobotDynamicStatus::kCanRemoteAmmoFieldNumber);
         const bool checked = dynamic
             ? (field >= wire::RobotDynamicStatus::kCurrentBufferEnergyFieldNumber
                 && field <= wire::RobotDynamicStatus::kExperienceForUpgradeFieldNumber)
