@@ -1153,7 +1153,8 @@ class MQTTPublisher:
         msg.total_projectiles_fired = max(
             0, int(dynamic_status.get("total_projectiles_fired", 0))
         )
-        msg.remaining_ammo = max(0, int(dynamic_status.get("remaining_ammo", 0)))
+        if "remaining_ammo" in dynamic_status:
+            msg.remaining_ammo = dynamic_status["remaining_ammo"]
         if "is_out_of_combat" in dynamic_status:
             msg.is_out_of_combat = dynamic_status["is_out_of_combat"]
         if "out_of_combat_countdown" in dynamic_status:

@@ -9,7 +9,7 @@ from check_mqtt_receive import require
 from check_outpost_stopped import simulator_page
 from check_robot_injury import until_packets
 from check_robot_module_status import console_service
-from simulator.protocol.rm27_base_pb2 import GameStatus, RobotDynamicStatus
+from simulator.protocol.rm27_base_pb2 import GameStatus, GlobalUnitStatus, RobotDynamicStatus
 from static_limits import DYNAMIC, STATIC, check_closed, limit_window, run_limit_check, static_fields
 
 
@@ -30,6 +30,7 @@ class EditCase:
     concurrent_edit: dict
     corrected: int | bool
     readings: Callable[[int | bool | None], dict[str, str]]
+    check_team_counts: bool = False
 
 
 @dataclass(frozen=True)
@@ -79,6 +80,12 @@ async def verify_seat(robot, configuration, directory, broker, port, packets, *,
                     steps.append({"check": label, DYNAMIC: wire})
 
                 await check_opening("opening")
+                if case.check_team_counts:
+                    # Use a signed sentinel distinct from both unsigned dynamic counts.
+                    await command("set_basic_robot_values", robot_index=opening["robotIds"].index(robot), bullets=-17)
+                    unit = await receive(len(packets), "GlobalUnitStatus",
+                                         lambda data: -17 in GlobalUnitStatus.FromString(bytes.fromhex(data)).robot_bullets)
+                    team_counts = list(GlobalUnitStatus.FromString(bytes.fromhex(unit)).robot_bullets)
                 await command("send_robot_static_status", **case.static_edit)
                 await command("send_robot_dynamic_status", **case.dynamic_edit)
                 await browser(form, {"draft": case.draft})
@@ -140,6 +147,12 @@ async def verify_seat(robot, configuration, directory, broker, port, packets, *,
                 for row in samples:
                     row.pop(case.field, None)
                     require(row == neighbors, f"Dynamic edit changed another field: {row}")
+                if case.check_team_counts:
+                    units = [GlobalUnitStatus.FromString(bytes.fromhex(p["hex"])) for p in reports
+                             if p["topic"] == "GlobalUnitStatus"]
+                    require(units and all(list(row.robot_bullets) == team_counts for row in units),
+                            "Dynamic edit changed the signed team list")
+                    steps.append({"check": "unchanged team counts", "counts": team_counts, "reports": len(units)})
                 await command("set_match_stage", stage=5)
                 await command("start")
                 await receive(len(packets), "GameStatus",

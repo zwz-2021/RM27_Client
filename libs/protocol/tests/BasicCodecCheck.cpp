@@ -533,6 +533,30 @@ void checkExperience()
     }
 }
 
+void checkDynamicCounts()
+{
+    // §2.2.11: cumulative count (0x40) and remaining allowance (0x48).
+    constexpr auto maximum = std::numeric_limits<std::uint32_t>::max();
+    const struct Fixture { const char *hex; std::optional<std::uint32_t> fired, remaining; } cases[] = {
+        {"40254889016800", 37, 137}, {"402548006800", 37, 0}, {"40256800", 37, std::nullopt},
+        {"402548ffffffff0f6800", 37, maximum},
+    };
+    for (const auto &fixture : cases) {
+        const auto data = decoded<domain::RobotDynamicData>("RobotDynamicStatus", fixture.hex);
+        check(data.total_projectiles_fired == fixture.fired && data.remaining_ammo == fixture.remaining
+                  && data.can_remote_ammo == false, "dynamic counts or permission changed");
+        check(protocol::encode(data).payload == QByteArray::fromHex(fixture.hex), "dynamic counts wire round trip");
+    }
+    const auto corrected = decoded<domain::RobotDynamicData>("RobotDynamicStatus", "48008001014811");
+    check(corrected.remaining_ammo == 17 && !corrected.total_projectiles_fired,
+          "last valid allowance wins without supplying a missing cumulative count");
+    for (const char *hex : {"4a0101", "48014d00000000", "4a004801", "488080808010",
+                            "4880808080104801", "4880808080808080808002", "4880"}) {
+        const auto result = protocol::decode(QStringLiteral("RobotDynamicStatus"), QByteArray::fromHex(hex));
+        check(!result.message && !result.error.isEmpty(), "bad dynamic count must reject the whole report");
+    }
+}
+
 void checkOutOfCombat()
 {
     // §2.2.11: flag, seconds and both permissions are independent.
@@ -592,6 +616,7 @@ void selfTest()
     checkStaticEnergyLimits();
     checkCurrentBufferEnergy();
     checkExperience();
+    checkDynamicCounts();
     checkOutOfCombat();
     // Hand-calculated wire bytes, independently checked against the PDF.
     const auto game = decoded<domain::GameData>("GameStatus", "280430c1023806400048ff0150ff01");

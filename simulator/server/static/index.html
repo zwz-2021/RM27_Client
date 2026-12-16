@@ -98,7 +98,7 @@
                     </div>
                     <div class="score-control-card robot-status-card">
                         <h4>RobotDynamicStatus</h4>
-                        <p class="hint">只保存修改过的项。当前缓冲能量、两项经验和脱战倒计时填非负整数，留空表示省略。第 4 字段为保留位。</p>
+                        <p class="hint">只保存修改过的项。当前缓冲能量、两项经验、剩余允许发弹量和脱战倒计时填非负整数，留空表示省略。第 4 字段为保留位。</p>
                         <div class="control-line" v-for="field in robotDynamicFields" :key="field.key">
                             <label :for="dynamicFieldId(field.key)">{{ field.label }}</label>
                             <select v-if="field.boolean" :id="dynamicFieldId(field.key)" :value="dynamicInput(field.key)"
@@ -117,6 +117,7 @@
                             当前经验值　<strong id="robot-current-experience-value">{{ robotDynamicStatus.current_experience ?? '—' }}</strong><br>
                             距下级仍需　<strong id="robot-experience-for-upgrade-value">{{ robotDynamicStatus.experience_for_upgrade ?? '—' }}</strong>
                         </p>
+                        <p class="hint">已保存的剩余允许发弹量　<strong id="robot-remaining-ammo-value">{{ robotDynamicStatus.remaining_ammo ?? '—' }}</strong></p>
                         <p class="hint">已保存的状态和许可<br>
                             脱战状态　<strong id="robot-is-out-of-combat-value">{{ savedDynamicFlag('is_out_of_combat') }}</strong><br>
                             脱战倒计时　<strong id="robot-out-of-combat-countdown-value">{{ robotDynamicStatus.out_of_combat_countdown == null ? '—' : robotDynamicStatus.out_of_combat_countdown + ' 秒' }}</strong><br>

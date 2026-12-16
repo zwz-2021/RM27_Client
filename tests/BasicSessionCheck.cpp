@@ -169,6 +169,37 @@ static void checkExperienceSamples()
     session.stop();
 }
 
+static void checkDynamicCounts()
+{
+    Source source;
+    application::ClientSession session(source);
+    session.configureIdentity(3, "test", domain::OperatorSeat::Infantry);
+    session.start();
+    domain::RobotStaticData identity;
+    identity.robot_id = 3;
+    source.send(identity);
+    const auto &sample = session.basicState().robotDynamic;
+    domain::RobotDynamicData reading;
+    reading.total_projectiles_fired = 37;
+    reading.remaining_ammo = 0;
+    reading.can_remote_ammo = false;
+    source.send(reading, 500);
+    const auto received = sample.receivedAtMs;
+    emit source.diagnosticReceived(QStringLiteral("RobotDynamicStatus 坏包"));
+    require(sample.value && sample.value->remaining_ammo == 0 && sample.value->total_projectiles_fired == 37
+                && sample.value->can_remote_ammo == false && sample.receivedAtMs == received,
+            "bad report replaced or refreshed dynamic counts");
+    reading.remaining_ammo.reset();
+    source.send(reading, 400);
+    require(sample.value && !sample.value->remaining_ammo && sample.value->total_projectiles_fired == 37
+                && sample.receivedAtMs > received, "missing allowance retained zero or changed cumulative count");
+    reading.remaining_ammo = 137;
+    source.send(reading, 300);
+    require(sample.value && sample.value->remaining_ammo == 137 && sample.value->can_remote_ammo == false
+                && sample.value->total_projectiles_fired == 37, "allowance correction changed neighbors");
+    session.stop();
+}
+
 static void checkCombatSamples()
 {
     Source source;
@@ -811,6 +842,7 @@ int main(int argc, char **argv)
         checkReadOnlySeat();
         checkHeatSamples();
         checkExperienceSamples();
+        checkDynamicCounts();
         checkCombatSamples();
         checkInjuryLifetime();
         checkRespawnStatus();

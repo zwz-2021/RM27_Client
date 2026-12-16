@@ -116,6 +116,7 @@ async function operateForm(page, form, capture, values, mode) {
         "current-buffer-energy": ["当前缓冲能量（J）", "joules", " J"],
         "current-experience": ["当前经验值", "experience"],
         "experience-for-upgrade": ["距下级仍需经验", "needed"],
+        "remaining-ammo": ["剩余允许发弹量", "remaining"],
         "is-out-of-combat": ["是否处于脱战状态", "flag"],
         "out-of-combat-countdown": ["脱战倒计时（秒）", "seconds", " 秒"],
         "can-remote-heal": ["是否可以远程回血", "flag"],

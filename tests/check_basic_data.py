@@ -234,6 +234,14 @@ def check_dynamic_samples(executable, path):
         ("28 1b 30 a6 04 38 ff ff ff ff 0f", {**neighbors, "experience_for_upgrade": 4294967295}),
     ), ("3a0101", "38013d00000000", "3a003801", "388080808010",
         "3880808080103801", "3880808080808080808002", "3880"))
+    neighbors = {"total_projectiles_fired": 37, "can_remote_ammo": False}
+    check_dynamic_scalar(executable, path, "remaining allowance", (
+        ("40 25 48 89 01 68 00", {**neighbors, "remaining_ammo": 137}),
+        ("40 25 48 00 68 00", {**neighbors, "remaining_ammo": 0}),
+        ("40 25 68 00", neighbors),
+        ("40 25 48 ff ff ff ff 0f 68 00", {**neighbors, "remaining_ammo": 4294967295}),
+    ), ("4a0101", "48014d00000000", "4a004801", "488080808010",
+        "4880808080104801", "4880808080808080808002", "4880"))
     neighbors = {"out_of_combat_countdown": 6, "can_remote_heal": True, "can_remote_ammo": False}
     check_dynamic_scalar(executable, path, "out-of-combat flag", (
         ("50 01 58 06 60 01 68 00", {"is_out_of_combat": True, **neighbors}),

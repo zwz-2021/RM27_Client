@@ -47,6 +47,8 @@ class StateManager:
     # Rules table 2-1 and §5.1.4, fig. 5-2. Ground robots start at 60 J.
     # The two samples are independent after initialization.
     OPENING_BUFFER_ENERGY = dict.fromkeys((1, 3, 4, 5, 7), 60)
+    # Rules tables 3-3, 3-5 and 3-6. No opening allowance is given for the air system.
+    OPENING_REMAINING_AMMO = {1: 0, 3: 0, 4: 0, 5: 0, 7: 300}
     LEGACY_MAX_HP = 65535  # Compatibility UDP packs a positive simulation limit as uint16.
     _default_robot_max_hp = 600  # Legacy demo fallback only.
     TEAM_NAMES = ("red", "blue")
@@ -382,7 +384,6 @@ class StateManager:
             "last_projectile_fire_rate": 0.0,
             "reserved": 0,
             "total_projectiles_fired": 0,
-            "remaining_ammo": 0,
             # Rules table 2-1 defines the opening flag, not an initial countdown.
             "is_out_of_combat": True,
             # The two permissions are independent simulator fixtures.
@@ -391,6 +392,8 @@ class StateManager:
         }
         # Only ground robots have a defined opening value (rules §5.1.4).
         role = self.current_robot_id % 100
+        if role in self.OPENING_REMAINING_AMMO:
+            state["remaining_ammo"] = self.OPENING_REMAINING_AMMO[role]
         if role in self.OPENING_BUFFER_ENERGY:
             state["current_buffer_energy"] = self.OPENING_BUFFER_ENERGY[role]
         # Rules §5.5.1, table 5-15. Only infantry uses experience. The two
@@ -1472,10 +1475,11 @@ class StateManager:
         source = dict(payload or {})
         # Missing keys preserve saved values. Only explicit nulls remove optional fields.
         optional_uint = {"current_buffer_energy": "当前缓冲能量（J）", "current_experience": "当前经验值",
-                         "experience_for_upgrade": "距下级仍需经验", "out_of_combat_countdown": "脱战倒计时（秒）"}
+                         "experience_for_upgrade": "距下级仍需经验", "remaining_ammo": "剩余允许发弹量",
+                         "out_of_combat_countdown": "脱战倒计时（秒）"}
         updates = {key: self._check_basic_uint(source[key], label)
                    for key, label in optional_uint.items() if source.get(key) is not None}
-        uint_fields = ("current_health", "total_projectiles_fired", "remaining_ammo")
+        uint_fields = ("current_health", "total_projectiles_fired")
         float_fields = ("current_heat", "last_projectile_fire_rate")
         self._check_basic_status_fields(source, (*uint_fields, "reserved"), float_fields)
         updates.update({key: int(source[key]) for key in uint_fields if key in source})

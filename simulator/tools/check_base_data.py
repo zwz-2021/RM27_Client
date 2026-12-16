@@ -422,6 +422,40 @@ class BaseDataChecks(unittest.TestCase):
         engine.tick(now=0.0)
         check_opening()
 
+    def test_remaining_ammo_is_optional_and_independent(self):
+        self.check_optional_dynamic_uint("remaining_ammo", "剩余允许发弹量",
+                                         {"total_projectiles_fired": 37, "can_remote_ammo": False}, 137)
+
+    def test_opening_dynamic_counts_by_role_and_resets(self):
+        def check_opening():
+            for rid in self.state.robot_ids:
+                with self.subTest(robot=rid):
+                    self.state.select_robot(rid)
+                    snapshot = self.state.get_state()
+                    self.publisher._publish_robot_dynamic_status(snapshot)
+                    report = self.decode("RobotDynamicStatus")
+                    expected = {1: 0, 3: 0, 4: 0, 5: 0, 7: 300}.get(rid % 100)
+                    self.assertEqual(snapshot["robotDynamicStatus"].get("remaining_ammo"), expected)
+                    self.assertEqual(report.HasField("remaining_ammo"), expected is not None)
+                    if expected is not None:
+                        self.assertEqual(report.remaining_ammo, expected)
+                    self.state.set_robot_dynamic_status({"remaining_ammo": rid})
+
+        check_opening()
+        self.state.set_round_config(total_rounds=3, current_round=2)
+        for rid in self.state.robot_ids:
+            self.state.select_robot(rid)
+            self.assertEqual(self.state.get_robot_dynamic_status()["remaining_ammo"], rid)
+        self.state.set_match_stage(5)
+        self.state.start_match()
+        check_opening()
+        self.state.reset_all()
+        check_opening()
+        engine = MatchSimulationEngine(self.state, clock=lambda: 0.0)
+        engine.control("start", mode="quick", features={"events": False})
+        engine.tick(now=0.0)
+        check_opening()
+
     def check_optional_dynamic_uint(self, key, label, other, sample):
         for rid in (3, 103):
             self.state.select_robot(rid)
@@ -443,6 +477,8 @@ class BaseDataChecks(unittest.TestCase):
                     snapshot = self.state.get_state()
                     self.assertEqual(snapshot["robotDynamicStatus"], expected)
                     self.assertEqual(snapshot["robotStaticStatus"], before["robotStaticStatus"])
+                    self.assertEqual(snapshot["globalUnitStatus"]["robot_bullets"],
+                                     before["globalUnitStatus"]["robot_bullets"])
                     self.publisher._publish_robot_dynamic_status(snapshot)
                     fields = self.decode("RobotDynamicStatus").ListFields()
                     self.assertEqual({field.name: v for field, v in fields}, expected)
@@ -459,14 +495,14 @@ class BaseDataChecks(unittest.TestCase):
         self.state.set_robot_dynamic_status({"current_buffer_energy": None, "current_experience": None,
                                              "experience_for_upgrade": None, "is_out_of_combat": None,
                                              "out_of_combat_countdown": None, "can_remote_heal": None,
-                                             "can_remote_ammo": None})
+                                             "can_remote_ammo": None, "remaining_ammo": None})
         def context():
             snapshot = self.state.get_state()
             return {"robot_id": 3, "expected_round": snapshot["gameStatus"]["current_round"],
                     "expected_generation": snapshot["robotDynamicStatusGeneration"],
                     "current_buffer_energy": 12, "current_experience": 41, "experience_for_upgrade": 37,
                     "is_out_of_combat": False, "out_of_combat_countdown": 4, "can_remote_heal": False,
-                    "can_remote_ammo": False}
+                    "can_remote_ammo": False, "remaining_ammo": 137}
 
         old_robot = context()
         self.state.select_robot(103)
@@ -485,6 +521,7 @@ class BaseDataChecks(unittest.TestCase):
             self.assertNotIn("out_of_combat_countdown", self.state.get_robot_dynamic_status())
             self.assertNotIn("can_remote_heal", self.state.get_robot_dynamic_status())
             self.assertNotIn("can_remote_ammo", self.state.get_robot_dynamic_status())
+            self.assertNotIn("remaining_ammo", self.state.get_robot_dynamic_status())
         saved = self.state.set_robot_dynamic_status(context())
         self.assertEqual(saved["current_buffer_energy"], 12)
         self.assertEqual(saved["current_experience"], 41)
@@ -493,6 +530,7 @@ class BaseDataChecks(unittest.TestCase):
         self.assertEqual(saved["out_of_combat_countdown"], 4)
         self.assertIs(saved["can_remote_heal"], False)
         self.assertIs(saved["can_remote_ammo"], False)
+        self.assertEqual(saved["remaining_ammo"], 137)
 
     def test_no_assumed_chassis_limit_at_opening_or_reset(self):
         def check_omitted(rid):
