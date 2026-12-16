@@ -1150,9 +1150,8 @@ class MQTTPublisher:
             msg.current_experience = dynamic_status["current_experience"]
         if "experience_for_upgrade" in dynamic_status:
             msg.experience_for_upgrade = dynamic_status["experience_for_upgrade"]
-        msg.total_projectiles_fired = max(
-            0, int(dynamic_status.get("total_projectiles_fired", 0))
-        )
+        if "total_projectiles_fired" in dynamic_status:
+            msg.total_projectiles_fired = dynamic_status["total_projectiles_fired"]
         if "remaining_ammo" in dynamic_status:
             msg.remaining_ammo = dynamic_status["remaining_ammo"]
         if "is_out_of_combat" in dynamic_status:

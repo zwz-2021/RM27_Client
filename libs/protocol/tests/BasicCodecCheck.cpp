@@ -539,7 +539,9 @@ void checkDynamicCounts()
     constexpr auto maximum = std::numeric_limits<std::uint32_t>::max();
     const struct Fixture { const char *hex; std::optional<std::uint32_t> fired, remaining; } cases[] = {
         {"40254889016800", 37, 137}, {"402548006800", 37, 0}, {"40256800", 37, std::nullopt},
-        {"402548ffffffff0f6800", 37, maximum},
+        {"402548ffffffff0f6800", 37, maximum}, {"40004889016800", 0, 137},
+        {"4889016800", std::nullopt, 137}, {"40ffffffff0f4889016800", maximum, 137},
+        {"6800", std::nullopt, std::nullopt},
     };
     for (const auto &fixture : cases) {
         const auto data = decoded<domain::RobotDynamicData>("RobotDynamicStatus", fixture.hex);
@@ -550,7 +552,12 @@ void checkDynamicCounts()
     const auto corrected = decoded<domain::RobotDynamicData>("RobotDynamicStatus", "48008001014811");
     check(corrected.remaining_ammo == 17 && !corrected.total_projectiles_fired,
           "last valid allowance wins without supplying a missing cumulative count");
-    for (const char *hex : {"4a0101", "48014d00000000", "4a004801", "488080808010",
+    const auto counters = decoded<domain::RobotDynamicData>("RobotDynamicStatus", "402548890140004811");
+    check(counters.total_projectiles_fired == 0 && counters.remaining_ammo == 17,
+          "a smaller corrected total must replace the previous value independently");
+    for (const char *hex : {"420101", "40014500000000", "42004001", "408080808010",
+                            "4080808080104001", "4080808080808080808002", "4080",
+                            "4a0101", "48014d00000000", "4a004801", "488080808010",
                             "4880808080104801", "4880808080808080808002", "4880"}) {
         const auto result = protocol::decode(QStringLiteral("RobotDynamicStatus"), QByteArray::fromHex(hex));
         check(!result.message && !result.error.isEmpty(), "bad dynamic count must reject the whole report");

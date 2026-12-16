@@ -383,7 +383,6 @@ class StateManager:
             "current_heat": 0.0,
             "last_projectile_fire_rate": 0.0,
             "reserved": 0,
-            "total_projectiles_fired": 0,
             # Rules table 2-1 defines the opening flag, not an initial countdown.
             "is_out_of_combat": True,
             # The two permissions are independent simulator fixtures.
@@ -393,6 +392,8 @@ class StateManager:
         # Only ground robots have a defined opening value (rules §5.1.4).
         role = self.current_robot_id % 100
         if role in self.OPENING_REMAINING_AMMO:
+            # A fresh ground-robot sample starts at zero, independent of its allowance.
+            state["total_projectiles_fired"] = 0
             state["remaining_ammo"] = self.OPENING_REMAINING_AMMO[role]
         if role in self.OPENING_BUFFER_ENERGY:
             state["current_buffer_energy"] = self.OPENING_BUFFER_ENERGY[role]
@@ -1475,14 +1476,14 @@ class StateManager:
         source = dict(payload or {})
         # Missing keys preserve saved values. Only explicit nulls remove optional fields.
         optional_uint = {"current_buffer_energy": "当前缓冲能量（J）", "current_experience": "当前经验值",
-                         "experience_for_upgrade": "距下级仍需经验", "remaining_ammo": "剩余允许发弹量",
-                         "out_of_combat_countdown": "脱战倒计时（秒）"}
+                         "experience_for_upgrade": "距下级仍需经验", "total_projectiles_fired": "累计已发弹量",
+                         "remaining_ammo": "剩余允许发弹量", "out_of_combat_countdown": "脱战倒计时（秒）"}
         updates = {key: self._check_basic_uint(source[key], label)
                    for key, label in optional_uint.items() if source.get(key) is not None}
-        uint_fields = ("current_health", "total_projectiles_fired")
         float_fields = ("current_heat", "last_projectile_fire_rate")
-        self._check_basic_status_fields(source, (*uint_fields, "reserved"), float_fields)
-        updates.update({key: int(source[key]) for key in uint_fields if key in source})
+        self._check_basic_status_fields(source, ("current_health", "reserved"), float_fields)
+        if "current_health" in source:
+            updates["current_health"] = int(source["current_health"])
         updates.update({key: float(source[key]) for key in float_fields if key in source})
         optional_bool = {"is_out_of_combat": "脱战状态", "can_remote_heal": "远程回血许可",
                          "can_remote_ammo": "远程补弹许可"}

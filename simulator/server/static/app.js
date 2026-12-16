@@ -279,7 +279,7 @@ if (!hasSocketIo || !hasVue) {
             { key: 'current_buffer_energy', label: '当前缓冲能量（J）', optional: true },
             { key: 'current_experience', label: '当前经验值', optional: true },
             { key: 'experience_for_upgrade', label: '距下级仍需经验', optional: true },
-            { key: 'total_projectiles_fired', label: '累计已发弹量' },
+            { key: 'total_projectiles_fired', label: '累计已发弹量', optional: true },
             { key: 'remaining_ammo', label: '剩余允许发弹量', optional: true },
             { key: 'is_out_of_combat', label: '是否处于脱战状态', boolean: true, optional: true },
             { key: 'out_of_combat_countdown', label: '脱战倒计时（秒）', optional: true },

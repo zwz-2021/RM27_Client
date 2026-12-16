@@ -422,6 +422,10 @@ class BaseDataChecks(unittest.TestCase):
         engine.tick(now=0.0)
         check_opening()
 
+    def test_cumulative_count_is_optional_and_independent(self):
+        self.check_optional_dynamic_uint("total_projectiles_fired", "累计已发弹量",
+                                         {"remaining_ammo": 137, "can_remote_ammo": False}, 37)
+
     def test_remaining_ammo_is_optional_and_independent(self):
         self.check_optional_dynamic_uint("remaining_ammo", "剩余允许发弹量",
                                          {"total_projectiles_fired": 37, "can_remote_ammo": False}, 137)
@@ -439,13 +443,19 @@ class BaseDataChecks(unittest.TestCase):
                     self.assertEqual(report.HasField("remaining_ammo"), expected is not None)
                     if expected is not None:
                         self.assertEqual(report.remaining_ammo, expected)
-                    self.state.set_robot_dynamic_status({"remaining_ammo": rid})
+                    self.assertEqual(report.HasField("total_projectiles_fired"), expected is not None)
+                    if expected is not None:
+                        self.assertEqual(report.total_projectiles_fired, 0)
+                    else:
+                        self.assertNotIn("total_projectiles_fired", snapshot["robotDynamicStatus"])
+                    self.state.set_robot_dynamic_status({"remaining_ammo": rid, "total_projectiles_fired": rid + 1})
 
         check_opening()
         self.state.set_round_config(total_rounds=3, current_round=2)
         for rid in self.state.robot_ids:
             self.state.select_robot(rid)
             self.assertEqual(self.state.get_robot_dynamic_status()["remaining_ammo"], rid)
+            self.assertEqual(self.state.get_robot_dynamic_status()["total_projectiles_fired"], rid + 1)
         self.state.set_match_stage(5)
         self.state.start_match()
         check_opening()
@@ -495,14 +505,15 @@ class BaseDataChecks(unittest.TestCase):
         self.state.set_robot_dynamic_status({"current_buffer_energy": None, "current_experience": None,
                                              "experience_for_upgrade": None, "is_out_of_combat": None,
                                              "out_of_combat_countdown": None, "can_remote_heal": None,
-                                             "can_remote_ammo": None, "remaining_ammo": None})
+                                             "can_remote_ammo": None, "remaining_ammo": None,
+                                             "total_projectiles_fired": None})
         def context():
             snapshot = self.state.get_state()
             return {"robot_id": 3, "expected_round": snapshot["gameStatus"]["current_round"],
                     "expected_generation": snapshot["robotDynamicStatusGeneration"],
                     "current_buffer_energy": 12, "current_experience": 41, "experience_for_upgrade": 37,
                     "is_out_of_combat": False, "out_of_combat_countdown": 4, "can_remote_heal": False,
-                    "can_remote_ammo": False, "remaining_ammo": 137}
+                    "can_remote_ammo": False, "remaining_ammo": 137, "total_projectiles_fired": 37}
 
         old_robot = context()
         self.state.select_robot(103)
@@ -522,6 +533,7 @@ class BaseDataChecks(unittest.TestCase):
             self.assertNotIn("can_remote_heal", self.state.get_robot_dynamic_status())
             self.assertNotIn("can_remote_ammo", self.state.get_robot_dynamic_status())
             self.assertNotIn("remaining_ammo", self.state.get_robot_dynamic_status())
+            self.assertNotIn("total_projectiles_fired", self.state.get_robot_dynamic_status())
         saved = self.state.set_robot_dynamic_status(context())
         self.assertEqual(saved["current_buffer_energy"], 12)
         self.assertEqual(saved["current_experience"], 41)
@@ -531,6 +543,7 @@ class BaseDataChecks(unittest.TestCase):
         self.assertIs(saved["can_remote_heal"], False)
         self.assertIs(saved["can_remote_ammo"], False)
         self.assertEqual(saved["remaining_ammo"], 137)
+        self.assertEqual(saved["total_projectiles_fired"], 37)
 
     def test_no_assumed_chassis_limit_at_opening_or_reset(self):
         def check_omitted(rid):

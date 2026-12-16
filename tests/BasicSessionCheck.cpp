@@ -197,6 +197,18 @@ static void checkDynamicCounts()
     source.send(reading, 300);
     require(sample.value && sample.value->remaining_ammo == 137 && sample.value->can_remote_ammo == false
                 && sample.value->total_projectiles_fired == 37, "allowance correction changed neighbors");
+    const auto previous = sample.receivedAtMs;
+    emit source.diagnosticReceived(QStringLiteral("RobotDynamicStatus 坏包"));
+    require(sample.value && sample.value->total_projectiles_fired == 37 && sample.receivedAtMs == previous,
+            "rejected cumulative count refreshed the sample");
+    reading.total_projectiles_fired.reset();
+    source.send(reading, 200);
+    require(sample.value && !sample.value->total_projectiles_fired && sample.value->remaining_ammo == 137
+                && sample.receivedAtMs > previous, "missing cumulative count changed remaining allowance");
+    reading.total_projectiles_fired = 0;
+    source.send(reading, 100);
+    require(sample.value && sample.value->total_projectiles_fired == 0 && sample.value->remaining_ammo == 137
+                && sample.value->can_remote_ammo == false, "explicit zero total was lost or changed neighbors");
     session.stop();
 }
 
