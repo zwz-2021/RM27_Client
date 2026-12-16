@@ -273,7 +273,7 @@ if (!hasSocketIo || !hasVue) {
         robotStaticBusy: false,
         isSyncingRobotStaticStatusForm: false,
         robotDynamicFields: [
-            { key: 'current_health', label: '当前血量' },
+            { key: 'current_health', label: '当前血量', optional: true },
             { key: 'current_heat', label: '当前热量', step: 'any' },
             { key: 'last_projectile_fire_rate', label: '上一次弹丸射速', step: '0.1' },
             { key: 'current_buffer_energy', label: '当前缓冲能量（J）', optional: true },
@@ -1304,13 +1304,10 @@ if (!hasSocketIo || !hasVue) {
                 8: '飞镖', 9: '雷达', 10: '基地', 11: '前哨' };
             return roles[Number(robotId) % 100] || '未迁移角色';
         },
-        setBasicRobotFields(index) {
-            this.sendCommand('set_basic_robot_values', {
-                robot_index: index,
-                health: Number(this.globalUnitStatus.robot_health[index]),
-                heat: Number(this.globalUnitStatus.robot_heat[index]),
-                bullets: Number(this.globalUnitStatus.robot_bullets[index])
-            });
+        setBasicRobotField(index, key, input) {
+            // Another console may have updated a different cell while this row had focus.
+            if (!input.value || !input.reportValidity()) return;
+            this.sendCommand('set_basic_robot_values', { robot_index: index, [key]: input.valueAsNumber });
         },
         applyBaseGameStatus() {
             this.sendCommand('set_base_game_status', {

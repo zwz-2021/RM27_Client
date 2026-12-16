@@ -104,6 +104,21 @@ async function operateRune(page, values, capture) {
 }
 
 async function operateForm(page, form, capture, values, mode) {
+    if (form === "team-cell") {
+        const label = await page.locator(".robot-selector select option:checked").innerText();
+        const cell = page.getByLabel(label.trim() + values.label, { exact: true });
+        if ("draft" in values) {
+            await cell.fill(String(values.draft));
+            return;
+        }
+        await page.waitForFunction(([id, value]) => document.getElementById(id).value === value,
+            ["robot-" + values.neighbor, String(values.saved)]);
+        assert.equal(await cell.inputValue(), String(values.submit));
+        await cell.press("Tab");
+        await page.waitForFunction(([id, value]) => document.getElementById(id).value === value,
+            ["robot-" + values.field, String(values.submit)]);
+        return;
+    }
     if (form === "current-heat") {
         const input = page.getByLabel("当前热量", { exact: true });
         await input.fill(String(values.heat));
@@ -113,6 +128,7 @@ async function operateForm(page, form, capture, values, mode) {
         return;
     }
     const dynamicInputs = {
+        "current-health": ["当前血量", "health", " 点"],
         "current-buffer-energy": ["当前缓冲能量（J）", "joules", " J"],
         "current-experience": ["当前经验值", "experience"],
         "experience-for-upgrade": ["距下级仍需经验", "needed"],
@@ -169,6 +185,10 @@ async function operateForm(page, form, capture, values, mode) {
         ["robot-" + form, values.invalid ?? rawValue(expected), saved]);
         if (boolean && values.invalid) {
             await input.locator(`option[value="${values.invalid}"]`).evaluate(option => option.remove());
+        }
+        if (form === "current-health") {
+            const warning = page.getByText("此血量超出兼容 UDP 范围", { exact: false });
+            assert.equal(await warning.isVisible(), expected > 65535);
         }
         if (values.capture) {
             const card = page.locator(".robot-status-card").filter({ has: input });

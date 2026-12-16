@@ -210,6 +210,14 @@ def check_dynamic_scalar(executable, path, label, samples, malformed):
 
 
 def check_dynamic_samples(executable, path):
+    neighbors = {"current_buffer_energy": 27, "can_remote_heal": False}
+    check_dynamic_scalar(executable, path, "current health", (
+        ("08 89 01 28 1b 60 00", {**neighbors, "current_health": 137}),
+        ("08 00 28 1b 60 00", {**neighbors, "current_health": 0}),
+        ("28 1b 60 00", neighbors),
+        ("08 ff ff ff ff 0f 28 1b 60 00", {**neighbors, "current_health": 4294967295}),
+    ), ("0a0101", "08010d00000000", "0a000801", "088080808010",
+        "0880808080100801", "0880808080808080808002", "0880"))
     neighbors = {"reserved": 0, "current_experience": 17}
     check_dynamic_scalar(executable, path, "current energy", (
         ("20 00 28 ac 02 30 11", {**neighbors, "current_buffer_energy": 300}),

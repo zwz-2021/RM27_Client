@@ -140,6 +140,97 @@ class BaseDataChecks(unittest.TestCase):
         self.assertEqual(new_game["robotDynamicStatus"]["current_health"], 200)
         self.assertEqual(new_game["globalUnitStatus"]["robot_max_hp"][self.state.robot_ids.index(103)], 200)
 
+    def test_dynamic_hp_presence_and_team_snapshots(self):
+        for rid in (3, 103):
+            self.state.select_robot(rid)
+            self.publisher.current_robot_id = rid
+            index = self.state.robot_ids.index(rid)
+            before = self.state.get_state()
+            self.state.set_robot_dynamic_status({"current_health": 137})
+            self.assertEqual(before["globalUnitStatus"]["robot_health"][index], 200)
+            self.state.set_robot_dynamic_status({"current_health": None})
+            self.state.select_robot(6)
+            self.state.select_robot(rid)
+            self.state.set_robot_dynamic_status({"current_buffer_energy": 27})
+            saved = self.state.get_state()
+            self.assertNotIn("current_health", saved["robotDynamicStatus"])
+            self.assertEqual(saved["globalUnitStatus"]["robot_health"][index], 137)
+            self.publisher._publish_robot_dynamic_status(saved)
+            self.assertFalse(self.decode("RobotDynamicStatus").HasField("current_health"))
+            self.state.set_basic_robot_values(index, {"health": 123})
+            self.assertNotIn("current_health", self.state.get_robot_dynamic_status())
+            self.assertEqual(saved["globalUnitStatus"]["robot_health"][index], 137)
+            for value in (0, 4294967295, 444):
+                self.state.set_robot_dynamic_status({"current_health": value})
+                snapshot = self.state.get_state()
+                self.publisher._publish_global_unit_status(snapshot)
+                self.publisher._publish_robot_dynamic_status(snapshot)
+                report = self.decode("RobotDynamicStatus")
+                self.assertTrue(report.HasField("current_health"))
+                self.assertEqual(report.current_health, value)
+                self.assertEqual(self.decode("GlobalUnitStatus").robot_health[1], value)
+                self.assertEqual(snapshot["robotStaticStatus"], before["robotStaticStatus"])
+                self.assertEqual(report.current_buffer_energy, 27)
+            for bad in (-1, 4294967296, True, 1.5, "", "1e2", [], {}):
+                with self.assertRaisesRegex(ValueError, "当前血量"):
+                    self.state.set_robot_dynamic_status({"current_health": bad, "current_buffer_energy": None})
+                with self.assertRaisesRegex(ValueError, "当前血量"):
+                    self.state.set_basic_robot_values(index, {"health": bad, "heat": 65.625})
+                self.assertEqual(self.state.get_robot_dynamic_status(), snapshot["robotDynamicStatus"])
+                self.assertEqual(self.state.get_state()["globalUnitStatus"], snapshot["globalUnitStatus"])
+
+    def test_opening_dynamic_hp_and_resets(self):
+        def check_opening():
+            for rid in self.state.robot_ids:
+                self.state.select_robot(rid)
+                expected = {1: 400, 3: 200, 4: 200, 5: 200, 7: 400}.get(rid % 100)
+                snapshot = self.state.get_state()
+                self.publisher._publish_robot_dynamic_status(snapshot)
+                report = self.decode("RobotDynamicStatus")
+                self.assertEqual(report.HasField("current_health"), expected is not None)
+                self.assertEqual(snapshot["robotDynamicStatus"].get("current_health"), expected)
+                if expected is not None:
+                    self.assertEqual(report.current_health, expected)
+                self.state.set_robot_dynamic_status({"current_health": None if expected is not None else 17})
+
+        check_opening()
+        self.state.set_round_config(total_rounds=3, current_round=2)
+        self.state.select_robot(103)
+        self.assertNotIn("current_health", self.state.get_robot_dynamic_status())
+        self.state.set_match_stage(5)
+        self.state.start_match()
+        check_opening()
+        self.state.reset_all()
+        check_opening()
+        engine = MatchSimulationEngine(self.state, clock=lambda: 0.0)
+        engine.control("start", mode="quick", features={"events": False})
+        engine.tick(now=0.0)
+        check_opening()
+
+    def test_legacy_hp_overflow_is_local_and_recovers(self):
+        for rid in (3, 103):
+            self.state.select_robot(rid)
+            sender = UDPSender(self.state, current_robot_id=rid)
+            self.addCleanup(sender.stop)
+            with patch.object(sender, "_send_packet") as send, patch.object(self.state, "log") as log:
+                for hp in (0, 65535, 65536, 4294967295, 137):
+                    self.state.set_robot_dynamic_status({"current_health": hp})
+                    units = self.state.get_state()["globalUnitStatus"]
+                    send.reset_mock()
+                    sender._send_global_unit_status(units)
+                    self.assertEqual(send.call_count, int(hp <= 65535))
+                    if hp <= 65535:
+                        self.assertEqual(struct.unpack(protocol.GAME_ROBOT_HP_FMT, send.call_args.args[1])[1], hp)
+                    send.reset_mock()
+                    sender._send_robot_status(units)
+                    reports = [struct.unpack(protocol.ROBOT_STATUS_FMT, c.args[1]) for c in send.call_args_list]
+                    self.assertEqual([r[0] for r in reports], [r for r in self.state.robot_ids if hp <= 65535 or r != rid])
+                    self.assertEqual([r[2] for r in reports if r[0] == rid], [hp] if hp <= 65535 else [])
+                    self.assertEqual(self.state.get_robot_dynamic_status()["current_health"], hp)
+                warnings = [call.args[1] for call in log.call_args_list if call.args[0] == "UDP"]
+                self.assertEqual(sum("暂停" in line for line in warnings), 2)
+                self.assertEqual(sum("恢复" in line for line in warnings), 2)
+
     def test_legacy_status_uses_a_representable_limit_without_narrowing_mqtt(self):
         self.state.select_robot(103)
         self.state.set_robot_static_status({"max_health": 275})
@@ -506,14 +597,15 @@ class BaseDataChecks(unittest.TestCase):
                                              "experience_for_upgrade": None, "is_out_of_combat": None,
                                              "out_of_combat_countdown": None, "can_remote_heal": None,
                                              "can_remote_ammo": None, "remaining_ammo": None,
-                                             "total_projectiles_fired": None})
+                                             "total_projectiles_fired": None, "current_health": None})
         def context():
             snapshot = self.state.get_state()
             return {"robot_id": 3, "expected_round": snapshot["gameStatus"]["current_round"],
                     "expected_generation": snapshot["robotDynamicStatusGeneration"],
                     "current_buffer_energy": 12, "current_experience": 41, "experience_for_upgrade": 37,
                     "is_out_of_combat": False, "out_of_combat_countdown": 4, "can_remote_heal": False,
-                    "can_remote_ammo": False, "remaining_ammo": 137, "total_projectiles_fired": 37}
+                    "can_remote_ammo": False, "remaining_ammo": 137, "total_projectiles_fired": 37,
+                    "current_health": 137}
 
         old_robot = context()
         self.state.select_robot(103)
@@ -534,6 +626,7 @@ class BaseDataChecks(unittest.TestCase):
             self.assertNotIn("can_remote_ammo", self.state.get_robot_dynamic_status())
             self.assertNotIn("remaining_ammo", self.state.get_robot_dynamic_status())
             self.assertNotIn("total_projectiles_fired", self.state.get_robot_dynamic_status())
+            self.assertNotIn("current_health", self.state.get_robot_dynamic_status())
         saved = self.state.set_robot_dynamic_status(context())
         self.assertEqual(saved["current_buffer_energy"], 12)
         self.assertEqual(saved["current_experience"], 41)
@@ -544,6 +637,7 @@ class BaseDataChecks(unittest.TestCase):
         self.assertIs(saved["can_remote_ammo"], False)
         self.assertEqual(saved["remaining_ammo"], 137)
         self.assertEqual(saved["total_projectiles_fired"], 37)
+        self.assertEqual(saved["current_health"], 137)
 
     def test_no_assumed_chassis_limit_at_opening_or_reset(self):
         def check_omitted(rid):

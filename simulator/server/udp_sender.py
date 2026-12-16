@@ -37,6 +37,7 @@ class UDPSender:
         self._worker = None
         self._stop_event = threading.Event()
         self.seq = 0
+        self._skipped_health_packets = set()
 
     def start(self):
         if self.running:
@@ -120,6 +121,19 @@ class UDPSender:
 
         self._send_packet(protocol.CmdID.GAME_STATUS, data)
 
+    def _health_fits(self, packet, values):
+        # Legacy UDP can carry only uint16 HP. Never narrow an MQTT sample or
+        # abandon unrelated packets in the same tick. Report each transition once.
+        if any(not 0 <= hp <= self.state_manager.LEGACY_MAX_HP for hp in values):
+            if packet not in self._skipped_health_packets:
+                self._skipped_health_packets.add(packet)
+                self.state_manager.log("UDP", f"{packet} 血量超出 0～65535，暂停该兼容报文", "warning")
+            return False
+        if packet in self._skipped_health_packets:
+            self._skipped_health_packets.remove(packet)
+            self.state_manager.log("UDP", f"{packet} 血量已恢复，继续发送兼容报文")
+        return True
+
     def _send_global_unit_status(self, global_status):
         """
         发送 0x0003 GAME_ROBOT_HP 协议
@@ -139,8 +153,8 @@ class UDPSender:
             outpost_hp = int(global_status.get("red_outpost_health", global_status.get("outpost_health", 0)))
             base_hp = int(global_status.get("red_base_health", global_status.get("base_health", 0)))
 
-        while len(ally_robot_hp) < 4:
-            ally_robot_hp.append(0)
+        if not self._health_fits("GAME_ROBOT_HP", (*ally_robot_hp, outpost_hp, base_hp)):
+            return
 
         data = struct.pack(protocol.GAME_ROBOT_HP_FMT,
                            ally_robot_hp[0],  # 1号 / 101号
@@ -165,6 +179,8 @@ class UDPSender:
             level = int(robot_level[i]) if i < len(robot_level) else 1
             cur_hp = int(robot_health[i]) if i < len(robot_health) else 0
             max_hp = int(robot_max_hp[i]) if i < len(robot_max_hp) else 600
+            if not self._health_fits(f"ROBOT_STATUS {robot_id}", (cur_hp, max_hp)):
+                continue
             cooling_value = 80
             heat_limit = 240
             power_limit = max(120, int(robot_power[i]) if i < len(robot_power) else 0)

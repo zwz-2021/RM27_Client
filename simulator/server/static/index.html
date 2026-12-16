@@ -61,9 +61,9 @@
                         <h4>{{ team === 'red' ? '红方' : '蓝方' }}机器人基础输入</h4>
                         <div class="base-table-wrap"><table class="base-input-table"><thead><tr><th>编号 / 名称</th><th>血量</th><th>热量</th><th>全局累计发弹量</th></tr></thead><tbody>
                         <tr v-for="card in getTeamRobotCards(team)" :key="card.robotId"><th>{{ getRobotLabel(card.robotId) }}</th>
-                            <td><input :aria-label="getRobotLabel(card.robotId) + '血量'" type="number" min="0" max="4294967295" v-model.number="globalUnitStatus.robot_health[card.index]" @focus="startEditRobotDetail(card.index)" @blur="finishEditRobotDetail(card.index)" @change="setBasicRobotFields(card.index)"></td>
-                            <td><input :aria-label="getRobotLabel(card.robotId) + '热量'" type="number" min="0" step="0.1" v-model.number="globalUnitStatus.robot_heat[card.index]" @focus="startEditRobotDetail(card.index)" @blur="finishEditRobotDetail(card.index)" @change="setBasicRobotFields(card.index)"></td>
-                            <td><input :aria-label="getRobotLabel(card.robotId) + '全局累计发弹量'" type="number" min="-2147483648" max="2147483647" v-model.number="globalUnitStatus.robot_bullets[card.index]" @focus="startEditRobotDetail(card.index)" @blur="finishEditRobotDetail(card.index)" @change="setBasicRobotFields(card.index)"></td>
+                            <td><input :aria-label="getRobotLabel(card.robotId) + '血量'" type="number" min="0" max="4294967295" v-model.number="globalUnitStatus.robot_health[card.index]" @focus="startEditRobotDetail(card.index)" @blur="finishEditRobotDetail(card.index)" @change="setBasicRobotField(card.index, 'health', $event.target)"></td>
+                            <td><input :aria-label="getRobotLabel(card.robotId) + '热量'" type="number" min="0" step="any" v-model.number="globalUnitStatus.robot_heat[card.index]" @focus="startEditRobotDetail(card.index)" @blur="finishEditRobotDetail(card.index)" @change="setBasicRobotField(card.index, 'heat', $event.target)"></td>
+                            <td><input :aria-label="getRobotLabel(card.robotId) + '全局累计发弹量'" type="number" min="-2147483648" max="2147483647" v-model.number="globalUnitStatus.robot_bullets[card.index]" @focus="startEditRobotDetail(card.index)" @blur="finishEditRobotDetail(card.index)" @change="setBasicRobotField(card.index, 'bullets', $event.target)"></td>
                         </tr></tbody></table></div>
                         <p class="hint">输入后离开输入框应用。全局累计发弹量保留有符号整数；自身剩余允许发弹量在下方动态状态中单独填写。</p>
                     </div>
@@ -72,7 +72,7 @@
             <!-- 机器人状态控制 -->
             <section class="panel score-economy">
                 <h3>2027 当前机器人基础状态</h3>
-                <p class="hint">静态、动态及模块状态已按 2027 协议更新。血量、热量与全队输入共用状态；全局 int32 累计发弹量与这里 uint32 剩余允许发弹量分别设置，不表示实弹库存。模块状态保存后按 1 Hz 周期发布。</p>
+                <p class="hint">静态、动态及模块状态已按 2027 协议更新。已填的血量、热量与全队输入共用数值。全局 int32 累计发弹量与这里 uint32 剩余允许发弹量分别设置，不表示实弹库存。模块状态保存后按 1 Hz 周期发布。</p>
                 <div class="score-control-grid robot-status-grid">
                     <div class="score-control-card robot-status-card">
                         <h4>RobotStaticStatus</h4>
@@ -98,7 +98,7 @@
                     </div>
                     <div class="score-control-card robot-status-card">
                         <h4>RobotDynamicStatus</h4>
-                        <p class="hint">只保存修改过的项。当前缓冲能量、两项经验、累计已发弹量、剩余允许发弹量和脱战倒计时填非负整数，留空表示省略。第 4 字段为保留位。</p>
+                        <p class="hint">只保存修改过的项。当前血量、缓冲能量、经验、单机计数和脱战倒计时填非负整数，留空表示省略。第 4 字段为保留位。</p>
                         <div class="control-line" v-for="field in robotDynamicFields" :key="field.key">
                             <label :for="dynamicFieldId(field.key)">{{ field.label }}</label>
                             <select v-if="field.boolean" :id="dynamicFieldId(field.key)" :value="dynamicInput(field.key)"
@@ -112,6 +112,10 @@
                             <input v-else :id="dynamicFieldId(field.key)" type="number" min="0" :step="field.step || 1"
                                 :value="dynamicInput(field.key)" @input="editDynamicField(field.key, $event.target.value)">
                         </div>
+                        <p class="hint">已保存的当前血量　<strong id="robot-current-health-value">{{ robotDynamicStatus.current_health == null ? '—' : robotDynamicStatus.current_health + ' 点' }}</strong><br>
+                            留空仅省略动态血量，全局血量保持原值。
+                            <span v-if="robotDynamicStatus.current_health > 65535">此血量超出兼容 UDP 范围，相关旧报文暂停发送。</span>
+                        </p>
                         <p class="hint">已保存的当前缓冲能量　<strong id="robot-current-buffer-energy-value">{{ robotDynamicStatus.current_buffer_energy == null ? '—' : robotDynamicStatus.current_buffer_energy + ' J' }}</strong></p>
                         <p class="hint">已保存的经验（修改不会自动升级）<br>
                             当前经验值　<strong id="robot-current-experience-value">{{ robotDynamicStatus.current_experience ?? '—' }}</strong><br>

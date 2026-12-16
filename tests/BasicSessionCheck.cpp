@@ -169,6 +169,41 @@ static void checkExperienceSamples()
     session.stop();
 }
 
+static void checkCurrentHealth()
+{
+    Source source;
+    application::ClientSession session(source);
+    session.configureIdentity(3, "test", domain::OperatorSeat::Infantry);
+    session.start();
+    domain::RobotStaticData identity;
+    identity.robot_id = 3;
+    identity.max_health = 200;
+    source.send(identity);
+    domain::GlobalUnitData team;
+    team.robot_health = {400, 137, 200, 400, 400, 200, 200, 400};
+    source.send(team);
+    const auto &state = session.basicState();
+    const auto &sample = state.robotDynamic;
+    domain::RobotDynamicData reading;
+    reading.current_health = 0;
+    reading.current_buffer_energy = 27;
+    source.send(reading, 500);
+    const auto received = sample.receivedAtMs;
+    emit source.diagnosticReceived(QStringLiteral("RobotDynamicStatus 坏包"));
+    require(sample.value && sample.value->current_health == 0 && sample.receivedAtMs == received,
+            "bad report replaced or refreshed current HP");
+    reading.current_health.reset();
+    source.send(reading, 300);
+    require(sample.value && !sample.value->current_health && sample.value->current_buffer_energy == 27
+                && sample.receivedAtMs > received, "omitted HP inherited a zero, limit or team value");
+    reading.current_health = 444;
+    source.send(reading);
+    require(sample.value && sample.value->current_health == 444 && state.robotStatic.value
+                && state.robotStatic.value->max_health == 200 && state.units.value
+                && state.units.value->robot_health == team.robot_health, "independent HP readings were clamped or merged");
+    session.stop();
+}
+
 static void checkDynamicCounts()
 {
     Source source;
@@ -854,6 +889,7 @@ int main(int argc, char **argv)
         checkReadOnlySeat();
         checkHeatSamples();
         checkExperienceSamples();
+        checkCurrentHealth();
         checkDynamicCounts();
         checkCombatSamples();
         checkInjuryLifetime();

@@ -483,6 +483,27 @@ void checkStaticEnergyLimits()
     }
 }
 
+void checkCurrentHealth()
+{
+    const struct Fixture { const char *hex; std::optional<std::uint32_t> health; } cases[] = {
+        {"088901281b6000", 137}, {"0800281b6000", 0}, {"281b6000", std::nullopt},
+        {"08ffffffff0f281b6000", std::numeric_limits<std::uint32_t>::max()},
+    };
+    for (const auto &fixture : cases) {
+        const auto data = decoded<domain::RobotDynamicData>("RobotDynamicStatus", fixture.hex);
+        check(data.current_health == fixture.health && data.current_buffer_energy == 27
+                  && data.can_remote_heal == false, "current health or independent readings changed");
+        check(protocol::encode(data).payload == QByteArray::fromHex(fixture.hex), "current health wire round trip");
+    }
+    const auto corrected = decoded<domain::RobotDynamicData>("RobotDynamicStatus", "0800800101088901");
+    check(corrected.current_health == 137, "last valid HP wins despite unrelated fields");
+    for (const char *hex : {"0a0101", "08010d00000000", "0a000801", "088080808010",
+                            "0880808080100801", "0880808080808080808002", "0880"}) {
+        const auto result = protocol::decode(QStringLiteral("RobotDynamicStatus"), QByteArray::fromHex(hex));
+        check(!result.message && !result.error.isEmpty(), "bad HP must reject the whole dynamic sample");
+    }
+}
+
 void checkCurrentBufferEnergy()
 {
     // §2.2.11: 0x20 is reserved, 0x28 is current energy, 0x30 is experience.
@@ -621,6 +642,7 @@ void selfTest()
     checkStaticCooldownRate();
     checkStaticMaxPower();
     checkStaticEnergyLimits();
+    checkCurrentHealth();
     checkCurrentBufferEnergy();
     checkExperience();
     checkDynamicCounts();

@@ -31,6 +31,7 @@ class EditCase:
     corrected: int | bool
     readings: Callable[[int | bool | None], dict[str, str]]
     check_team_counts: bool = False
+    after_reset: Callable | None = None
 
 
 @dataclass(frozen=True)
@@ -99,6 +100,11 @@ async def verify_seat(robot, configuration, directory, broker, port, packets, *,
                 await receive(len(packets), STATIC, lambda data: static_fields(data) == static)
                 await window.observe("draft not published", **case.readings(case.opening))
                 stable = len(packets)
+                if case.field == "current_health":
+                    order = [1, 3, 4, 7, 101, 103, 104, 107]
+                    if robot == 103:
+                        order = order[4:] + order[:4]
+                    health = dict(zip(saved["robotIds"], saved["globalUnitStatus"]["robot_health"], strict=True))
 
                 async def check_saved(label, value, **options):
                     await browser(form, {case.label: value, **options})
@@ -111,14 +117,28 @@ async def verify_seat(robot, configuration, directory, broker, port, packets, *,
                     require(snapshot["robotStaticStatus"] == static, f"{label}: static snapshot changed")
                     wire = await receive(len(packets), DYNAMIC)
                     require(dynamic_fields(wire) == dynamic, f"{label}: unexpected dynamic payload {wire}")
-                    await window.observe(label, **case.readings(value))
-                    steps.append({"check": label, case.label: value, DYNAMIC: wire})
+                    readings = case.readings(value)
+                    step = {"check": label, case.label: value, DYNAMIC: wire}
+                    if case.field == "current_health":
+                        if value is not None:
+                            health[robot] = value
+                        require(snapshot["globalUnitStatus"]["robot_health"] == [health[r] for r in saved["robotIds"]],
+                                f"{label}: unexpected change to shared HP")
+                        units = await receive(len(packets), "GlobalUnitStatus")
+                        require(list(GlobalUnitStatus.FromString(bytes.fromhex(units)).robot_health)
+                                == [health[r] for r in order], f"{label}: team HP changed")
+                        readings["unitsSummary"] = rf"\b{robot}: {health[robot]}\s+·"
+                        step["GlobalUnitStatus"] = units
+                    await window.observe(label, **readings)
+                    steps.append(step)
                     json_file(directory / "steps.json", steps)
 
                 await check_saved("keep concurrent edit", case.draft, submitDraft=True, saved=case.opening,
                                   neighbors=case.concurrent_edit)
                 if boolean:
                     await check_saved("explicit true", True, capture="true")
+                if case.field == "current_health":
+                    await check_saved("omit without changing team HP", None)
                 await check_saved("explicit false" if boolean else "explicit zero", zero, capture="zero")
                 await check_saved("absent", None, capture="omitted")
                 await check_saved("discard draft on round edit", None, round=2)
@@ -158,6 +178,12 @@ async def verify_seat(robot, configuration, directory, broker, port, packets, *,
                 await receive(len(packets), "GameStatus",
                               lambda data: GameStatus.FromString(bytes.fromhex(data)).current_round == 2)
                 await check_opening("normal next round")
+                if case.after_reset:
+                    await case.after_reset(browser, command, state, window, steps)
+                team_intervals = intervals(packets[start:], "GlobalUnitStatus")
+                if case.field == "current_health":
+                    require(len(team_intervals) >= 8 and .95 <= sum(team_intervals) / len(team_intervals) <= 1.05,
+                            f"Unexpected 1 Hz timing: {team_intervals}")
                 dyn = intervals(packets[start:], DYNAMIC)
                 require(len(dyn) >= 20 and .095 <= sum(dyn) / len(dyn) <= .105, f"Unexpected 10 Hz timing: {dyn}")
 
@@ -198,10 +224,12 @@ async def verify_seat(robot, configuration, directory, broker, port, packets, *,
 
     json_file(directory / "steps.json", steps)
     return {"wireAndStateChecks": len(steps), "dynamicIntervalsSeconds": dyn,
+            "teamIntervalsSeconds": team_intervals,
             "unchangedStaticReports": len(fixed), "unchangedNeighborReports": len(samples),
             "windowObservations": len((directory / "window.jsonl").read_text(encoding="utf-8").splitlines())}
 
 
 def run_dynamic_check(description, case, wire_case):
     verify = partial(verify_seat, case=case, wire_case=wire_case)
-    run_limit_check(case.field.replace("_", "-"), description, verify, (STATIC, DYNAMIC), acceptance="AT-020")
+    topics = (STATIC, DYNAMIC, "GlobalUnitStatus") if case.field == "current_health" or case.check_team_counts else (STATIC, DYNAMIC)
+    run_limit_check(case.field.replace("_", "-"), description, verify, topics, acceptance="AT-020")

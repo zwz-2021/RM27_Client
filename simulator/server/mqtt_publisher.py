@@ -1137,7 +1137,8 @@ class MQTTPublisher:
         dynamic_status = dict(state.get("robotDynamicStatus", {}))
 
         msg = base_pb.RobotDynamicStatus()
-        msg.current_health = max(0, int(dynamic_status.get("current_health", 0)))
+        if "current_health" in dynamic_status:
+            msg.current_health = dynamic_status["current_health"]
         msg.current_heat = max(0.0, float(dynamic_status.get("current_heat", 0.0)))
         msg.last_projectile_fire_rate = max(
             0.0, float(dynamic_status.get("last_projectile_fire_rate", 0.0))

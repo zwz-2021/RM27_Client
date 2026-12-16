@@ -449,8 +449,9 @@ QString validateRobotEnergyAndLimits(const QByteArray &payload)
             || field == wire::RobotDynamicStatus::kCanRemoteHealFieldNumber
             || field == wire::RobotDynamicStatus::kCanRemoteAmmoFieldNumber);
         const bool checked = dynamic
-            ? (field >= wire::RobotDynamicStatus::kCurrentBufferEnergyFieldNumber
-                && field <= wire::RobotDynamicStatus::kCanRemoteAmmoFieldNumber)
+            ? field == wire::RobotDynamicStatus::kCurrentHealthFieldNumber
+                || (field >= wire::RobotDynamicStatus::kCurrentBufferEnergyFieldNumber
+                    && field <= wire::RobotDynamicStatus::kCanRemoteAmmoFieldNumber)
             : field >= wire::RobotStaticStatus::kMaxHealthFieldNumber
                 && field <= wire::RobotStaticStatus::kMaxChassisEnergyFieldNumber;
         if (!checked) {

@@ -379,7 +379,6 @@ class StateManager:
 
     def _create_robot_dynamic_status_state(self):
         state = {
-            "current_health": self._opening_hp(self.current_robot_id),
             "current_heat": 0.0,
             "last_projectile_fire_rate": 0.0,
             "reserved": 0,
@@ -391,6 +390,8 @@ class StateManager:
         }
         # Only ground robots have a defined opening value (rules §5.1.4).
         role = self.current_robot_id % 100
+        if role in self.OPENING_MAX_HEALTH:
+            state["current_health"] = self._opening_hp(self.current_robot_id)
         if role in self.OPENING_REMAINING_AMMO:
             # A fresh ground-robot sample starts at zero, independent of its allowance.
             state["total_projectiles_fired"] = 0
@@ -1323,8 +1324,11 @@ class StateManager:
             "robot_id": rid, "robot_type": rid % 100,
             "level": self.global_unit_status["robot_level"][index],
         })
+        # Presence belongs to this robot's dynamic sample. The shared HP value
+        # still drives the team list and the demo while this field is omitted.
+        if "current_health" in self.robot_dynamic_status:
+            self.robot_dynamic_status["current_health"] = self.global_unit_status["robot_health"][index]
         self.robot_dynamic_status.update({
-            "current_health": self.global_unit_status["robot_health"][index],
             "current_heat": self.global_unit_status["robot_heat"][index],
             "last_projectile_fire_rate": self.global_unit_status["robot_fire_rate"][index],
             "reserved": 0,
@@ -1475,15 +1479,14 @@ class StateManager:
     def set_robot_dynamic_status(self, payload=None):
         source = dict(payload or {})
         # Missing keys preserve saved values. Only explicit nulls remove optional fields.
-        optional_uint = {"current_buffer_energy": "当前缓冲能量（J）", "current_experience": "当前经验值",
+        optional_uint = {"current_health": "当前血量", "current_buffer_energy": "当前缓冲能量（J）",
+                         "current_experience": "当前经验值",
                          "experience_for_upgrade": "距下级仍需经验", "total_projectiles_fired": "累计已发弹量",
                          "remaining_ammo": "剩余允许发弹量", "out_of_combat_countdown": "脱战倒计时（秒）"}
         updates = {key: self._check_basic_uint(source[key], label)
                    for key, label in optional_uint.items() if source.get(key) is not None}
         float_fields = ("current_heat", "last_projectile_fire_rate")
-        self._check_basic_status_fields(source, ("current_health", "reserved"), float_fields)
-        if "current_health" in source:
-            updates["current_health"] = int(source["current_health"])
+        self._check_basic_status_fields(source, ("reserved",), float_fields)
         updates.update({key: float(source[key]) for key in float_fields if key in source})
         optional_bool = {"is_out_of_combat": "脱战状态", "can_remote_heal": "远程回血许可",
                          "can_remote_ammo": "远程补弹许可"}
@@ -1998,15 +2001,13 @@ class StateManager:
         if not 0 <= index < len(self.robot_ids):
             raise ValueError("机器人索引不存在")
         updates = {}
-        for key, array_key, minimum, maximum in (
-            ("health", "robot_health", 0, 4294967295),
-            ("bullets", "robot_bullets", -2147483648, 2147483647),
-        ):
-            if key in payload:
-                value = int(payload[key])
-                if value != payload[key] or not minimum <= value <= maximum:
-                    raise ValueError(f"{key} 不在协议整数范围内")
-                updates[array_key] = value
+        if "health" in payload:
+            updates["robot_health"] = self._check_basic_uint(payload["health"], "当前血量")
+        if "bullets" in payload:
+            value = int(payload["bullets"])
+            if value != payload["bullets"] or not -2147483648 <= value <= 2147483647:
+                raise ValueError("bullets 不在协议整数范围内")
+            updates["robot_bullets"] = value
         if "heat" in payload:
             value = float(payload["heat"])
             if not math.isfinite(value) or not 0 <= value <= 3.4028234663852886e38:
@@ -2015,7 +2016,8 @@ class StateManager:
         with self.lock:
             for key, value in updates.items():
                 self.global_unit_status[key][index] = value
-            self.global_unit_status["robot_heat_manual_hold"][index] = True
+            if "robot_heat" in updates:
+                self.global_unit_status["robot_heat_manual_hold"][index] = True
             self._sync_basic_robot_locked()
 
     def set_logistics_protocol_state(
@@ -3115,7 +3117,10 @@ class StateManager:
             return {
                 "gameStatus": game_status_payload,
                 "globalLogisticsStatus": logistics_payload,
-                "globalUnitStatus": self.global_unit_status.copy(),
+                # Detach per-robot arrays before releasing the lock. A later edit
+                # must not change the team HP in a snapshot awaiting publication.
+                "globalUnitStatus": {key: value.copy() if isinstance(value, list) else value
+                                     for key, value in self.global_unit_status.items()},
                 "refereeInfo": dict(self.referee_info),
                 "refereeInfoByTeam": {
                     team_name: dict(info)
