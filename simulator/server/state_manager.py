@@ -22,6 +22,8 @@ import math
 import re
 import struct
 from datetime import datetime
+from uuid import uuid4
+from .rune_scenario import RuneScenario
 from .rune_result import rune_metrics
 
 class StateManager:
@@ -289,6 +291,7 @@ class StateManager:
         }
 
     def _reset_rune_states(self):
+        self._clear_rune_scenario_locked()
         self.pending_rune_results = {}
         self.referee_info_by_team = {
             team: self._create_rune_state() for team in self.TEAM_NAMES
@@ -661,6 +664,8 @@ class StateManager:
         self._stop_event.set()
         if self._worker is not None and self._worker is not threading.current_thread():
             self._worker.join(timeout=2)
+        with self.lock:
+            self._clear_rune_scenario_locked()
         self.log("System", "Simulation Stopped")
 
     def _update_loop(self):
@@ -712,6 +717,7 @@ class StateManager:
                             self.pending_game_result_reason = "比赛时间结束"
                             self.pending_game_result_end_reason = 1
                             self._enqueue_game_result()
+                    self._sync_rune_clock_locked()
 
                 # 热量自动冷却：统一 30/s
                 try:
@@ -930,12 +936,16 @@ class StateManager:
 
     def skip_to_battle(self):
         with self.lock:
-            previous_stage = int(self.game_status.get("current_stage", 0))
-            self.game_status["current_stage"] = 4
-            self.game_status["stage_countdown_sec"] = 420
-            self.game_status["stage_elapsed_sec"] = 0
-            self.game_status["is_paused"] = False
-            self.log("Referee", f"Skip to battle stage: {previous_stage} -> 4")
+            self._skip_to_battle_locked()
+
+    def _skip_to_battle_locked(self):
+        previous_stage = int(self.game_status.get("current_stage", 0))
+        self.game_status["current_stage"] = 4
+        self.game_status["stage_countdown_sec"] = 420
+        self.game_status["stage_elapsed_sec"] = 0
+        self.game_status["is_paused"] = False
+        self._sync_rune_clock_locked()
+        self.log("Referee", f"Skip to battle stage: {previous_stage} -> 4")
 
     def _reset_game_state(self, reset_series_score=True):
         """重置比赛状态到初始值"""
@@ -1709,6 +1719,7 @@ class StateManager:
             self.game_status["stage_countdown_sec"] = 0
             self.game_status["stage_elapsed_sec"] = 0
             self.game_status["is_paused"] = False
+            self._sync_rune_clock_locked()
             self.pending_game_result_reason = "裁判手动结束比赛"
             self.pending_game_result_end_reason = 1
             self.log("Referee", "比赛结束，进入结算阶段 (Stage 5)")
@@ -1970,6 +1981,7 @@ class StateManager:
                     self.pending_game_result_end_reason = 255
                     self._game_result_enqueued = False
 
+            self._sync_rune_clock_locked()
             self.log(
                 "Referee",
                 f"Set MatchStage: {previous_stage} -> {next_stage}, countdown={next_countdown}",
@@ -1993,6 +2005,7 @@ class StateManager:
         with self.lock:
             self.game_status.update(updates)
             self.game_status["is_paused"] = self._normalize_robot_status_bool(payload.get("is_paused"), True)
+            self._sync_rune_clock_locked()
             self.log("Referee", "Set RM27 base GameStatus fixture")
 
     def set_basic_robot_values(self, robot_index, payload):
@@ -2078,6 +2091,7 @@ class StateManager:
             if current_stage == 4:
                 self.game_status["stage_elapsed_sec"] = max(0, 420 - next_value)
 
+            self._sync_rune_clock_locked()
             self.log("Referee", f"Set Stage Countdown: {previous} -> {next_value}")
 
     def set_base_protocol_state(self, team, status, shield, *, expected_round, expected_robot_id, notify_opened):
@@ -2321,8 +2335,95 @@ class StateManager:
             )
             return True
 
+    def _clear_rune_scenario_locked(self):
+        self._rune_scenario = None
+        self._scenario_team = "red"
+        self._rune_generation = uuid4().hex
+
+    def _sync_rune_clock_locked(self):
+        if self._rune_scenario is None:
+            return
+        status = self.game_status
+        if status["current_stage"] != 4 or self._match_simulation_clock_active:
+            self._clear_rune_scenario_locked()
+            return
+        elapsed = status["stage_elapsed_sec"]
+        if type(elapsed) is not int or not 0 <= elapsed < 2**31:
+            # Signed GameStatus fixtures may carry a negative elapsed time.
+            self._rune_scenario = RuneScenario()
+            return
+        self._rune_scenario.advance(status["current_round"], elapsed)
+
+    def _check_scenario_request_locked(self, expected_round, expected_generation):
+        if (type(expected_round) is not int or expected_round != self.game_status["current_round"]
+                or not isinstance(expected_generation, str) or expected_generation != self._rune_generation):
+            raise ValueError("局次或机关场景已变化，请核对后重试")
+
+    def begin_rune_scenario(self, *, expected_round, expected_generation):
+        """Enter a fresh simulated battle. Keep manual readings separate."""
+        with self.lock:
+            self._check_scenario_request_locked(expected_round, expected_generation)
+            if self._match_simulation_clock_active:
+                raise ValueError("请先停止一键赛事演示")
+            if self._rune_scenario is not None or self.game_status["current_stage"] not in (0, 1, 2, 3):
+                raise ValueError("仅可在赛前开启机关场景")
+            if self.pending_rune_results:
+                raise ValueError("请先处理待补发的机关通知")
+            self._skip_to_battle_locked()
+            self._rune_scenario = RuneScenario.from_start(expected_round)
+            self._rune_generation = uuid4().hex
+
+    def start_scenario_rune(self, rune_type, team, *, expected_round, expected_generation):
+        with self.lock:
+            self._check_scenario_request_locked(expected_round, expected_generation)
+            scene = self._rune_scenario
+            if scene is None:
+                raise ValueError("请先开启机关场景")
+            if not scene.start(team, rune_type, expected_round):
+                if scene.status(team) is None:
+                    raise ValueError("机关状态未知，请退出后从新开局重新验证")
+                if rune_type != scene.rune_type:
+                    raise ValueError("机关时段已变化，请重新选择")
+                if scene.status(team) != 1:
+                    raise ValueError("该方机关正在激活或已激活")
+                raise ValueError("该方本阶段的机关机会已耗尽")
+            self._scenario_team = team
+
+    def end_rune_scenario(self, *, expected_round, expected_generation):
+        with self.lock:
+            self._check_scenario_request_locked(expected_round, expected_generation)
+            if self._rune_scenario is None:
+                raise ValueError("机关场景尚未开启")
+            self._clear_rune_scenario_locked()
+
+    def _rune_scenario_snapshot_locked(self):
+        scene = self._rune_scenario
+        return {
+            "active": scene is not None,
+            "generation": self._rune_generation,
+            "rune_type": scene.rune_type if scene else None,
+            "remaining": {team: scene.remaining(team) if scene else None for team in self.TEAM_NAMES},
+        }
+
+    def _rune_reading_locked(self, team):
+        scene = self._rune_scenario
+        if scene is None:
+            return dict(self.referee_info_by_team.get(team, self._create_rune_state()))
+        reading = self._create_rune_state()
+        reading["rune_status"] = scene.status(team)
+        if reading["rune_status"] is None:
+            reading.update(activated_arms=None, average_rings=None)
+        elif reading["rune_status"] == 2:
+            reading["last_rune_activation"] = self._rune_type_label(scene.rune_type)
+        return reading
+
+    def _require_manual_rune_locked(self):
+        if self._rune_scenario is not None:
+            raise ValueError("请先退出隔离机关场景，再编辑手动样本")
+
     def activate_rune(self, rune_type=None, team="red"):
         with self.lock:
+            self._require_manual_rune_locked()
             team_name = self._normalize_team(team)
             rune_status = self.referee_info_by_team.setdefault(
                 team_name, self._create_rune_state()
@@ -2351,6 +2452,7 @@ class StateManager:
 
     def set_rune_metrics(self, activated_arms, average_rings, team, *, expected_round=None):
         with self.lock:
+            self._require_manual_rune_locked()
             if expected_round is not None and self.game_status["current_round"] != expected_round:
                 raise ValueError("局次已变化，请重新填写机关数据")
             team_name = self._normalize_team(team)
@@ -2373,6 +2475,7 @@ class StateManager:
 
     def finish_activate_rune(self, rune_type, team, *, expected_round=None, arms=None, rings=None, publish=None):
         with self.lock:
+            self._require_manual_rune_locked()
             if expected_round is not None and self.game_status["current_round"] != expected_round:
                 raise ValueError("局次已变化，请核对后重新完成激活")
             team_name = self._normalize_team(team)
@@ -2427,6 +2530,7 @@ class StateManager:
 
     def reset_activate_rune(self, rune_type=None, team="red"):
         with self.lock:
+            self._require_manual_rune_locked()
             team_name = self._normalize_team(team)
             rune_status = self.referee_info_by_team.setdefault(
                 team_name, self._create_rune_state()
@@ -2449,10 +2553,8 @@ class StateManager:
 
     def get_rune_status(self, team=None):
         with self.lock:
-            team_name = self._normalize_team(team or self.active_rune_team)
-            return dict(
-                self.referee_info_by_team.get(team_name, self._create_rune_state())
-            )
+            selected = self._scenario_team if self._rune_scenario else self.active_rune_team
+            return self._rune_reading_locked(self._normalize_team(team or selected))
 
     def get_events(self):
         with self.lock:
@@ -2619,8 +2721,11 @@ class StateManager:
             self._match_simulation_clock_active = engine_state in ("running", "paused")
             if engine_state == "paused":
                 self.game_status["is_paused"] = True
-            elif engine_state in ("running", "completed", "stopped", "idle"):
+            elif engine_state == "running" or (
+                self._rune_scenario is None and engine_state in ("completed", "stopped", "idle")
+            ):
                 self.game_status["is_paused"] = False
+            self._sync_rune_clock_locked()
 
     def reset_match_simulation(self):
         """开始新一轮可重复演示前重置可变比赛数据。"""
@@ -2655,6 +2760,8 @@ class StateManager:
     ):
         """原子应用演示帧，返回局次与本帧实际触发的 RM27 通知。"""
         with self.lock:
+            if self._rune_scenario is not None:
+                raise ValueError("请先退出隔离机关场景，再应用赛事演示帧")
             if positions is not None:
                 if len(positions) != len(robot_indices):
                     raise ValueError("simulation position count does not match robot count")
@@ -3114,6 +3221,7 @@ class StateManager:
             # Web 管理端仍消费 gameStatus.red_economy/blue_economy，先保留兼容导出。
             game_status_payload.update(logistics_payload)
             mechanism = self.mechanism_samples_by_team.get(self._current_team_name())
+            selected_rune = self._scenario_team if self._rune_scenario else self.active_rune_team
             return {
                 "gameStatus": game_status_payload,
                 "globalLogisticsStatus": logistics_payload,
@@ -3121,12 +3229,14 @@ class StateManager:
                 # must not change the team HP in a snapshot awaiting publication.
                 "globalUnitStatus": {key: value.copy() if isinstance(value, list) else value
                                      for key, value in self.global_unit_status.items()},
-                "refereeInfo": dict(self.referee_info),
+                "runeScenario": self._rune_scenario_snapshot_locked(),
+                "refereeInfo": (self._rune_reading_locked(selected_rune) if self._rune_scenario
+                                else dict(self.referee_info)),
                 "refereeInfoByTeam": {
-                    team_name: dict(info)
-                    for team_name, info in self.referee_info_by_team.items()
+                    team: self._rune_reading_locked(team)
+                    for team in self.referee_info_by_team
                 },
-                "selectedRuneTeam": str(self.active_rune_team),
+                "selectedRuneTeam": selected_rune,
                 "airSupport": dict(self.air_support),
                 "techCoreMotionState": self.tech_core_motion_state.copy(),
                 "deployModeStatus": int(
