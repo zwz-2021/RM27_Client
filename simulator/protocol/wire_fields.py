@@ -1,11 +1,12 @@
-"""Read each occurrence of known uint32 and bytes fields in a flat RM27 message."""
+"""Read each occurrence of known uint32, float and bytes fields in a flat RM27 message."""
 
 from collections.abc import Iterator
+import struct
 
 from google.protobuf.descriptor import Descriptor, FieldDescriptor
 
 
-def known_fields(payload: bytes, descriptor: Descriptor) -> Iterator[tuple[FieldDescriptor, int | memoryview]]:
+def known_fields(payload: bytes, descriptor: Descriptor) -> Iterator[tuple[FieldDescriptor, int | float | memoryview]]:
     """Validate the framing as we go. Callers must exhaust the stream before using the result."""
     name = descriptor.name
     if not isinstance(payload, (bytes, bytearray)) or len(payload) > 1024 * 1024:
@@ -36,6 +37,11 @@ def known_fields(payload: bytes, descriptor: Descriptor) -> Iterator[tuple[Field
         if item is not None:
             if item.type == item.TYPE_UINT32 and kind == 0:
                 yield item, varint()
+            elif item.type == item.TYPE_FLOAT and kind == 5:
+                if len(payload) - offset < 4:
+                    raise ValueError(f"{name}.{item.name} 单精度字段不完整")
+                yield item, struct.unpack_from("<f", payload, offset)[0]
+                offset += 4
             elif item.type == item.TYPE_BYTES and kind == 2:
                 size = varint(5)
                 if size > len(payload) - offset:

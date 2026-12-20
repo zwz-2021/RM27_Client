@@ -2,6 +2,7 @@
 
 #include "domain/BasicData.h"
 #include "domain/CustomControl.h"
+#include "domain/MapClickCmd.h"
 
 #include <QByteArray>
 #include <QString>
@@ -44,6 +45,17 @@ struct CustomControlDecodeResult {
 
 EncodeResult encodeCustomControl(const std::optional<QByteArray> &data);
 CustomControlDecodeResult decodeCustomControl(const QByteArray &payload);
+
+// §2.2.18. Offline wire layout only. Seat policy and click intervals are separate.
+inline constexpr TopicContract mapClickCmdContract{"MapClickCmd", 0, 1};
+
+struct MapClickCmdDecodeResult {
+    std::optional<domain::MapClickCmd> command;
+    QString error;
+};
+
+EncodeResult encodeMapClickCmd(const domain::MapClickCmd &command);
+MapClickCmdDecodeResult decodeMapClickCmd(const QByteArray &payload);
 
 // Triggered uplink, 10 Hz maximum. Kept out of the downlink contract table.
 inline constexpr TopicContract runeActivateCommandContract{"RuneActivateCommand", 10, 1};

@@ -468,6 +468,11 @@ QString validate(const domain::BasicMessage &message)
     }, message);
 }
 
+QString mapClickCmdLengthError()
+{
+    return QStringLiteral("MapClickCmd.robot_id 必须为 %1 字节。").arg(domain::MapClickCmd::recipientBytes);
+}
+
 QString customControlLengthError()
 {
     return QStringLiteral("CustomControl.data 不得超过 %1 字节。").arg(customControlMaxDataBytes);
@@ -545,12 +550,16 @@ QString validateWireFields(QByteArrayView payload, const google::protobuf::Descr
             continue;
         }
         // Check each occurrence, including values that a later field replaces.
-        if (&message == wire::CustomControl::descriptor()) {
+        if (descriptor->type() == google::protobuf::FieldDescriptor::TYPE_BYTES) {
             if (wireType != WireFormatLite::WIRETYPE_LENGTH_DELIMITED)
-                return QStringLiteral("CustomControl.data 应为字节字段。");
+                return QStringLiteral("%1.%2 应为字节字段。")
+                    .arg(QString::fromStdString(message.name()), QString::fromStdString(descriptor->name()));
             int size = 0;
             if (!readLength(size)) return malformed();
-            if (size > customControlMaxDataBytes) return customControlLengthError();
+            if (&message == wire::MapClickCmd::descriptor() && size != domain::MapClickCmd::recipientBytes)
+                return mapClickCmdLengthError();
+            if (&message == wire::CustomControl::descriptor() && size > customControlMaxDataBytes)
+                return customControlLengthError();
             if (!input.Skip(size)) return malformed();
             continue;
         }
@@ -655,6 +664,51 @@ CustomControlDecodeResult decodeCustomControl(const QByteArray &payload)
         return {std::nullopt, QStringLiteral("CustomControl Protobuf 负载不完整或格式错误。")};
     if (!request.has_data()) return {std::nullopt, {}};
     return {QByteArray::fromStdString(request.data()), {}};
+}
+
+EncodeResult encodeMapClickCmd(const domain::MapClickCmd &command)
+{
+    if (command.robot_id && command.robot_id->size() != domain::MapClickCmd::recipientBytes)
+        return {{}, {}, mapClickCmdLengthError()};
+    if ((command.map_x && !std::isfinite(*command.map_x)) || (command.map_y && !std::isfinite(*command.map_y)))
+        return {{}, {}, QStringLiteral("MapClickCmd 的地图坐标必须为有限数值。")};
+
+    wire::MapClickCmd request;
+    if (command.is_send_all) request.set_is_send_all(*command.is_send_all);
+    if (command.robot_id) request.set_robot_id(*command.robot_id);
+    if (command.mode) request.set_mode(*command.mode);
+    if (command.enemy_id) request.set_enemy_id(*command.enemy_id);
+    if (command.ascii) request.set_ascii(*command.ascii);
+    if (command.type) request.set_type(*command.type);
+    if (command.map_x) request.set_map_x(*command.map_x);
+    if (command.map_y) request.set_map_y(*command.map_y);
+    std::string bytes;
+    if (!request.SerializeToString(&bytes))
+        return {{}, {}, QStringLiteral("MapClickCmd Protobuf 编码失败。")};
+    return {QString::fromLatin1(mapClickCmdContract.name), QByteArray::fromStdString(bytes), {}};
+}
+
+MapClickCmdDecodeResult decodeMapClickCmd(const QByteArray &payload)
+{
+    if (payload.size() > maxLocalPayloadBytes)
+        return {std::nullopt, QStringLiteral("负载超过本地 1 MiB 防护上限。")};
+    using Request = wire::MapClickCmd;
+    const auto error = validateWireFields(payload, *Request::descriptor(),
+        Request::kIsSendAllFieldNumber, Request::kMapYFieldNumber);
+    if (!error.isEmpty()) return {std::nullopt, error};
+    Request request;
+    if (!request.ParseFromArray(payload.constData(), static_cast<int>(payload.size())))
+        return {std::nullopt, QStringLiteral("MapClickCmd Protobuf 负载不完整或格式错误。")};
+    domain::MapClickCmd command;
+    if (request.has_is_send_all()) command.is_send_all = request.is_send_all();
+    if (request.has_robot_id()) command.robot_id = request.robot_id();
+    if (request.has_mode()) command.mode = request.mode();
+    if (request.has_enemy_id()) command.enemy_id = request.enemy_id();
+    if (request.has_ascii()) command.ascii = request.ascii();
+    if (request.has_type()) command.type = request.type();
+    if (request.has_map_x()) command.map_x = request.map_x();
+    if (request.has_map_y()) command.map_y = request.map_y();
+    return {std::move(command), {}};
 }
 
 EncodeResult encodeRuneActivateCommand()

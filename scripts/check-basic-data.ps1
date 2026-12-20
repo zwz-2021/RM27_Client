@@ -29,12 +29,14 @@ try {
     $oldPath = $env:PATH
     try {
         $env:PATH = (Join-Path $qtRoot 'bin') + ";$compilerBin;$oldPath"
-        & $ctest --test-dir $buildDirectory --output-on-failure -R '^(protocol_basic|protocol_custom_control|protocol_rune_activate|protocol_performance_sync)$'
+        & $ctest --test-dir $buildDirectory --output-on-failure -R '^(protocol_basic|protocol_custom_control|protocol_map_click_cmd|protocol_rune_activate|protocol_performance_sync)$'
         if ($LASTEXITCODE -ne 0) { throw 'C++ basic protocol checks failed.' }
         & $python (Join-Path $projectRoot 'tests/check_basic_data.py') --client-check (Join-Path $buildDirectory 'bin/RM27_ProtocolCheck.exe')
         if ($LASTEXITCODE -ne 0) { throw 'Python/C++ basic protocol checks failed.' }
         & $python (Join-Path $projectRoot 'tests/check_custom_control.py') --client-check (Join-Path $buildDirectory 'bin/RM27_CustomControlCheck.exe')
         if ($LASTEXITCODE -ne 0) { throw 'Python/C++ CustomControl checks failed.' }
+        & $python (Join-Path $projectRoot 'tests/check_map_click_cmd.py') --client-check (Join-Path $buildDirectory 'bin/RM27_MapClickCmdCheck.exe')
+        if ($LASTEXITCODE -ne 0) { throw 'Python/C++ MapClickCmd checks failed.' }
         & $python (Join-Path $projectRoot 'tests/check_rune_activate.py') --client-check (Join-Path $buildDirectory 'bin/RM27_RuneActivateCommandCheck.exe')
         if ($LASTEXITCODE -ne 0) { throw 'Python/C++ rune request checks failed.' }
         & $python (Join-Path $projectRoot 'tests/check_performance_sync.py') --client-check (Join-Path $buildDirectory 'bin/RM27_PerformanceSyncCheck.exe')

@@ -28,6 +28,12 @@ if(BUILD_TESTING)
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME protocol_custom_control COMMAND RM27_CustomControlCheck)
 
+    add_executable(RM27_MapClickCmdCheck tests/MapClickCmdCheck.cpp)
+    target_link_libraries(RM27_MapClickCmdCheck PRIVATE rm27_protocol)
+    set_target_properties(RM27_MapClickCmdCheck PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_test(NAME protocol_map_click_cmd COMMAND RM27_MapClickCmdCheck)
+
     add_executable(RM27_RuneActivateCommandCheck tests/RuneActivateCommandCheck.cpp)
     target_link_libraries(RM27_RuneActivateCommandCheck PRIVATE rm27_protocol)
     set_target_properties(RM27_RuneActivateCommandCheck PROPERTIES

@@ -138,6 +138,18 @@ message RobotModuleStatus {
   optional uint32 modular_42mm = 11;
 }
 
+// 2.2.18, PDF 67-68. Triggered terminal request, separate from MapClickInfo.
+message MapClickCmd {
+  optional uint32 is_send_all = 1;
+  optional bytes robot_id = 2;  // Seven recipient bytes including zero padding.
+  optional uint32 mode = 3;     // Marker kind.
+  optional uint32 enemy_id = 4;
+  optional uint32 ascii = 5;
+  optional uint32 type = 6;     // Map or robot.
+  optional float map_x = 7;     // Field metres.
+  optional float map_y = 8;
+}
+
 // 2.2.24, PDF 71. Separate 1 Hz downlink, without a robot ID or round.
 message RobotPerformanceSelectionSync {
   optional uint32 shooter = 1;
