@@ -23,6 +23,7 @@ import re
 import struct
 from datetime import datetime
 from uuid import uuid4
+from .performance_sync import INFANTRY_IDS, checked_performance_sample
 from .rune_scenario import RuneScenario
 from .rune_result import rune_metrics
 
@@ -91,6 +92,7 @@ class StateManager:
         self.pending_outpost_stops = {}
 
         self._reset_rune_states()
+        self._reset_performance_samples_locked()
 
         self.air_support = {
             "red_status": 0,
@@ -1005,6 +1007,7 @@ class StateManager:
         self.global_unit_status["total_damage_red"] = 0
         self.global_unit_status["total_damage_blue"] = 0
         self._reset_rune_states()
+        self._reset_performance_samples_locked()
         self.air_support["red_status"] = 0
         self.air_support["blue_status"] = 0
         self.air_support["red_left_time"] = 30
@@ -1305,6 +1308,26 @@ class StateManager:
                 "sender_id": int(self.robot_path_plan_info["sender_id"]),
             }
 
+    def _reset_performance_samples_locked(self):
+        self._performance_samples = {}
+        self._performance_generation = uuid4().hex
+
+    def set_performance_sample(self, sample, *, expected_robot_id, expected_round, expected_generation):
+        """Replace the selected infantry fixture. None stops it, {} is a valid empty report."""
+        fields = None if sample is None else checked_performance_sample(sample)
+        with self.lock:
+            if type(expected_robot_id) is not int or expected_robot_id not in INFANTRY_IDS:
+                raise ValueError("性能同步仅支持步兵编号 3、4、5、103、104、105")
+            if (expected_robot_id != self.current_robot_id
+                    or type(expected_round) is not int or expected_round != self.game_status["current_round"]
+                    or type(expected_generation) is not str or expected_generation != self._performance_generation):
+                raise ValueError("席位、局次或性能样本已变更，请核对后重试")
+            if fields is None:
+                self._performance_samples.pop(expected_robot_id, None)
+            else:
+                self._performance_samples[expected_robot_id] = fields
+            self._performance_generation = uuid4().hex
+
     def set_robot_performance_selection_sync(
         self, shooter=1, chassis=1, sentry_control=0
     ):
@@ -1354,6 +1377,7 @@ class StateManager:
             raise ValueError("当前基础数据支持的机器人编号中不存在此编号")
         with self.lock:
             if self.current_robot_id != rid:
+                self._performance_generation = uuid4().hex
                 self.life_form_generation += 1
                 self.pending_outpost_stops.clear()
             if (self.current_robot_id >= 100) != (rid >= 100):
@@ -1954,6 +1978,7 @@ class StateManager:
                 self._reset_life_fixtures_locked()
                 self._clear_mechanism_samples_locked()
                 self._reset_rune_states()
+                self._reset_performance_samples_locked()
             self.game_status["current_round"] = next_round
 
             self.log(
@@ -3249,6 +3274,7 @@ class StateManager:
     def get_state(self):
         with self.lock:
             self._sync_basic_robot_locked()
+            performance = self._performance_samples.get(self.current_robot_id)
             logistics_payload = self.global_logistics_status.copy()
             # JSON numbers above 2**53 are lossy in browsers; preserve uint64.
             for team_name in self.TEAM_NAMES:
@@ -3295,6 +3321,8 @@ class StateManager:
                 "robotInjuryStats": {
                     rid: dict(stats) for rid, stats in self.robot_injury_stats.items()
                 },
+                "performanceSample": None if performance is None else performance.copy(),
+                "performanceGeneration": self._performance_generation,
                 "robotPerformanceSelectionSync": dict(
                     self.robot_performance_selection_sync
                 ),
