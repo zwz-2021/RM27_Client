@@ -44,6 +44,7 @@ if TYPE_CHECKING:
 from ..protocol import robomaster_pb2 as pb
 from ..protocol import rm27_base_pb2 as base_pb
 from .custom_control import decode_custom_control
+from .map_click_cmd import decode_map_click_cmd
 from .performance_sync import INFANTRY_IDS, encode_performance_sample
 from .rune_activate_command import encode_rune_activate_command
 from .rune_result import rune_sync_fields, validate_rune_result
@@ -183,11 +184,11 @@ class MQTTPublisher:
                 "MQTTPublisher: 已连接到 "
                 f"{self.broker_host}:{self.broker_port}, current_robot_id={self.current_robot_id}"
             )
-            # 订阅官方 V2.0.0 自定义客户端上行 topic
+            # 每次连接都订阅 RM27 已接入的请求及尚未迁移的工具主题。
             for topic in (
                 "KeyboardMouseControl",
                 "CustomControl",
-                "MapClickInfoNotify",
+                "MapClickCmd",
                 "AssemblyCommand",
                 "RobotPerformanceSelectionCommand",
                 "CommonCommand",
@@ -235,8 +236,31 @@ class MQTTPublisher:
             self.state_manager.activate_rune(team=team, expected_request=context)
         print("MQTTPublisher: 已开始手动机关样本")
 
+    @staticmethod
+    def _receive_map_click_cmd(msg):
+        # This trigger has no sender, round or request ID. A retained replay
+        # is not a new click. Never infer authorization or echo MapClickInfo.
+        if getattr(msg, "retain", False):
+            print("MQTTPublisher: 忽略 MapClickCmd 留存报文")
+            return
+        try:
+            fields = decode_map_click_cmd(msg.payload)
+        except ValueError as exc:
+            print(f"MQTTPublisher: 拒绝 MapClickCmd，{exc}")
+            return
+
+        # Log only present fields in protocol order, including all seven IDs.
+        ordered = {f.name: fields[f.name] for f in base_pb.MapClickCmd.DESCRIPTOR.fields if f.name in fields}
+        if "robot_id" in ordered:
+            ordered["robot_id"] = list(ordered["robot_id"])
+        detail = json.dumps(ordered, separators=(",", ":"), allow_nan=False)
+        print(f"MQTTPublisher: MapClickCmd 格式通过，{detail}")
+
     def _on_message(self, client, userdata, msg):
         """消息接收回调 - 处理客户端发来的控制指令"""
+        if msg.topic == "MapClickCmd":
+            self._receive_map_click_cmd(msg)
+            return
         if msg.topic == "CustomControl":
             # Only inspect the desktop payload. No controller interpretation or robot action.
             try:
@@ -261,7 +285,6 @@ class MQTTPublisher:
 
         if topic not in {
             "KeyboardMouseControl",
-            "MapClickInfoNotify",
             "AssemblyCommand",
             "RobotPerformanceSelectionCommand",
             "CommonCommand",
@@ -291,19 +314,6 @@ class MQTTPublisher:
                 )
             except Exception as e:
                 print(f"MQTTPublisher: KeyboardMouseControl parse error - {e}")
-            return
-
-        if topic == "MapClickInfoNotify":
-            try:
-                map_click = pb.MapClickInfoNotify()
-                map_click.ParseFromString(payload)
-                print(
-                    "MQTTPublisher: MapClickInfoNotify "
-                    f"mode={map_click.mode} type={map_click.type} enemy_id={map_click.enemy_id} "
-                    f"map=({map_click.map_x:.2f},{map_click.map_y:.2f})"
-                )
-            except Exception as e:
-                print(f"MQTTPublisher: MapClickInfoNotify parse error - {e}")
             return
 
         if topic == "AssemblyCommand":
