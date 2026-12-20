@@ -1,6 +1,7 @@
 #pragma once
 
 #include "domain/BasicData.h"
+#include "domain/CustomControl.h"
 
 #include <QByteArray>
 #include <QString>
@@ -34,7 +35,7 @@ EncodeResult encode(const domain::BasicMessage &message);
 
 // §2.2.2. Offline wire contract only. Absence is distinct from an explicit empty block.
 inline constexpr TopicContract customControlContract{"CustomControl", 75, 1};
-inline constexpr qsizetype customControlMaxDataBytes = 60;
+inline constexpr qsizetype customControlMaxDataBytes = domain::customControlMaxDataBytes;
 
 struct CustomControlDecodeResult {
     std::optional<QByteArray> data;

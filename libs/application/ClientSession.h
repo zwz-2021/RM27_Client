@@ -1,5 +1,6 @@
 #pragma once
 
+#include "HeavyControlInput.h"
 #include "IDataSource.h"
 #include "domain/PositionAccess.h"
 #include <QElapsedTimer>
@@ -46,6 +47,7 @@ public:
     void start();
     void stop();
     HeavyControlState heavyControlState() const;
+    HeavyControlInput &heavyControlInput() { return heavyControlInput_; }
     bool requestBusinessAction();
 
 signals:
@@ -66,6 +68,7 @@ private:
     void setActionFeedback(const QString &detail);
 
     IDataSource &source_;
+    HeavyControlInput heavyControlInput_{*this};
     domain::ConnectionState connectionState_ = domain::ConnectionState::Disconnected;
     QString connectionDetail_ = QStringLiteral("数据源尚未启动。");
     domain::ClientSnapshot snapshot_;

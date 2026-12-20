@@ -1,4 +1,5 @@
 #include "ClientApplication.h"
+#include "HeavyControlFocus.h"
 #include "SimulationVideoDecode.h"
 #include "LinkDiagnostics.h"
 
@@ -19,6 +20,7 @@
 #include <QFutureWatcher>
 #include <QtConcurrentRun>
 #include <QGuiApplication>
+#include <QWindow>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
 #include <QStandardPaths>
@@ -228,6 +230,11 @@ int ClientApplication::run(QGuiApplication &app)
         return 1;
     }
 
+    if (result.config && settings.mode != domain::RunMode::Preview
+        && settings.seat == domain::OperatorSeat::Heavy) {
+        if (auto *window = qobject_cast<QWindow *>(engine.rootObjects().constFirst()))
+            bindHeavyControlFocus(app, *window, session);
+    }
     QObject::connect(&app, &QCoreApplication::aboutToQuit,
                      &session, &application::ClientSession::stop);
     if (result.config) {

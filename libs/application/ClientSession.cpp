@@ -68,6 +68,7 @@ ClientSession::ClientSession(IDataSource &source, QObject *parent)
             return;
         }
         connectionState_ = state;
+        if (state != domain::ConnectionState::Connected) heavyControlInput_.clear();
         connectionDetail_ = detail;
         if (state == domain::ConnectionState::RetryWaiting) {
             // The operator's session stays active, but the failed connection's
@@ -128,6 +129,7 @@ void ClientSession::stop()
     freshnessTimer_.stop();
     connectionState_ = domain::ConnectionState::Disconnected;
     connectionDetail_ = QStringLiteral("数据源已停止。");
+    heavyControlInput_.clear();
     source_.stop();
     clearSessionData();
     emit stateChanged();
@@ -136,6 +138,7 @@ void ClientSession::stop()
 quint64 ClientSession::clearSessionData()
 {
     const auto generation = ++dataGeneration_;
+    heavyControlInput_.clear();
     // Finish every state change before notifying synchronous observers.
     const bool notifySnapshot = hasSnapshot_;
     const bool notifyDiagnostic = !diagnostic_.isEmpty();
@@ -160,6 +163,7 @@ void ClientSession::configureIdentity(int robotId, const QString &description, d
 {
     if (active_) return;
     if (robotId_ == robotId && sourceDescription_ == description && seat_ == seat) return;
+    heavyControlInput_.clear();
     robotId_ = robotId;
     sourceDescription_ = description;
     seat_ = seat;
@@ -281,6 +285,10 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
         const qint64 threshold = std::is_same_v<T, domain::GameData>
             || std::is_same_v<T, domain::RobotDynamicData> ? fastSampleMs : slowSampleMs;
         const auto save = [&](auto &sample) { sample = {data, ageMs >= threshold, now}; };
+        // A replacement must not bridge a stale gap while the refresh timer
+        // is delayed. Check the old samples before overwriting either one.
+        if constexpr (std::is_same_v<T, domain::GameData> || std::is_same_v<T, domain::RobotStaticData>)
+            heavyControlInput_.revalidate();
         if constexpr (std::is_same_v<T, domain::GameData>) {
             bool roundChanged = false;
             // The round number starts at one. A missing field in a partial
@@ -288,6 +296,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
             if (data.current_round && *data.current_round > 0) {
                 if (lastKnownRound_ && lastKnownRound_ != data.current_round) {
                     roundChanged = true;
+                    heavyControlInput_.clear();
                     selection = {};
                     rune = {};
                     basicState_.globalSpecialMechanism = {};
@@ -299,12 +308,14 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
                 lastKnownRound_ = data.current_round;
             }
             save(basicState_.game);
+            heavyControlInput_.revalidate();
             refreshRune(basicState_, elapsed);
             if (roundChanged) clearEventDiagnostic();
         } else if constexpr (std::is_same_v<T, domain::RobotStaticData>) {
             // Dynamic/global messages have no robot ID. Bind them only after a
             // matching static identity in this session, never infer identity from HP.
             if (data.robot_id != static_cast<std::uint32_t>(robotId_)) {
+                heavyControlInput_.clear();
                 selection = {};
                 rune = {};
                 identityRejected_ = true;
@@ -331,6 +342,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
                     observedDead_ = false;
                 }
                 save(basicState_.robotStatic);
+                heavyControlInput_.revalidate();
                 if (identity.stale) {
                     selection = {};
                     rune = {};
@@ -424,6 +436,7 @@ void ClientSession::refreshFreshness()
     refresh(basicState_.logistics, slowSampleMs);
     refresh(basicState_.globalSpecialMechanism, slowSampleMs);
     refresh(basicState_.robotStatic, slowSampleMs);
+    heavyControlInput_.revalidate();
     refresh(basicState_.robotDynamic, fastSampleMs);
     refresh(basicState_.robotModule, slowSampleMs);
     refresh(basicState_.robotInjury, slowSampleMs);

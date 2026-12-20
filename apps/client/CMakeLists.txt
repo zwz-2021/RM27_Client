@@ -2,6 +2,8 @@ qt_add_executable(RM27_Client WIN32
     main.cpp
     ClientApplication.cpp
     ClientApplication.h
+    HeavyControlFocus.cpp
+    HeavyControlFocus.h
     SimulationVideoDecode.cpp
     SimulationVideoDecode.h
     LinkDiagnostics.cpp
@@ -31,6 +33,18 @@ if(BUILD_TESTING)
     target_link_libraries(RM27_HeavyControlSessionCheck PRIVATE rm27_application)
     set_target_properties(RM27_HeavyControlSessionCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME heavy_control_session COMMAND RM27_HeavyControlSessionCheck)
+
+    add_executable(RM27_HeavyControlInputCheck ../../tests/HeavyControlInputCheck.cpp)
+    target_link_libraries(RM27_HeavyControlInputCheck PRIVATE rm27_application)
+    set_target_properties(RM27_HeavyControlInputCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_test(NAME heavy_control_input COMMAND RM27_HeavyControlInputCheck)
+
+    # Requires an interactive desktop. Run separately from other window checks.
+    add_executable(RM27_HeavyControlFocusCheck ../../tests/HeavyControlFocusCheck.cpp
+        HeavyControlFocus.cpp HeavyControlFocus.h)
+    target_include_directories(RM27_HeavyControlFocusCheck PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(RM27_HeavyControlFocusCheck PRIVATE rm27_application Qt6::Gui Qt6::Test)
+    set_target_properties(RM27_HeavyControlFocusCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
     add_executable(RM27_RuneViewCheck ../../tests/RuneViewCheck.cpp)
     target_link_libraries(RM27_RuneViewCheck PRIVATE rm27_presentation)
