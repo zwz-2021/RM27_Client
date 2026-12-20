@@ -112,6 +112,7 @@ async function operateRune(page, values, capture) {
 }
 
 async function operateForm(page, form, capture, values, mode) {
+    if (form === "rune-live") return require("./rune_live_form.cjs")(page, values, capture);
     if (form === "team-cell") {
         const label = await page.locator(".robot-selector select option:checked").innerText();
         const cell = page.getByLabel(label.trim() + values.label, { exact: true });
@@ -398,6 +399,7 @@ async function run() {
     const browser = await chromium.launch({ channel: "msedge" });
     let page;
     let action = "connecting";
+    let expectedSeat = fields;
     const errors = [];
     const failures = [];
     try {
@@ -415,8 +417,14 @@ async function run() {
         }
 
         const seat = page.locator(".robot-selector select");
-        await seat.selectOption(fields);
-        assert.equal(await seat.inputValue(), fields);
+        async function selectSeat(id) {
+            await seat.selectOption(id);
+            // Wait until the server confirms the selection, not just the local input.
+            await page.locator(".robot-status-card .hint")
+                .filter({ hasText: `当前机器人 ${id}。` }).first().waitFor({ timeout: 10000 });
+            assert.equal(await seat.inputValue(), id);
+        }
+        await selectSeat(fields);
         process.stdout.write("ready\n");
         const requests = require("node:readline").createInterface({ input: process.stdin, crlfDelay: Infinity });
         try {
@@ -424,8 +432,15 @@ async function run() {
                 const request = JSON.parse(line);
                 action = JSON.stringify(request);
                 await page.locator(".connection.active").waitFor();
-                assert.equal(await seat.inputValue(), fields, "Unexpected simulator seat");
-                await operateForm(page, request.form, capture, request.values, "full");
+                assert.equal(await seat.inputValue(), expectedSeat, "Unexpected simulator seat");
+                if (request.form === "seat") {
+                    expectedSeat = String(request.values.to);
+                    await selectSeat(expectedSeat);
+                } else if (request.form === "round") {
+                    await setRound(page, request.values.to, request.values.total);
+                } else {
+                    await operateForm(page, request.form, capture, request.values, "full");
+                }
                 assert.deepEqual(errors, []);
                 process.stdout.write("ok\n");
             }
@@ -434,7 +449,7 @@ async function run() {
         }
     } catch (error) {
         const connection = page && !page.isClosed() ? await page.locator(".connection").allTextContents() : [];
-        console.error(JSON.stringify({ url, action, seat: persistent ? fields : undefined, connection, errors, failures }));
+        console.error(JSON.stringify({ url, action, seat: persistent ? expectedSeat : undefined, connection, errors, failures }));
         throw error;
     } finally {
         try {

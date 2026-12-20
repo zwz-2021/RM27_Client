@@ -185,6 +185,7 @@ ScrollView {
         value: root.viewModel.gameText
         valueObjectName: "gameValue"
         description: root.viewModel.gameSummary
+        summaryObjectName: "gameSummary"
       }
       InfoCard {
         Layout.fillWidth: true

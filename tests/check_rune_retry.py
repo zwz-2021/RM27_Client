@@ -99,8 +99,9 @@ async def verify_seat(robot, current_round, configuration, evidence, url, comman
                 latest = next((case[3] for case in reversed(history) if case[0] == event_id), "")
                 rows[name + "EventStatus"] = r"已收到\Z" if latest else r"未收到\Z"
                 rows[name + "EventSummary"] = exact(latest)
-            return await window.observe(label, connectionValue="^订阅就绪$", identityValue=f"ID {robot} ·",
-                                        RuneStatusSyncStatus="^已收到$", **rows)
+            return await window.observe(label, snapshot_action="runeSnapshot",
+                                        connectionValue="^订阅就绪$", identityValue=f"ID {robot} ·",
+                                        RuneStatusSyncStatus="^已收到$", runeFreshness="^已收到$", **rows)
 
         async def check_step(label, action, feedback, expected=(), *, start=False, arms=7, rings=8.25,
                              fail_event=None, sync=None):

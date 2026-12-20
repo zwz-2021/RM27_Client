@@ -16,10 +16,12 @@ Add-Type -Namespace RM27 -Name PreviewCapture -MemberDefinition @'
     public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
 '@
 
-function Save-PreviewCapture([IntPtr]$Handle, [string]$Destination, [switch]$WholeWindow) {
+function Save-PreviewCapture([IntPtr]$Handle, [string]$Destination, [switch]$WholeWindow,
+                             [string]$Surface = "") {
+    if (-not $Surface -and -not $WholeWindow) { $Surface = "videoPreviewSurface" }
     # UI Automation supplies physical screen coordinates even on a scaled display.
     $oldContext = [RM27.PreviewCapture]::SetThreadDpiAwarenessContext([IntPtr](-4))
-    $window = $graphics = $preview = $null
+    $window = $graphics = $preview = $rect = $null
     try {
         $bounds = New-Object 'RM27.PreviewCapture+Rect'
         $timer = [Diagnostics.Stopwatch]::StartNew()
@@ -31,12 +33,12 @@ function Save-PreviewCapture([IntPtr]$Handle, [string]$Destination, [switch]$Who
             if (-not [RM27.PreviewCapture]::GetWindowRect($Handle, [ref]$bounds)) { throw 'No HWND bounds' }
             $width = $bounds.Right - $bounds.Left
             $height = $bounds.Bottom - $bounds.Top
-            if ($WholeWindow -and -not [RM27.PreviewCapture]::IsIconic($Handle) -and $width -gt 0 -and $height -gt 0) { break }
+            if ($WholeWindow -and -not $Surface -and -not [RM27.PreviewCapture]::IsIconic($Handle) -and $width -gt 0 -and $height -gt 0) { break }
             # Qt can replace or reposition the preview when switching back to the workbench.
             $area = $null
             try {
-                $surface = (Get-Controls)['videoPreviewSurface']
-                if ($surface -and -not $surface.Current.IsOffscreen) { $area = $surface.Current.BoundingRectangle }
+                $element = (Get-Controls)[$Surface]
+                if ($element -and -not $element.Current.IsOffscreen) { $area = $element.Current.BoundingRectangle }
             } catch [System.Windows.Automation.ElementNotAvailableException], [Runtime.InteropServices.COMException] {
                 # Query the replacement element on the next iteration.
             }
@@ -47,7 +49,7 @@ function Save-PreviewCapture([IntPtr]$Handle, [string]$Destination, [switch]$Who
                     $rect.Right -le $width -and $rect.Bottom -le $height) { break }
             }
             if ($timer.Elapsed.TotalSeconds -ge 2) {
-                throw "Preview not fully visible in test window: surface='$area', HWND=($($bounds.Left),$($bounds.Top),$width,$height)."
+                throw "$Surface not fully visible in test window: surface='$area', HWND=($($bounds.Left),$($bounds.Top),$width,$height)."
             }
             Start-Sleep -Milliseconds 40
         }
@@ -60,7 +62,9 @@ function Save-PreviewCapture([IntPtr]$Handle, [string]$Destination, [switch]$Who
 
         if ($WholeWindow) {
             $window.Save($Destination, [Drawing.Imaging.ImageFormat]::Png)
-            return @{ width = $width; height = $height }
+            $result = @{ width = $width; height = $height }
+            if ($rect) { $result.viewport = @($rect.X, $rect.Y, $rect.Width, $rect.Height) }
+            return $result
         }
         try { $preview = $window.Clone($rect, $window.PixelFormat) }
         catch { throw "Preview capture failed for $rect on ${width}x${height}: $($_.Exception.Message)" }

@@ -34,10 +34,10 @@ class Window:
         await self.process.stdin.drain()
         return await self.reply()
 
-    async def observe(self, description, **patterns):
+    async def observe(self, description, *, snapshot_action="snapshot", **patterns):
         start = time.monotonic()
         while True:
-            view = await self.action("snapshot")
+            view = await self.action(snapshot_action)
             # Qt may rebuild a delegate between UI Automation enumeration and
             # reading its Name. A transient null is not an observed value.
             if all(re.search(pattern, view.get(key) or "") for key, pattern in patterns.items()):
