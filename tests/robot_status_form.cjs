@@ -70,6 +70,14 @@ async function operateRune(page, values, capture) {
         await card.getByLabel(values.team === "red" ? "红方" : "蓝方", { exact: true }).check();
     }
     await card.getByLabel(values.size === 1 ? "小能量机关" : "大能量机关", { exact: true }).check();
+    if (values.action === "start" || values.action === "reset") {
+        const start = values.action === "start";
+        await card.getByRole("button", { name: start ? "能量机关激活" : "能量机关重置", exact: true }).click();
+        await card.getByRole("status").filter({ hasText: values.feedback }).waitFor();
+        await card.locator(".rune-status-badge").filter({ hasText: start ? "正在激活" : "未激活" }).waitFor();
+        await card.screenshot({ path: screenshot });
+        return;
+    }
     if (!["repeat", "idle"].includes(values.action)) {
         if (values.start || ["edit", "invalid"].includes(values.action) || values.size === 1) {
             await card.getByRole("button", { name: "能量机关激活", exact: true }).click();

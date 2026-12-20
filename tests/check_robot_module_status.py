@@ -45,7 +45,7 @@ def literal(values):
 
 
 @asynccontextmanager
-async def console_service(mqtt_port):
+async def console_service(mqtt_port, *, include_app=False):
     with socket.socket() as listener, requests.Session() as http:
         listener.bind(('127.0.0.1', 0))
         listener.listen()
@@ -78,7 +78,10 @@ async def console_service(mqtt_port):
                 response.raise_for_status()
                 return response.json()
 
-            yield url, command, state
+            if include_app:
+                yield url, command, state, app
+            else:
+                yield url, command, state
         finally:
             if console.connected:
                 await asyncio.to_thread(console.disconnect)

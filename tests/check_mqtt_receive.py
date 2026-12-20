@@ -273,16 +273,20 @@ def exercise_console(executable, evidence, base_url, port, cycles):
             require(get_state()["globalLogisticsStatus"][f"{team}_total_economy_obtained"] == TOTAL_ECONOMY,
                     "Console JSON lost uint64 decimal precision")
             seat = "infantry" if team == "blue" else None
+            subscribed = receive_topics(robot_id, seat)
+            periodic = INFANTRY_PERIODIC_TOPICS if seat else PERIODIC_TOPICS
             with QtProbe(executable, evidence, f"qt-{team}", port, robot_id, screenshot=True, seat=seat) as qt:
                 qt.wait(lambda s: s["subscriptionsReady"] and s["receivedRobotId"] == robot_id,
                         "matching identity before triggering an event")
                 command("send_event", event_id=5, param="1", expected_round=state["gameStatus"]["current_round"])
                 sample = qt.wait(
-                    lambda s: s["subscriptionsReady"] and set(s["topics"]) == TOPICS
+                    lambda s: s["subscriptionsReady"] and set(s["topics"]) == subscribed
                     and s["receivedRobotId"] == robot_id and s["health"] == "321"
                     and s["totalEconomy"] == TOTAL_ECONOMY,
                     f"periodic data and the triggered event visible in Qt ({team})")
                 require(sample["qmlLoaded"], "Qt probe did not load production QML")
+                require(sample["rune"] == ({"rune_status": 1, "activated_arms": 0, "average_rings": 0} if seat else None),
+                        f"{team}: unexpected periodic rune reading for seat {seat!r}")
                 require(sample["qmlHealth"] == "321", "Actual QML HP label does not show 321")
                 require(TOTAL_ECONOMY in sample["ui"]["logistics"],
                         "Visible logistics text lost uint64 decimal precision")
@@ -291,15 +295,15 @@ def exercise_console(executable, evidence, base_url, port, cycles):
                         "Qt lost signed game time or pause state")
                 require(sample["unitHealth"][1] == 321 and sample["unitBullets"][2] == -7,
                         "Qt global array mapping differs from wire")
-                checks.append(f"{team}: console -> broker -> Qt/QML HP 321 and all ten topics")
+                checks.append(f"{team}: console -> broker -> Qt/QML HP 321 and all {len(subscribed)} topics")
                 require(sample["qmlSeat"] == (INFANTRY_LABEL if seat else UNSPECIFIED_LABEL)
                         and sample["actionAvailable"] == bool(seat),
                         "QML seat or action visibility differs from the explicit configuration")
                 if seat:
                     qt.blur_with_input()
                     command("set_basic_robot_values", robot_index=index, health=323)
-                    qt.wait(lambda s: s["qmlHealth"] == "323" and s["peerFocused"] and set(s["topics"]) == TOPICS,
-                            "ten-topic receiving continues while product window is unfocused")
+                    qt.wait(lambda s: s["qmlHealth"] == "323" and s["peerFocused"] and set(s["topics"]) == subscribed,
+                            "infantry receiving continues while product window is unfocused")
                     qt.perform("focus", lambda s: s["windowFocused"] and not s["peerFocused"],
                                "focus returns to product window")
                 else:
@@ -317,7 +321,7 @@ def exercise_console(executable, evidence, base_url, port, cycles):
                         qt.stop()
                     checks.append(f"{cycles} start/stop cycles; each stop cleared transport/data")
                 seq = qt.command("start")
-                qt.wait(lambda s: s["health"] == "322" and set(s["topics"]) == PERIODIC_TOPICS,
+                qt.wait(lambda s: s["health"] == "322" and set(s["topics"]) == periodic,
                         "periodic data resumes after restart without replaying Event", after=seq)
                 qt.stop()
             require((evidence / f"qt-{team}.png").is_file(), "Qt did not save its actual QML screenshot")
@@ -655,16 +659,21 @@ class RecoveryPacketLog(BasePlugin):
             row.update(kind="client-puback", id=packet.variable_header.packet_id)
         else:
             return
-        self.packets.append(row)
+        self._record(row, session, packet)
 
     async def on_mqtt_packet_sent(self, *, packet, session=None):
         from amqtt.mqtt.packet import PUBLISH, SUBACK
+        row = {"at": time.monotonic(), "clientId": session.client_id if session else None}
         if packet.fixed_header.packet_type == SUBACK:
-            self.packets.append({"kind": "suback", "at": time.monotonic(), "clientId": session.client_id,
-                                 "id": packet.variable_header.packet_id, "codes": packet.payload.return_codes})
+            row.update(kind="suback", id=packet.variable_header.packet_id, codes=packet.payload.return_codes)
         elif packet.fixed_header.packet_type == PUBLISH:
-            self.packets.append({"kind": "broker-publish", "at": time.monotonic(), "clientId": session.client_id,
-                                 "topic": packet.variable_header.topic_name, "hex": packet.payload.data.hex()})
+            row.update(kind="broker-publish", topic=packet.variable_header.topic_name, hex=packet.payload.data.hex())
+        else:
+            return
+        self._record(row, session, packet)
+
+    def _record(self, row, session, packet):
+        self.packets.append(row)
 
 
 async def exercise_recovery(executable, evidence):
@@ -931,8 +940,6 @@ async def run(args, evidence):
     require(all(row["clientId"] for row in broker_packets), "Unattributed packets in broker capture")
     for client_id in ("3", "103"):
         packets = [row for row in broker_packets if row["clientId"] == client_id]
-        # The baseline console publishes only its ten common topics. The
-        # independent AMQTT recovery exercise above also delivers rune data.
         expected = receive_topics(int(client_id), "infantry" if client_id == "103" else None)
         starts = [i for i, row in enumerate(packets) if row["kind"] == "connect"]
         require(starts and starts[0] == 0, f"Client {client_id}: missing CONNECT")
@@ -943,14 +950,14 @@ async def run(args, evidence):
                     and sorted((r["id"], [1]) for r in requests)
                     == sorted((r["id"], r["codes"]) for r in batch if r["kind"] == "suback"),
                     f"Client {client_id}: incorrect seat subscriptions or SUBACKs")
-        require({row["topic"] for row in packets if row["kind"] == "broker-publish"} == TOPICS
+        require({row["topic"] for row in packets if row["kind"] == "broker-publish"} == expected
                 and any(row["kind"] == "client-puback" for row in packets)
                 and not any(row["kind"] == "client-publish" for row in packets),
-                f"Client {client_id}: expected ten-topic receiving, PUBACK and zero business PUBLISH")
-    require(TOPICS.issubset({row["topic"] for row in broker_packets if row["kind"] == "client-publish"
+                f"Client {client_id}: expected all seat topics, PUBACK and zero business PUBLISH")
+    require(INFANTRY_TOPICS.issubset({row["topic"] for row in broker_packets if row["kind"] == "client-publish"
                              and row["clientId"] == f"rm27_simulator_{os.getpid()}"}),
             "Broker capture did not distinguish actual simulator publications from Qt connections")
-    checks.append("simulator published all ten topics; client IDs 3/103 received and acknowledged, "
+    checks.append("simulator published common and infantry topics; client IDs 3/103 received and acknowledged, "
                   "both sent zero business PUBLISH; blue infantry HP remained live while unfocused")
     runtime = application.fastapi_app.state.simulator
     for component in (runtime.state_manager, runtime.mqtt_publisher,

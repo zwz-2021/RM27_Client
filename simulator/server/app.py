@@ -670,12 +670,9 @@ def create_app(args):
                 getattr(state_manager, "current_robot_id", args.current_robot_id)
                 or args.current_robot_id
             )
-            try:
-                robot_id = int(data.get("robot_id", args.current_robot_id))
-            except Exception:
-                robot_id = int(args.current_robot_id)
-            if state_manager.robot_ids and robot_id not in state_manager.robot_ids:
-                robot_id = state_manager.robot_ids[0]
+            robot_id = data.get("robot_id")
+            if type(robot_id) is not int or robot_id not in state_manager.robot_ids:
+                raise ValueError("请从当前机器人列表中选择有效的整数编号")
             simulation_status = match_simulation_engine.get_status()
             crosses_team = (previous_robot_id >= 100) != (robot_id >= 100)
             if crosses_team and simulation_status.get("status") in ("running", "paused"):

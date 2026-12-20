@@ -84,6 +84,10 @@ async function run() {
         page = await browser.newPage({ locale: "zh-CN", baseURL: url, viewport: { width: 1280, height: 900 } });
         page.setDefaultTimeout(10000);
         page.on("pageerror", error => errors.push(error.message));
+        // A damaged saved selection must not silently become an infantry seat.
+        await page.addInitScript(() => {
+            if (!localStorage.getItem("currentRobotId")) localStorage.setItem("currentRobotId", "103.9");
+        });
         await page.goto(url);
         const online = page.locator(".connection.active");
         await online.waitFor();
@@ -139,6 +143,7 @@ async function run() {
         await card.getByLabel("大能量机关", { exact: true }).check();
         await manual.click();
         await card.locator(".rune-status-badge").filter({ hasText: "正在激活" }).waitFor();
+        assert.equal((await state()).currentRobotId, 1);
         const arms = card.locator("#rune-activated-arms");
         const rings = card.locator("#rune-average-rings");
         await arms.fill("4");

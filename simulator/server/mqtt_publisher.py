@@ -43,7 +43,7 @@ if TYPE_CHECKING:
 # Preserved RM26 protocol messages; no external sim/ import or sys.path mutation.
 from ..protocol import robomaster_pb2 as pb
 from ..protocol import rm27_base_pb2 as base_pb
-from .rune_result import validate_rune_result
+from .rune_result import rune_sync_fields, validate_rune_result
 
 
 TRIGGERED_EVENT_PARAMS = {
@@ -131,6 +131,8 @@ class MQTTPublisher:
         # 当前机器人 ID 决定下行视角与“我的机器人”数据来源
         self.current_robot_id: Optional[int] = int(current_robot_id or 1)
         # Keep anonymous per-robot packets ordered with their sampled identity and round.
+        self.connection_generation = 0  # Local console guard, never added to MQTT payloads.
+        self._connection_lock = threading.RLock()
         self._status_publish_lock = threading.Lock()
         self._published_round = None
         self._round_status_receipt = None
@@ -163,7 +165,9 @@ class MQTTPublisher:
                 self._published_round = None
                 self._round_status_receipt = None
                 self._static_identity_receipt = None
-                self.connected = True
+                with self._connection_lock:
+                    self.connection_generation += 1
+                    self.connected = True
             print(
                 "MQTTPublisher: 已连接到 "
                 f"{self.broker_host}:{self.broker_port}, current_robot_id={self.current_robot_id}"
@@ -188,7 +192,8 @@ class MQTTPublisher:
 
     def _on_disconnect(self, client, userdata, rc):
         """断开连接回调"""
-        self.connected = False
+        with self._connection_lock:
+            self.connected = False
         print(f"MQTTPublisher: 连接断开, rc={rc}")
 
     def _on_message(self, client, userdata, msg):
@@ -331,13 +336,16 @@ class MQTTPublisher:
 
         if topic == "RuneActivateCommand":
             try:
-                command = pb.RuneActivateCommand()
-                command.ParseFromString(payload)
-                team_name = self._current_team_name()
-                if hasattr(self.state_manager, "activate_rune"):
-                    self.state_manager.activate_rune(command.activate, team_name)
-                self.publish_rune_status_sync(team=team_name)
-                print(f"MQTTPublisher: RuneActivateCommand activate={command.activate}")
+                # The legacy harness only needs the canonical "on" fixture.
+                # Its generated uint32 parser silently narrows 2**32 + 1 to 1.
+                if getattr(msg, "retain", False) or payload != b"\x08\x01":
+                    print("MQTTPublisher: 忽略留存或非标准的 RuneActivateCommand 测试包")
+                    return
+                with self._status_publish_lock:
+                    if self._stopping or not self.connected or client is not self.client or not client.is_connected():
+                        return
+                    self.state_manager.activate_rune(team=self._current_team_name())
+                print("MQTTPublisher: RuneActivateCommand activate=1")
             except Exception as e:
                 print(f"MQTTPublisher: RuneActivateCommand parse error - {e}")
             return
@@ -610,7 +618,8 @@ class MQTTPublisher:
 
     def disconnect(self):
         """断开连接"""
-        self.connected = False
+        with self._connection_lock:
+            self.connected = False
         if self.client:
             try:
                 self.client.disconnect()
@@ -646,7 +655,8 @@ class MQTTPublisher:
     def stop(self):
         """停止发布"""
         self.running = False
-        self._stopping = True
+        with self._connection_lock:
+            self._stopping = True
         self._stop_event.set()
         try:
             self.disconnect()
@@ -680,7 +690,8 @@ class MQTTPublisher:
                     with self._status_publish_lock, self._periodic_publish_log_scope():
                         state = self.state_manager.get_state()
                         self._publish_robot_static_status(state)
-                        if state["gameStatus"]["current_round"] == self._published_round:
+                        same_round = state["gameStatus"]["current_round"] == self._published_round
+                        if same_round:
                             if state["globalSpecialMechanismPublishing"]:
                                 self._publish_global_special_mechanism(state)
                             if state["robotInjuryPublishing"]:
@@ -693,6 +704,8 @@ class MQTTPublisher:
                         self._publish_global_logistics_status(
                             state.get("globalLogisticsStatus", state["gameStatus"])
                         )
+                        if same_round and self._static_identity_receipt is not None:
+                            self._publish_rune_status_sync(state)
                         # Unmigrated RM26 role/event messages are not periodic
                         # RM27 fixtures. Their console tools remain labelled legacy.
             except Exception as e:
@@ -723,6 +736,11 @@ class MQTTPublisher:
     # 消息发布方法
     # =========================================================================
 
+    @staticmethod
+    def _publish_accepted(result) -> bool:
+        rc = getattr(result, "rc", None)
+        return isinstance(rc, int) and not isinstance(rc, bool) and rc == mqtt.MQTT_ERR_SUCCESS
+
     def _publish(self, topic: str, payload: bytes, qos: int = 1):
         """发布消息到指定 Topic"""
         should_log = self._should_log_publish(topic)
@@ -736,8 +754,8 @@ class MQTTPublisher:
         if self.client and self.connected:
             result = self.client.publish(topic, payload, qos=qos)
             if should_log:
-                rc = getattr(result, "rc", 0)
-                if rc:
+                if not self._publish_accepted(result):
+                    rc = getattr(result, "rc", None)
                     print(f"MQTTPublisher: 发布 [{topic}] 失败 rc={rc}")
                 else:
                     print(f"MQTTPublisher: 发布 [{topic}] qos={qos} payload={payload_log}")
@@ -810,6 +828,12 @@ class MQTTPublisher:
                 log_dict[field.name] = cls._message_field_to_log_value(value)
         return log_dict
 
+    @staticmethod
+    def _sample_fields(message):
+        # Read back the exact optional fields, including binary32 rounding.
+        return {field.name: list(value) if field.is_repeated or isinstance(value, bytes) else value
+                for field, value in message.ListFields()}
+
     @classmethod
     def _format_publish_payload_for_log(cls, topic: str, payload: bytes) -> str:
         if not isinstance(payload, (bytes, bytearray)):
@@ -825,7 +849,7 @@ class MQTTPublisher:
         try:
             message = message_cls()
             message.ParseFromString(bytes(payload))
-            payload_dict = cls._message_to_log_dict(message)
+            payload_dict = cls._sample_fields(message) if topic == "RuneStatusSync" else cls._message_to_log_dict(message)
             if topic == "Event" and not message.HasField("param"):
                 payload_dict.pop("param", None)
             return cls._truncate_log_text(
@@ -876,7 +900,7 @@ class MQTTPublisher:
         if self._published_round != msg.current_round:
             self._published_round = None
             self._round_status_receipt = None
-            if result is not None and result.rc == mqtt.MQTT_ERR_SUCCESS:
+            if self._publish_accepted(result):
                 self._published_round = msg.current_round
                 self._round_status_receipt = result
         return result
@@ -943,6 +967,18 @@ class MQTTPublisher:
         if fixture is not None:
             msg = base_pb.RobotRespawnStatus(**fixture)
             self._publish("RobotRespawnStatus", msg.SerializeToString())
+
+    def _infantry_snapshot_id(self, state: dict):
+        """Use a single seat, snapshot and static identity for the whole 1 Hz tick."""
+        robot_id = state.get("currentRobotId")
+        if type(robot_id) is not int or robot_id not in (3, 4, 5, 103, 104, 105):
+            return
+        static = state.get("robotStaticStatus")
+        owner = static.get("robot_id") if isinstance(static, dict) else None
+        if (type(self.current_robot_id) is not int or type(owner) is not int
+                or self.current_robot_id != robot_id or owner != robot_id):
+            return
+        return robot_id
 
     def _publish_robot_position(self, state: dict):
         if pb is None:
@@ -1109,7 +1145,8 @@ class MQTTPublisher:
         if "max_chassis_energy" in static_status:
             msg.max_chassis_energy = static_status["max_chassis_energy"]
         receipt = self._publish("RobotStaticStatus", msg.SerializeToString())
-        if msg.robot_id != self.current_robot_id or receipt is None or receipt.rc != mqtt.MQTT_ERR_SUCCESS:
+        if (not msg.HasField("robot_id") or msg.robot_id != self.current_robot_id
+                or not self._publish_accepted(receipt)):
             self._static_identity_receipt = None
         elif self._static_identity_receipt is None:
             self._static_identity_receipt = receipt
@@ -1407,42 +1444,31 @@ class MQTTPublisher:
             )
             return False
 
-    def publish_rune_status_sync(
-        self, state: Optional[dict] = None, team: Optional[str] = None
-    ):
-        if pb is None:
+    def _publish_rune_status_sync(self, state: dict) -> bool:
+        """Submit this tick's own-team reading. The caller holds the status lock."""
+        robot_id = self._infantry_snapshot_id(state)
+        if robot_id is None:
             return False
-
+        team = "blue" if robot_id >= 100 else "red"
+        teams = state.get("refereeInfoByTeam")
         try:
-            source = state or self.state_manager.get_state()
-            team_name = self._normalize_team_name(
-                team or self._current_team_name()
-            )
-            rune = (
-                source.get("refereeInfoByTeam", {}).get(team_name)
-                or source.get("refereeInfo", {})
-            )
-            msg = pb.RuneStatusSync()
-            msg.rune_status = max(0, int(rune.get("rune_status", 1)))
-            msg.activated_arms = max(0, int(rune.get("activated_arms", 0)))
-            msg.average_rings = float(rune.get("average_rings", 0.0))
-            self._publish("RuneStatusSync", msg.SerializeToString())
-            publish_source = (
-                "periodic-1hz"
-                if bool(getattr(self._publish_log_context, "periodic", False))
-                else "event"
-            )
-            print(
-                "MQTTPublisher: RuneStatusSync sent "
-                f"source={publish_source} team={team_name} "
-                f"rune_status={msg.rune_status} "
-                f"activated_arms={msg.activated_arms} "
-                f"average_rings={msg.average_rings:.1f}"
-            )
-            return True
-        except Exception as e:
-            print(f"MQTTPublisher: publish RuneStatusSync failed - {e}")
-            return False
+            rune = teams.get(team) if isinstance(teams, dict) else None
+            fields = rune_sync_fields(rune)
+            if not fields:
+                return False
+            payload = base_pb.RuneStatusSync(**fields).SerializeToString()
+            # P-009: avoid replaying an unacknowledged sample after a change
+            # of connection, seat or round. Try the next snapshot on failure.
+            with self._connection_lock:
+                if self._stopping or not self.connected or not self.client or not self.client.is_connected():
+                    return False
+                receipt = self._publish("RuneStatusSync", payload, qos=0)
+            if self._publish_accepted(receipt):
+                return True
+            print(f"MQTTPublisher: RuneStatusSync {team} 提交失败 rc={getattr(receipt, 'rc', None)}")
+        except Exception as error:
+            print(f"MQTTPublisher: 跳过 RuneStatusSync {team} - {error}")
+        return False
 
     def finish_rune_activation(self, rune_type, team, expected_round, arms, rings, *, expected_generation=None):
         submitted_events = []

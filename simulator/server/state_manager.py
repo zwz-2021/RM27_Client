@@ -2449,6 +2449,9 @@ class StateManager:
         with self.lock:
             self._check_manual_rune_locked(expected_round, expected_generation)
             team_name = self._normalize_team(team)
+            # A new start (including the legacy MQTT sample) is not an explicit reset.
+            if team_name in self.pending_rune_results:
+                raise ValueError("请先按原值补发机关激活通知，或明确重置该方机关")
             rune_status = self.referee_info_by_team.setdefault(
                 team_name, self._create_rune_state()
             )
@@ -2456,7 +2459,6 @@ class StateManager:
             rune_label = self._rune_type_label(normalized_rune_type)
             previous_status = int(rune_status.get("rune_status", 1))
             rune_status["rune_status"] = 2
-            self.pending_rune_results.pop(team_name, None)
             rune_status.pop("average_rings_text", None)
             rune_status["activated_arms"] = 0
             rune_status["average_rings"] = 0

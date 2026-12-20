@@ -556,9 +556,8 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor) {
     mounted() {
         // 从 localStorage 读取当前机器人 ID
         const savedRobotId = localStorage.getItem('currentRobotId');
-        if (savedRobotId !== null) {
-            this.currentRobotId = parseInt(savedRobotId) || 1;
-        }
+        const savedSeat = this.robotIds.find(id => String(id) === savedRobotId);
+        if (savedSeat !== undefined) this.currentRobotId = savedSeat;
         this.syncRobotPathPlanEditorFromInfo(this.robotPathPlanInfo);
         this.$nextTick(() => {
             this.initCanvas();

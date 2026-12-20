@@ -1,4 +1,4 @@
-"""AT-025: verify recovery at both large-rune submission steps through Edge, MQTT and Qt."""
+"""AT-025/048: verify periodic readings and event retries through Edge, MQTT and Qt."""
 import argparse
 import asyncio
 from contextlib import AsyncExitStack, contextmanager
@@ -14,13 +14,20 @@ from amqtt.broker import Broker
 import paho.mqtt.client as mqtt
 
 from check_hevc_decode import json_file
-from check_mqtt_receive import ROOT, require
+from check_mqtt_receive import ROOT, RecoveryPacketLog, require
 from check_outpost_event import LARGE_RUNE, ROUND_TWO_RESULT, RUNE_RESULT
 from check_outpost_stopped import simulator_page
 from check_robot_injury import until_packets
 from check_robot_module_status import console_service
 from check_udp_receive import exclusive_udp, open_window
 from simulator.protocol.rm27_base_pb2 import Event
+
+
+class RuneLog(RecoveryPacketLog):
+    def _record(self, row, session, packet):
+        if row["kind"] == "client-publish" and row["topic"] == "RuneStatusSync":
+            row["hex"] = packet.payload.data.hex()
+        super()._record(row, session, packet)
 
 
 class RuneSubmissionFailure:
@@ -92,9 +99,11 @@ async def verify_seat(robot, current_round, configuration, evidence, url, comman
                 latest = next((case[3] for case in reversed(history) if case[0] == event_id), "")
                 rows[name + "EventStatus"] = r"已收到\Z" if latest else r"未收到\Z"
                 rows[name + "EventSummary"] = exact(latest)
-            return await window.observe(label, connectionValue="^订阅就绪$", identityValue=f"ID {robot} ·", **rows)
+            return await window.observe(label, connectionValue="^订阅就绪$", identityValue=f"ID {robot} ·",
+                                        RuneStatusSyncStatus="^已收到$", **rows)
 
-        async def check_step(label, action, feedback, expected=(), *, start=False, arms=7, rings=8.25, fail_event=None):
+        async def check_step(label, action, feedback, expected=(), *, start=False, arms=7, rings=8.25,
+                             fail_event=None, sync=None):
             first = len(packets)
             rejected = failure.count
             if fail_event:
@@ -106,8 +115,24 @@ async def verify_seat(robot, current_round, configuration, evidence, url, comman
                 history.clear()
             await submit("rune", values)
             require(failure.count == rejected + int(fail_event is not None), f"{label}: unexpected injected failure count")
+            if sync:
+                # Wait for the first complete tick after the observed web response.
+                offset = len(packets)
+                async with asyncio.timeout(5):
+                    while True:
+                        row = next((r for r in packets[offset:] if r["kind"] == "client-publish"
+                                    and r["topic"] == "RuneStatusSync"), None)
+                        if row is not None:
+                            require(row["hex"] == sync and row["qos"] == 0 and not row["retain"],
+                                    f"{label}: unexpected periodic reading {row}")
+                            break
+                        await asyncio.sleep(.025)
             # A later periodic packet from the same simulator on this connection bounds the observation.
             await until_packets(packets, len(packets), "GameStatus", lambda _: True, client_id=client_id)
+            if sync:
+                delivered = next((r for r in packets[offset:] if r["kind"] == "broker-publish"
+                                  and r["topic"] == "RuneStatusSync" and r["clientId"] == client_id), None)
+                require(delivered and delivered["hex"] == sync, f"{label}: missing periodic seat delivery")
             events = [r for r in packets[first:] if r.get("topic") == "Event"]
             sent = [r for r in events if r["kind"] == "client-publish"]
             received = [r["hex"] for r in events if r["kind"] == "broker-publish" and r["clientId"] == client_id]
@@ -119,18 +144,20 @@ async def verify_seat(robot, current_round, configuration, evidence, url, comman
             steps.append({"step": label, "round": current_round, "feedbackChecked": feedback,
                           "draftChecked": {"arms": arms, "rings": rings} if values["checkDraft"] else None,
                           "localRejections": failure.count - rejected, "published": len(sent),
-                          "receivedHex": received, "history": view["eventHistorySummary"].splitlines(),
+                          "receivedHex": received, "periodicHex": sync, "history": view["eventHistorySummary"].splitlines(),
                           "latestScore": view.get("runeResultEventSummary"), "latestActivation": view.get("runeEventSummary")})
             json_file(directory / "steps.json", steps)
 
         await observe("initial")
+        await check_step("start", "start", "已开始模拟激活", sync="080210001d00000000")
+        await check_step("reset", "reset", "已重置模拟机关", sync="080110001d00000000")
         partial = "事件 3 已提交，事件 4 未提交，请按原值重试（7,8.25）"
         normal = "已完成激活并提交事件 3、4"
-        await check_step("partial", "finish", partial, [RUNE_RESULT], start=True, fail_event=4)
+        await check_step("partial", "finish", partial, [RUNE_RESULT], start=True, fail_event=4, sync="0802")
         changed = "本次结果 7,8.25 已提交，请按原值补发机关通知"
         await check_step("changed-draft", "reject-draft", changed, rings=8.75)
         await check_step("changed", "finish", changed, rings=8.75)
-        await check_step("retry", "finish", "已按原成绩补发事件 4", [LARGE_RUNE])
+        await check_step("retry", "finish", "已按原成绩补发事件 4", [LARGE_RUNE], sync="080310001d00000000")
         await check_step("repeat", "repeat", "机关已处于已激活状态")
         await check_step("new-equal-score", "finish", normal, [RUNE_RESULT, LARGE_RUNE], start=True)
         await check_step("partial-before-round", "finish", partial, [RUNE_RESULT], start=True, fail_event=4)
@@ -150,12 +177,12 @@ async def verify_seat(robot, current_round, configuration, evidence, url, comman
 async def verify(configuration, evidence):
     broker = Broker({"listeners": {"default": {"type": "tcp", "bind": "127.0.0.1:0"}},
                      "plugins": {"amqtt.plugins.authentication.AnonymousAuthPlugin": {"allow_anonymous": True},
-                                 "check_mqtt_receive.RecoveryPacketLog": {}}})
+                                 f"{__name__}.RuneLog": {}}})
     async with AsyncExitStack() as services:
         await broker.start()
         services.push_async_callback(broker.shutdown)
         mqtt_port = broker._servers["default"].instance.sockets[0].getsockname()[1]
-        packets = broker.plugins_manager.get_plugin("RecoveryPacketLog").packets
+        packets = broker.plugins_manager.get_plugin("RuneLog").packets
         services.callback(json_file, evidence / "broker.json", packets)
         url, command, _ = await services.enter_async_context(console_service(mqtt_port))
         failure = services.enter_context(rune_failure_injection())
