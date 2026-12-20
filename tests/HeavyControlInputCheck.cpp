@@ -13,6 +13,7 @@ namespace {
 using namespace rm27::domain;
 using rm27::application::ClientSession;
 using rm27::application::HeavyControlInput;
+using State = rm27::application::HeavyControlState;
 using Number = std::optional<std::uint32_t>;
 
 void require(bool ok, const char *reason)
@@ -243,9 +244,81 @@ void boundaries()
     });
 }
 
+void restartDuringReport()
+{
+    for (bool game : {true, false}) {
+        bool restarted = false;
+        Fixture f;
+        f.enable();
+        f.input.setFocusProbe([&] {
+            if (!restarted) {
+                restarted = true;
+                f.session.stop();
+                f.session.start();
+            }
+            return true;
+        });
+        if (game) f.source.game(2);
+        else f.source.identity();
+        require(restarted, "report did not exercise a synchronous restart");
+
+        // Send only the complementary report on the new connection.
+        if (game) f.source.identity();
+        else f.source.game();
+        require(f.session.heavyControlState() == (game ? State::MissingGame : State::MissingIdentity),
+                game ? "old game crossed restart" : "old identity crossed restart");
+        require(!f.input.beginSample(), "incomplete connection authorized capture");
+        if (game) f.source.game();
+        else f.source.identity();
+        f.send("complete");
+        f.expect("complete");
+    }
+}
+
+void restartAfterReplacement()
+{
+    for (bool game : {true, false}) {
+        bool restarted = false;
+        QString diagnostic;
+        Fixture f;
+        f.enable();
+        f.input.setFocusProbe([&] {
+            if (restarted) return true;
+            // Trigger only after the replacement is visible, independent of
+            // how often the session checks focus before storing a report.
+            const auto &state = f.session.basicState();
+            const bool replaced = game ? state.game.value && state.game.value->current_round == 2
+                                       : state.robotStatic.stale;
+            if (!replaced) return true;
+            restarted = true;
+            f.session.stop();
+            f.start();
+            if (game) {
+                f.source.basicMessageReceived(EventData{});
+                f.send("new connection");
+            } else {
+                f.source.identity(101);
+            }
+            diagnostic = f.session.diagnostic();
+            return true;
+        });
+        if (game) f.source.game(2);
+        else f.source.identity(1, 3000);
+        require(restarted && !diagnostic.isEmpty(), "missing diagnostic on replacement connection");
+        require(f.session.diagnostic() == diagnostic, "old report cleared new connection diagnostic");
+        if (game) {
+            f.expect("new connection");
+        } else {
+            require(f.session.heavyControlState() == State::MissingIdentity && !f.input.beginSample(),
+                    "old identity replaced new rejection");
+        }
+    }
+}
+
 void delayedTimer()
 {
-    Fixture game, identity, reading, delivering;
+    bool restarted = false;
+    Fixture game, identity, reading, delivering, restart;
     for (auto *f : {&game, &identity, &reading, &delivering}) {
         f->enable();
         f->source.game(1, 4, false, f == &identity ? 0 : 400);
@@ -265,7 +338,23 @@ void delayedTimer()
     require(!identity.input.submit(capture, "old identity"), "fresh identity rescued expired capture");
     require(!reading.input.take() && !reading.input.beginSample(), "read after expiry before timer");
     require(!delivering.input.submit(late, "late"), "delivery after expiry before timer");
+    // The old clock is already over 650 ms. A 500 ms old dynamic sample
+    // delivered on restart must be aged against the new clock only.
+    restart.enable();
+    restart.input.setFocusProbe([&] {
+        if (!restarted) {
+            restarted = true;
+            restart.session.stop();
+            restart.start();
+            restart.source.basicMessageReceived(RobotDynamicData{}, 500);
+            restart.send("fresh");
+        }
+        return true;
+    });
     QCoreApplication::processEvents();
+    const auto &dynamic = restart.session.basicState().robotDynamic;
+    require(restarted && dynamic.value && !dynamic.stale, "old timer expired new connection sample");
+    restart.expect("fresh");
     game.source.game();
     game.send("ok");
     game.expect("ok");
@@ -372,6 +461,8 @@ int main(int argc, char **argv)
         accessAndBytes();
         ordering();
         boundaries();
+        restartDuringReport();
+        restartAfterReplacement();
         delayedTimer();
         queuedDelivery();
         focusProbe();

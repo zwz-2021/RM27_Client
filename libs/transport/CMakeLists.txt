@@ -18,12 +18,14 @@ if(BUILD_TESTING)
     find_package(Qt6 REQUIRED COMPONENTS Test)
     add_executable(RM27_HeavyControlMqttCheck ../../tests/HeavyControlMqttCheck.cpp
         LocalHeavyControlSession.cpp LocalHeavyControlSession.h)
-    target_link_libraries(RM27_HeavyControlMqttCheck PRIVATE rm27_transport)
+    target_link_libraries(RM27_HeavyControlMqttCheck PRIVATE rm27_transport paho-mqtt3a-static)
+    target_compile_definitions(RM27_HeavyControlMqttCheck PRIVATE PAHO_MQTT_STATIC=1)
     set_target_properties(RM27_HeavyControlMqttCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
     add_executable(RM27_HeavyControlStreamCheck ../../tests/HeavyControlStreamCheck.cpp
         LocalHeavyControlSession.cpp LocalHeavyControlSession.h)
-    target_link_libraries(RM27_HeavyControlStreamCheck PRIVATE rm27_transport)
+    target_link_libraries(RM27_HeavyControlStreamCheck PRIVATE rm27_transport paho-mqtt3a-static)
+    target_compile_definitions(RM27_HeavyControlStreamCheck PRIVATE PAHO_MQTT_STATIC=1)
     set_target_properties(RM27_HeavyControlStreamCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
     add_executable(RM27_UdpVideoCheck ../../tests/UdpVideoCheck.cpp)

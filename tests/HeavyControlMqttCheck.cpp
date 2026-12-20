@@ -8,9 +8,11 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QThread>
 #include <QTimer>
 #include <iostream>
 #include <optional>
+#include <utility>
 
 namespace {
 using State = rm27::application::HeavyControlState;
@@ -44,6 +46,8 @@ const char *stateName(State state)
 // Only these fixed samples reach the normal capture and scheduling path.
 std::optional<QByteArray> sample(const QByteArray &command)
 {
+    if (command == "queue-loss") return QByteArray::fromHex("a1");
+    if (command == "inflight") return QByteArray::fromHex("b1");
     if (command == "empty") return QByteArray("");
     if (command == "zero") return QByteArray(1, '\0');
     if (command == "full" || command == "oversize") {
@@ -75,15 +79,40 @@ int main(int argc, char **argv)
     QFile commands(parser.value("commands"));
     if (!QFileInfo(commands).isFile() || !commands.open(QIODevice::ReadOnly)) return 2;
 
+    const auto waitingSample = QByteArray::fromHex("a2");
+    const auto afterLossSample = QByteArray::fromHex("b2");
+    std::optional<QString> afterLossError;
+    std::optional<rm27::application::HeavyControlInput::Ticket> late;
+    int pendingAttempts = 0;
+    QString pendingError;
     QByteArray current;
     std::optional<QString> outcome;
     bool armStateCheck = false;
     bool insideStateCheck = false;
     std::optional<QString> stateError;
-    rm27::transport::LocalHeavyControlSession link(port, id, seat, [&](const QString &error, const QByteArray &) {
+    rm27::transport::LocalHeavyControlSession link(port, id, seat, [&](const QString &error, const QByteArray &data) {
+        if (data == waitingSample) {
+            pendingError = error;
+            if (++pendingAttempts > 1 || error.isEmpty()) app.exit(9);
+            return;
+        }
+        if (data == afterLossSample) {
+            if (afterLossError || error.isEmpty()) app.exit(16);
+            afterLossError = error;
+            return;
+        }
         if (insideStateCheck) { stateError = error; return; }
         if (current.isEmpty() || outcome) { app.exit(3); return; }
         outcome = error;
+        if (current == "queue-loss" && error.isEmpty()) {
+            // Reentry guarantees that the second sample waits for the scheduler.
+            // Leave another capture unfinished until the new connection is ready.
+            auto &input = link.session().heavyControlInput();
+            const auto next = input.beginSample();
+            if (!next || !input.submit(*next, waitingSample)) { app.exit(10); return; }
+            late = input.beginSample();
+            if (!late) app.exit(11);
+        }
     });
     auto &session = link.session();
     auto &input = session.heavyControlInput();
@@ -107,8 +136,11 @@ int main(int argc, char **argv)
     const auto reply = [&](const QString &result, const QString &detail = {}) {
         QJsonObject row{{"command", QString::fromLatin1(current)}, {"result", result},
                         {"state", QString::fromLatin1(stateName(session.heavyControlState()))},
-                        {"connected", session.connectionState() == rm27::domain::ConnectionState::Connected}};
+                        {"connected", session.connectionState() == rm27::domain::ConnectionState::Connected},
+                        {"retrying", session.connectionState() == rm27::domain::ConnectionState::RetryWaiting},
+                        {"pendingAttempts", pendingAttempts}, {"pendingError", pendingError}};
         if (!detail.isEmpty()) row.insert("detail", detail);
+        if (current == "inflight" && afterLossError) row.insert("afterLossError", *afterLossError);
         if (current == "status" && stateError) {
             row.insert("duringStateChange", *stateError);
             stateError.reset();
@@ -117,6 +149,20 @@ int main(int argc, char **argv)
         current.clear();
         outcome.reset();
         elapsed.restart();
+    };
+
+    // Hold only this test's Qt loop. Wait for Paho itself to observe the
+    // closed socket and allow the scheduler interval to elapse.
+    const auto waitForTransportLoss = [&] {
+        QElapsedTimer wait;
+        wait.start();
+        while (link.transportConnected()) {
+            if (wait.hasExpired(5000)) { app.exit(15); return false; }
+            QThread::msleep(2);
+        }
+        // A delayed write may have finished just before disconnection.
+        QThread::msleep(20); // Longer than 1/75 s from either completion.
+        return true;
     };
 
     QByteArray partial;
@@ -135,7 +181,15 @@ int main(int argc, char **argv)
             if (partial.endsWith('\r')) partial.chop(1);
             current.swap(partial);
             elapsed.restart();
-            if (const auto bytes = sample(current)) {
+            if (current == "late") {
+                const auto capture = std::exchange(late, std::nullopt);
+                if (!capture) { app.exit(12); return; }
+                if (!input.submit(*capture, QByteArray::fromHex("a3"))) { reply("denied"); return; }
+            } else if (const auto bytes = sample(current)) {
+                if (current == "queue-loss" && late) {
+                    app.exit(13);
+                    return;
+                }
                 const auto ticket = input.beginSample();
                 if (!ticket || !input.submit(*ticket, *bytes)) { reply("denied"); return; }
             } else {
@@ -151,7 +205,23 @@ int main(int argc, char **argv)
             }
         }
         if (outcome) {
-            reply(outcome->isEmpty() ? "submitted" : "failed", *outcome);
+            if (current == "queue-loss" && outcome->isEmpty()) {
+                if (!late || pendingAttempts) { app.exit(14); return; }
+                reply("queued");
+                waitForTransportLoss();
+            } else if (current == "inflight" && outcome->isEmpty()) {
+                if (!waitForTransportLoss()) return;
+                // The session still appears ready. Only the transport can
+                // refuse the next write before Qt drains the loss event.
+                const auto ticket = input.beginSample();
+                if (!ticket || !input.submit(*ticket, afterLossSample) || !afterLossError) {
+                    app.exit(17);
+                    return;
+                }
+                reply("submitted");
+            } else {
+                reply(outcome->isEmpty() ? "submitted" : "failed", *outcome);
+            }
         } else if (elapsed.hasExpired(2000)) {
             reply("failed", QStringLiteral("等待本地提交结果超时"));
             app.exit(7); // Never associate a late callback with a later command.

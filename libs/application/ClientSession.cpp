@@ -287,8 +287,12 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
         const auto save = [&](auto &sample) { sample = {data, ageMs >= threshold, now}; };
         // A replacement must not bridge a stale gap while the refresh timer
         // is delayed. Check the old samples before overwriting either one.
-        if constexpr (std::is_same_v<T, domain::GameData> || std::is_same_v<T, domain::RobotStaticData>)
+        if constexpr (std::is_same_v<T, domain::GameData> || std::is_same_v<T, domain::RobotStaticData>) {
+            // The focus probe can synchronously stop or replace this connection.
+            // Never write the previous connection's report into its successor.
             heavyControlInput_.revalidate();
+            if (generation != dataGeneration_) return;
+        }
         if constexpr (std::is_same_v<T, domain::GameData>) {
             bool roundChanged = false;
             // The round number starts at one. A missing field in a partial
@@ -309,6 +313,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
             }
             save(basicState_.game);
             heavyControlInput_.revalidate();
+            if (generation != dataGeneration_) return;
             refreshRune(basicState_, elapsed);
             if (roundChanged) clearEventDiagnostic();
         } else if constexpr (std::is_same_v<T, domain::RobotStaticData>) {
@@ -343,6 +348,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
                 }
                 save(basicState_.robotStatic);
                 heavyControlInput_.revalidate();
+                if (generation != dataGeneration_) return;
                 if (identity.stale) {
                     selection = {};
                     rune = {};
@@ -426,6 +432,7 @@ void ClientSession::clearEventDiagnostic()
 void ClientSession::refreshFreshness()
 {
     if (!active_) return;
+    const auto generation = dataGeneration_;
     const auto now = receiveClock_.elapsed();
     bool changed = false;
     const auto refresh = [&](auto &sample, qint64 timeout) {
@@ -437,6 +444,7 @@ void ClientSession::refreshFreshness()
     refresh(basicState_.globalSpecialMechanism, slowSampleMs);
     refresh(basicState_.robotStatic, slowSampleMs);
     heavyControlInput_.revalidate();
+    if (generation != dataGeneration_) return; // The new session has its own clock.
     refresh(basicState_.robotDynamic, fastSampleMs);
     refresh(basicState_.robotModule, slowSampleMs);
     refresh(basicState_.robotInjury, slowSampleMs);

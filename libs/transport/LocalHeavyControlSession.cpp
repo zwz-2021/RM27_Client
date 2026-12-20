@@ -1,6 +1,7 @@
 #include "LocalHeavyControlSession.h"
 #include "application/HeavyControlScheduler.h"
 
+#include <MQTTAsync.h>
 #include <utility>
 
 namespace rm27::transport {
@@ -22,6 +23,11 @@ LocalHeavyControlSession::LocalHeavyControlSession(int port, int robotId, domain
 std::optional<std::chrono::steady_clock::time_point> LocalHeavyControlSession::lastWrite() const
 {
     return source_.controlWrites_->last();
+}
+
+bool LocalHeavyControlSession::transportConnected() const
+{
+    return source_.client_ && MQTTAsync_isConnected(source_.client_);
 }
 
 } // namespace rm27::transport
