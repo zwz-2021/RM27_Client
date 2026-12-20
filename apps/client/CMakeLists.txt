@@ -39,6 +39,16 @@ if(BUILD_TESTING)
     set_target_properties(RM27_HeavyControlInputCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME heavy_control_input COMMAND RM27_HeavyControlInputCheck)
 
+    add_executable(RM27_HeavyControlSchedulerCheck ../../tests/HeavyControlSchedulerCheck.cpp)
+    target_link_libraries(RM27_HeavyControlSchedulerCheck PRIVATE rm27_application)
+    set_target_properties(RM27_HeavyControlSchedulerCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_test(NAME heavy_control_scheduler COMMAND RM27_HeavyControlSchedulerCheck)
+
+    add_executable(RM27_HeavyControlDeliveryCheck ../../tests/HeavyControlDeliveryCheck.cpp)
+    target_link_libraries(RM27_HeavyControlDeliveryCheck PRIVATE rm27_application)
+    set_target_properties(RM27_HeavyControlDeliveryCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_test(NAME heavy_control_delivery COMMAND RM27_HeavyControlDeliveryCheck)
+
     # Requires an interactive desktop. Run separately from other window checks.
     add_executable(RM27_HeavyControlFocusCheck ../../tests/HeavyControlFocusCheck.cpp
         HeavyControlFocus.cpp HeavyControlFocus.h)
