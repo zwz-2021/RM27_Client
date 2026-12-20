@@ -1329,6 +1329,16 @@ class StateManager:
             self._performance_generation = uuid4().hex
             return self._performance_generation
 
+    def submit_performance_sample(self, snapshot, enqueue):
+        """Recheck the sampled revision at enqueue time. Never wait for network I/O here."""
+        with self.lock:
+            if (snapshot.get("performanceGeneration") != self._performance_generation
+                    or snapshot["currentRobotId"] != self.current_robot_id
+                    or snapshot["gameStatus"]["current_round"] != self.game_status["current_round"]
+                    or snapshot["performanceSample"] != self._performance_samples.get(self.current_robot_id)):
+                raise ValueError("性能同步样本已变更，等待下一周期")
+            return enqueue()
+
     def set_robot_performance_selection_sync(
         self, shooter=1, chassis=1, sentry_control=0
     ):

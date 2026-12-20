@@ -43,6 +43,7 @@ if TYPE_CHECKING:
 # Preserved RM26 protocol messages; no external sim/ import or sys.path mutation.
 from ..protocol import robomaster_pb2 as pb
 from ..protocol import rm27_base_pb2 as base_pb
+from .performance_sync import INFANTRY_IDS, encode_performance_sample
 from .rune_activate_command import encode_rune_activate_command
 from .rune_result import rune_sync_fields, validate_rune_result
 
@@ -140,6 +141,7 @@ class MQTTPublisher:
         self._published_round = None
         self._round_status_receipt = None
         self._static_identity_receipt = None
+        self._last_game_status_ok = False
         self._publish_log_context = threading.local()
 
         self._init_client()
@@ -165,6 +167,7 @@ class MQTTPublisher:
             return
         if rc == 0:
             with self._status_publish_lock:
+                self._last_game_status_ok = False
                 self._published_round = None
                 self._round_status_receipt = None
                 self._static_identity_receipt = None
@@ -313,13 +316,7 @@ class MQTTPublisher:
                         chassis=command.chassis,
                         sentry_control=command.sentry_control,
                     )
-                self.publish_robot_performance_selection_sync(
-                    {
-                        "shooter": int(command.shooter),
-                        "chassis": int(command.chassis),
-                        "sentry_control": int(command.sentry_control),
-                    }
-                )
+                # Legacy tools can inspect the command table. Only the 1 Hz worker sends a sync.
                 print(
                     "MQTTPublisher: RobotPerformanceSelectionCommand "
                     f"shooter={command.shooter} chassis={command.chassis} "
@@ -719,8 +716,12 @@ class MQTTPublisher:
                         )
                         if same_round and self._static_identity_receipt is not None:
                             self._publish_rune_status_sync(state)
-                        # Unmigrated RM26 role/event messages are not periodic
-                        # RM27 fixtures. Their console tools remain labelled legacy.
+                        # Preserve the exact prerequisites from this tick across the lock-free wait.
+                        round_receipt = self._round_status_receipt
+                        identity_receipt = self._static_identity_receipt
+                        ready = same_round and self._last_game_status_ok and identity_receipt is not None
+                    if ready and state.get("performanceSample") is not None:
+                        self._publish_performance_sync(state, round_receipt, identity_receipt)
             except Exception as e:
                 print(f"MQTTPublisher: 1Hz 发布错误 - {e}")
             self._stop_event.wait(1.0)
@@ -826,6 +827,8 @@ class MQTTPublisher:
 
     @classmethod
     def _message_to_log_dict(cls, message: Message) -> dict:
+        if isinstance(message, base_pb.RobotPerformanceSelectionSync):
+            return cls._sample_fields(message)
         log_dict = {}
         for field in message.DESCRIPTOR.fields:
             value = getattr(message, field.name)
@@ -877,6 +880,7 @@ class MQTTPublisher:
 
         Topic: GameStatus
         """
+        self._last_game_status_ok = False
         if pb is None:
             return
 
@@ -910,10 +914,11 @@ class MQTTPublisher:
                 msg.end_reason = end_reason
 
         result = self._publish("GameStatus", msg.SerializeToString())
+        self._last_game_status_ok = self._publish_accepted(result)
         if self._published_round != msg.current_round:
             self._published_round = None
             self._round_status_receipt = None
-            if self._publish_accepted(result):
+            if self._last_game_status_ok:
                 self._published_round = msg.current_round
                 self._round_status_receipt = result
         return result
@@ -984,7 +989,7 @@ class MQTTPublisher:
     def _infantry_snapshot_id(self, state: dict):
         """Use a single seat, snapshot and static identity for the whole 1 Hz tick."""
         robot_id = state.get("currentRobotId")
-        if type(robot_id) is not int or robot_id not in (3, 4, 5, 103, 104, 105):
+        if type(robot_id) is not int or robot_id not in INFANTRY_IDS:
             return
         static = state.get("robotStaticStatus")
         owner = static.get("robot_id") if isinstance(static, dict) else None
@@ -1440,23 +1445,42 @@ class MQTTPublisher:
             print(f"MQTTPublisher: publish DeployModeStatusSync failed - {e}")
             return False
 
-    def publish_robot_performance_selection_sync(self, state: dict):
-        if pb is None:
+    def _publish_performance_sync(self, state: dict, round_receipt, identity_receipt) -> bool:
+        """Keep an anonymous QoS 0 sample behind the first confirmed round and static identity."""
+        sample = state.get("performanceSample")
+        if sample is None or round_receipt is None or identity_receipt is None:
             return False
-
         try:
-            msg = pb.RobotPerformanceSelectionSync()
-            msg.shooter = max(0, int(state.get("shooter", 1)))
-            msg.chassis = max(0, int(state.get("chassis", 1)))
-            msg.sentry_control = max(0, int(state.get("sentry_control", 0)))
-            self._publish("RobotPerformanceSelectionSync", msg.SerializeToString())
-            return True
-        except Exception as e:
-            print(
-                "MQTTPublisher: publish RobotPerformanceSelectionSync failed - "
-                f"{e}"
-            )
-            return False
+            current_round = state["gameStatus"]["current_round"]
+            if type(current_round) is not int or self._infantry_snapshot_id(state) is None:
+                return False
+            payload = encode_performance_sample(sample)
+            # Paho may return success for a QoS 1 packet still waiting for an in-flight
+            # slot. Wait outside all locks so a seat switch or shutdown can proceed.
+            deadline = time.monotonic() + 0.1
+            for prerequisite in (round_receipt, identity_receipt):
+                if prerequisite.is_published() is not True:
+                    remaining = deadline - time.monotonic()
+                    if remaining > 0:
+                        prerequisite.wait_for_publish(timeout=remaining)
+                    if prerequisite.is_published() is not True:
+                        raise ValueError("局次或身份尚未确认，等待下一周期")
+            with self._status_publish_lock, self._connection_lock, self._periodic_publish_log_scope():
+                if (self._stopping or not self.connected or not self.client or not self.client.is_connected()
+                        or not self._last_game_status_ok or self._published_round != current_round
+                        or self._round_status_receipt is not round_receipt
+                        or self._static_identity_receipt is not identity_receipt
+                        or self._infantry_snapshot_id(state) is None):
+                    return False
+                # P-009: do not replay an old report on reconnect.
+                receipt = self.state_manager.submit_performance_sample(
+                    state, lambda: self._publish("RobotPerformanceSelectionSync", payload, qos=0))
+            if self._publish_accepted(receipt):
+                return True
+            print(f"MQTTPublisher: RobotPerformanceSelectionSync 提交失败 rc={getattr(receipt, 'rc', None)}")
+        except Exception as error:
+            print(f"MQTTPublisher: 跳过 RobotPerformanceSelectionSync - {error}")
+        return False
 
     def _publish_rune_status_sync(self, state: dict) -> bool:
         """Submit this tick's own-team reading. The caller holds the status lock."""

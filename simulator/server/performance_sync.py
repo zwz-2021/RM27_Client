@@ -20,11 +20,14 @@ def checked_performance_sample(sample: dict) -> dict[str, int]:
     return fields
 
 
+def encode_performance_sample(sample: dict) -> bytes:
+    return RobotPerformanceSelectionSync(**checked_performance_sample(sample)).SerializeToString()
+
+
 def encode_performance_sync(*, shooter=None, chassis=None, sentry_control=None) -> bytes:
     """Omit missing inputs. Never pick defaults or map unknown codes to a known setting."""
     values = {"shooter": shooter, "chassis": chassis, "sentry_control": sentry_control}
-    fields = checked_performance_sample({key: value for key, value in values.items() if value is not None})
-    return RobotPerformanceSelectionSync(**fields).SerializeToString()
+    return encode_performance_sample({key: value for key, value in values.items() if value is not None})
 
 
 def decode_performance_sync(payload: bytes) -> dict[str, int]:

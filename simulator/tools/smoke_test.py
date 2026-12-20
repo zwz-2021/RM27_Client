@@ -99,7 +99,7 @@ def exercise_clients(base_url, mqtt_host, mqtt_port, video_directory):
                 "GlobalLogisticsStatus": base_pb.GlobalLogisticsStatus,
                 "RobotStaticStatus": base_pb.RobotStaticStatus,
                 "RobotDynamicStatus": base_pb.RobotDynamicStatus,
-                "RobotPerformanceSelectionSync": pb.RobotPerformanceSelectionSync}
+                "RobotPerformanceSelectionSync": base_pb.RobotPerformanceSelectionSync}
     uploaded_file = None
     video_error_update = threading.Event()
 
@@ -203,8 +203,24 @@ def exercise_clients(base_url, mqtt_host, mqtt_port, video_directory):
         expected_selection = {"shooter": 2, "chassis": 3, "sentry_control": 1}
         wait_state(lambda state: state["robotPerformanceSelectionSync"] == expected_selection,
                    "MQTT upstream performance selection")
-        wait_message("RobotPerformanceSelectionSync", lambda message:
-                     (message.shooter, message.chassis, message.sentry_control) == (2, 3, 1))
+        # Wait past the legacy command on the same connection. No seat is configured yet.
+        reply = console.call("referee_command", {"command": "set_current_robot", "robot_id": 3}, timeout=5)
+        require(reply.get("ok"), f"Infantry selection rejected: {reply}")
+        wait_message("RobotStaticStatus", lambda message: message.robot_id == 3)
+        with received:
+            require("RobotPerformanceSelectionSync" not in latest, "Unexpected performance command echo")
+        state = get_json("/api/state")
+        reply = console.call("referee_command", {
+            "command": "set_performance_sample", "expected_robot_id": 3,
+            "expected_round": state["gameStatus"]["current_round"],
+            "expected_generation": state["performanceGeneration"],
+            "sample": {"shooter": 0, "chassis": 2, "sentry_control": 0},
+        }, timeout=5)
+        require(reply.get("ok"), f"Performance sample rejected: {reply}")
+        wait_message("RobotPerformanceSelectionSync",
+                     lambda message: message.SerializeToString() == bytes.fromhex("080010021800"))
+        reply = console.call("referee_command", {"command": "set_current_robot", "robot_id": 1}, timeout=5)
+        require(reply.get("ok"), f"Original robot not restored: {reply}")
         for action, expected in (("start", "running"), ("pause", "paused"),
                                  ("resume", "running"), ("stop", "stopped")):
             result = console.call("simulation_control", {"action": action, "mode": "quick"}, timeout=5)
