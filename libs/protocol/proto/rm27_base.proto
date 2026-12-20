@@ -1,6 +1,6 @@
 syntax = "proto3";
 
-// Local 2027 V1.0.0 (20261029), chapter 2. Implemented receive contracts.
+// Local 2027 V1.0.0 (20261029), chapter 2. Implemented message contracts.
 // Package is an internal code namespace; MQTT topic and payload have no wrapper.
 package rm27.wire;
 
@@ -131,6 +131,11 @@ message RobotModuleStatus {
   optional uint32 main_controller = 10;
   // Heavy robot's permission to install the modular 42mm launcher: only 0/1.
   optional uint32 modular_42mm = 11;
+}
+
+// 2.2.26, PDF 72. Triggered uplink. A request carries no result or rune size.
+message RuneActivateCommand {
+  optional uint32 activate = 1;  // 1 requests activation.
 }
 
 // 2.2.27, PDF 72-73. Periodic server report, separate from Event 3 and 4.

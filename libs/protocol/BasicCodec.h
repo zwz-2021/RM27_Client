@@ -4,6 +4,7 @@
 
 #include <QByteArray>
 #include <QString>
+#include <cstdint>
 #include <optional>
 
 namespace rm27::protocol {
@@ -30,5 +31,17 @@ struct EncodeResult {
 // No network connection or state merging. Empty optional messages stay empty.
 DecodeResult decode(const QString &topic, const QByteArray &payload);
 EncodeResult encode(const domain::BasicMessage &message);
+
+// Triggered uplink, 10 Hz maximum. Kept out of the downlink contract table.
+inline constexpr TopicContract runeActivateCommandContract{"RuneActivateCommand", 10, 1};
+
+struct RuneActivateDecodeResult {
+    std::optional<std::uint32_t> activate; // Raw field, including explicit zero and unknown codes.
+    QString error; // Empty on a valid payload, even when the field is absent.
+};
+
+// Offline only. There is just one defined request and no implied permission or outcome.
+EncodeResult encodeRuneActivateCommand();
+RuneActivateDecodeResult decodeRuneActivateCommand(const QByteArray &payload);
 
 } // namespace rm27::protocol

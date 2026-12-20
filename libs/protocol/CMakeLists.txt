@@ -21,4 +21,10 @@ if(BUILD_TESTING)
     set_target_properties(RM27_ProtocolCheck PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME protocol_basic COMMAND RM27_ProtocolCheck)
+
+    add_executable(RM27_RuneActivateCommandCheck tests/RuneActivateCommandCheck.cpp)
+    target_link_libraries(RM27_RuneActivateCommandCheck PRIVATE rm27_protocol)
+    set_target_properties(RM27_RuneActivateCommandCheck PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_test(NAME protocol_rune_activate COMMAND RM27_RuneActivateCommandCheck)
 endif()

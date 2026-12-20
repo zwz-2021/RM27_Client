@@ -18,6 +18,8 @@
 
 namespace rm27::protocol {
 namespace {
+constexpr auto maxLocalPayloadBytes = 1024 * 1024; // Memory guard, not an official packet size.
+
 constexpr std::array<TopicContract, 11> contracts{{
     {"GameStatus", 5, 1}, {"GlobalUnitStatus", 1, 1},
     {"GlobalLogisticsStatus", 1, 1}, {"RobotStaticStatus", 1, 1},
@@ -590,6 +592,32 @@ DecodeResult parse(const QByteArray &payload)
 }
 } // namespace
 
+EncodeResult encodeRuneActivateCommand()
+{
+    wire::RuneActivateCommand request;
+    request.set_activate(1);
+    std::string bytes;
+    if (!request.SerializeToString(&bytes))
+        return {{}, {}, QStringLiteral("RuneActivateCommand Protobuf 编码失败。")};
+    return {QString::fromLatin1(runeActivateCommandContract.name),
+            QByteArray(bytes.data(), static_cast<qsizetype>(bytes.size())), {}};
+}
+
+RuneActivateDecodeResult decodeRuneActivateCommand(const QByteArray &payload)
+{
+    if (payload.size() > maxLocalPayloadBytes)
+        return {std::nullopt, QStringLiteral("负载超过本地 1 MiB 防护上限。")};
+    using Request = wire::RuneActivateCommand;
+    const auto error = validateWireFields(payload, *Request::descriptor(),
+        Request::kActivateFieldNumber, Request::kActivateFieldNumber);
+    if (!error.isEmpty()) return {std::nullopt, error};
+    Request request;
+    if (!request.ParseFromArray(payload.constData(), static_cast<int>(payload.size())))
+        return {std::nullopt, QStringLiteral("RuneActivateCommand Protobuf 负载不完整或格式错误。")};
+    if (!request.has_activate()) return {std::nullopt, {}};
+    return {request.activate(), {}};
+}
+
 const TopicContract *contractFor(const QString &topic)
 {
     for (const auto &contract : contracts)
@@ -601,8 +629,7 @@ DecodeResult decode(const QString &topic, const QByteArray &payload)
 {
     if (!contractFor(topic))
         return {std::nullopt, QStringLiteral("本批尚不支持该 topic：%1").arg(topic)};
-    // Engineering memory bound, not an official fixed payload length.
-    if (payload.size() > 1024 * 1024)
+    if (payload.size() > maxLocalPayloadBytes)
         return {std::nullopt, QStringLiteral("负载超过本地 1 MiB 防护上限。")};
     if (topic == QLatin1String("GameStatus")) return parse<wire::GameStatus>(payload);
     if (topic == QLatin1String("GlobalUnitStatus")) return parse<wire::GlobalUnitStatus>(payload);

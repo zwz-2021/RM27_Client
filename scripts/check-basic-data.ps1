@@ -29,14 +29,18 @@ try {
     $oldPath = $env:PATH
     try {
         $env:PATH = (Join-Path $qtRoot 'bin') + ";$compilerBin;$oldPath"
-        & $ctest --test-dir $buildDirectory --output-on-failure -R '^protocol_basic$'
+        & $ctest --test-dir $buildDirectory --output-on-failure -R '^(protocol_basic|protocol_rune_activate)$'
         if ($LASTEXITCODE -ne 0) { throw 'C++ basic protocol checks failed.' }
         & $python (Join-Path $projectRoot 'tests/check_basic_data.py') --client-check (Join-Path $buildDirectory 'bin/RM27_ProtocolCheck.exe')
         if ($LASTEXITCODE -ne 0) { throw 'Python/C++ basic protocol checks failed.' }
+        & $python (Join-Path $projectRoot 'tests/check_rune_activate.py') --client-check (Join-Path $buildDirectory 'bin/RM27_RuneActivateCommandCheck.exe')
+        if ($LASTEXITCODE -ne 0) { throw 'Python/C++ rune request checks failed.' }
         Push-Location -LiteralPath $projectRoot
         try {
             & $python -m simulator.tools.check_base_data
             if ($LASTEXITCODE -ne 0) { throw 'Simulator basic payload and console checks failed.' }
+            & $python -m simulator.tools.check_rune_activate
+            if ($LASTEXITCODE -ne 0) { throw 'Simulator rune request checks failed.' }
         }
         finally { Pop-Location }
     }
