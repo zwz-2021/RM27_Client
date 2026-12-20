@@ -239,6 +239,11 @@ struct RobotRespawnData {
     std::optional<bool> can_pay_for_respawn;
 };
 
+// §2.2.24. Keep the three optional codes separate from RobotStaticStatus.
+struct RobotPerformanceSelectionSync {
+    std::optional<std::uint32_t> shooter, chassis, sentry_control;
+};
+
 // §2.2.27 contains no size, team or activation opportunities. Preserve
 // presence and the raw values separately from the triggered result event.
 struct RuneStatusSync {
@@ -249,7 +254,7 @@ struct RuneStatusSync {
 using BasicMessage = std::variant<GameData, GlobalUnitData, LogisticsData,
                                   RobotStaticData, RobotDynamicData, RobotModuleData,
                                   RobotInjuryData, RobotRespawnData, GlobalSpecialMechanismData, EventData,
-                                  RuneStatusSync>;
+                                  RuneStatusSync, RobotPerformanceSelectionSync>;
 
 // Relative slots; blue IDs = red IDs + 100. Health includes both teams.
 inline constexpr std::array<int, 8> healthSlots{1, 3, 4, 7, 101, 103, 104, 107};

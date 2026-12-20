@@ -27,4 +27,10 @@ if(BUILD_TESTING)
     set_target_properties(RM27_RuneActivateCommandCheck PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME protocol_rune_activate COMMAND RM27_RuneActivateCommandCheck)
+
+    add_executable(RM27_PerformanceSyncCheck tests/PerformanceSyncCheck.cpp)
+    target_link_libraries(RM27_PerformanceSyncCheck PRIVATE rm27_protocol)
+    set_target_properties(RM27_PerformanceSyncCheck PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_test(NAME protocol_performance_sync COMMAND RM27_PerformanceSyncCheck)
 endif()

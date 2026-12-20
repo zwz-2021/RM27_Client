@@ -133,6 +133,13 @@ message RobotModuleStatus {
   optional uint32 modular_42mm = 11;
 }
 
+// 2.2.24, PDF 71. Separate 1 Hz downlink, without a robot ID or round.
+message RobotPerformanceSelectionSync {
+  optional uint32 shooter = 1;
+  optional uint32 chassis = 2;
+  optional uint32 sentry_control = 3;
+}
+
 // 2.2.26, PDF 72. Triggered uplink. A request carries no result or rune size.
 message RuneActivateCommand {
   optional uint32 activate = 1;  // 1 requests activation.

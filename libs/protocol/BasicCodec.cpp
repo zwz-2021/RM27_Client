@@ -20,12 +20,13 @@ namespace rm27::protocol {
 namespace {
 constexpr auto maxLocalPayloadBytes = 1024 * 1024; // Memory guard, not an official packet size.
 
-constexpr std::array<TopicContract, 11> contracts{{
+constexpr std::array<TopicContract, 12> contracts{{
     {"GameStatus", 5, 1}, {"GlobalUnitStatus", 1, 1},
     {"GlobalLogisticsStatus", 1, 1}, {"RobotStaticStatus", 1, 1},
     {"RobotDynamicStatus", 10, 1}, {"RobotModuleStatus", 1, 1}, {"RobotInjuryStat", 1, 1},
     {"RobotRespawnStatus", 1, 1}, {"GlobalSpecialMechanism", 1, 1}, {"Event", 0, 1},
-    {"RuneStatusSync", 1, 1}
+    {"RuneStatusSync", 1, 1},
+    {"RobotPerformanceSelectionSync", 1, 1}
 }};
 
 domain::GameData fromWire(const wire::GameStatus &source)
@@ -327,6 +328,24 @@ wire::RobotRespawnStatus toWire(const domain::RobotRespawnData &source)
     return result;
 }
 
+domain::RobotPerformanceSelectionSync fromWire(const wire::RobotPerformanceSelectionSync &source)
+{
+    domain::RobotPerformanceSelectionSync result;
+    if (source.has_shooter()) result.shooter = source.shooter();
+    if (source.has_chassis()) result.chassis = source.chassis();
+    if (source.has_sentry_control()) result.sentry_control = source.sentry_control();
+    return result;
+}
+
+wire::RobotPerformanceSelectionSync toWire(const domain::RobotPerformanceSelectionSync &source)
+{
+    wire::RobotPerformanceSelectionSync result;
+    if (source.shooter) result.set_shooter(*source.shooter);
+    if (source.chassis) result.set_chassis(*source.chassis);
+    if (source.sentry_control) result.set_sentry_control(*source.sentry_control);
+    return result;
+}
+
 domain::RuneStatusSync fromWire(const wire::RuneStatusSync &source)
 {
     domain::RuneStatusSync result;
@@ -540,7 +559,11 @@ QString validateWireFields(QByteArrayView payload, const google::protobuf::Descr
 template<class Wire>
 DecodeResult parse(const QByteArray &payload)
 {
-    if constexpr (std::is_same_v<Wire, wire::RuneStatusSync>) {
+    if constexpr (std::is_same_v<Wire, wire::RobotPerformanceSelectionSync>) {
+        const auto error = validateWireFields(payload, *Wire::descriptor(),
+            Wire::kShooterFieldNumber, Wire::kSentryControlFieldNumber);
+        if (!error.isEmpty()) return {std::nullopt, error};
+    } else if constexpr (std::is_same_v<Wire, wire::RuneStatusSync>) {
         const auto error = validateWireFields(payload, *Wire::descriptor(),
             Wire::kRuneStatusFieldNumber, Wire::kAverageRingsFieldNumber);
         if (!error.isEmpty()) return {std::nullopt, error};
@@ -641,6 +664,7 @@ DecodeResult decode(const QString &topic, const QByteArray &payload)
     if (topic == QLatin1String("RobotModuleStatus")) return parse<wire::RobotModuleStatus>(payload);
     if (topic == QLatin1String("RobotInjuryStat")) return parse<wire::RobotInjuryStat>(payload);
     if (topic == QLatin1String("RobotRespawnStatus")) return parse<wire::RobotRespawnStatus>(payload);
+    if (topic == QLatin1String("RobotPerformanceSelectionSync")) return parse<wire::RobotPerformanceSelectionSync>(payload);
     if (topic == QLatin1String("RuneStatusSync")) return parse<wire::RuneStatusSync>(payload);
     return {std::nullopt, QStringLiteral("未找到解析器。")};
 }
@@ -666,6 +690,8 @@ EncodeResult encode(const domain::BasicMessage &message)
         if constexpr (std::is_same_v<T, domain::RobotModuleData>) topic = QStringLiteral("RobotModuleStatus");
         if constexpr (std::is_same_v<T, domain::RobotInjuryData>) topic = QStringLiteral("RobotInjuryStat");
         if constexpr (std::is_same_v<T, domain::RobotRespawnData>) topic = QStringLiteral("RobotRespawnStatus");
+        if constexpr (std::is_same_v<T, domain::RobotPerformanceSelectionSync>)
+            topic = QStringLiteral("RobotPerformanceSelectionSync");
         if constexpr (std::is_same_v<T, domain::RuneStatusSync>) topic = QStringLiteral("RuneStatusSync");
         return {topic, QByteArray(bytes.data(), static_cast<qsizetype>(bytes.size())), {}};
     }, message);

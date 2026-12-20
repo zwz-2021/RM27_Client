@@ -147,6 +147,11 @@ QJsonObject toJson(const domain::BasicMessage &message)
             if (value.event_id) result.insert(QStringLiteral("event_id"), *value.event_id);
             if (value.param) result.insert(QStringLiteral("param"), QString::fromStdString(*value.param));
         }
+        if constexpr (std::is_same_v<T, domain::RobotPerformanceSelectionSync>) {
+            if (value.shooter) result.insert(QStringLiteral("shooter"), qint64(*value.shooter));
+            if (value.chassis) result.insert(QStringLiteral("chassis"), qint64(*value.chassis));
+            if (value.sentry_control) result.insert(QStringLiteral("sentry_control"), qint64(*value.sentry_control));
+        }
         if constexpr (std::is_same_v<T, domain::RuneStatusSync>) {
             if (value.rune_status) result.insert(QStringLiteral("rune_status"), qint64(*value.rune_status));
             if (value.activated_arms) result.insert(QStringLiteral("activated_arms"), qint64(*value.activated_arms));
