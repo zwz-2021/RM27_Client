@@ -27,6 +27,9 @@ from .performance_sync import INFANTRY_IDS, checked_performance_sample
 from .rune_scenario import RuneScenario
 from .rune_result import rune_metrics
 
+_NOT_PROVIDED = object()
+
+
 class StateManager:
     GAME_SECONDS_MIN = -2147483648
     GAME_SECONDS_MAX = 2147483647
@@ -1373,13 +1376,12 @@ class StateManager:
             "robot_id": rid, "robot_type": rid % 100,
             "level": self.global_unit_status["robot_level"][index],
         })
-        # Presence belongs to this robot's dynamic sample. The shared HP value
-        # still drives the team list and the demo while this field is omitted.
-        if "current_health" in self.robot_dynamic_status:
-            self.robot_dynamic_status["current_health"] = self.global_unit_status["robot_health"][index]
+        # Team values still drive the demo when the dynamic sample omits a field.
+        for field, shared in (("current_health", "robot_health"), ("last_projectile_fire_rate", "robot_fire_rate")):
+            if field in self.robot_dynamic_status:
+                self.robot_dynamic_status[field] = self.global_unit_status[shared][index]
         self.robot_dynamic_status.update({
             "current_heat": self.global_unit_status["robot_heat"][index],
-            "last_projectile_fire_rate": self.global_unit_status["robot_fire_rate"][index],
             "reserved": 0,
         })
 
@@ -1429,9 +1431,9 @@ class StateManager:
                 raise ValueError(f"{key} 必须是有限的非负 float32 数值")
 
     @staticmethod
-    def _check_heat_cooldown_rate(value):
+    def _check_status_float32(value, label):
         """Keep the actual binary32 sample, never turn invalid input into omission or zero."""
-        error = "每秒冷却必须是可用 float32 表示的有限非负数，或留空以省略"
+        error = f"{label}必须是可用 float32 表示的有限非负数"
         if isinstance(value, str):
             match = re.fullmatch(r"([0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", value)
             if not match:
@@ -1504,7 +1506,7 @@ class StateManager:
                 if rate is None:
                     normalized.pop("heat_cooldown_rate", None)
                 else:
-                    normalized["heat_cooldown_rate"] = self._check_heat_cooldown_rate(rate)
+                    normalized["heat_cooldown_rate"] = self._check_status_float32(rate, "每秒冷却")
             if normalized["alive_state"] == 2:
                 self.dead_fixture_robots.add(current_robot_id)
             elif normalized["alive_state"] == 1 and current_robot_id in self.dead_fixture_robots:
@@ -1535,9 +1537,12 @@ class StateManager:
                          "remaining_ammo": "剩余允许发弹量", "out_of_combat_countdown": "脱战倒计时（秒）"}
         updates = {key: self._check_basic_uint(source[key], label)
                    for key, label in optional_uint.items() if source.get(key) is not None}
-        float_fields = ("current_heat", "last_projectile_fire_rate")
-        self._check_basic_status_fields(source, ("reserved",), float_fields)
-        updates.update({key: float(source[key]) for key in float_fields if key in source})
+        if source.get("last_projectile_fire_rate") is not None:
+            updates["last_projectile_fire_rate"] = self._check_status_float32(
+                source["last_projectile_fire_rate"], "上一次弹丸射速")
+        self._check_basic_status_fields(source, ("reserved",), ("current_heat",))
+        if "current_heat" in source:
+            updates["current_heat"] = float(source["current_heat"])
         optional_bool = {"is_out_of_combat": "脱战状态", "can_remote_heal": "远程回血许可",
                          "can_remote_ammo": "远程补弹许可"}
         for key, label in optional_bool.items():
@@ -1555,7 +1560,7 @@ class StateManager:
                     raise ValueError("局次或机器人已变化，请重新编辑动态状态")
             self._sync_basic_robot_locked()
             normalized = self.robot_dynamic_status
-            for key in (*optional_uint, *optional_bool):
+            for key in (*optional_uint, "last_projectile_fire_rate", *optional_bool):
                 if key in source and source[key] is None:
                     normalized.pop(key, None)
             normalized.update(updates)
@@ -2672,18 +2677,23 @@ class StateManager:
             self.game_result_queue.clear()
             return results
 
-    def set_robot_detail(self, robot_index, level, heat, power, fire_rate=0, bullets=0, hold_heat=False):
+    def set_robot_detail(self, robot_index, level, heat, power, fire_rate=_NOT_PROVIDED, bullets=0, hold_heat=False):
         with self.lock:
             if 0 <= robot_index < len(self.global_unit_status["robot_health"]):
+                rates = self.global_unit_status["robot_fire_rate"]
+                fire_rate = (rates[robot_index] if fire_rate is _NOT_PROVIDED
+                             else self._check_status_float32(fire_rate, "上一次弹丸射速"))
+                power = int(power)
+                bullets = self._clamp(int(bullets), -2147483648, 2147483647)
                 self.global_unit_status["robot_level"][robot_index] = int(level)
                 self.global_unit_status["robot_heat"][robot_index] = self._normalize_robot_status_float(heat, 0.0, 0.0)
                 if robot_index < len(self.global_unit_status["robot_heat_manual_hold"]):
                     self.global_unit_status["robot_heat_manual_hold"][robot_index] = bool(hold_heat)
-                self.global_unit_status["robot_power"][robot_index] = int(power)
-                self.global_unit_status["robot_fire_rate"][robot_index] = int(fire_rate)
+                self.global_unit_status["robot_power"][robot_index] = power
+                rates[robot_index] = fire_rate
                 # This global cumulative value is int32; Dynamic.remaining_ammo
                 # is a separate uint32 field and is not silently coerced.
-                self.global_unit_status["robot_bullets"][robot_index] = self._clamp(int(bullets), -2147483648, 2147483647)
+                self.global_unit_status["robot_bullets"][robot_index] = bullets
                 self.log(
                     "Referee",
                     f"Set Robot {robot_index} Detail: Lvl{level} Heat{heat} HoldHeat{bool(hold_heat)} Pwr{power} FireRate{fire_rate} Bullets{bullets}"

@@ -919,6 +919,11 @@ class BaseDataChecks(unittest.TestCase):
 
     def test_dynamic_cadence_accounts_for_work_and_skips_missed_ticks(self):
         self.publisher.running = self.publisher.connected = True
+        receipt = MQTTMessageInfo(1)
+        receipt._set_as_published()
+        self.publisher._round_status_receipt = self.publisher._static_identity_receipt = receipt
+        self.publisher._published_round = self.state.get_state()["gameStatus"]["current_round"]
+        self.publisher._last_game_status_ok = True
         # Four completions: 5 ms work, a late wakeup, a long stall, normal work.
         with (patch("simulator.server.mqtt_publisher.time.monotonic",
                     side_effect=[0.0, .005, .115, .450, .555]),
@@ -937,7 +942,9 @@ class BaseDataChecks(unittest.TestCase):
         counts = Counter()
         def capture(topic, payload, qos=1):
             counts.update([topic])
-            return MQTTMessageInfo(1)
+            receipt = MQTTMessageInfo(1)
+            receipt._set_as_published()
+            return receipt
         self.publisher._publish = capture
         self.publisher.connect = lambda: setattr(self.publisher, "connected", True) or True
         self.publisher.disconnect = lambda: setattr(self.publisher, "connected", False)

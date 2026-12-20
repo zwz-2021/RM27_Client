@@ -736,6 +736,19 @@ class MQTTPublisher:
                 print(f"MQTTPublisher: 1Hz 发布错误 - {e}")
             self._stop_event.wait(1.0)
 
+    def _publish_dynamic_tick(self):
+        # The wire sample has no seat or round. Serialize it with seat changes
+        # and skip ticks until the broker confirms both prerequisites.
+        with self._status_publish_lock, self._periodic_publish_log_scope():
+            if (not self.connected or self._awaiting_replay or not self._last_game_status_ok
+                    or self._round_status_receipt is None or not self._round_status_receipt.is_published()
+                    or self._static_identity_receipt is None or not self._static_identity_receipt.is_published()):
+                return
+            state = self.state_manager.get_state()
+            if (state["currentRobotId"] == self.current_robot_id
+                    and state["gameStatus"]["current_round"] == self._published_round):
+                self._publish_robot_dynamic_status(state)
+
     def _publish_loop_10hz(self):
         """10Hz RobotDynamicStatus, table 2-1 of the fixed 2027 protocol."""
         period = 0.1
@@ -743,8 +756,7 @@ class MQTTPublisher:
         while self.running:
             try:
                 if self.connected:
-                    with self._periodic_publish_log_scope():
-                        self._publish_robot_dynamic_status(self.state_manager.get_state())
+                    self._publish_dynamic_tick()
             except Exception as e:
                 print(f"MQTTPublisher: 10Hz 发布错误 - {e}")
             # Keep processing time and Windows timer jitter out of the next
@@ -1206,9 +1218,8 @@ class MQTTPublisher:
         if "current_health" in dynamic_status:
             msg.current_health = dynamic_status["current_health"]
         msg.current_heat = max(0.0, float(dynamic_status.get("current_heat", 0.0)))
-        msg.last_projectile_fire_rate = max(
-            0.0, float(dynamic_status.get("last_projectile_fire_rate", 0.0))
-        )
+        if "last_projectile_fire_rate" in dynamic_status:
+            msg.last_projectile_fire_rate = dynamic_status["last_projectile_fire_rate"]
         # #4 is reserved in 2027 and carries no chassis-energy meaning.
         msg.reserved = 0
         if "current_buffer_energy" in dynamic_status:

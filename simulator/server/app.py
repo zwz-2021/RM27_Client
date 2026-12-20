@@ -447,9 +447,9 @@ def create_app(args):
                 data.get("level"),
                 data.get("heat"),
                 data.get("power"),
-                data.get("fire_rate", 0),
-                data.get("bullets", 0),
-                data.get("hold_heat", False),
+                bullets=data.get("bullets", 0),
+                hold_heat=data.get("hold_heat", False),
+                **({"fire_rate": data["fire_rate"]} if "fire_rate" in data else {}),
             )
         elif cmd == "set_tech_core_motion_state":
             state_manager.set_tech_core_motion_state(
