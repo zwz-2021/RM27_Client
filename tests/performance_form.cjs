@@ -216,12 +216,17 @@ async function run() {
         await readOnly(a);
         await a.locator(".protocol-deck-summary").click();
         await card.waitFor({ state: "hidden" });
+        // Disable smooth scrolling during this check: a moving panel can be
+        // briefly visible before its heading slides under the sticky header.
+        await a.emulateMedia({ reducedMotion: "reduce" });
         await a.getByRole("link", { name: "步兵性能同步样本" }).click();
         await card.waitFor();
         await until(() => card.evaluate(el => {
             const box = el.getBoundingClientRect();
-            return box.top >= -1 && box.top < innerHeight;
-        }), "The static status link did not reach the sample editor");
+            return el.contains(document.elementFromPoint(box.left + 24, box.top + 14)) &&
+                box.top >= document.querySelector(".app-header").getBoundingClientRect().bottom;
+        }), "The performance heading is hidden after following the static status link");
+        await a.emulateMedia({ reducedMotion: "no-preference" });
         await ui(a, "link").filter({ hasText: online ? /^\s*MQTT 已连接\s*$/ : /^\s*MQTT 未连接\s*$/ }).waitFor();
         assert.equal((await snapshot(1, 1, null)).mqttConnected, online);
         assert.equal(await a.getByRole("button", { name: "发送性能同步", exact: true }).count(), 0);

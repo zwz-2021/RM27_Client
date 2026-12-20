@@ -113,6 +113,7 @@ async function operateRune(page, values, capture) {
 
 async function operateForm(page, form, capture, values, mode) {
     if (form === "rune-live") return require("./rune_live_form.cjs")(page, values, capture);
+    if (form === "performance-live") return require("./performance_live_form.cjs")(page, values, capture);
     if (form === "team-cell") {
         const label = await page.locator(".robot-selector select option:checked").innerText();
         const cell = page.getByLabel(label.trim() + values.label, { exact: true });

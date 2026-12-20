@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'qt_window_helpers.ps1')
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 
-function Write-CachedSnapshot {
+function Write-CachedSnapshot([string]$Action) {
     # Fetch IDs and names in one traversal. Qt can replace topic delegates
     # before a separate read of the ID or name reaches them.
     $request = New-Object System.Windows.Automation.CacheRequest
@@ -30,6 +30,14 @@ function Write-CachedSnapshot {
         $id = $element.Cached.AutomationId
         if ($id) {
             $key = $id.Split('.')[-1]
+            if ($Action -eq 'performanceSnapshot') {
+                if ($key -in @('connectionValue', 'identityValue', 'gameSummary', 'staticSummary', 'healthValue',
+                               'performanceFreshness', 'performanceChassis', 'performanceShooter',
+                               'RobotPerformanceSelectionSyncStatus', 'runeFreshness')) {
+                    $view[$key] = $element.Cached.Name
+                }
+                continue
+            }
             if ($key -like 'rune*' -or $key -in @('connectionValue', 'identityValue', 'gameValue', 'gameSummary', 'eventHistorySummary')) {
                 $view[$key] = $element.Cached.Name
             }
@@ -89,12 +97,12 @@ $closed = Invoke-ProductWindow $ConfigFile $WindowTitle $Configuration $director
     [Console]::WriteLine('{"ready":true}')
     while ($null -ne ($action = [Console]::ReadLine())) {
         switch ($action) {
-            { $_ -in @('snapshot', 'runeSnapshot') } {
+            { $_ -in @('snapshot', 'runeSnapshot', 'performanceSnapshot') } {
                 $reading = [Diagnostics.Stopwatch]::StartNew()
                 while ($true) {
                     try {
                         if ($action -eq 'snapshot') { Write-WindowSnapshot }
-                        else { Write-CachedSnapshot }
+                        else { Write-CachedSnapshot $action }
                         break
                     } catch [System.Windows.Automation.ElementNotAvailableException], [Runtime.InteropServices.COMException] {
                         # Qt may replace a delegate while UI Automation enumerates it or reads its Name.
@@ -104,11 +112,13 @@ $closed = Invoke-ProductWindow $ConfigFile $WindowTitle $Configuration $director
                     }
                 }
             }
-            { $_ -in @('capturePreview', 'captureDiagnostics', 'captureDecodeRate', 'captureRune') } {
+            { $_ -in @('capturePreview', 'captureDiagnostics', 'captureDecodeRate', 'captureRune', 'capturePerformance') } {
                 if (-not (Get-Command Save-PreviewCapture -ErrorAction SilentlyContinue)) {
                     . (Join-Path $PSScriptRoot 'capture_qt_preview.ps1')
                 }
-                if ($action -eq 'captureRune') {
+                if ($action -eq 'capturePerformance') {
+                    $capture = Save-PreviewCapture $client.MainWindowHandle (Join-Path $directory 'performance.png') -WholeWindow -Surface 'performanceShooter'
+                } elseif ($action -eq 'captureRune') {
                     $capture = Save-PreviewCapture $client.MainWindowHandle (Join-Path $directory 'rune.png') -WholeWindow -Surface 'runeAverage'
                 } elseif ($action -ne 'capturePreview') {
                     $captureName = if ($action -eq 'captureDecodeRate') { 'decode-rate.png' } else { 'udp-silence.png' }

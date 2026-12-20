@@ -2458,6 +2458,10 @@ a[href="#performance-sample"] { color: var(--accent-strong); }
     line-height: 1.55;
 }
 
+@media (min-width: 1101px) {
+    .performance-sample, .performance-sample :is(button, input) { scroll-margin-top: 8rem; }
+}
+
 .performance-heading, .performance-actions, .performance-choices {
     display: flex;
     flex-wrap: wrap;
