@@ -36,6 +36,8 @@ void ClientViewModel::finishDiagnosticSnapshotSave(bool success, const QString &
 namespace {
 
 const QString missing = QStringLiteral("—");
+const QStringList shooterNames{QStringLiteral("未知值 0"), QStringLiteral("冷却优先"), QStringLiteral("爆发优先")};
+const QStringList chassisNames{QStringLiteral("未知值 0"), QStringLiteral("血量优先"), QStringLiteral("功率优先")};
 
 template<class T> QString number(const std::optional<T> &value)
 {
@@ -162,6 +164,9 @@ ClientViewModel::ClientViewModel(application::ClientSession &session,
             this, &ClientViewModel::actionFeedbackChanged);
     udpPacketAgeRefresh_.setInterval(200);
     connect(&udpPacketAgeRefresh_, &QTimer::timeout, this, &ClientViewModel::udpPacketAgeChanged);
+    connect(this, &ClientViewModel::basicStateChanged, this, &ClientViewModel::refreshPerformanceReading);
+    connect(this, &ClientViewModel::identityChanged, this, &ClientViewModel::refreshPerformanceReading);
+    refreshPerformanceReading();
     connect(this, &ClientViewModel::basicStateChanged, this, &ClientViewModel::refreshRuneReading);
     connect(this, &ClientViewModel::identityChanged, this, &ClientViewModel::refreshRuneReading);
     refreshRuneReading();
@@ -804,6 +809,26 @@ static QString runeAverageText(const domain::RuneReading &reading)
     case State::Valid: return QStringLiteral("%1 环").arg(value);
     }
     Q_UNREACHABLE();
+}
+
+void ClientViewModel::refreshPerformanceReading()
+{
+    QVariantMap next;
+    if (infantrySeat() && session_.receivesPerformanceSelection()) {
+        const auto &sample = session_.basicState().performanceSelection;
+        const auto *choice = fresh(sample);
+        // An empty fresh selection is distinct from having no current report.
+        const auto performance = [](const std::optional<std::uint32_t> &value, const QStringList &names) {
+            return value ? enumeration(value, names) : QStringLiteral("未提供");
+        };
+        next = {{QStringLiteral("freshness"), status(sample)},
+                {QStringLiteral("stale"), sample.stale},
+                {QStringLiteral("chassis"), choice ? performance(choice->chassis, chassisNames) : missing},
+                {QStringLiteral("shooter"), choice ? performance(choice->shooter, shooterNames) : missing}};
+    }
+    if (next == performanceReading_) return;
+    performanceReading_ = std::move(next);
+    emit performanceReadingChanged();
 }
 
 void ClientViewModel::refreshRuneReading()

@@ -92,7 +92,7 @@ static QJsonArray sceneBounds(QQuickItem *item)
     return {rect.left(), rect.top(), rect.right(), rect.bottom()};
 }
 
-static void collectRuneLabels(QQuickItem *parent, QJsonArray &labels)
+static void collectPanelLabels(QQuickItem *parent, QJsonArray &labels)
 {
     for (auto *item : parent->childItems()) {
         if (!item->isVisible()) continue;
@@ -103,7 +103,7 @@ static void collectRuneLabels(QQuickItem *parent, QJsonArray &labels)
                                       {"width", item->property("contentWidth").toDouble()},
                                       {"height", item->property("contentHeight").toDouble()}});
         }
-        collectRuneLabels(item, labels);
+        collectPanelLabels(item, labels);
     }
 }
 
@@ -152,7 +152,8 @@ int main(int argc, char **argv)
             QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center);
         }
     };
-    QJsonObject runeLayout;
+    QJsonObject panelLayout;
+    QString layoutKey;
     int commandSeq = 0;
     bool captured = false;
     QByteArray previous;
@@ -203,6 +204,8 @@ int main(int argc, char **argv)
             {"source", session.sourceDescription()}, {"ui", QJsonObject::fromVariantMap(model.basicEvidence())}};
         observeRune(row, s.rune);
         observeSelection(row, s.performanceSelection);
+        const auto *panel = window->findChild<QQuickItem *>("performancePanel");
+        row.insert("performanceVisible", panel && panel->isVisible());
         if (auto *health = window->findChild<QObject *>("healthValue"))
             row.insert("qmlHealth", health->property("text").toString());
         if (auto *connection = window->findChild<QObject *>("connectionValue"))
@@ -219,7 +222,7 @@ int main(int argc, char **argv)
             if (!grab.isNull()) captured = grab.save(parser.value("screenshot"));
         }
         row.insert("screenshotSaved", captured);
-        if (!runeLayout.isEmpty()) row.insert("runeLayout", runeLayout);
+        if (!panelLayout.isEmpty()) row.insert(layoutKey, panelLayout);
         const auto bytes = QJsonDocument(row).toJson(QJsonDocument::Compact);
         if (bytes != previous) {
             row.insert("elapsedMs", clock.elapsed());
@@ -255,13 +258,16 @@ int main(int argc, char **argv)
                     if (QGuiApplication::focusWindow() != window) window->requestActivate();
                 } else if (parts[1] == "release") {
                     releaseInPeerPending = true;
-                } else if (parts[1] == "show-rune" || parts[1] == "grab-rune") {
+                } else if (parts[1] == "show-rune" || parts[1] == "grab-rune"
+                           || parts[1] == "show-performance" || parts[1] == "grab-performance") {
+                    const bool performance = parts[1].endsWith("-performance");
+                    layoutKey = performance ? QStringLiteral("performanceLayout") : QStringLiteral("runeLayout");
                     auto *page = window->findChild<QQuickItem *>("overviewPage");
-                    auto *panel = window->findChild<QQuickItem *>("runePanel");
+                    auto *panel = window->findChild<QQuickItem *>(performance ? "performancePanel" : "runePanel");
                     auto *flick = page ? page->property("contentItem").value<QQuickItem *>() : nullptr;
-                    runeLayout = {};
+                    panelLayout = {};
                     if (flick && panel && panel->isVisible()) {
-                        if (parts[1] == "show-rune") {
+                        if (parts[1].startsWith("show-")) {
                             const auto delta = panel->mapToItem(flick, panel->boundingRect().center()).y()
                                 - flick->height() / 2;
                             flick->setProperty("contentY", qMax(0., flick->property("contentY").toDouble() + delta));
@@ -269,8 +275,8 @@ int main(int argc, char **argv)
                             const auto path = parser.value("output") + QStringLiteral(".%1.png").arg(commandSeq);
                             const auto image = window->grabWindow();
                             QJsonArray labels;
-                            collectRuneLabels(panel, labels);
-                            runeLayout = {{"labels", labels}, {"panel", sceneBounds(panel)}, {"viewport", sceneBounds(flick)},
+                            collectPanelLabels(panel, labels);
+                            panelLayout = {{"labels", labels}, {"panel", sceneBounds(panel)}, {"viewport", sceneBounds(flick)},
                                           {"size", QJsonArray{image.width(), image.height()}},
                                           {"scale", window->devicePixelRatio()}, {"saved", image.save(path)}};
                         }

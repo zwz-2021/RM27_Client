@@ -61,21 +61,29 @@ def assert_snapshot(snapshot, raw, title):
 
 async def save_snapshot(window, evidence, title, name):
     target = evidence / "link-snapshot.json"
-    before = target.read_bytes() if target.exists() else None
+    previous = target.stat() if target.exists() else None
+    before = target.read_bytes() if previous else None
     await window.action("saveDiagnosticSnapshotButton")
     deadline = time.monotonic() + 12
+    # On Windows a normal Python reader can deny the writer's atomic rename.
+    # Poll metadata only, then read the contents after a successful commit.
     while True:
-        raw = target.read_bytes() if target.exists() else None
-        if raw is not None and raw != before:
+        current = target.stat() if target.exists() else None
+        if current and (not previous or current.st_ino != previous.st_ino
+                        or current.st_mtime_ns != previous.st_mtime_ns):
             break
-        require(time.monotonic() < deadline, f"{name}: no new committed snapshot")
+        if time.monotonic() >= deadline:
+            status = await window.action("snapshot")
+            raise AssertionError(f"{name}: no new committed snapshot, "
+                                 f"feedback={status.get('snapshotSaveFeedback')!r}, "
+                                 f"enabled={status.get('snapshotSaveEnabled')}")
         await asyncio.sleep(0.05)
-    # Waiting for both the changed file and success feedback avoids accepting the
-    # previous operation's label while the asynchronous writer is still running.
     feedback = await window.observe(name + " save feedback", snapshotSaveFeedback=r"^已保存诊断快照：")
     require(feedback["snapshotSaveEnabled"], "Save button did not become available after completion")
     require(str(target) in feedback["snapshotSaveFeedback"].replace("/", "\\"),
             "Successful feedback did not identify the saved file")
+    raw = target.read_bytes()
+    require(raw != before, f"{name}: committed snapshot did not change")
     snapshot = json.loads(raw)
     assert_snapshot(snapshot, raw, title)
     (evidence / (name + ".json")).write_bytes(raw)

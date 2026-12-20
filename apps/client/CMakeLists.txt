@@ -32,6 +32,11 @@ if(BUILD_TESTING)
     set_target_properties(RM27_RuneViewCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME rune_view COMMAND RM27_RuneViewCheck)
 
+    add_executable(RM27_PerformanceViewCheck ../../tests/PerformanceViewCheck.cpp)
+    target_link_libraries(RM27_PerformanceViewCheck PRIVATE rm27_presentation rm27_protocol)
+    set_target_properties(RM27_PerformanceViewCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_test(NAME performance_view COMMAND RM27_PerformanceViewCheck)
+
     add_executable(RM27_PerformanceSessionCheck ../../tests/PerformanceSessionCheck.cpp)
     target_link_libraries(RM27_PerformanceSessionCheck PRIVATE rm27_application rm27_protocol)
     set_target_properties(RM27_PerformanceSessionCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

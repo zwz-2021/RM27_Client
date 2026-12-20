@@ -153,6 +153,14 @@ ScrollView {
       sourceComponent: RunePanel { reading: root.viewModel.runeReading }
     }
 
+    Loader {
+      Layout.fillWidth: true
+      Layout.minimumWidth: 0
+      active: root.viewModel.performanceReading.freshness !== undefined
+      visible: active
+      sourceComponent: PerformancePanel { reading: root.viewModel.performanceReading }
+    }
+
     GridLayout {
       Layout.fillWidth: true
       visible: !root.viewModel.preview

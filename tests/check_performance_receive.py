@@ -46,6 +46,7 @@ def check_packets(rows, robot, eligible, sent):
 
 
 def check_sample(row, expected, *, stale=False, eligible=True):
+    require(row["performanceVisible"] == eligible, "incorrect visibility of the selection panel")
     present = expected is not None
     actual = row["performanceSelection"]
     require(actual == expected and (not present or all(type(value) is int for value in actual.values()))
