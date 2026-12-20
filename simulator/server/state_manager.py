@@ -298,6 +298,7 @@ class StateManager:
     def _reset_rune_states(self):
         self._clear_rune_scenario_locked()
         self._rune_edits = {team: 0 for team in self.TEAM_NAMES}
+        self._rune_actions = dict(self._rune_edits)
         self.pending_rune_results = {}
         self.referee_info_by_team = {
             team: self._create_rune_state() for team in self.TEAM_NAMES
@@ -2395,6 +2396,31 @@ class StateManager:
         """Sample before waiting. Only the comparison under the write lock can authorize an edit."""
         return self._rune_generation, self._rune_edits[team]
 
+    def _record_rune_action_locked(self, team):
+        # Metric edits belong to the same attempt. Starts, resets and results do not.
+        self._rune_edits[team] += 1
+        self._rune_actions[team] = self._rune_edits[team]
+
+    def submit_rune_sample(self, snapshot, enqueue):
+        """A delayed tick may use its sampled metrics, but never cross a round or scenario."""
+        with self.lock:
+            scene = snapshot.get("runeScenario")
+            if (snapshot["currentRobotId"] != self.current_robot_id
+                    or snapshot["gameStatus"]["current_round"] != self.game_status["current_round"]
+                    or not isinstance(scene, dict) or scene.get("generation") != self._rune_generation):
+                return False
+            team = self._current_team_name()
+            if snapshot.get("_runeAction") != self._rune_actions[team]:
+                return False
+            if self._rune_scenario is not None:
+                readings = snapshot.get("refereeInfoByTeam")
+                reading = readings.get(team) if isinstance(readings, dict) else None
+                # Time may have crossed a timeout or stage boundary while waiting for PUBACK.
+                if (not isinstance(reading, dict) or scene.get("rune_type") != self._rune_scenario.rune_type
+                        or reading.get("rune_status") != self._rune_scenario.status(team)):
+                    return False
+            return enqueue()
+
     def _clear_rune_scenario_locked(self):
         self._rune_scenario = None
         self._scenario_team = "red"
@@ -2507,7 +2533,7 @@ class StateManager:
             rune_status["activated_arms"] = 0
             rune_status["average_rings"] = 0
             rune_status["last_rune_activation"] = rune_label
-            self._rune_edits[team_name] += 1
+            self._record_rune_action_locked(team_name)
             self.log(
                 "Referee",
                 f"{team_name.upper()} rune activation requested: type={rune_label}, status {previous_status} -> 2",
@@ -2572,7 +2598,7 @@ class StateManager:
                         raise ValueError(f"成绩未提交（事件 3），激活通知未发送（事件 4），可修改成绩后重试：{exc}") from exc
                     # If only the second publication fails, a deliberate retry sends just Event 4.
                     self.pending_rune_results[team_name] = result
-                    self._rune_edits[team_name] += 1
+                    self._record_rune_action_locked(team_name)
                     rune_status.update(activated_arms=arm_count, average_rings=average,
                                        average_rings_text=str(rings))
                     if self.active_rune_team == team_name:
@@ -2591,7 +2617,7 @@ class StateManager:
             rune_status["activated_arms"] = 0
             rune_status["average_rings"] = 0
             rune_status["last_rune_activation"] = f"{rune_label}_finished"
-            self._rune_edits[team_name] += 1
+            self._record_rune_action_locked(team_name)
             self.log(
                 "Referee",
                 f"{team_name.upper()} rune activation finished: type={rune_label}, status {previous_status} -> 3",
@@ -2615,7 +2641,7 @@ class StateManager:
             rune_status["activated_arms"] = 0
             rune_status["average_rings"] = 0
             rune_status["last_rune_activation"] = f"{rune_label}_reset"
-            self._rune_edits[team_name] += 1
+            self._record_rune_action_locked(team_name)
             self.log(
                 "Referee",
                 f"{team_name.upper()} rune activation reset: type={rune_label}, status {previous_status} -> 1",
@@ -2967,7 +2993,7 @@ class StateManager:
                     rune_state["average_rings"] = 0
                     rune_state["rune_status"] = 3
                     rune_state["last_rune_activation"] = f"{self._rune_type_label(queued_event['param'])}_finished"
-                    self._rune_edits[event_team] += 1
+                    self._record_rune_action_locked(event_team)
                     self.referee_info = dict(rune_state)
                 elif event_key == "dart_hit":
                     self.active_dart_team = event_team
@@ -3282,7 +3308,7 @@ class StateManager:
             self.logs.pop(0)
         print(f"[{entry['timestamp']}] [{source}] [{type.upper()}] {message}")
 
-    def get_state(self):
+    def get_state(self, *, include_rune_action=False):
         with self.lock:
             self._sync_basic_robot_locked()
             performance = self._performance_samples.get(self.current_robot_id)
@@ -3304,6 +3330,8 @@ class StateManager:
                 "globalUnitStatus": {key: value.copy() if isinstance(value, list) else value
                                      for key, value in self.global_unit_status.items()},
                 "runeScenario": self._rune_scenario_snapshot_locked(),
+                # Keep the in-process publication guard out of HTTP and Socket.IO snapshots.
+                **({"_runeAction": self._rune_actions[self._current_team_name()]} if include_rune_action else {}),
                 "refereeInfo": (self._rune_reading_locked(selected_rune) if self._rune_scenario
                                 else dict(self.referee_info)),
                 "refereeInfoByTeam": {

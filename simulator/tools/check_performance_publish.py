@@ -55,10 +55,14 @@ class PerformancePublishTest(unittest.TestCase):
         self.client = self.pub.client
         self.client.is_connected.return_value = True
         self.client.publish.side_effect = self.submit
-        self.client.on_connect(self.client, None, {}, 0)
+        self.connect()
         self.pub.select_robot(3)
         self.sent = []
         self.failures = {}
+
+    def connect(self):
+        self.client.on_connect(self.client, None, {}, 0)
+        self.client.on_subscribe(self.client, None, 1, (0,))
 
     def submit(self, topic, payload, qos=0, retain=False):
         self.sent.append((topic, payload, qos, retain))
@@ -78,8 +82,10 @@ class PerformancePublishTest(unittest.TestCase):
         self.assertEqual(self.sent[-1][0], GAME)
 
     def attempt(self, snapshot):
-        return self.pub._publish_performance_sync(
+        before = len(self.sent)
+        self.pub._publish_infantry_sync(
             snapshot, self.pub._round_status_receipt, self.pub._static_identity_receipt)
+        return any(row[0] == TOPIC for row in self.sent[before:])
 
     def tick(self, raw=None):
         """One 1 Hz tick. None means silence, whereas an empty string must yield a packet."""
@@ -179,16 +185,16 @@ class PerformancePublishTest(unittest.TestCase):
     def test_first_identity_and_round_need_confirmation_even_when_submission_succeeded(self):
         for topic in (GAME, STATIC):
             with self.subTest(topic=topic):
-                self.client.on_connect(self.client, None, {}, 0)
+                self.connect()
                 pending = Pending()
                 self.failures[topic] = pending
                 self.game()
                 self.save(None)
-                self.assertIn(RUNE, self.tick())
-                self.assertEqual(pending.waits, [])
+                self.assertNotIn(RUNE, self.tick())
+                self.assertEqual(len(pending.waits), 1)
                 self.save({"chassis": 1})
-                self.assertIn(RUNE, self.tick())
-                self.assertTrue(pending.waits)
+                self.assertNotIn(RUNE, self.tick())
+                self.assertEqual(len(pending.waits), 2)
                 self.assertTrue(all(0 < timeout <= 0.101 for timeout in pending.waits))
                 pending.acknowledged = True
                 self.save({"shooter": 2})
@@ -223,13 +229,13 @@ class PerformancePublishTest(unittest.TestCase):
         self.tick("1002")
         old_game, old_identity = self.pub._round_status_receipt, self.pub._static_identity_receipt
         self.client.on_disconnect(self.client, None, 1)
-        self.client.on_connect(self.client, None, {}, 0)
+        self.connect()
         self.game()
         self.tick("1002")
         self.sent.clear()
         view = self.state.get_state()
-        self.assertFalse(self.pub._publish_performance_sync(view, old_game, self.pub._static_identity_receipt))
-        self.assertFalse(self.pub._publish_performance_sync(view, self.pub._round_status_receipt, old_identity))
+        self.pub._publish_infantry_sync(view, old_game, self.pub._static_identity_receipt)
+        self.pub._publish_infantry_sync(view, self.pub._round_status_receipt, old_identity)
         self.assertEqual(self.sent, [])
 
     def test_context_changes_while_waiting_for_ack_cannot_release_old_reading(self):
@@ -244,7 +250,7 @@ class PerformancePublishTest(unittest.TestCase):
 
         for change in ("seat", "round", "disconnect", "reconnect", "edit"):
             with self.subTest(change=change):
-                self.client.on_connect(self.client, None, {}, 0)
+                self.connect()
                 self.pub.select_robot(3)
                 self.state.set_round_config(current_round=1)
                 self.save({"shooter": 1})
@@ -263,7 +269,7 @@ class PerformancePublishTest(unittest.TestCase):
                     elif change in ("disconnect", "reconnect"):
                         self.client.on_disconnect(self.client, None, 1)
                         if change == "reconnect":
-                            self.client.on_connect(self.client, None, {}, 0)
+                            self.connect()
                     else:
                         self.save({"shooter": 2})
                     pending.acknowledged = True
@@ -276,7 +282,7 @@ class PerformancePublishTest(unittest.TestCase):
                 self.failures.clear()
                 if change == "disconnect":
                     self.assertEqual(self.tick(), [])
-                    self.client.on_connect(self.client, None, {}, 0)
+                    self.connect()
                 self.save({"sentry_control": 0})
                 if change in ("round", "disconnect", "reconnect"):
                     self.tick()
@@ -312,7 +318,7 @@ class PerformancePublishTest(unittest.TestCase):
         self.game()
         self.save({"shooter": 1})
         self.tick("0801")
-        valid = self.state.get_state()
+        valid = self.state.get_state(include_rune_action=True)
         for wrong in (103, 3.0, True, "3", None):
             with self.subTest(robot=wrong):
                 # Some legacy topics depend on a valid numeric publisher ID.
@@ -334,7 +340,11 @@ class PerformancePublishTest(unittest.TestCase):
                     self.state, "get_state", return_value=dict(valid, performanceSample=sample)):
                 self.assertIn(RUNE, self.tick())
         self.sent.clear()
-        for field in ("currentRobotId", "robotStaticStatus", "performanceGeneration", "performanceSample", "gameStatus"):
+        for field in ("performanceGeneration", "performanceSample"):
+            self.assertFalse(self.attempt({k: v for k, v in valid.items() if k != field}))
+        self.assertEqual([row[0] for row in self.sent], [RUNE, RUNE])
+        self.sent.clear()
+        for field in ("currentRobotId", "robotStaticStatus", "gameStatus"):
             self.assertFalse(self.attempt({k: v for k, v in valid.items() if k != field}))
         for wrong in (None, True, 1.0, "1", 2):
             self.assertFalse(self.attempt(dict(valid, gameStatus={"current_round": wrong})))
@@ -353,7 +363,7 @@ class PerformancePublishTest(unittest.TestCase):
         self.assertEqual(self.tick(), [])
         self.save({"shooter": 2})
         self.client.is_connected.return_value = True
-        self.client.on_connect(self.client, None, {}, 0)
+        self.connect()
         self.assertIn(STATIC, self.tick())
         self.game()
         self.tick("0802")

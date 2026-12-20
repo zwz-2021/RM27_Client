@@ -380,6 +380,12 @@ def check_paho_recovery(host, port, events):
         publisher.connected = False
         publisher.client.reconnect()
         pump_until(lambda: publisher.connected)
+        # The network loop must leave CONNACK and enqueue the old QoS 1
+        # backlog before this connection can establish the new round.
+        if publisher._awaiting_replay:
+            assert publisher._publish_game_status(state.get_state()) is None
+            assert publisher._published_round is None
+        pump_until(lambda: not publisher._awaiting_replay)
         # Hold PUBACK processing, with one QoS 1 packet filling the single
         # in-flight slot. GameStatus can be queued but has not reached the broker.
         blocker = publisher.client.publish("rm27_test/hold", b"hold", qos=1)

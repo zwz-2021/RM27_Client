@@ -142,6 +142,7 @@ class MQTTPublisher:
         self._round_status_receipt = None
         self._static_identity_receipt = None
         self._last_game_status_ok = False
+        self._awaiting_replay = False
         self._publish_log_context = threading.local()
 
         self._init_client()
@@ -158,6 +159,7 @@ class MQTTPublisher:
         self.client = mqtt.Client(**client_options)
         self.client.on_connect = self._on_connect
         self.client.on_disconnect = self._on_disconnect
+        self.client.on_subscribe = self._on_subscribe
         self.client.on_message = self._on_message
 
     def _on_connect(self, client, userdata, flags, rc):
@@ -172,6 +174,7 @@ class MQTTPublisher:
                 self._round_status_receipt = None
                 self._static_identity_receipt = None
                 with self._connection_lock:
+                    self._awaiting_replay = self.connection_generation > 0
                     self.connection_generation += 1
                     self.connected = True
             print(
@@ -195,6 +198,15 @@ class MQTTPublisher:
                 client.subscribe(topic)
         else:
             print(f"MQTTPublisher: 连接失败, rc={rc}")
+
+    def _on_subscribe(self, client, userdata, mid, granted_qos):
+        # Paho resends pending QoS 1 messages *after* on_connect returns. The
+        # network loop cannot process a SUBACK until it has queued that replay.
+        # A grant or refusal both mark this ordering point, not business success.
+        if self._awaiting_replay:
+            with self._status_publish_lock:
+                if client is self.client and self.connected and not self._stopping:
+                    self._awaiting_replay = False
 
     def _on_disconnect(self, client, userdata, rc):
         """断开连接回调"""
@@ -698,7 +710,7 @@ class MQTTPublisher:
             try:
                 if self.connected:
                     with self._status_publish_lock, self._periodic_publish_log_scope():
-                        state = self.state_manager.get_state()
+                        state = self.state_manager.get_state(include_rune_action=True)
                         self._publish_robot_static_status(state)
                         same_round = state["gameStatus"]["current_round"] == self._published_round
                         if same_round:
@@ -714,14 +726,12 @@ class MQTTPublisher:
                         self._publish_global_logistics_status(
                             state.get("globalLogisticsStatus", state["gameStatus"])
                         )
-                        if same_round and self._static_identity_receipt is not None:
-                            self._publish_rune_status_sync(state)
                         # Preserve the exact prerequisites from this tick across the lock-free wait.
                         round_receipt = self._round_status_receipt
                         identity_receipt = self._static_identity_receipt
                         ready = same_round and self._last_game_status_ok and identity_receipt is not None
-                    if ready and state.get("performanceSample") is not None:
-                        self._publish_performance_sync(state, round_receipt, identity_receipt)
+                    if ready:
+                        self._publish_infantry_sync(state, round_receipt, identity_receipt)
             except Exception as e:
                 print(f"MQTTPublisher: 1Hz 发布错误 - {e}")
             self._stop_event.wait(1.0)
@@ -881,7 +891,7 @@ class MQTTPublisher:
         Topic: GameStatus
         """
         self._last_game_status_ok = False
-        if pb is None:
+        if pb is None or self._awaiting_replay:
             return
 
         # 周期发布传入完整状态，确保阶段和结算结果来自同一个快照。保留
@@ -1133,7 +1143,7 @@ class MQTTPublisher:
         return health_values, bullet_values
 
     def _publish_robot_static_status(self, state: dict):
-        if pb is None:
+        if pb is None or self._awaiting_replay:
             return
         static_status = dict(state.get("robotStaticStatus", {}))
 
@@ -1445,16 +1455,14 @@ class MQTTPublisher:
             print(f"MQTTPublisher: publish DeployModeStatusSync failed - {e}")
             return False
 
-    def _publish_performance_sync(self, state: dict, round_receipt, identity_receipt) -> bool:
-        """Keep an anonymous QoS 0 sample behind the first confirmed round and static identity."""
-        sample = state.get("performanceSample")
-        if sample is None or round_receipt is None or identity_receipt is None:
-            return False
+    def _publish_infantry_sync(self, state: dict, round_receipt, identity_receipt) -> None:
+        """Both anonymous QoS 0 reports need the same confirmed round and static identity."""
+        if round_receipt is None or identity_receipt is None:
+            return
         try:
             current_round = state["gameStatus"]["current_round"]
             if type(current_round) is not int or self._infantry_snapshot_id(state) is None:
-                return False
-            payload = encode_performance_sample(sample)
+                return
             # Paho may return success for a QoS 1 packet still waiting for an in-flight
             # slot. Wait outside all locks so a seat switch or shutdown can proceed.
             deadline = time.monotonic() + 0.1
@@ -1471,10 +1479,25 @@ class MQTTPublisher:
                         or self._round_status_receipt is not round_receipt
                         or self._static_identity_receipt is not identity_receipt
                         or self._infantry_snapshot_id(state) is None):
-                    return False
-                # P-009: do not replay an old report on reconnect.
-                receipt = self.state_manager.submit_performance_sample(
-                    state, lambda: self._publish("RobotPerformanceSelectionSync", payload, qos=0))
+                    return
+                try:
+                    self.state_manager.submit_rune_sample(state, lambda: self._publish_rune_status_sync(state))
+                except Exception as error:
+                    print(f"MQTTPublisher: 跳过 RuneStatusSync - {error}")
+                self._publish_performance_sync(state)
+        except Exception as error:
+            print(f"MQTTPublisher: 跳过本次步兵同步 - {error}")
+
+    def _publish_performance_sync(self, state: dict) -> bool:
+        """The caller has checked the connection and holds the status and connection locks."""
+        sample = state.get("performanceSample")
+        if sample is None:
+            return False
+        try:
+            payload = encode_performance_sample(sample)
+            # P-009: do not replay an old report on reconnect.
+            receipt = self.state_manager.submit_performance_sample(
+                state, lambda: self._publish("RobotPerformanceSelectionSync", payload, qos=0))
             if self._publish_accepted(receipt):
                 return True
             print(f"MQTTPublisher: RobotPerformanceSelectionSync 提交失败 rc={getattr(receipt, 'rc', None)}")

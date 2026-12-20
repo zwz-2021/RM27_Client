@@ -25,7 +25,7 @@ class RuneStatusChecks(unittest.TestCase):
         self.pub.connected = True
         self.pub.client.is_connected.return_value = True
         self.submit = self.pub.client.publish
-        self.submit.return_value = SimpleNamespace(rc=0)
+        self.submit.return_value = SimpleNamespace(rc=0, is_published=lambda: True)
         self.pub.select_robot(3)
 
     def sample(self, snapshot, expected=None):
@@ -62,7 +62,7 @@ class RuneStatusChecks(unittest.TestCase):
             with (patch.object(self.pub._stop_event, "wait", side_effect=lambda _: setattr(self.pub, "running", False)),
                   patch.object(self.state, "get_state", wraps=self.state.get_state) as reads):
                 self.pub._publish_loop_1hz()
-                reads.assert_called_once_with()
+                reads.assert_called_once_with(include_rune_action=True)
             topics = [c.args[0] for c in self.submit.call_args_list]
             self.assertIn("RobotStaticStatus", topics)
             if TOPIC in topics:
@@ -102,7 +102,7 @@ class RuneStatusChecks(unittest.TestCase):
                             SimpleNamespace(rc=0.0), SimpleNamespace(rc=15)):
                 with self.subTest(topic=topic, receipt=receipt):
                     self.state.set_round_config(current_round=3 - self.state.get_state()["gameStatus"]["current_round"])
-                    self.submit.side_effect = lambda name, *_a, **_k: receipt if name == topic else SimpleNamespace(rc=0)
+                    self.submit.side_effect = lambda name, *_a, **_k: receipt if name == topic else SimpleNamespace(rc=0, is_published=lambda: True)
                     self.pub._publish_game_status(self.state.get_state())
                     self.assertNotIn(TOPIC, tick())
                     self.submit.side_effect = None
