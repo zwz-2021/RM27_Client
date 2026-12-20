@@ -35,6 +35,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString seatText READ seatText NOTIFY identityChanged)
     Q_PROPERTY(bool infantrySeat READ infantrySeat NOTIFY identityChanged)
     Q_PROPERTY(bool heavySeat READ heavySeat NOTIFY identityChanged)
+    Q_PROPERTY(bool commanderSeat READ commanderSeat NOTIFY identityChanged)
     Q_PROPERTY(QString heavyControlText READ heavyControlText NOTIFY heavyControlChanged)
     Q_PROPERTY(int configuredRobotId READ configuredRobotId NOTIFY identityChanged)
     Q_PROPERTY(QVariantList receiverChoices READ receiverChoices CONSTANT)
@@ -127,6 +128,7 @@ public:
     QString seatText() const;
     bool infantrySeat() const;
     bool heavySeat() const;
+    bool commanderSeat() const;
     QString heavyControlText() const { return heavyControlText_; }
     int configuredRobotId() const { return session_.robotId(); }
     QVariantList receiverChoices() const;

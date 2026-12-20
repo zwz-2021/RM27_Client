@@ -92,8 +92,9 @@ struct Fixture {
 
 void accessAndBytes()
 {
-    for (auto seat : {OperatorSeat::Unspecified, OperatorSeat::Infantry, OperatorSeat::Heavy}) {
-        for (int id : {1, 101, 3, 103}) {
+    for (auto seat : {OperatorSeat::Unspecified, OperatorSeat::Infantry, OperatorSeat::Heavy,
+                      OperatorSeat::Commander}) {
+        for (int id : {1, 101, 3, 103, 6, 106}) {
             Fixture f(id, seat);
             require(!f.input.beginSample(), "capturing by default");
             f.enable();

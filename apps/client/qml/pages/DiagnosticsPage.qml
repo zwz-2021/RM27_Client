@@ -190,7 +190,11 @@ ScrollView {
       Layout.fillWidth: true
       heading: "当前模式与来源"
       value: root.viewModel.modeText
+      objectName: "sourceDescription"
+      Accessible.name: description
       description: root.viewModel.sourceText + (root.viewModel.preview || root.viewModel.startupError.length > 0 ? ""
+        : root.viewModel.commanderSeat
+          ? "\n指挥席只读。切换阵营请用对应的指挥席配置重新启动，红方编号 6，蓝方编号 106。"
         : (root.viewModel.personalConfigPath.length > 0
           ? "\n可在工作台停止数据源后更改接收机器人，并保存为步兵只读席位。"
           : "\n如需保存步兵只读配置，请复制配置示例到个人 JSON 文件，并通过 --config 打开副本。"))

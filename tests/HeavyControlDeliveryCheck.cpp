@@ -300,8 +300,9 @@ int main(int argc, char **argv)
         switchInProbe(id);
         destroyPending(id);
     }
-    for (auto seat : {OperatorSeat::Infantry, OperatorSeat::Unspecified, OperatorSeat::Heavy}) {
-        for (int id : {1, 101, 3, 103}) {
+    for (auto seat : {OperatorSeat::Infantry, OperatorSeat::Unspecified, OperatorSeat::Heavy,
+                      OperatorSeat::Commander}) {
+        for (int id : {1, 101, 3, 103, 6, 106}) {
             if (seat == OperatorSeat::Heavy && (id == 1 || id == 101)) continue;
             Fixture f(id, seat);
             f.input.setReceiver([](QByteArray) { require(false, "unauthorized delivery"); });

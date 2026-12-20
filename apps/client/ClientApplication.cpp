@@ -172,8 +172,9 @@ int ClientApplication::run(QGuiApplication &app)
         }
     });
     auto *mqttSource = qobject_cast<transport::MqttDataSource *>(source.get());
-    if (mqttSource && settings.seat != domain::OperatorSeat::Heavy
-        && config::isEditableConfigPath(configPath)) {
+    const bool allowInfantryEditor = settings.seat == domain::OperatorSeat::Unspecified
+        || settings.seat == domain::OperatorSeat::Infantry;
+    if (mqttSource && allowInfantryEditor && config::isEditableConfigPath(configPath)) {
         viewModel.setPersonalConfigEditor(QFileInfo(configPath).absoluteFilePath(),
             [&, mqttSource, revision = result.revision](int robotId) mutable -> QString {
                 const auto saved = config::saveInfantryConfig(configPath, robotId, revision);

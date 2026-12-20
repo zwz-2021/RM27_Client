@@ -382,6 +382,7 @@ QString ClientViewModel::seatText() const
 {
     if (!mode_ || preview()) return {};
     if (heavySeat()) return QStringLiteral("本地席位 · 重装（只读）");
+    if (commanderSeat()) return QStringLiteral("本地席位 · 指挥（只读）");
     return infantrySeat() ? QStringLiteral("本地席位 · 步兵（只读）")
                           : QStringLiteral("本地席位 · 未指定（只读）");
 }
@@ -397,6 +398,11 @@ void ClientViewModel::refreshHeavyControl()
 bool ClientViewModel::heavySeat() const
 {
     return mode_.has_value() && !preview() && session_.seat() == domain::OperatorSeat::Heavy;
+}
+
+bool ClientViewModel::commanderSeat() const
+{
+    return mode_.has_value() && !preview() && session_.seat() == domain::OperatorSeat::Commander;
 }
 
 bool ClientViewModel::infantrySeat() const
@@ -427,6 +433,8 @@ void ClientViewModel::saveInfantryConfig(int robotId)
 {
     if (heavySeat()) {
         configFeedback_ = QStringLiteral("不能用步兵接收设置覆盖重装席位配置。");
+    } else if (commanderSeat()) {
+        configFeedback_ = QStringLiteral("不能用步兵接收设置覆盖指挥席位配置。");
     } else if (active()) {
         configFeedback_ = QStringLiteral("请先停止数据源，再保存接收配置。");
     } else if (!saveConfig_) {

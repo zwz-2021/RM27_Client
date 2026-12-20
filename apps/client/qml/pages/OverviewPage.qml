@@ -8,7 +8,7 @@ ScrollView {
   id: root
   objectName: "overviewPage"
   required property ClientViewModel viewModel
-  readonly property bool showBusinessAction: viewModel.infantrySeat || viewModel.heavySeat
+  readonly property bool showBusinessAction: viewModel.infantrySeat || viewModel.heavySeat || viewModel.commanderSeat
   required property QtObject simulationVideo
   contentWidth: availableWidth
   clip: true
@@ -69,7 +69,9 @@ ScrollView {
         visible: !root.viewModel.heavySeat
         text: root.viewModel.preview
           ? "内置心跳仅用于界面预览。"
-          : "订阅就绪后仍需等待数据。请留意各项接收状态。"
+          : root.viewModel.commanderSeat
+            ? "指挥席按空中编号接入。图传和赛事操作尚未开放。"
+            : "订阅就绪后仍需等待数据。请留意各项接收状态。"
         color: "#526078"
         wrapMode: Text.Wrap
       }

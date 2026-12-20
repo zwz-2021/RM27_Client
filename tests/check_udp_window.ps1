@@ -49,7 +49,7 @@ function Write-CachedSnapshot([string]$Action) {
 function Write-WindowSnapshot {
     $view = @{}
     $controls = Get-Controls
-    foreach ($id in @('connectionValue', 'seatLabel', 'heavyControlLabel', 'actionFeedbackLabel', 'identityValue', 'runeFreshness', 'runeStatus', 'runeArms', 'runeAverage', 'RuneStatusSyncStatus', 'RobotPerformanceSelectionSyncStatus',
+    foreach ($id in @('connectionValue', 'seatLabel', 'sourceDescription', 'heavyControlLabel', 'actionFeedbackLabel', 'identityValue', 'runeFreshness', 'runeStatus', 'runeArms', 'runeAverage', 'RuneStatusSyncStatus', 'RobotPerformanceSelectionSyncStatus',
                        'performanceFreshness', 'performanceChassis', 'performanceShooter', 'healthValue', 'dynamicSummary', 'staticSummary', 'unitsSummary', 'gameSummary',
                        'udpBindingLabel', 'udpCountersLabel', 'udpHeaderLabel', 'udpPacketAgeLabel', 'udpPacketRateLabel',
                        'udpFrameRateLabel', 'udpAssemblyLabel', 'udpLastFrameLabel', 'videoDecodeLabel', 'videoDecodeRateLabel',
@@ -136,11 +136,13 @@ namespace RM27 {
                     }
                 }
             }
-            { $_ -in @('capturePreview', 'captureDiagnostics', 'captureDecodeRate', 'captureRune', 'capturePerformance', 'captureDynamic', 'captureHeavy') } {
+            { $_ -in @('capturePreview', 'captureDiagnostics', 'captureDecodeRate', 'captureRune', 'capturePerformance', 'captureDynamic', 'captureHeavy', 'captureCommander') } {
                 if (-not (Get-Command Save-PreviewCapture -ErrorAction SilentlyContinue)) {
                     . (Join-Path $PSScriptRoot 'capture_qt_preview.ps1')
                 }
-                if ($action -eq 'captureHeavy') {
+                if ($action -eq 'captureCommander') {
+                    $capture = Save-PreviewCapture $client.MainWindowHandle (Join-Path $directory 'commander.png') -WholeWindow -Surface 'seatLabel'
+                } elseif ($action -eq 'captureHeavy') {
                     $capture = Save-PreviewCapture $client.MainWindowHandle (Join-Path $directory 'heavy.png') -WholeWindow -Surface 'seatLabel'
                 } elseif ($action -eq 'captureDynamic') {
                     $capture = Save-PreviewCapture $client.MainWindowHandle (Join-Path $directory 'dynamic.png') -WholeWindow -Surface 'dynamicSummary'

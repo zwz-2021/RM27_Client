@@ -214,6 +214,8 @@ bool ClientSession::requestBusinessAction()
     // or pending work that could cross a stop, identity change or reconnection.
     if (seat_ == domain::OperatorSeat::Heavy)
         setActionFeedback(QStringLiteral("重装席暂只接收数据，控制器和赛事操作尚未开放。"));
+    else if (seat_ == domain::OperatorSeat::Commander)
+        setActionFeedback(QStringLiteral("指挥席暂只接收数据，地图标记和赛事操作尚未开放。"));
     else if (seat_ == domain::OperatorSeat::Infantry)
         setActionFeedback(QStringLiteral("步兵席只读，请在官方操作端执行赛事操作。"));
     else

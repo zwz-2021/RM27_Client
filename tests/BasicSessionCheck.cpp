@@ -1080,7 +1080,7 @@ int main(int argc, char **argv)
         require(infantry.config && infantry.config->seat == domain::OperatorSeat::Infantry
                     && infantry.config->mqtt.robotId == 1, "seat was derived from the robot ID");
         for (const auto json : {R"({"mode":"official","seat":"Infantry"})",
-                                R"({"mode":"official","seat":"commander"})",
+                                R"({"mode":"official","seat":"pilot"})",
                                 R"({"mode":"simulation","seat":null})",
                                 R"({"mode":"simulation","seat":3})",
                                 R"({"mode":"simulation","seat":""})"}) {

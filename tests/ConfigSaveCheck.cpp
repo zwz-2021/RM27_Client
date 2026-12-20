@@ -140,6 +140,56 @@ void checkHeavySeat(const QString &path)
     }
 }
 
+void checkCommanderSeat(const QString &path)
+{
+    using domain::OperatorSeat;
+    for (const auto &mode : {QStringLiteral("simulation"), QStringLiteral("official")}) {
+        QJsonObject profile{{"mode", mode}, {"seat", "commander"}};
+        auto requireInvalidReceiver = [&] {
+            put(path, QJsonDocument(profile).toJson());
+            const auto opened = config::loadConfig(path);
+            require(!opened.config && opened.error.contains("mqtt.robotId"),
+                    "commander receiver mismatch accepted or not explained");
+        };
+        requireInvalidReceiver(); // The default receiver is 1, even for a commander profile.
+
+        // P-007 uses aerial robot IDs, never sentries, old role numbers or operator client IDs.
+        const QJsonValue invalidIds[] = {1, 2, 3, 4, 5, 7, 8, 9, 46, 56, 101, 102, 103, 104, 105, 107, 108, 109,
+                                         0x0106, 0x016A, "6", "106", true, 6.5, QJsonValue::Null};
+        for (const auto &id : invalidIds) {
+            profile.insert("mqtt", QJsonObject{{"robotId", id}});
+            requireInvalidReceiver();
+        }
+        for (int id : {6, 106}) {
+            profile.insert("mqtt", QJsonObject{{"robotId", id}});
+            profile.insert("seat", "commander");
+            const auto original = QJsonDocument(profile).toJson(QJsonDocument::Compact);
+            put(path, original);
+            const auto opened = config::loadConfig(path);
+            require(opened.config && opened.config->seat == OperatorSeat::Commander
+                    && opened.config->mqtt.robotId == id && !opened.revision.isEmpty(),
+                    "commander receiver not preserved");
+            for (int replacement : {id, 3}) {
+                const auto denied = config::saveInfantryConfig(path, replacement, opened.revision);
+                require(!denied.config && denied.error.contains(QStringLiteral("指挥席")) && get(path) == original,
+                        "infantry save overwrote a commander profile or failed without explanation");
+            }
+            profile.insert("seat", "unspecified");
+            put(path, QJsonDocument(profile).toJson());
+            const auto unspecified = config::loadConfig(path);
+            require(unspecified.config && unspecified.config->seat == OperatorSeat::Unspecified
+                    && unspecified.config->mqtt.robotId == id, "aerial ID upgraded an unspecified seat");
+        }
+        const QJsonValue invalidSeats[] = {6, true, QJsonValue::Null, "Commander"};
+        for (const auto &seat : invalidSeats) {
+            profile.insert("seat", seat);
+            put(path, QJsonDocument(profile).toJson());
+            const auto opened = config::loadConfig(path);
+            require(!opened.config && opened.error.contains("seat"), "invalid commander seat accepted");
+        }
+    }
+}
+
 void checkRejectedSources(const QTemporaryDir &dir)
 {
     const QByteArray old = R"({"mode":"official"})";
@@ -185,6 +235,7 @@ int main(int argc, char **argv)
         require(dir.isValid(), "temporary directory unavailable");
         checkPersonalConfig(dir.filePath("local.json"));
         checkHeavySeat(dir.filePath("heavy.json"));
+        checkCommanderSeat(dir.filePath("commander.json"));
         checkRejectedSources(dir);
         std::cout << "PASS: old and new profiles, ID validation, atomic save/reopen, rejection and retry\n";
     } catch (const std::exception &e) {

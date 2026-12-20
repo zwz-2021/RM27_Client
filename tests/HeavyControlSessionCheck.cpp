@@ -66,8 +66,9 @@ struct Fixture {
 
 void seatAndIdentity()
 {
-    for (auto seat : {OperatorSeat::Unspecified, OperatorSeat::Infantry, OperatorSeat::Heavy}) {
-        for (int id : {1, 101, 3, 103, 9, 109, 0, 999}) {
+    for (auto seat : {OperatorSeat::Unspecified, OperatorSeat::Infantry, OperatorSeat::Heavy,
+                      OperatorSeat::Commander}) {
+        for (int id : {1, 101, 3, 103, 6, 106, 9, 109, 0, 999}) {
             if (seat == OperatorSeat::Heavy && (id == 1 || id == 101)) continue;
             Fixture f(id, seat);
             f.expect(State::SeatDenied, "stopped invalid seat");

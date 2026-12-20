@@ -235,6 +235,20 @@ void checkCapture()
         require(!session.requestBusinessAction() && session.actionFeedback().contains(QStringLiteral("重装席")),
                 "stopped heavy seat must reject business actions");
     }
+    for (int robotId : {6, 106}) {
+        session.configureIdentity(robotId, "private", domain::OperatorSeat::Commander);
+        const auto commander = capture();
+        requireBaseTopics(commander);
+        require(child(commander, "session").value("seat") == "commander"
+                && child(commander, "udp").value("state") == "not_available", "commander diagnostics");
+        require(!session.requestBusinessAction() && session.actionFeedback().contains(QStringLiteral("指挥席")),
+                "stopped commander seat must reject business actions");
+        session.configureIdentity(robotId, "private", domain::OperatorSeat::Unspecified);
+        const auto unspecified = capture();
+        requireBaseTopics(unspecified);
+        require(child(unspecified, "session").value("seat") == "unspecified",
+                "diagnostics inferred commander seat from aerial ID");
+    }
     session.configureIdentity(1, "private", domain::OperatorSeat::Unspecified);
     require(child(capture(), "udp").value("state") == "not_available", "unconfigured seat claims UDP");
 }

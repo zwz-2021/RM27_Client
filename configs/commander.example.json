@@ -1,0 +1,5 @@
+{
+  "mode": "simulation",
+  "seat": "commander",
+  "mqtt": { "robotId": 6 }
+}

@@ -105,7 +105,7 @@ async def check_seat(directory, configuration, robot, broker, port, packets):
     check_connection(rows[starts[1]:], client_id)
 
 
-async def verify(directory, *, configuration, exercise=check_seat):
+async def verify(directory, *, configuration, exercise=check_seat, seats=IDENTITY):
     broker = Broker({"listeners": {"default": {"type": "tcp", "bind": "127.0.0.1:0"}},
                      "plugins": {"amqtt.plugins.authentication.AnonymousAuthPlugin": {"allow_anonymous": True},
                                  f"{RecoveryPacketLog.__module__}.RecoveryPacketLog": {}}})
@@ -115,11 +115,11 @@ async def verify(directory, *, configuration, exercise=check_seat):
         services.callback(json_file, directory / "broker.json", packets)
         services.push_async_callback(broker.shutdown)
         port = broker._servers["default"].instance.sockets[0].getsockname()[1]
-        for robot in IDENTITY:
+        for robot in seats:
             await exercise(directory / str(robot), configuration, robot, broker, port, packets)
     check_closed(port)
     require(not any(r["kind"] == "client-publish" for r in packets), "read-only client published business data")
-    return dict(passed=True, configuration=configuration, seats=list(IDENTITY), qtConnections=4,
+    return dict(passed=True, configuration=configuration, seats=list(seats), qtConnections=2 * len(seats),
                 subscriptionsPerConnection=len(TOPICS), clientBusinessPublishes=0, closedPorts=[port])
 
 

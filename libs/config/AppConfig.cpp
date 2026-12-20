@@ -119,8 +119,10 @@ ConfigResult readConfig(const QString &source, QJsonObject &object)
             config.seat = domain::OperatorSeat::Infantry;
         } else if (seat == QStringLiteral("heavy")) {
             config.seat = domain::OperatorSeat::Heavy;
+        } else if (seat == QStringLiteral("commander")) {
+            config.seat = domain::OperatorSeat::Commander;
         } else if (seat != QStringLiteral("unspecified")) {
-            return failure(QStringLiteral("字段 seat 仅支持字符串 infantry、heavy 或 unspecified。"));
+            return failure(QStringLiteral("字段 seat 仅支持字符串 infantry、heavy、commander 或 unspecified。"));
         }
     }
 
@@ -159,6 +161,12 @@ ConfigResult readConfig(const QString &source, QJsonObject &object)
         const auto identity = domain::identifyRobot(static_cast<std::uint32_t>(config.mqtt.robotId));
         if (!identity || identity->role != domain::RobotRole::Heavy)
             return failure(QStringLiteral("重装席位的 mqtt.robotId 必须为红方 1 或蓝方 101。"));
+    }
+    // P-007 uses the aerial MQTT identity even if no aerial robot is fielded.
+    if (config.seat == domain::OperatorSeat::Commander) {
+        const auto identity = domain::identifyRobot(static_cast<std::uint32_t>(config.mqtt.robotId));
+        if (!identity || identity->role != domain::RobotRole::Aerial)
+            return failure(QStringLiteral("指挥席位的 mqtt.robotId 必须为红方 6 或蓝方 106。"));
     }
     error = readInteger(mqtt, "connectTimeoutMs", "mqtt.connectTimeoutMs", 100, 60000,
                         config.mqtt.connectTimeoutMs);
@@ -272,6 +280,9 @@ ConfigResult saveInfantryConfig(const QString &path, int robotId, const QByteArr
     }
     if (result.config->seat == domain::OperatorSeat::Heavy) {
         return failure(QStringLiteral("不能用步兵接收设置覆盖重装席位配置。"));
+    }
+    if (result.config->seat == domain::OperatorSeat::Commander) {
+        return failure(QStringLiteral("不能用步兵接收设置覆盖指挥席位配置。"));
     }
     object.insert(QStringLiteral("seat"), QStringLiteral("infantry"));
     auto mqtt = object.value(QStringLiteral("mqtt")).toObject();

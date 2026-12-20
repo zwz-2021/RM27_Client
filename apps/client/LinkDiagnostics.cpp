@@ -39,6 +39,7 @@ QString udpStateName(video::UdpVideoState state)
 QString seatName(domain::OperatorSeat seat)
 {
     if (seat == domain::OperatorSeat::Heavy) return QStringLiteral("heavy");
+    if (seat == domain::OperatorSeat::Commander) return QStringLiteral("commander");
     if (seat == domain::OperatorSeat::Infantry) return QStringLiteral("infantry");
     return QStringLiteral("unspecified");
 }
