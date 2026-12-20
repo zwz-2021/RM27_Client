@@ -148,6 +148,12 @@ int main(int argc, char **argv)
     const auto click = [&](const char *name) {
         auto *item = window->findChild<QQuickItem *>(name);
         if (item && item->isEnabled() && item->isVisible()) {
+            // A panel capture can leave the toolbar outside the scroll viewport.
+            if (auto *page = window->findChild<QQuickItem *>("overviewPage"); page && page->isVisible()) {
+                auto *flick = page->property("contentItem").value<QQuickItem *>();
+                if (flick && !flick->contains(item->mapToItem(flick, item->boundingRect().center())))
+                    flick->setProperty("contentY", 0.);
+            }
             const auto center = item->mapToScene(item->boundingRect().center()).toPoint();
             QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center);
         }
@@ -212,6 +218,8 @@ int main(int argc, char **argv)
         row.insert("performanceVisible", panel && panel->isVisible());
         if (auto *health = window->findChild<QObject *>("healthValue"))
             row.insert("qmlHealth", health->property("text").toString());
+        if (auto *summary = window->findChild<QQuickItem *>("dynamicSummary"))
+            row.insert("qmlDynamic", summary->property("text").toString());
         if (auto *connection = window->findChild<QObject *>("connectionValue"))
             row.insert("qmlConnection", connection->property("text").toString());
         if (auto *seat = window->findChild<QQuickItem *>("seatLabel"))
@@ -263,11 +271,16 @@ int main(int argc, char **argv)
                 } else if (parts[1] == "release") {
                     releaseInPeerPending = true;
                 } else if (parts[1] == "show-rune" || parts[1] == "grab-rune"
-                           || parts[1] == "show-performance" || parts[1] == "grab-performance") {
-                    const bool performance = parts[1].endsWith("-performance");
-                    layoutKey = performance ? QStringLiteral("performanceLayout") : QStringLiteral("runeLayout");
+                           || parts[1] == "show-performance" || parts[1] == "grab-performance"
+                           || parts[1] == "show-dynamic" || parts[1] == "grab-dynamic") {
+                    const auto section = parts[1].section('-', 1);
+                    layoutKey = section + QStringLiteral("Layout");
                     auto *page = window->findChild<QQuickItem *>("overviewPage");
-                    auto *panel = window->findChild<QQuickItem *>(performance ? "performancePanel" : "runePanel");
+                    const auto name = section == "dynamic" ? QStringLiteral("dynamicSummary")
+                                                           : section + QStringLiteral("Panel");
+                    auto *panel = window->findChild<QQuickItem *>(name);
+                    // The dynamic summary is the label inside the card's content column.
+                    if (section == "dynamic" && panel) panel = panel->parentItem();
                     auto *flick = page ? page->property("contentItem").value<QQuickItem *>() : nullptr;
                     panelLayout = {};
                     if (flick && panel && panel->isVisible()) {
