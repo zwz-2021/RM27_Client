@@ -26,6 +26,7 @@ public:
     std::optional<std::uint32_t> rejectedRobotId() const { return rejectedRobotId_; }
     int robotId() const { return robotId_; }
     domain::OperatorSeat seat() const { return seat_; }
+    bool receivesPerformanceSelection() const { return domain::receivesPerformanceSelection(seat_, robotId_); }
     bool receivesRuneStatus() const { return domain::receivesRuneStatus(seat_, robotId_); }
     const QString &actionFeedback() const { return actionFeedback_; }
     QString diagnostic() const { return diagnostic_; }

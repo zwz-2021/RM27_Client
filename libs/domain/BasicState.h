@@ -30,6 +30,7 @@ struct BasicState {
     BasicSample<RobotInjuryData> robotInjury;
     BasicSample<RobotRespawnData> robotRespawn;
     BasicSample<GlobalSpecialMechanismData> globalSpecialMechanism;
+    BasicSample<RobotPerformanceSelectionSync> performanceSelection;
     BasicSample<RuneReading> rune;
     BasicSample<EventData> event;
     std::optional<Elimination> lastElimination;

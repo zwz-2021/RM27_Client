@@ -12,6 +12,11 @@ inline bool isInfantryFieldSeat(OperatorSeat seat, int robotId)
     return seat == OperatorSeat::Infantry && identity && identity->role == RobotRole::Infantry;
 }
 
+inline bool receivesPerformanceSelection(OperatorSeat seat, int robotId)
+{
+    return isInfantryFieldSeat(seat, robotId);
+}
+
 inline bool receivesRuneStatus(OperatorSeat seat, int robotId)
 {
     return isInfantryFieldSeat(seat, robotId);

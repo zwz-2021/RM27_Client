@@ -10,6 +10,15 @@ namespace {
 constexpr qint64 fastSampleMs = 1000;
 constexpr qint64 slowSampleMs = 3000;
 
+template<class T>
+bool refreshAge(domain::BasicSample<T> &sample, qint64 now, qint64 timeout)
+{
+    const bool stale = sample.value && sample.receivedAtMs <= now - timeout;
+    if (stale == sample.stale) return false;
+    sample.stale = stale;
+    return true;
+}
+
 const domain::GameData *freshGame(const domain::BasicState &state, qint64 elapsed)
 {
     const auto &game = state.game;
@@ -187,8 +196,18 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
     const bool identityReady = identity.value && !identity.stale
         && identity.receivedAtMs > elapsed - slowSampleMs
         && identity.value->robot_id == static_cast<std::uint32_t>(robotId_);
+    auto &selection = basicState_.performanceSelection;
     auto &rune = basicState_.rune;
-    const bool readingsChanged = identityReady ? refreshRune(basicState_, elapsed) : rune.clear();
+    bool readingsChanged = identityReady ? refreshRune(basicState_, elapsed) : rune.clear();
+    readingsChanged |= identityReady ? refreshAge(selection, elapsed, slowSampleMs) : selection.clear();
+    if (const auto *sample = std::get_if<domain::RobotPerformanceSelectionSync>(&message)) {
+        const bool accepted = identityReady && receivesPerformanceSelection();
+        // A complete report can omit all three fields. Never merge it with
+        // RobotStaticStatus or a previous choice, even during preparation.
+        if (accepted) selection = {*sample, ageMs >= slowSampleMs, now};
+        if ((accepted || readingsChanged) && generation == dataGeneration_) emit basicStateChanged();
+        return;
+    }
     if (const auto *sample = std::get_if<domain::RuneStatusSync>(&message)) {
         bool accepted = false;
         if (identityReady && receivesRuneStatus()) {
@@ -217,6 +236,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
             if (data.current_round && *data.current_round > 0) {
                 if (lastKnownRound_ && lastKnownRound_ != data.current_round) {
                     roundChanged = true;
+                    selection = {};
                     rune = {};
                     basicState_.globalSpecialMechanism = {};
                     basicState_.clearEvents();
@@ -233,6 +253,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
             // Dynamic/global messages have no robot ID. Bind them only after a
             // matching static identity in this session, never infer identity from HP.
             if (data.robot_id != static_cast<std::uint32_t>(robotId_)) {
+                selection = {};
                 rune = {};
                 identityRejected_ = true;
                 rejectedRobotId_ = data.robot_id;
@@ -258,7 +279,10 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
                     observedDead_ = false;
                 }
                 save(basicState_.robotStatic);
-                if (identity.stale) rune = {};
+                if (identity.stale) {
+                    selection = {};
+                    rune = {};
+                }
                 if (diagnostic_.startsWith(QStringLiteral("静态身份"))) setDiagnostic({});
             }
         } else if (identityReady) {
@@ -341,8 +365,7 @@ void ClientSession::refreshFreshness()
     const auto now = receiveClock_.elapsed();
     bool changed = false;
     const auto refresh = [&](auto &sample, qint64 timeout) {
-        const bool stale = sample.value && sample.receivedAtMs <= now - timeout;
-        if (stale != sample.stale) { sample.stale = stale; changed = true; }
+        changed |= refreshAge(sample, now, timeout);
     };
     refresh(basicState_.game, fastSampleMs);
     refresh(basicState_.units, slowSampleMs);
@@ -353,8 +376,13 @@ void ClientSession::refreshFreshness()
     refresh(basicState_.robotModule, slowSampleMs);
     refresh(basicState_.robotInjury, slowSampleMs);
     refresh(basicState_.robotRespawn, slowSampleMs);
-    if (basicState_.robotStatic.stale) changed |= basicState_.rune.clear();
-    else changed |= refreshRune(basicState_, now);
+    if (basicState_.robotStatic.stale) {
+        changed |= basicState_.performanceSelection.clear();
+        changed |= basicState_.rune.clear();
+    } else {
+        changed |= refreshRune(basicState_, now);
+        refresh(basicState_.performanceSelection, slowSampleMs);
+    }
     if (changed) emit basicStateChanged();
 }
 
