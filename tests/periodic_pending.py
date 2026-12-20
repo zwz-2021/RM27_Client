@@ -1,0 +1,113 @@
+"""AT-029/048. A local MQTT 3.1.1 peer that can hold one periodic subscription."""
+import asyncio
+from contextlib import suppress
+
+from check_mqtt_receive import INFANTRY_TOPICS, QtProbe, mqtt_packet, require
+
+
+CAPACITY = 8  # Per-topic local limit. Independent of the 1 Hz publication rate.
+
+
+async def hold_subscription(reader, writer, pending):
+    """Confirm all exact, single-topic QoS 1 subscriptions except the selected report."""
+    header, body = await mqtt_packet(reader)
+    require(header == 0x10 and body[:7] == b"\x00\x04MQTT\x04" and body[7] & 2
+            and body[10:] == b"\x00\x013", "expected clean MQTT 3.1.1 connection for red 3")
+    writer.write(b"\x20\x02\x00\x00")
+    await writer.drain()
+    subscriptions = {}
+    for _ in INFANTRY_TOPICS:
+        header, body = await mqtt_packet(reader)
+        require(header == 0x82 and len(body) == 5 + int.from_bytes(body[2:4], "big") and body[-1] == 1,
+                "expected a single QoS 1 subscription")
+        topic = body[4:-1].decode("ascii")
+        number = int.from_bytes(body[:2], "big")
+        require(topic in INFANTRY_TOPICS and topic not in subscriptions and number > 0
+                and number != subscriptions.get(pending), f"unexpected SUBSCRIBE {topic} #{number}")
+        subscriptions[topic] = number
+        if topic != pending:
+            writer.write(b"\x90\x03" + body[:2] + b"\x01")
+            await writer.drain()
+    require(pending in subscriptions, f"missing subscription for {pending}")
+    return subscriptions
+
+
+def publish(writer, topic, hex_data, *, number=None, retained=False):
+    name = topic.encode("ascii")
+    identifier = b"" if number is None else number.to_bytes(2, "big")
+    body = len(name).to_bytes(2, "big") + name + identifier + bytes.fromhex(hex_data)
+    require(len(body) < 128, "fixture needs a longer MQTT length encoding")
+    flags = 0x30 | (2 if number else 0) | int(retained)
+    writer.write(bytes([flags, len(body)]) + body)
+
+
+async def confirm(reader, writer, number):
+    await writer.drain()
+    require(await mqtt_packet(reader) == (0x40, number.to_bytes(2, "big")), f"expected PUBACK #{number}")
+
+
+async def release_batch(qt, reader, writer, mode, result, *, topic, label, cleared):
+    """Use PUBACK #1 to prove the pending batch has reached Paho before the last SUBACK."""
+    await confirm(reader, writer, 1)
+    if "heldSeconds" in result:
+        await asyncio.sleep(result["heldSeconds"])
+    held = await asyncio.to_thread(qt.perform, "none", lambda s: True, f"held {topic} subscription")
+    require(held["connected"] and all(not s["subscriptionsReady"] and not s["topics"]
+            and cleared(s) for s in qt.samples), f"escaped pending batch or lost connection in {mode}")
+
+    ack = b"\x90\x03" + result["subscriptions"][topic].to_bytes(2, "big")
+    if mode == "reject":
+        writer.write(ack + b"\x80")
+        reason = ("拒绝订阅", topic, "SUBACK", "0x80")
+    elif mode == "qos2":
+        writer.write(ack + b"\x02")
+        reason = ("QoS 超过 1", topic, "返回 2")
+    elif mode == "overflow":
+        publish(writer, topic, "0803")
+        result["overflowAt"] = CAPACITY + 1
+        reason = (label, "积压")
+    elif mode == "timeout":
+        reason = ("订阅确认超时",)
+    else:
+        result["grantedQos"] = 0 if mode == "qos0" else 1
+        writer.write(ack + bytes([result["grantedQos"]]))
+        return True
+
+    await writer.drain()
+    failed = await asyncio.to_thread(qt.wait, lambda s: s["retryWaiting"], mode, 6)
+    require(all(word in failed["error"] for word in reason), f"{mode} produced {failed['error']}")
+    require(all(not s["subscriptionsReady"] and not s["topics"] and cleared(s) for s in qt.samples),
+            f"failed {mode} attempt leaked data")
+    result["error"] = failed["error"]
+    return False
+
+
+async def check_attempts(executable, evidence, name, pairs, exercise):
+    """Each failed subscription is followed by a new attempt in the same Qt process."""
+    results = {}
+    for failure, recovery in pairs:
+        connections = asyncio.Queue()
+
+        def accept(reader, writer):
+            connections.put_nowait((reader, writer))
+
+        async with asyncio.timeout(35), await asyncio.start_server(accept, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            try:
+                with QtProbe(executable, evidence, f"qt-{name}-{failure}", port, seat="infantry",
+                             timeout_ms=3000 if failure == "timeout" else 8000) as qt:
+                    for mode in (failure, recovery):
+                        reader, writer = await connections.get()
+                        try:
+                            results[mode] = await exercise(qt, reader, writer, mode)
+                        finally:
+                            writer.close()
+                            with suppress(ConnectionError):
+                                await writer.wait_closed()
+                require(connections.empty(), f"unexpected third connection after {failure}")
+            finally:
+                server.close()
+                while not connections.empty():
+                    _, writer = connections.get_nowait()
+                    writer.close()
+    return {"passed": True, "clientBusinessPublishes": 0, "cases": results}

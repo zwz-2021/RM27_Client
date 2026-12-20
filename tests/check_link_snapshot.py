@@ -45,6 +45,9 @@ def assert_snapshot(snapshot, raw, title):
             and local == utc, "Sampling timestamps must represent the same instant with explicit zones")
     require(snapshot["semantics"]["rate_window_ms"] == 1000, "Missing local rate-window units")
     require(set(snapshot["mqtt"]["topics"]) == INFANTRY_TOPICS, "Snapshot should contain the exact subscribed MQTT topics")
+    require(set(snapshot["mqtt"]["topics"]["RobotPerformanceSelectionSync"]) == {"received", "stale"}
+            and all(key not in raw for key in (b"shooter", b"chassis", b"sentry_control")),
+            "Snapshot exported performance selection contents")
     require(set(snapshot["mqtt"]["topics"]["RuneStatusSync"]) == {"received", "stale"}
             and all(key not in raw for key in (b"rune_status", b"activated_arms", b"average_rings")),
             "Snapshot exported rune contents")
@@ -161,19 +164,54 @@ async def verify(configuration, evidence):
             web_port, set_health = await services.enter_async_context(simulator_console(mqtt_port))
             await set_health(321)
             await window.action("overviewTab")
-            await window.observe("live MQTT path", connectionValue="^订阅就绪$", healthValue="^321$")
+            await window.observe("live MQTT path", connectionValue="^订阅就绪$", healthValue="^321$",
+                                 RuneStatusSyncStatus="^已收到$")
             # Allow the periodic simulator samples to arrive.
             await asyncio.sleep(1.1)
             await window.action("diagnosticsTab")
             mqtt = await save_snapshot(window, evidence, title, "mqtt-no-video")
             topics = mqtt["mqtt"]["topics"]
-            unset_topics = {"RobotInjuryStat", "RobotRespawnStatus", "GlobalSpecialMechanism", "Event", "RuneStatusSync"}
+            unset_topics = {"RobotInjuryStat", "RobotRespawnStatus", "GlobalSpecialMechanism", "Event",
+                            "RobotPerformanceSelectionSync"}
             require(all(topics[name] == {"received": False, "stale": None} for name in unset_topics)
                     and all(topics[name] == {"received": True, "stale": False}
                             for name in INFANTRY_TOPICS - unset_topics),
                     f"Simulator topics not fresh in diagnostic snapshot: {mqtt['mqtt']}")
             assert_empty(mqtt)
             snapshots["mqttNoVideo"] = "mqtt-no-video.json"
+
+            # Keep a real 1 Hz feed through UI Automation and the atomic save.
+            # Page changes alone can take longer than the three-second deadline.
+            selection_topic = "RobotPerformanceSelectionSync"
+            selection_wire = bytes.fromhex("080110021800")
+            submitted = []
+            selection_done = asyncio.Event()
+
+            async def send_selections():
+                while not selection_done.is_set():
+                    await broker.internal_message_broadcast(selection_topic, selection_wire, qos=0)
+                    submitted.append(selection_wire.hex())
+                    try:
+                        await asyncio.wait_for(selection_done.wait(), 1)
+                    except TimeoutError:
+                        continue
+
+            async def selection_snapshot(name, label, stale):
+                await window.action("overviewTab")
+                await window.observe(name, RobotPerformanceSelectionSyncStatus=f"^{label}$")
+                await window.action("diagnosticsTab")
+                sample = await save_snapshot(window, evidence, title, name)
+                require(sample["mqtt"]["topics"][selection_topic] == {"received": True, "stale": stale},
+                        f"{name}: incorrect performance selection flags")
+                snapshots[name] = name + ".json"
+
+            selections = asyncio.create_task(send_selections())
+            try:
+                await selection_snapshot("selection-received", "已收到", False)
+            finally:
+                selection_done.set()
+                await selections
+            await selection_snapshot("selection-expired", "已过期", True)
 
             await window.action("overviewTab")
             await broker.internal_message_broadcast("RuneStatusSync", bytes.fromhex("080210041d0000e840"), qos=0)
@@ -267,13 +305,15 @@ async def verify(configuration, evidence):
             await window.action("overviewTab")
             await window.action("startButton")
             await window.observe("new receive session starts without video", connectionValue="^订阅就绪$",
-                                 videoPreviewStatus="^等待模拟画面$")
+                                 videoPreviewStatus="^等待模拟画面$", RuneStatusSyncStatus="^已收到$")
             await window.action("diagnosticsTab")
             reopened = await save_snapshot(window, evidence, title, "reopened")
             assert_empty(reopened)
-            require(reopened["mqtt"]["topics"]["RuneStatusSync"] == {"received": False, "stale": None},
-                    "Reopened snapshot revived an old rune")
+            require(reopened["mqtt"]["topics"]["RuneStatusSync"] == {"received": True, "stale": False},
+                    "Missing new periodic rune after reconnect")
             require(reopened["decode"]["state"] == "waiting", "Reopened snapshot revived an old picture")
+            require(reopened["mqtt"]["topics"]["RobotPerformanceSelectionSync"] == {"received": False, "stale": None},
+                    "Reopened snapshot revived an old performance selection")
             snapshots["reopened"] = "reopened.json"
 
     client_packets = [row for row in packets if row["clientId"] == "3"]
@@ -283,6 +323,9 @@ async def verify(configuration, evidence):
             and sorted(topics) == sorted([(topic, 1) for topic in INFANTRY_TOPICS] * 3),
             "Expected exactly three fully subscribed Qt connections at QoS 1")
     require(not any(row["kind"] == "client-publish" for row in client_packets), "Unexpected client business publish")
+    reports = [row["hex"] for row in client_packets
+               if row["kind"] == "broker-publish" and row["topic"] == selection_topic]
+    require(submitted and reports == submitted, "Missing, unexpected or replayed performance selections")
     wire_health = {RobotDynamicStatus.FromString(bytes.fromhex(row["hex"])).current_health
                    for row in client_packets if row["kind"] == "broker-publish" and row["topic"] == "RobotDynamicStatus"}
     require({321, 322, 323, 324} <= wire_health, f"Missing actual MQTT health updates: {wire_health}")

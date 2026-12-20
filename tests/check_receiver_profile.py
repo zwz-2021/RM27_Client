@@ -25,6 +25,7 @@ async def exercise_window(phase, configuration, config, title, broker, services)
         driver = await asyncio.create_subprocess_exec(*command, cwd=ROOT, stdout=log,
                                                      stderr=subprocess.STDOUT,
                                                      creationflags=subprocess.CREATE_NO_WINDOW)
+        next_selection = 0.0
         while driver.returncode is None:
             # Independent, unretained Protobuf samples. The test broker feeds the
             # originally selected ID until the reopened UI observes a mismatch.
@@ -50,6 +51,11 @@ async def exercise_window(phase, configuration, config, title, broker, services)
                     ("GlobalUnitStatus", "5a 08 01 02 03 04 05 06 07 08 62 06 01 02 03 04 05 06"),
                 ):
                     await broker.internal_message_broadcast(topic, bytes.fromhex(payload), qos=1)
+                now = asyncio.get_running_loop().time()
+                if now >= next_selection:
+                    await broker.internal_message_broadcast("RobotPerformanceSelectionSync",
+                                                            bytes.fromhex("080110021800"), qos=1)
+                    next_selection = now + 1.0
             try:
                 await asyncio.wait_for(driver.wait(), timeout=0.20)
             except TimeoutError:

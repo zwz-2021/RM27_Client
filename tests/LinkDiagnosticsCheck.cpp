@@ -64,7 +64,8 @@ void checkCapture()
         && child(snapshot, "udp").value("last_valid_packet_age_ms").isNull()
         && child(snapshot, "assembly").value("completed_frames_last_second").isNull(), "stopped or missing data look measured");
     const auto missing = child(child(snapshot, "mqtt"), "topics");
-    require(missing.size() == 11 && missing.contains("RuneStatusSync") && missing.contains("Event"), "MQTT topic set");
+    require(missing.size() == 12 && missing.contains("RobotPerformanceSelectionSync")
+        && missing.contains("RuneStatusSync") && missing.contains("Event"), "MQTT topic set");
     for (auto it = missing.begin(); it != missing.end(); ++it)
         require(!it.value().toObject().value("received").toBool() && it.value().toObject().value("stale").isNull(), "missing MQTT sample");
     require(child(snapshot, "decode").value("state") == "not_available"
@@ -90,6 +91,16 @@ void checkCapture()
     source.basicMessageReceived(domain::RuneStatusSync{}, 3000);
     require(rune().size() == 2 && rune().value("received") == true && rune().value("stale") == true,
             "empty or expired rune sample lost");
+    const auto selection = [&] {
+        return child(child(child(capture(), "mqtt"), "topics"), "RobotPerformanceSelectionSync");
+    };
+    require(!selection().value("received").toBool(), "identity or rune implied a performance selection");
+    source.basicMessageReceived(domain::RobotPerformanceSelectionSync{1, 2, 0});
+    require(selection().size() == 2 && selection().value("received") == true
+            && selection().value("stale") == false, "performance receipt lost or business data exported");
+    source.basicMessageReceived(domain::RobotPerformanceSelectionSync{}, 3000);
+    require(selection().size() == 2 && selection().value("received") == true
+            && selection().value("stale") == true, "empty, stale performance report lost");
     domain::RobotDynamicData dynamic;
     dynamic.current_health = 987654321;
     source.basicMessageReceived(dynamic, 1000);
@@ -162,7 +173,8 @@ void checkCapture()
 
     auto requireBaseTopics = [](const QJsonObject &value) {
         const auto base = child(child(value, "mqtt"), "topics");
-        require(base.size() == 10 && !base.contains("RuneStatusSync"),
+        require(base.size() == 10 && !base.contains("RuneStatusSync")
+            && !base.contains("RobotPerformanceSelectionSync"),
                 "rune diagnostics shown for an ineligible source or seat");
     };
     // Active official reception has no local simulation assembly/decoding contract.
@@ -197,6 +209,8 @@ void checkCapture()
     require(child(capture(), "mqtt").value("state") == "retry_waiting"
         && !child(child(child(capture(), "mqtt"), "topics"), "RobotDynamicStatus").value("received").toBool(),
         "retry retained stale connection data");
+    require(!selection().value("received").toBool() && selection().value("stale").isNull(),
+            "retry inherited a performance selection");
     source.connectionChanged(domain::ConnectionState::Unavailable, "unavailable detail");
     require(child(capture(), "mqtt").value("state") == "unavailable", "unavailable MQTT state");
     session.stop();

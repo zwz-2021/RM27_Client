@@ -33,6 +33,20 @@ template<class T> QJsonArray array(const std::vector<T> &values)
 
 // Business values stay in the test process. Production diagnostics contain
 // only the receipt and freshness flags.
+void observeSelection(QJsonObject &row, const domain::BasicSample<domain::RobotPerformanceSelectionSync> &sample)
+{
+    const QJsonValue absent(QJsonValue::Null);
+    QJsonObject fields;
+    if (sample.value) {
+        const auto &raw = *sample.value;
+        if (raw.shooter) fields.insert("shooter", qint64(*raw.shooter));
+        if (raw.chassis) fields.insert("chassis", qint64(*raw.chassis));
+        if (raw.sentry_control) fields.insert("sentry_control", qint64(*raw.sentry_control));
+    }
+    row.insert("performanceSelection", sample.value ? QJsonValue(fields) : absent);
+    row.insert("performanceAt", sample.value ? QJsonValue(qint64(sample.receivedAtMs)) : absent);
+}
+
 void observeRune(QJsonObject &row, const domain::BasicSample<domain::RuneReading> &sample)
 {
     const QJsonValue absent(QJsonValue::Null);
@@ -162,6 +176,7 @@ int main(int argc, char **argv)
         topic("GlobalSpecialMechanism", s.globalSpecialMechanism);
         topic("Event", s.event);
         topic("RuneStatusSync", s.rune);
+        topic("RobotPerformanceSelectionSync", s.performanceSelection);
         QJsonObject row{{"commandSeq", commandSeq}, {"running", session.active()},
             {"connected", session.connectionState() == domain::ConnectionState::Connected
                 || session.connectionState() == domain::ConnectionState::Subscribing},
@@ -187,6 +202,7 @@ int main(int argc, char **argv)
             {"peerFocusedWReleases", peerInputs.focusedReleases}, {"mouseMoves", inputs.moves},
             {"source", session.sourceDescription()}, {"ui", QJsonObject::fromVariantMap(model.basicEvidence())}};
         observeRune(row, s.rune);
+        observeSelection(row, s.performanceSelection);
         if (auto *health = window->findChild<QObject *>("healthValue"))
             row.insert("qmlHealth", health->property("text").toString());
         if (auto *connection = window->findChild<QObject *>("connectionValue"))

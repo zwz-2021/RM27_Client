@@ -155,6 +155,11 @@ void checkStateAndLifecycle()
             require(rune.value && rune.stale == (age == 3000), "expected live then expired rune");
             require(view.selfCheckRows() == rows && view.selfCheckSummary() == summary,
                     "rune affected the receive self-check");
+            source.send(domain::RobotPerformanceSelectionSync{1, 2, 0}, age);
+            const auto &selection = session.basicState().performanceSelection;
+            require(selection.value && selection.stale == (age == 3000), "expected live then expired selection");
+            require(view.selfCheckRows() == rows && view.selfCheckSummary() == summary,
+                    "performance selection affected the receive self-check");
         }
     }
     // MQTT recovery is independent of the still-running UDP/decoder path.

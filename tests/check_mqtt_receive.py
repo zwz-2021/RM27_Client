@@ -31,8 +31,9 @@ sys.path.insert(0, str(ROOT))
 PERIODIC_TOPICS = {"GameStatus", "GlobalUnitStatus", "GlobalLogisticsStatus", "GlobalSpecialMechanism",
                    "RobotStaticStatus", "RobotDynamicStatus", "RobotModuleStatus", "RobotInjuryStat", "RobotRespawnStatus"}
 TOPICS = PERIODIC_TOPICS | {"Event"}
-INFANTRY_PERIODIC_TOPICS = PERIODIC_TOPICS | {"RuneStatusSync"}
-INFANTRY_TOPICS = TOPICS | {"RuneStatusSync"}
+PERFORMANCE_TOPIC = "RobotPerformanceSelectionSync"
+INFANTRY_PERIODIC_TOPICS = PERIODIC_TOPICS | {"RuneStatusSync", PERFORMANCE_TOPIC}
+INFANTRY_TOPICS = TOPICS | {"RuneStatusSync", PERFORMANCE_TOPIC}
 
 
 def receive_topics(robot_id, seat):
@@ -274,10 +275,15 @@ def exercise_console(executable, evidence, base_url, port, cycles):
                     "Console JSON lost uint64 decimal precision")
             seat = "infantry" if team == "blue" else None
             subscribed = receive_topics(robot_id, seat)
-            periodic = INFANTRY_PERIODIC_TOPICS if seat else PERIODIC_TOPICS
+            periodic = INFANTRY_PERIODIC_TOPICS - {PERFORMANCE_TOPIC} if seat else PERIODIC_TOPICS
             with QtProbe(executable, evidence, f"qt-{team}", port, robot_id, screenshot=True, seat=seat) as qt:
                 qt.wait(lambda s: s["subscriptionsReady"] and s["receivedRobotId"] == robot_id,
                         "matching identity before triggering an event")
+                # Use an independent §2.2.24 sample until the simulator has a per-robot stream.
+                if seat:
+                    notice = capture.peer.publish(PERFORMANCE_TOPIC, bytes.fromhex("080110021800"), qos=1)
+                    notice.wait_for_publish(timeout=5)
+                    require(notice.is_published(), "Performance fixture not acknowledged")
                 command("send_event", event_id=5, param="1", expected_round=state["gameStatus"]["current_round"])
                 sample = qt.wait(
                     lambda s: s["subscriptionsReady"] and set(s["topics"]) == subscribed
@@ -285,6 +291,8 @@ def exercise_console(executable, evidence, base_url, port, cycles):
                     and s["totalEconomy"] == TOTAL_ECONOMY,
                     f"periodic data and the triggered event visible in Qt ({team})")
                 require(sample["qmlLoaded"], "Qt probe did not load production QML")
+                require(sample["performanceSelection"] == ({"shooter": 1, "chassis": 2, "sentry_control": 0} if seat else None),
+                        f"{team}: wrong independent performance selection")
                 require(sample["rune"] == ({"rune_status": 1, "activated_arms": 0, "average_rings": 0} if seat else None),
                         f"{team}: unexpected periodic rune reading for seat {seat!r}")
                 require(sample["qmlHealth"] == "321", "Actual QML HP label does not show 321")
@@ -295,7 +303,8 @@ def exercise_console(executable, evidence, base_url, port, cycles):
                         "Qt lost signed game time or pause state")
                 require(sample["unitHealth"][1] == 321 and sample["unitBullets"][2] == -7,
                         "Qt global array mapping differs from wire")
-                checks.append(f"{team}: console -> broker -> Qt/QML HP 321 and all {len(subscribed)} topics")
+                origin = "console + independent selection" if seat else "console"
+                checks.append(f"{team}: {origin} -> Qt/QML HP 321 and all {len(subscribed)} topics")
                 require(sample["qmlSeat"] == (INFANTRY_LABEL if seat else UNSPECIFIED_LABEL)
                         and sample["actionAvailable"] == bool(seat),
                         "QML seat or action visibility differs from the explicit configuration")
@@ -321,7 +330,7 @@ def exercise_console(executable, evidence, base_url, port, cycles):
                         qt.stop()
                     checks.append(f"{cycles} start/stop cycles; each stop cleared transport/data")
                 seq = qt.command("start")
-                qt.wait(lambda s: s["health"] == "322" and set(s["topics"]) == periodic,
+                qt.wait(lambda s: s["health"] == "322" and s["performanceSelection"] is None and set(s["topics"]) == periodic,
                         "periodic data resumes after restart without replaying Event", after=seq)
                 qt.stop()
             require((evidence / f"qt-{team}.png").is_file(), "Qt did not save its actual QML screenshot")
@@ -711,6 +720,7 @@ async def exercise_recovery(executable, evidence):
         await publish("GlobalLogisticsStatus", "10 2a")
         await publish("RobotDynamicStatus", hp_hex)
         await publish("RuneStatusSync", "08 02 10 " + arms_hex)
+        await publish(PERFORMANCE_TOPIC, "08 " + arms_hex + " 18 00")
         await publish("RobotModuleStatus", "08 01 10 02 38 00")
         await publish("RobotInjuryStat", "08 0c 50 00")
         await publish("RobotRespawnStatus", "20 00 28 2a")
@@ -746,6 +756,8 @@ async def exercise_recovery(executable, evidence):
             await publish_all("08 c1 02", "05")
             before = await asyncio.to_thread(qt.wait, lambda s: set(s["topics"]) == INFANTRY_TOPICS and s["qmlHealth"] == "321",
                                              "all subscribed topics before AMQTT shutdown")
+            require(before["performanceSelection"] == {"shooter": 5, "sentry_control": 0},
+                    "initial performance report missing")
             require(before["rune"] == {"rune_status": 2, "activated_arms": 5}, "initial rune reading missing")
             require(before["qmlSeat"] == INFANTRY_LABEL and before["actionAvailable"] and not before["qmlActionFeedback"],
                     "Infantry seat/action/initial feedback not rendered from configuration")
@@ -754,6 +766,7 @@ async def exercise_recovery(executable, evidence):
             await asyncio.to_thread(qt.blur_with_input)
             await publish_all("08 c3 02", "06")
             await asyncio.to_thread(qt.wait, lambda s: s["peerFocused"] and s["qmlHealth"] == "323"
+                                    and s["performanceSelection"] == {"shooter": 6, "sentry_control": 0}
                                     and s["rune"] == {"rune_status": 2, "activated_arms": 6}
                                     and set(s["topics"]) == INFANTRY_TOPICS and not s["staleTopics"],
                                     "fresh data during loss of input focus")
@@ -785,6 +798,7 @@ async def exercise_recovery(executable, evidence):
             # No robot ID on Dynamic: identity from the first connection must
             # never authorize new HP. Game is an ordered independent barrier.
             await publish("RuneStatusSync", "08 02 10 08")
+            await publish(PERFORMANCE_TOPIC, "08 08")
             await publish("RobotDynamicStatus", "08 bc 03")
             await publish("RobotRespawnStatus", "28 2a")
             await publish("GlobalSpecialMechanism", "0a 01 03 12 01 02")
@@ -795,6 +809,7 @@ async def exercise_recovery(executable, evidence):
                     "New Dynamic was used before the new static identity")
             await publish("RobotStaticStatus", "20 67 28 03")
             await publish("RuneStatusSync", "08 02 10 09")
+            await publish(PERFORMANCE_TOPIC, "08 09")
             await publish("RobotDynamicStatus", "08 bc 03")
             await publish("RobotRespawnStatus", "28 2a")
             await publish("GlobalSpecialMechanism", "0a 01 03 12 01 02")
@@ -806,8 +821,11 @@ async def exercise_recovery(executable, evidence):
             await publish_all("08 c2 02", "07")
             await asyncio.to_thread(qt.wait, lambda s: set(s["topics"]) == INFANTRY_TOPICS
                                     and s["receivedRobotId"] == 3 and s["qmlHealth"] == "322"
+                                    and s["performanceSelection"] == {"shooter": 7, "sentry_control": 0}
                                     and s["rune"] == {"rune_status": 2, "activated_arms": 7}
                                     and not s["staleTopics"], "all topics restored after matching identity")
+            require(all(s["performanceSelection"] in (None, {"shooter": 7, "sentry_control": 0})
+                        for s in qt.samples[first:]), "Old or unbound performance selection briefly appeared")
             require(all(s["rune"] in (None, {"rune_status": 2, "activated_arms": 7}) for s in qt.samples[first:]),
                     "Old or unbound rune briefly appeared")
             require(all(s["health"] not in ("321", "444") and s["qmlHealth"] not in ("321", "444")
@@ -954,10 +972,17 @@ async def run(args, evidence):
                 and any(row["kind"] == "client-puback" for row in packets)
                 and not any(row["kind"] == "client-publish" for row in packets),
                 f"Client {client_id}: expected all seat topics, PUBACK and zero business PUBLISH")
-    require(INFANTRY_TOPICS.issubset({row["topic"] for row in broker_packets if row["kind"] == "client-publish"
+    deliveries = [(r["clientId"], r["hex"]) for r in broker_packets
+                  if r["kind"] == "broker-publish" and r["topic"] == PERFORMANCE_TOPIC and r["clientId"] in ("3", "103")]
+    require(deliveries == [("103", "080110021800")], "Wrong selection recipient, payload or replay on restart")
+    selections = [r for r in broker_packets if r["kind"] == "client-publish" and r["topic"] == PERFORMANCE_TOPIC]
+    require(len(selections) == 1 and selections[0]["clientId"].startswith("rm27_check_")
+            and selections[0]["qos"] == 1 and not selections[0]["retain"],
+            "Expected a single independent, non-retained performance sample")
+    require((INFANTRY_TOPICS - {PERFORMANCE_TOPIC}).issubset({row["topic"] for row in broker_packets if row["kind"] == "client-publish"
                              and row["clientId"] == f"rm27_simulator_{os.getpid()}"}),
             "Broker capture did not distinguish actual simulator publications from Qt connections")
-    checks.append("simulator published common and infantry topics; client IDs 3/103 received and acknowledged, "
+    checks.append("verified simulator topics and separate selection fixture; both clients returned PUBACKs, "
                   "both sent zero business PUBLISH; blue infantry HP remained live while unfocused")
     runtime = application.fastapi_app.state.simulator
     for component in (runtime.state_manager, runtime.mqtt_publisher,
