@@ -1,5 +1,6 @@
 #include "application/ClientSession.h"
 #include "config/AppConfig.h"
+#include "protocol/BasicCodec.h"
 #include <QCoreApplication>
 #include <QEventLoop>
 #include <QFile>
@@ -8,6 +9,7 @@
 #include <algorithm>
 #include <initializer_list>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 
 using namespace rm27;
@@ -167,6 +169,59 @@ static void checkExperienceSamples()
                 && dynamic.value->current_buffer_energy == 27 && stat.value && stat.value->level == 4
                 && stat.receivedAtMs == levelTime, "missing experience retained zero or changed other readings");
     session.stop();
+}
+
+static void checkLastProjectileFireRate()
+{
+    for (const int robot : {3, 103}) {
+        Source source;
+        application::ClientSession session(source);
+        session.configureIdentity(robot, "test", domain::OperatorSeat::Infantry);
+        session.start();
+        domain::RobotStaticData identity;
+        identity.robot_id = robot;
+        source.send(identity);
+        const auto &state = session.basicState();
+        const auto &sample = state.robotDynamic;
+        const auto identityTime = state.robotStatic.receivedAtMs;
+        const auto deliver = [&](const char *hex, qint64 age) {
+            const auto decoded = protocol::decode(QStringLiteral("RobotDynamicStatus"), QByteArray::fromHex(hex));
+            if (decoded.message) source.send(*decoded.message, age);
+            else emit source.diagnosticReceived(decoded.error);
+            return decoded.message.has_value();
+        };
+        require(deliver("08890115000048411d000056412000281b", 700), "valid rate rejected");
+        const auto received = sample.receivedAtMs;
+        const auto kept = [&] {
+            return sample.value && sample.value->last_projectile_fire_rate == 13.375f
+                && sample.value->current_health == 137 && sample.value->current_heat == 12.5f
+                && sample.value->current_buffer_energy == 27 && sample.receivedAtMs == received && !sample.stale;
+        };
+        require(kept(), "initial dynamic fields incorrect");
+        for (const char *hex : {"080018011d00004841", "1d0000807f1d000000002801", "1d0000"}) {
+            require(!deliver(hex, 0) && !session.diagnostic().isEmpty() && kept(),
+                    "invalid wire rate replaced or refreshed a reading");
+        }
+        domain::RobotDynamicData invalid;
+        invalid.current_health = 0;
+        invalid.last_projectile_fire_rate = std::numeric_limits<float>::infinity();
+        source.send(invalid);
+        require(kept() && session.diagnostic().contains(QStringLiteral("射速")),
+                "non-finite typed rate bypassed validation");
+        require(deliver("1d00000000", 500) && sample.value && sample.value->last_projectile_fire_rate == 0.0f
+                && !sample.value->current_health && sample.receivedAtMs > received, "explicit zero lost");
+        require(deliver("281b", 300) && sample.value && !sample.value->last_projectile_fire_rate
+                && sample.value->current_buffer_energy == 27, "omitted rate kept a previous value");
+        require(deliver("1d000000bf1dcdcccc3d", 0) && sample.value
+                && sample.value->last_projectile_fire_rate == 0.1f && state.robotStatic.value
+                && state.robotStatic.receivedAtMs == identityTime, "rate correction affected the static sample");
+        require(deliver("1d01000000", 1100) && sample.stale, "already stale rate marked fresh");
+        const auto staleTime = sample.receivedAtMs;
+        require(!deliver("1d0000c07f1d00005641", 0) && sample.stale && sample.receivedAtMs == staleTime,
+                "invalid rate revived a stale reading");
+        session.stop();
+        require(!sample.value, "stop retained dynamic data");
+    }
 }
 
 static void checkCurrentHealth()
@@ -890,6 +945,7 @@ int main(int argc, char **argv)
         checkHeatSamples();
         checkExperienceSamples();
         checkCurrentHealth();
+        checkLastProjectileFireRate();
         checkDynamicCounts();
         checkCombatSamples();
         checkInjuryLifetime();

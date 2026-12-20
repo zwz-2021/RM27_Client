@@ -224,6 +224,14 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
         if ((accepted || readingsChanged) && generation == dataGeneration_) emit basicStateChanged();
         return;
     }
+    // A typed source can bypass the wire decoder. Reject the whole sample here too.
+    if (const auto *dynamic = std::get_if<domain::RobotDynamicData>(&message);
+        identityReady && dynamic && dynamic->last_projectile_fire_rate
+        && !std::isfinite(*dynamic->last_projectile_fire_rate)) {
+        setDiagnostic(QStringLiteral("已丢弃 RobotDynamicStatus 坏包，上一次弹丸射速必须为有限数值。"));
+        if (readingsChanged && generation == dataGeneration_) emit basicStateChanged();
+        return;
+    }
     std::visit([&](const auto &data) {
         using T = std::decay_t<decltype(data)>;
         const qint64 threshold = std::is_same_v<T, domain::GameData>

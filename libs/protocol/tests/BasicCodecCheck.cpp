@@ -493,6 +493,47 @@ void checkStaticEnergyLimits()
     }
 }
 
+void checkLastProjectileFireRate()
+{
+    // Communication §2.2.11, tag 0x1d. The simulator's input limits do not clamp received floats.
+    const struct Fixture { const char *hex; std::optional<float> rate; } cases[] = {
+        {"", std::nullopt}, {"15000048412000", std::nullopt}, {"1d00000000", 0.0f},
+        {"1d00000080", -0.0f}, {"1d000000bf", -0.5f}, {"1dcdcccc3d", 0.1f},
+        {"1d01000000", std::numeric_limits<float>::denorm_min()},
+        {"1dffff7f7f", std::numeric_limits<float>::max()},
+        {"08890115000048411d000056412000281b", 13.375f}
+    };
+    for (const auto &fixture : cases) {
+        const auto data = decoded<domain::RobotDynamicData>("RobotDynamicStatus", fixture.hex);
+        check(data.last_projectile_fire_rate == fixture.rate, "fire rate presence or precision changed");
+        const auto encoded = protocol::encode(data);
+        check(encoded.error.isEmpty() && encoded.topic == QStringLiteral("RobotDynamicStatus")
+              && encoded.payload == QByteArray::fromHex(fixture.hex), "fire rate binary32 round trip");
+    }
+    // Unknown field 16 encloses nested tags, not top-level fire rates.
+    for (const char *extension : {"800101", "8201051d0000807f", "830118011d0000c07f8401"}) {
+        const auto wire = QByteArray::fromHex("1d00000000") + QByteArray::fromHex(extension)
+            + QByteArray::fromHex("1d00005641");
+        const auto result = protocol::decode(QStringLiteral("RobotDynamicStatus"), wire);
+        check(result.message && std::get<domain::RobotDynamicData>(*result.message).last_projectile_fire_rate == 13.375f,
+              "last valid rate must win across an unrelated extension");
+    }
+    for (const char *hex : {"1801", "190000000000000000", "1a0400004841", "1b1c", "1d000048",
+                            "1d0000807f", "1d000080ff", "1d0000c07f", "1d0000c07f1d00004841",
+                            "1d000048411801", "18011d00004841", "830118018c01"}) {
+        const auto result = protocol::decode(QStringLiteral("RobotDynamicStatus"), QByteArray::fromHex(hex));
+        check(!result.message && !result.error.isEmpty(), "a bad rate invalidates the entire dynamic report");
+    }
+    for (const auto invalid : {std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(),
+                               std::numeric_limits<float>::quiet_NaN()}) {
+        domain::RobotDynamicData data;
+        data.current_health = 100;
+        data.last_projectile_fire_rate = invalid;
+        const auto result = protocol::encode(data);
+        check(!result.error.isEmpty() && result.payload.isEmpty(), "encoder accepted a non-finite fire rate");
+    }
+}
+
 void checkCurrentHealth()
 {
     const struct Fixture { const char *hex; std::optional<std::uint32_t> health; } cases[] = {
@@ -713,6 +754,7 @@ void selfTest()
     checkStaticMaxPower();
     checkStaticEnergyLimits();
     checkCurrentHealth();
+    checkLastProjectileFireRate();
     checkCurrentBufferEnergy();
     checkExperience();
     checkDynamicCounts();
@@ -927,6 +969,7 @@ void emitFixtures(const QString &directory)
     stat.heat_cooldown_rate = 12.5f;
     domain::RobotDynamicData dynamic;
     dynamic.current_health = 321; dynamic.current_heat = 12.5f;
+    dynamic.last_projectile_fire_rate = 13.375f;
     dynamic.remaining_ammo = std::numeric_limits<std::uint32_t>::max();
     dynamic.reserved = 0;
     domain::RobotInjuryData injury;

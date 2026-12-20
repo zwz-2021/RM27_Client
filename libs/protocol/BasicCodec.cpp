@@ -582,7 +582,7 @@ DecodeResult parse(const QByteArray &payload)
     } else if constexpr (std::is_same_v<Wire, wire::RobotDynamicStatus>) {
         const auto error = validateWireFields(payload, *Wire::descriptor(),
             Wire::kCurrentBufferEnergyFieldNumber, Wire::kCanRemoteAmmoFieldNumber,
-            {Wire::kCurrentHealthFieldNumber});
+            {Wire::kCurrentHealthFieldNumber, Wire::kLastProjectileFireRateFieldNumber});
         if (!error.isEmpty()) return {std::nullopt, error};
     } else if constexpr (std::is_same_v<Wire, wire::GlobalSpecialMechanism>) {
         if (message.mechanism_id_size() != message.mechanism_time_sec_size())

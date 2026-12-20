@@ -23,7 +23,7 @@ set_target_properties(RM27_Client PROPERTIES
 if(BUILD_TESTING)
     find_package(Qt6 REQUIRED COMPONENTS Test)
     add_executable(RM27_SessionCheck ../../tests/BasicSessionCheck.cpp)
-    target_link_libraries(RM27_SessionCheck PRIVATE rm27_application rm27_config)
+    target_link_libraries(RM27_SessionCheck PRIVATE rm27_application rm27_config rm27_protocol)
     set_target_properties(RM27_SessionCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME basic_session COMMAND RM27_SessionCheck)
 

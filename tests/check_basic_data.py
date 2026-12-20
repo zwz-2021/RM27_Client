@@ -13,6 +13,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from simulator.protocol import rm27_base_pb2 as pb
+from fire_rate_wire import check_fire_rate_wire
 
 # Independently transcribed from fixed local PDF chapter 2, not read from .proto.
 # A shared wrong schema must not make interoperability look correct.
@@ -488,6 +489,7 @@ def main():
             "GlobalLogisticsStatus": {"remaining_economy": 0, "total_economy_obtained": 18446744073709551615},
             "RobotStaticStatus": {"robot_id": 103, "robot_type": 3, "max_health": 600, "max_heat": 240, "heat_cooldown_rate": 12.5},
             "RobotDynamicStatus": {"current_health": 321, "current_heat": 12.5,
+                                   "last_projectile_fire_rate": 13.375,
                                    "remaining_ammo": 4294967295, "reserved": 0},
             "RobotInjuryStat": {"total_damage": 4294967295, "penalty_damage": 23, "killer_id": 0},
             "GlobalSpecialMechanism": {"mechanism_id": [1, 3, 6], "mechanism_time_sec": [30, -17, 0]},
@@ -501,6 +503,7 @@ def main():
             actual = {field.name: list(value) if field.is_repeated else value
                       for field, value in message.ListFields()}
             require(actual == expected, f"{topic}: C++ -> Python fixtures")
+        check_fire_rate_wire(executable, directory)
 
         # P-003 semantic fixtures use the user-designated RM26 convention,
         # adapted using the 2027 appendix. This is not RobotStatus.type's enum.
