@@ -86,6 +86,9 @@ class RuneConsoleTest(unittest.TestCase):
             self.check(90, 1, (1, 2), (1, 2))
             current = context()
             self.assertNotEqual(current, old)
+            clock_edit = dict(current, command="set_base_game_status", stage_elapsed_sec=10)
+            self.send(dict(clock_edit, expected_generation=old["expected_generation"]), False)
+            self.send(dict(clock_edit, expected_round=2), False)
             red = dict(current, action="start", team="red", rune_type=1)
             blue = dict(red, team="blue")
             self.send(None, False)
@@ -125,7 +128,14 @@ class RuneConsoleTest(unittest.TestCase):
             self.assertFalse(scene["active"])
             self.assertEqual(clock, (1, 4, 275, True))
             self.assertEqual(teams["blue"]["rune_status"], 2)
-            self.send(dict(manual, command="reset_activate_rune"))
+            self.send(clock_edit, False)
+            # Another browser may already have opened and closed the scenario
+            # in the same round while a manual edit was still in flight.
+            for command in ("set_rune_metrics", "reset_activate_rune", "activate_rune", "finish_activate_rune"):
+                for stale in (old["expected_generation"], current["expected_generation"], "", None, True):
+                    self.send(dict(manual, command=command, expected_generation=stale,
+                                   activated_arms=6, average_rings="7.25"), False)
+            self.send(dict(manual, command="reset_activate_rune", expected_generation=scene["generation"]))
             self.assertEqual(self.state()[2]["blue"]["rune_status"], 1)
             self.send(dict(command="reset_all"))
             self.send(dict(context(), action="begin"))

@@ -5,11 +5,12 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>RoboMaster Simulation Server</title>
-    <link rel="stylesheet" href="style.css?v=20261031_base">
+    <link rel="stylesheet" href="style.css?v=20261220_rune">
     <script src="/vendor/socket.io.min.js" defer></script>
     <script src="/vendor/vue.min.js" defer></script>
     <script src="/map_geometry.js?v=20260809_01" defer></script>
-    <script src="/app.js?v=20261203_base_event" defer></script>
+    <script src="/rune_scenario.js?v=20261220_rune" defer></script>
+    <script src="/app.js?v=20261220_rune" defer></script>
 </head>
 
 <body>
@@ -50,12 +51,13 @@
                 <div class="score-control-grid">
                     <div class="score-control-card">
                         <h4>比赛阶段和时间（秒）</h4>
-                        <div class="control-line"><label>阶段</label><select v-model.number="baseGameForm.current_stage"><option v-for="stage in [0,1,2,3,4,5]" :key="stage" :value="stage">{{ stage }}: {{ getStageName(stage) }}</option></select></div>
-                        <div class="control-line"><label>阶段剩余秒数</label><input type="number" min="-2147483648" max="2147483647" v-model.number="baseGameForm.stage_countdown_sec"></div>
-                        <div class="control-line"><label>阶段已过秒数</label><input type="number" min="-2147483648" max="2147483647" v-model.number="baseGameForm.stage_elapsed_sec"></div>
-                        <label><input type="checkbox" v-model="baseGameForm.is_paused"> 暂停倒计时，固定测试值</label>
-                        <div class="actions"><button @click="applyBaseGameStatus">应用比赛基础数据</button></div>
-                        <p>当前：{{ getStageName(gameStatus.current_stage) }}，剩余 {{ gameStatus.stage_countdown_sec }} 秒，已过 {{ gameStatus.stage_elapsed_sec || 0 }} 秒。</p>
+                        <div class="control-line"><label for="baseGameStage">阶段</label><select id="baseGameStage" v-model.number="baseGameForm.current_stage" @change="$set(baseGameEdits, 'current_stage', true)"><option v-for="stage in [0,1,2,3,4,5]" :key="stage" :value="stage">{{ stage }}: {{ getStageName(stage) }}</option></select></div>
+                        <div class="control-line"><label for="baseGameRemaining">阶段剩余秒数</label><input id="baseGameRemaining" type="number" min="-2147483648" max="2147483647" v-model.number="baseGameForm.stage_countdown_sec" @input="$set(baseGameEdits, 'stage_countdown_sec', true)"></div>
+                        <div class="control-line"><label for="baseGameElapsed">阶段已过秒数</label><input id="baseGameElapsed" type="number" min="-2147483648" max="2147483647" v-model.number="baseGameForm.stage_elapsed_sec" @input="$set(baseGameEdits, 'stage_elapsed_sec', true)"></div>
+                        <label><input type="checkbox" v-model="baseGameForm.is_paused" @change="$set(baseGameEdits, 'is_paused', true)"> 暂停倒计时，固定测试值</label>
+                        <div class="actions"><button @click="applyBaseGameStatus" :disabled="!gameStatusReady || !runeScenarioReady">应用比赛基础数据</button></div>
+                        <p class="base-game-current" v-if="gameStatusReady">当前：{{ getStageName(gameStatus.current_stage) }}，剩余 {{ gameStatus.stage_countdown_sec }} 秒，已过 {{ gameStatus.stage_elapsed_sec }} 秒，{{ gameStatus.is_paused ? '已暂停' : '计时未暂停' }}。</p>
+                        <p class="base-game-current" v-else>等待比赛状态。</p>
                     </div>
                     <div class="score-control-card" v-for="team in ['red','blue']" :key="team">
                         <h4>{{ team === 'red' ? '红方' : '蓝方' }}机器人基础输入</h4>
@@ -625,7 +627,7 @@
                 <section class="panel referee-info">
                     <h3>裁判信息面板</h3>
                     <div id="rune-control" class="rune-panel">
-                        <div class="rune-panel-header">
+                        <div v-if="!runeScenario.active" class="rune-panel-header">
                             <div>
                                 <h4>能量机关控制区</h4>
                             </div>
@@ -637,7 +639,7 @@
                                 {{ getRuneStatusName(getRuneInfo(runeTeam).rune_status) }}
                             </span>
                         </div>
-                        <div class="rune-stat-card">
+                        <div v-if="!runeScenario.active" class="rune-stat-card">
                             <span class="label">最近触发</span>
                             <strong>{{ getRuneInfo(runeTeam).last_rune_activation || '-' }}</strong>
                             <div class="rune-type-selector">
@@ -650,6 +652,7 @@
                                 <label>
                                     已激活灯臂数
                                     <input id="rune-activated-arms" type="number" min="0" max="10" step="1"
+                                        :disabled="!runeManualEnabled"
                                         :value="runeInputs.activated_arms" @input="runeInputs.activated_arms = $event.target.value"
                                         @focus="startEditRuneMetrics"
                                         @blur="finishEditRuneMetrics">
@@ -657,6 +660,7 @@
                                 <label>
                                     平均环数
                                     <input id="rune-average-rings" type="number" min="0" max="10" step="any"
+                                        :disabled="!runeManualEnabled"
                                         :value="runeInputs.average_rings" @input="runeInputs.average_rings = $event.target.value"
                                         @focus="startEditRuneMetrics"
                                         @blur="finishEditRuneMetrics">
@@ -664,12 +668,58 @@
                             </div>
                             <p v-if="getRuneInfo(runeTeam).rune_status === 2 && runeType === 2" class="hint">完成激活时填写 5–10 个灯臂和 1–10 环的平均值。</p>
                             <div class="actions rune-actions">
-                                <button class="primary" @click="activateRune()" :disabled="!connected || controlEventBusy">能量机关激活</button>
-                                <button class="primary" @click="finishactivateRune()" :disabled="!connected || controlEventBusy">能量机关完成激活</button>
-                                <button @click="resetactivateRune()" :disabled="!connected || controlEventBusy">能量机关重置</button>
+                                <button class="primary" @click="activateRune()" :disabled="!runeManualEnabled || controlEventBusy">能量机关激活</button>
+                                <button class="primary" @click="finishactivateRune()" :disabled="!runeManualEnabled || controlEventBusy">能量机关完成激活</button>
+                                <button @click="resetactivateRune()" :disabled="!runeManualEnabled || controlEventBusy">能量机关重置</button>
                             </div>
                             <p v-if="runeFinishFeedback" role="status" class="hint">{{ runeFinishFeedback }}</p>
                         </div>
+                        <div v-if="!runeScenario.active" class="rune-scenario-entry">
+                            <div>
+                                <strong>隔离场景</strong>
+                                <p id="rune-scenario-hint">{{ runeBeginBlocked || '从本局 0 秒进入比赛，独立验证双方机会和 20 秒复位。' }}</p>
+                            </div>
+                            <button id="rune-scenario-begin" aria-describedby="rune-scenario-hint"
+                                :disabled="!!runeBeginBlocked || controlEventBusy || !!runeScenarioPending"
+                                @click="beginRuneScenario">开启场景并进入比赛</button>
+                        </div>
+                        <section v-else id="rune-scenario" aria-labelledby="rune-scenario-phase">
+                            <div class="rune-scenario-head">
+                                <div>
+                                    <span class="rune-scenario-label">隔离场景</span>
+                                    <h4 id="rune-scenario-phase">{{ runeScenario.rune_type === 1 ? '小能量机关'
+                                        : runeScenario.rune_type === 2 ? '大能量机关' : '机关时段未知' }}</h4>
+                                </div>
+                                <div v-if="runeScenarioReady" class="rune-scenario-clock">
+                                    第 {{ gameStatus.current_round }} 局
+                                    <strong v-if="runeScenario.rune_type">已过 {{ gameStatus.stage_elapsed_sec }} 秒</strong>
+                                    <span v-if="gameStatus.is_paused">已暂停</span>
+                                </div>
+                                <button id="rune-scenario-end" :disabled="!runeScenarioReady || !!runeScenarioPending"
+                                    @click="sendRuneScenario('end')">退出场景</button>
+                            </div>
+                            <div class="rune-scenario-teams">
+                                <div v-for="side in runeScenarioSides" :key="side.team" class="rune-scenario-side" :class="side.team">
+                                    <div class="rune-team-heading">
+                                        <strong>{{ side.name }}</strong>
+                                        <span :id="'rune-scenario-' + side.team + '-status'" class="rune-status-badge"
+                                            :class="'status-' + side.status">{{ getRuneStatusName(side.status) }}</span>
+                                    </div>
+                                    <div class="rune-remaining">
+                                        剩余机会
+                                        <strong :id="'rune-scenario-' + side.team + '-remaining'">{{ side.remaining === null ? '未知' : side.remaining + ' 次' }}</strong>
+                                        <span v-if="side.remaining === 0">已耗尽</span>
+                                    </div>
+                                    <button :id="'rune-scenario-' + side.team" :disabled="!side.available || !!runeScenarioPending"
+                                        @click="sendRuneScenario('start', side.team)">{{ side.name }}开始激活</button>
+                                </div>
+                            </div>
+                            <p v-if="!runeScenarioReady" class="rune-scenario-warning">等待重新同步，暂时无法操作。</p>
+                            <p v-else-if="!runeScenario.rune_type" class="rune-scenario-warning">本局计时已失效，请退出场景，在新一局重新开启。</p>
+                            <p v-else-if="runeScenarioSides.some(side => side.status === null)" class="rune-scenario-warning">跨阶段的尝试尚无结论，状态未知时暂不能开始。</p>
+                            <p>每次开始消耗 1 次机会，比赛时间满 20 秒未完成时复位。退出后恢复手动样本，比赛计时不变。</p>
+                        </section>
+                        <p v-if="runeScenarioError" id="rune-scenario-error" class="rune-scenario-warning" role="alert">{{ runeScenarioError }}</p>
                     </div>
 
                     <div class="air-support-panel">

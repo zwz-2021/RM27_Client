@@ -1,16 +1,17 @@
 const hasSocketIo = typeof window.io === "function";
 const hasVue = typeof window.Vue === "function";
 
-if (!hasSocketIo || !hasVue) {
+if (!hasSocketIo || !hasVue || !window.runeScenarioEditor) {
     window.addEventListener("DOMContentLoaded", () => {
         const appRoot = document.getElementById("app");
         if (appRoot) {
-            appRoot.innerHTML = "<section class='panel'><h3>前端依赖加载失败</h3><p>请检查 <code>/vendor/socket.io.min.js</code> 和 <code>/vendor/vue.min.js</code> 是否可访问。</p></section>";
+            appRoot.innerHTML = "<section class='panel'><h3>前端依赖加载失败</h3><p>请检查 <code>/vendor/socket.io.min.js</code>、<code>/vendor/vue.min.js</code> 和 <code>/rune_scenario.js</code> 是否可访问。</p></section>";
         }
     });
-    console.error("Missing frontend dependencies: Vue or Socket.IO", {
+    console.error("Missing frontend dependencies", {
         hasSocketIo,
-        hasVue
+        hasVue,
+        hasRuneScenario: Boolean(window.runeScenarioEditor)
     });
 } else {
     const socket = window.io();
@@ -29,12 +30,14 @@ if (!hasSocketIo || !hasVue) {
     };
 
     new window.Vue({
+    mixins: [window.runeScenarioEditor(socket)],
     el: '#app',
     data: {
         connected: false,
         baseInputError: '',
         baseGameForm: { current_stage: 0, stage_countdown_sec: 300, stage_elapsed_sec: 0, is_paused: true },
-        baseGameFormInitialized: false,
+        baseGameEdits: {},
+        gameStatusReady: false,
         currentRobotId: 1, // 当前登录机器人 ID
         statusRobotId: 1,
         baseTeam: 'red',
@@ -587,6 +590,9 @@ if (!hasSocketIo || !hasVue) {
         });
 
         socket.on('disconnect', () => {
+            this.gameStatusReady = false;
+            this.baseGameEdits = {};
+            this.syncRuneScenario(null);
             this.connected = false;
             this.robotStaticStatus = {};
             this.robotDynamicStatus = {};
@@ -628,6 +634,7 @@ if (!hasSocketIo || !hasVue) {
 
             const nextGameStatus = Object.assign({}, this.gameStatus, data.gameStatus || {});
             if (nextGameStatus.current_round !== this.gameStatus.current_round) {
+                this.baseGameEdits = {};
                 this.controlEventFeedback = '';
                 this.outpostHealthFeedback = '';
                 this.outpostStatusFeedback = '';
@@ -636,15 +643,9 @@ if (!hasSocketIo || !hasVue) {
                 this.isEditingRuneMetrics = false;
             }
             this.gameStatus = nextGameStatus;
-            // Load the current fixture once; subsequent updates preserve drafts.
-            if (!this.baseGameFormInitialized && data.gameStatus) {
-                this.baseGameForm = {
-                    current_stage: nextGameStatus.current_stage,
-                    stage_countdown_sec: nextGameStatus.stage_countdown_sec,
-                    stage_elapsed_sec: nextGameStatus.stage_elapsed_sec,
-                    is_paused: Boolean(nextGameStatus.is_paused)
-                };
-                this.baseGameFormInitialized = true;
+            if (data.gameStatus) {
+                this.gameStatusReady = true;
+                this.syncGameStatusEdits();
             }
             if (!this.isEditingMatchForm) {
                 this.matchForm.current_round = Number(this.gameStatus.current_round ?? this.matchForm.current_round);
@@ -671,6 +672,7 @@ if (!hasSocketIo || !hasVue) {
             }
             this.refereeInfo = data.refereeInfo || this.refereeInfo;
             this.refereeInfoByTeam = data.refereeInfoByTeam || this.refereeInfoByTeam;
+            this.syncRuneScenario(data);
             this.airSupport = Object.assign({}, this.airSupport, data.airSupport || {});
             if (!this.isEditingRuneMetrics || this.getRuneInfo(this.runeTeam).rune_status !== 2) {
                 this.syncRuneMetricsDraft();
@@ -1310,12 +1312,43 @@ if (!hasSocketIo || !hasVue) {
             this.sendCommand('set_basic_robot_values', { robot_index: index, [key]: input.valueAsNumber });
         },
         applyBaseGameStatus() {
-            this.sendCommand('set_base_game_status', {
-                current_stage: Number(this.baseGameForm.current_stage),
-                stage_countdown_sec: Number(this.baseGameForm.stage_countdown_sec),
-                stage_elapsed_sec: Number(this.baseGameForm.stage_elapsed_sec),
-                is_paused: Boolean(this.baseGameForm.is_paused)
+            const fields = Object.keys(this.baseGameEdits);
+            if (!fields.length || !this.runeScenarioReady) return;
+            const payload = Object.fromEntries(fields.map(key => [key, this.baseGameForm[key]]));
+            payload.expected_generation = this.runeScenario.generation;
+            this.sendGameStatusCommand('set_base_game_status', payload, () => {
+                for (const key of fields) {
+                    if (this.baseGameForm[key] === payload[key]) this.$delete(this.baseGameEdits, key);
+                }
+                this.syncGameStatusEdits();
             });
+        },
+        syncGameStatusEdits() {
+            for (const key of Object.keys(this.baseGameForm)) {
+                if (!this.baseGameEdits[key]) this.baseGameForm[key] = this.gameStatus[key];
+            }
+        },
+        sendGameStatusCommand(command, fields = {}, onSaved = null, errorKey = 'baseInputError') {
+            if (!this.gameStatusReady || !socket.connected) return;
+            const expected_round = this.gameStatus.current_round;
+            const connection = socket.id;
+            this[errorKey] = '';
+            const packet = { command, ...fields, expected_round };
+            const handleReply = reply => {
+                if (socket.id !== connection || this.gameStatus.current_round !== expected_round) return;
+                if (command === 'set_base_game_status' && fields.expected_generation !== this.runeScenario.generation) return;
+                if (!reply?.ok) {
+                    this[errorKey] = reply?.error || '比赛状态未应用';
+                    return;
+                }
+                onSaved?.();
+            };
+            if (command === 'set_base_game_status') {
+                socket.volatile.timeout(5000).emit('referee_command', packet, (error, reply) =>
+                    handleReply(error ? { error: '未收到回执，请核对比赛时间' } : reply));
+            } else {
+                socket.emit('referee_command', packet, handleReply);
+            }
         },
         getTeamRobotIds(team) {
             return team === 'blue'
@@ -1492,14 +1525,14 @@ if (!hasSocketIo || !hasVue) {
             return field.roles.includes(Number(this.statusRobotId) % 100);
         },
         activateRune() {
+            if (!this.runeManualEnabled) return;
             this.isEditingRuneMetrics = false;
-            this.runeFinishFeedback = '';
-            this.sendCommand('activate_rune', {
-                team: this.runeTeam,
-                rune_type: Number(this.runeType)
-            });
+            this.runeEditRevision++;
+            this.submitEvent({ command: 'activate_rune', team: this.runeTeam, rune_type: Number(this.runeType) },
+                'runeFinishFeedback', '已开始模拟激活');
         },
         finishactivateRune() {
+            if (!this.runeManualEnabled) return;
             this.runeEditRevision++;
             const large = this.runeType === 2;
             this.submitEvent({ command: 'finish_activate_rune', team: this.runeTeam,
@@ -1509,12 +1542,11 @@ if (!hasSocketIo || !hasVue) {
                     : `已完成激活并提交事件 ${reply.submitted_events.join('、')}`);
         },
         resetactivateRune() {
+            if (!this.runeManualEnabled) return;
             this.isEditingRuneMetrics = false;
-            this.runeFinishFeedback = '';
-            this.sendCommand('reset_activate_rune', {
-                team: this.runeTeam,
-                rune_type: Number(this.runeType)
-            });
+            this.runeEditRevision++;
+            this.submitEvent({ command: 'reset_activate_rune', team: this.runeTeam, rune_type: Number(this.runeType) },
+                'runeFinishFeedback', '已重置模拟机关');
         },
         startAirSupport(team, mode = 'free') {
             const teamName = team === 'blue' ? 'blue' : 'red';
@@ -2036,21 +2068,29 @@ if (!hasSocketIo || !hasVue) {
             this.isEditingRuneMetrics = true;
             this.runeEditRevision++;
         },
-        finishEditRuneMetrics(event) {
+        finishEditRuneMetrics(event, beginAfterSave = false) {
+            if (!this.runeManualEnabled) return;
             // Completion carries both current fields. A simultaneous draft write is unnecessary.
-            if (event.relatedTarget?.closest('.rune-inputs, .rune-actions, .rune-type-selector, .team-selector')) return;
+            if (event?.relatedTarget?.closest('.rune-inputs, .rune-actions, .rune-type-selector, .team-selector, #rune-scenario-begin')) return;
             if (!socket.connected || !this.isEditingRuneMetrics) return;
-            const revision = this.runeEditRevision;
+            const revision = ++this.runeEditRevision;
             const connection = socket.id;
             const round = this.gameStatus.current_round;
             const team = this.runeTeam;
-            socket.volatile.timeout(5000).emit('referee_command', { command: 'set_rune_metrics', team,
-                expected_round: round, ...this.runeInputs }, (error, reply) => {
+            const request = Object.freeze({ command: 'set_rune_metrics', team, expected_round: round,
+                expected_generation: this.runeScenario.generation, ...this.runeInputs });
+            if (beginAfterSave) this.runeScenarioPending = request;
+            socket.volatile.timeout(5000).emit('referee_command', request, (error, reply) => {
+                if (this.runeScenarioPending === request) this.runeScenarioPending = null;
                 if (socket.id !== connection || this.gameStatus.current_round !== round || this.runeTeam !== team
                     || !this.isEditingRuneMetrics || this.runeEditRevision !== revision) return;
                 if (error || !reply?.ok) {
                     this.runeFinishFeedback = error ? '草稿回执超时，请核对机关数据' : reply?.error || '机关草稿保存失败';
+                    return;
                 }
+                this.isEditingRuneMetrics = false;
+                this.runeFinishFeedback = '机关草稿已保存';
+                if (beginAfterSave) this.sendRuneScenario('begin');
             });
         },
         getRuneStatusName(status) {
@@ -2065,8 +2105,9 @@ if (!hasSocketIo || !hasVue) {
             if (Number(this.gameStatus.current_stage) !== 4) {
                 return '非战斗阶段';
             }
-            const remaining = Number(this.gameStatus.stage_countdown_sec ?? 0);
-            return remaining > 240 ? '小能量机关阶段' : '大能量机关阶段';
+            const elapsed = this.gameStatus.stage_elapsed_sec;
+            if (!Number.isInteger(elapsed) || elapsed < 0 || elapsed >= 420) return '机关时段未知';
+            return elapsed < 180 ? '小能量机关阶段' : '大能量机关阶段';
         },
         getAirSupportStatusName(status) {
             const statusMap = {
@@ -2271,6 +2312,8 @@ if (!hasSocketIo || !hasVue) {
             if (!socket.connected || this.controlEventBusy) return;
             const connection = socket.id;
             const round = this.gameStatus.current_round;
+            const runeGeneration = this.runeScenario.generation;
+            if (feedback === 'runeFinishFeedback') payload.expected_generation = runeGeneration;
             this.controlEventBusy = true;
             this[feedback] = '正在提交…';
             socket.volatile.timeout(5000).emit('referee_command',
@@ -2278,14 +2321,19 @@ if (!hasSocketIo || !hasVue) {
                     if (socket.id !== connection) return;
                     this.controlEventBusy = false;
                     if (this.gameStatus.current_round !== round) return;
+                    if (feedback === 'runeFinishFeedback' && runeGeneration !== this.runeScenario.generation) return;
                     if (feedback === 'outpostHealthFeedback' && payload.team !== this.outpostTeam) return;
                     if (feedback === 'outpostStatusFeedback' &&
                         (payload.team !== this.outpostTeam || payload.expected_robot_id !== this.currentRobotId)) return;
                     if (feedback === 'baseArmorFeedback' &&
                         (payload.team !== this.baseTeam || payload.expected_robot_id !== this.currentRobotId)) return;
-                    if (payload.command === 'finish_activate_rune' &&
+                    if (feedback === 'runeFinishFeedback' &&
                         (payload.team !== this.runeTeam || payload.rune_type !== this.runeType)) return;
                     if (error || !reply?.ok) {
+                        if (feedback === 'runeFinishFeedback' && payload.command !== 'finish_activate_rune') {
+                            this[feedback] = error ? '回执超时，请核对机关状态' : reply?.error || '机关状态未更新';
+                            return;
+                        }
                         this[feedback] = error ? '回执超时，请先查看客户端是否收到事件' : reply?.error || '事件提交失败';
                         return;
                     }

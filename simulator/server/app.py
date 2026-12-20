@@ -158,14 +158,6 @@ def create_app(args):
         )
 
 
-    def _normalize_rune_type(rune_type: object) -> int:
-        try:
-            value = int(rune_type)
-        except Exception:
-            text = str(rune_type or "").strip().lower()
-            return 2 if text in {"large", "big", "2"} else 1
-        return 2 if value == 2 else 1
-
     # 初始化 FastAPI 和 SocketIO
     # 创建异步 SocketIO 服务器，允许跨域
     sio = socketio.AsyncServer(async_mode="asgi", cors_allowed_origins="*")
@@ -733,32 +725,33 @@ def create_app(args):
             state_manager.reset_all()
         elif cmd == "rune_scenario":
             _apply_rune_scenario(data)
-        #能量机关
-        elif cmd == "activate_rune":
-            team_name = data.get("team", "red")
-            rune_type = _normalize_rune_type(data.get("rune_type", 0))
-            state_manager.activate_rune(rune_type, team_name)
-        elif cmd == "set_rune_metrics":
-            team_name = data.get("team", "red")
-            state_manager.set_rune_metrics(
-                data.get("activated_arms"), data.get("average_rings"),
-                team_name, expected_round=data.get("expected_round"),
-            )
-        elif cmd == "finish_activate_rune":
-            team_name = data.get("team", "red")
-            raw_type = data.get("rune_type")
+        elif cmd in ("activate_rune", "reset_activate_rune", "set_rune_metrics", "finish_activate_rune"):
+            team = data.get("team")
+            if team not in ("red", "blue"):
+                raise ValueError("请明确选择红方或蓝方能量机关")
             expected_round = data.get("expected_round")
             if "expected_round" in data and type(expected_round) is not int:
-                raise ValueError("请核对当前局次后重新完成激活")
-            if mqtt_publisher is None:
-                raise ValueError("MQTT 未启动，无法发送事件")
-            details["submitted_events"] = mqtt_publisher.finish_rune_activation(
-                raw_type, team_name, expected_round, data.get("activated_arms"), data.get("average_rings"))
-
-        elif cmd == "reset_activate_rune":
-            team_name = data.get("team", "red")
-            rune_type = _normalize_rune_type(data.get("rune_type", 0))
-            state_manager.reset_activate_rune(rune_type, team_name)
+                raise ValueError("请核对当前局次后重新操作能量机关")
+            generation = data.get("expected_generation")
+            if "expected_generation" in data and (not isinstance(generation, str) or not generation):
+                raise ValueError("请核对当前机关场景后重新操作")
+            if cmd == "set_rune_metrics":
+                state_manager.set_rune_metrics(
+                    data.get("activated_arms"), data.get("average_rings"),
+                    team, expected_round=expected_round, expected_generation=generation,
+                )
+            elif cmd == "finish_activate_rune":
+                if mqtt_publisher is None:
+                    raise ValueError("MQTT 未启动，无法发送事件")
+                details["submitted_events"] = mqtt_publisher.finish_rune_activation(
+                    data.get("rune_type"), team, expected_round,
+                    data.get("activated_arms"), data.get("average_rings"), expected_generation=generation)
+            else:
+                rune_type = data.get("rune_type")
+                if type(rune_type) is not int or rune_type not in (1, 2):
+                    raise ValueError("请指定小能量机关或大能量机关")
+                apply = state_manager.activate_rune if cmd == "activate_rune" else state_manager.reset_activate_rune
+                apply(rune_type, team, expected_round=expected_round, expected_generation=generation)
         elif cmd == "set_dart_target":
             target_id = int(data.get("target_id", 2))
             team_name = _normalize_team_name(data.get("team", "red"))

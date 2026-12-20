@@ -27,6 +27,9 @@ from .rune_scenario import RuneScenario
 from .rune_result import rune_metrics
 
 class StateManager:
+    GAME_SECONDS_MIN = -2147483648
+    GAME_SECONDS_MAX = 2147483647
+
     OUTPOST_HP_MAX = 1000  # RM27 比赛规则 §5.6.1
     BASE_HP_MAX = 5000
     BASE_HP_STEP = 50
@@ -1992,20 +1995,36 @@ class StateManager:
                 self.pending_game_result_end_reason = 1
                 self._enqueue_game_result()
 
+    def _check_game_status_round_locked(self, expected_round):
+        if expected_round is not None and (
+            type(expected_round) is not int or expected_round != self.game_status["current_round"]
+        ):
+            raise ValueError("比赛局次已变化，请核对后重新设置")
+
     def set_base_game_status(self, payload):
         """Set a reproducible wire fixture without inferring elapsed time."""
         updates = {}
-        for key in ("current_stage", "stage_countdown_sec", "stage_elapsed_sec"):
-            if key in payload:
-                minimum, maximum = (0, 5) if key == "current_stage" else (-2147483648, 2147483647)
-                value = int(payload[key])
-                if value != payload[key] or not minimum <= value <= maximum:
-                    raise ValueError(f"{key} 不在协议整数范围内")
-                updates[key] = value
+        if "current_stage" in payload:
+            updates["current_stage"] = self._check_basic_uint(payload["current_stage"], "比赛阶段", 5)
+        for key, label in (("stage_countdown_sec", "阶段剩余秒数"), ("stage_elapsed_sec", "阶段已过秒数")):
+            if key not in payload:
+                continue
+            value = payload[key]
+            if type(value) is not int or not self.GAME_SECONDS_MIN <= value <= self.GAME_SECONDS_MAX:
+                raise ValueError(f"{label}必须是 {self.GAME_SECONDS_MIN}～{self.GAME_SECONDS_MAX} 的整数")
+            updates[key] = value
+        if "is_paused" in payload:
+            if type(payload["is_paused"]) is not bool:
+                raise ValueError("暂停状态必须明确选择暂停或恢复")
+            updates["is_paused"] = payload["is_paused"]
         with self.lock:
-            self.game_status.update(updates)
-            self.game_status["is_paused"] = self._normalize_robot_status_bool(payload.get("is_paused"), True)
-            self._sync_rune_clock_locked()
+            if "expected_generation" in payload:
+                self._check_scenario_request_locked(payload.get("expected_round"), payload["expected_generation"])
+            else:
+                self._check_game_status_round_locked(payload.get("expected_round"))
+            if any(self.game_status[key] != value for key, value in updates.items()):
+                self.game_status.update(updates)
+                self._sync_rune_clock_locked()
             self.log("Referee", "Set RM27 base GameStatus fixture")
 
     def set_basic_robot_values(self, robot_index, payload):
@@ -2417,13 +2436,18 @@ class StateManager:
             reading["last_rune_activation"] = self._rune_type_label(scene.rune_type)
         return reading
 
-    def _require_manual_rune_locked(self):
+    def _check_manual_rune_locked(self, expected_round, expected_generation):
         if self._rune_scenario is not None:
             raise ValueError("请先退出隔离机关场景，再编辑手动样本")
+        if expected_generation is not None and expected_generation != self._rune_generation:
+            raise ValueError("机关场景已变化，请重新核对手动样本")
+        if expected_round is not None and (type(expected_round) is not int
+                                          or self.game_status["current_round"] != expected_round):
+            raise ValueError("局次已变化，请重新填写机关数据")
 
-    def activate_rune(self, rune_type=None, team="red"):
+    def activate_rune(self, rune_type=None, team="red", *, expected_round=None, expected_generation=None):
         with self.lock:
-            self._require_manual_rune_locked()
+            self._check_manual_rune_locked(expected_round, expected_generation)
             team_name = self._normalize_team(team)
             rune_status = self.referee_info_by_team.setdefault(
                 team_name, self._create_rune_state()
@@ -2450,11 +2474,9 @@ class StateManager:
             raise ValueError(f"本次结果 {pending} 已提交，请按原值补发机关通知")
         return pending
 
-    def set_rune_metrics(self, activated_arms, average_rings, team, *, expected_round=None):
+    def set_rune_metrics(self, activated_arms, average_rings, team, *, expected_round=None, expected_generation=None):
         with self.lock:
-            self._require_manual_rune_locked()
-            if expected_round is not None and self.game_status["current_round"] != expected_round:
-                raise ValueError("局次已变化，请重新填写机关数据")
+            self._check_manual_rune_locked(expected_round, expected_generation)
             team_name = self._normalize_team(team)
             rune_status = self.referee_info_by_team[team_name]
             if rune_status["rune_status"] != 2 or rune_status["last_rune_activation"] != self._rune_type_label(2):
@@ -2473,11 +2495,10 @@ class StateManager:
             self.active_rune_team = team_name
             self.referee_info = dict(rune_status)
 
-    def finish_activate_rune(self, rune_type, team, *, expected_round=None, arms=None, rings=None, publish=None):
+    def finish_activate_rune(self, rune_type, team, *, expected_round=None, expected_generation=None,
+                             arms=None, rings=None, publish=None):
         with self.lock:
-            self._require_manual_rune_locked()
-            if expected_round is not None and self.game_status["current_round"] != expected_round:
-                raise ValueError("局次已变化，请核对后重新完成激活")
+            self._check_manual_rune_locked(expected_round, expected_generation)
             team_name = self._normalize_team(team)
             rune_status = self.referee_info_by_team[team_name]
             raw_type = str(rune_type).strip().lower()
@@ -2528,9 +2549,9 @@ class StateManager:
             self.active_rune_team = team_name
             self.referee_info = dict(rune_status)
 
-    def reset_activate_rune(self, rune_type=None, team="red"):
+    def reset_activate_rune(self, rune_type=None, team="red", *, expected_round=None, expected_generation=None):
         with self.lock:
-            self._require_manual_rune_locked()
+            self._check_manual_rune_locked(expected_round, expected_generation)
             team_name = self._normalize_team(team)
             rune_status = self.referee_info_by_team.setdefault(
                 team_name, self._create_rune_state()
@@ -3233,7 +3254,8 @@ class StateManager:
                 "refereeInfo": (self._rune_reading_locked(selected_rune) if self._rune_scenario
                                 else dict(self.referee_info)),
                 "refereeInfoByTeam": {
-                    team: self._rune_reading_locked(team)
+                    # The same lock protects the retry value and its pending flag.
+                    team: dict(self._rune_reading_locked(team), result_pending=team in self.pending_rune_results)
                     for team in self.referee_info_by_team
                 },
                 "selectedRuneTeam": selected_rune,

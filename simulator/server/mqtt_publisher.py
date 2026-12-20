@@ -1444,7 +1444,7 @@ class MQTTPublisher:
             print(f"MQTTPublisher: publish RuneStatusSync failed - {e}")
             return False
 
-    def finish_rune_activation(self, rune_type, team, expected_round, arms, rings):
+    def finish_rune_activation(self, rune_type, team, expected_round, arms, rings, *, expected_generation=None):
         submitted_events = []
 
         def publish(event_id, param):
@@ -1455,7 +1455,7 @@ class MQTTPublisher:
             current_round = self._check_event_round(expected_round)
             self.state_manager.finish_activate_rune(
                 rune_type, team, expected_round=current_round, arms=arms, rings=rings,
-                publish=publish)
+                expected_generation=expected_generation, publish=publish)
         return submitted_events
 
     def publish_sentry_status_sync(self, state: dict):

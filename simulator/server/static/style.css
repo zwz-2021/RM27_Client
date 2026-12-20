@@ -964,6 +964,83 @@ button.active:hover {
     flex: 1 1 180px;
 }
 
+.rune-scenario-entry,
+.rune-scenario-head,
+.rune-team-heading,
+.rune-scenario-clock,
+.rune-remaining {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.55rem 0.85rem;
+    align-items: center;
+}
+
+.rune-scenario-entry,
+.rune-scenario-head,
+.rune-team-heading {
+    justify-content: space-between;
+}
+
+.rune-scenario-entry {
+    margin-top: 1rem;
+}
+
+.rune-scenario-entry p,
+#rune-scenario p,
+#rune-scenario-error {
+    color: #b9cedb;
+    font-size: 0.86rem;
+    line-height: 1.55;
+    margin: 0.35rem 0 0;
+}
+
+.rune-scenario-label,
+.rune-scenario-clock {
+    font-size: 0.88rem;
+    color: #a7d8e9;
+}
+
+.rune-scenario-head h4 {
+    margin: 0.2rem 0 0;
+    font-size: 1.16rem;
+}
+
+.rune-scenario-clock strong,
+.rune-remaining strong {
+    color: #f0f8ff;
+    font-variant-numeric: tabular-nums;
+    font-size: 1.12rem;
+}
+
+.rune-scenario-clock span,
+#rune-control .rune-scenario-warning {
+    color: #ffda86;
+}
+
+.rune-scenario-teams {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+    gap: 0.8rem;
+    margin: 0.9rem 0;
+}
+
+.rune-scenario-side {
+    display: grid;
+    gap: 0.75rem;
+    padding: 0.85rem;
+    background: #0d1923;
+    border-top: 3px solid var(--side-color);
+    border-radius: 5px;
+}
+
+.rune-scenario-side.red { --side-color: #ff8c99; }
+.rune-scenario-side.blue { --side-color: #79bcff; }
+.rune-team-heading strong { color: var(--side-color); }
+.rune-team-heading .rune-status-badge { font-size: 0.85rem; }
+.rune-team-heading .status-null { color: #ffda86; background: #403521; }
+.rune-remaining { color: #b6cbd9; font-size: 0.9rem; }
+#rune-scenario button:disabled { color: #a2b4c2; opacity: 1; }
+
 .score-economy {
     grid-column: 1 / -1;
 }
