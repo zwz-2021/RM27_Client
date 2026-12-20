@@ -44,6 +44,11 @@ if(BUILD_TESTING)
     set_target_properties(RM27_HeavyControlSchedulerCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME heavy_control_scheduler COMMAND RM27_HeavyControlSchedulerCheck)
 
+    add_executable(RM27_MapClickIntervalCheck ../../tests/MapClickIntervalCheck.cpp)
+    target_link_libraries(RM27_MapClickIntervalCheck PRIVATE rm27_application)
+    set_target_properties(RM27_MapClickIntervalCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_test(NAME map_click_interval COMMAND RM27_MapClickIntervalCheck)
+
     add_executable(RM27_HeavyControlDeliveryCheck ../../tests/HeavyControlDeliveryCheck.cpp)
     target_link_libraries(RM27_HeavyControlDeliveryCheck PRIVATE rm27_application)
     set_target_properties(RM27_HeavyControlDeliveryCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
