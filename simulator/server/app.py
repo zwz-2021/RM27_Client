@@ -129,6 +129,24 @@ def create_app(args):
         return "blue" if int(current_robot_id or 1) >= 100 else "red"
 
 
+    def _apply_rune_scenario(data):
+        action = data.get("action")
+        if action not in ("begin", "start", "end"):
+            raise ValueError("请指定开启场景、开始激活或退出场景")
+        fields = {"command", "action", "expected_round", "expected_generation"}
+        if action == "start":
+            fields.update(("team", "rune_type"))
+        if data.keys() != fields:
+            raise ValueError("机关场景请求字段不完整或含多余字段，请刷新后重试")
+        context = dict(expected_round=data["expected_round"], expected_generation=data["expected_generation"])
+        if action == "begin":
+            state_manager.begin_rune_scenario(**context)
+        elif action == "start":
+            state_manager.start_scenario_rune(data["rune_type"], data["team"], **context)
+        else:
+            state_manager.end_rune_scenario(**context)
+
+
     def _get_team_base_health(global_unit_status: dict, team: str) -> int:
         team_name = _normalize_team_name(team)
         if team_name == "blue":
@@ -259,8 +277,10 @@ def create_app(args):
 
 
     @sio.event
-    async def referee_command(sid, data):
+    async def referee_command(sid, data=None, *extra):
         try:
+            if extra or not isinstance(data, dict):
+                raise ValueError("控制台请求格式有误，请刷新页面后重试")
             details = await _apply_referee_command(sid, data)
             return {"ok": True, **details}
         except (TypeError, ValueError, OverflowError) as error:
@@ -711,6 +731,8 @@ def create_app(args):
             state_manager.kick_all()
         elif cmd == "reset_all":
             state_manager.reset_all()
+        elif cmd == "rune_scenario":
+            _apply_rune_scenario(data)
         #能量机关
         elif cmd == "activate_rune":
             team_name = data.get("team", "red")
@@ -781,10 +803,7 @@ def create_app(args):
                 is_being_targeted=data.get("is_being_targeted"),
                 shooter_status=data.get("shooter_status"),
             )
-
-
-        # 指令执行后立即广播最新状态
-        if cmd == "start_air_support":
+        elif cmd == "start_air_support":
             team = str(data.get("team", "red")).strip().lower()
             state_manager.start_air_support(
                 team,
@@ -799,8 +818,10 @@ def create_app(args):
             state_manager.reset_air_support_cost(team)
         elif cmd == "stop_air_support":
             state_manager.stop_air_support(data.get("team"))
+        else:
+            raise ValueError("控制台指令缺失或无法识别，请刷新后重试")
 
-
+        # 指令执行后立即广播最新状态
         await sio.emit("update", _build_console_state())
         return details
 
