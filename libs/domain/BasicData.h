@@ -1,5 +1,7 @@
 #pragma once
 
+#include "FieldBounds.h"
+
 #include <array>
 #include <cstdint>
 #include <optional>

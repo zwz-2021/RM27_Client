@@ -5,7 +5,9 @@ add_library(rm27_domain STATIC
     BasicData.cpp
     BasicData.h
     CustomControl.h
+    FieldBounds.h
     MapClickCmd.h
+    MapClickContent.h
     MapClickRecipients.h
     ConnectionState.h
     RuneReading.cpp
