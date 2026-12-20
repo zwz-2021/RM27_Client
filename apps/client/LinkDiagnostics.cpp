@@ -36,6 +36,13 @@ QString udpStateName(video::UdpVideoState state)
     return QStringLiteral("not_available");
 }
 
+QString seatName(domain::OperatorSeat seat)
+{
+    if (seat == domain::OperatorSeat::Heavy) return QStringLiteral("heavy");
+    if (seat == domain::OperatorSeat::Infantry) return QStringLiteral("infantry");
+    return QStringLiteral("unspecified");
+}
+
 QString modeName(std::optional<domain::RunMode> mode)
 {
     if (!mode) return QStringLiteral("unavailable");
@@ -144,7 +151,7 @@ QJsonObject captureLinkDiagnostics(const application::ClientSession &session,
             {"presentation", "first delivery of a new valid frame to the video sink; not screen refresh or end-to-end latency"},
             {"contents", "status only; no images, payloads, addresses, identity IDs, paths or free text errors"}}},
         {"session", QJsonObject{{"active", session.active()}, {"mode", modeName(mode)},
-            {"seat", session.seat() == domain::OperatorSeat::Infantry ? "infantry" : "unspecified"}}},
+            {"seat", seatName(session.seat())}}},
         {"mqtt", QJsonObject{
             {"state", mqttAvailable ? connectionName(session.connectionState()) : QStringLiteral("not_available")},
             {"diagnostic_present", mqttAvailable && !session.diagnostic().isEmpty()}, {"topics", topics}}},

@@ -165,9 +165,12 @@ bool ClientSession::requestBusinessAction()
 {
     // Evaluate the seat even while disconnected. A denied intent has no payload
     // or pending work that could cross a stop, identity change or reconnection.
-    setActionFeedback(seat_ == domain::OperatorSeat::Infantry
-        ? QStringLiteral("步兵席只读，请在官方操作端执行赛事操作。")
-        : QStringLiteral("尚未指定操作席位，当前只允许接收数据。"));
+    if (seat_ == domain::OperatorSeat::Heavy)
+        setActionFeedback(QStringLiteral("重装席暂只接收数据，控制器和赛事操作尚未开放。"));
+    else if (seat_ == domain::OperatorSeat::Infantry)
+        setActionFeedback(QStringLiteral("步兵席只读，请在官方操作端执行赛事操作。"));
+    else
+        setActionFeedback(QStringLiteral("尚未指定操作席位，当前只允许接收数据。"));
     return false;
 }
 

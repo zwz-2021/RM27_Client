@@ -8,6 +8,7 @@ ScrollView {
   id: root
   objectName: "overviewPage"
   required property ClientViewModel viewModel
+  readonly property bool showBusinessAction: viewModel.infantrySeat || viewModel.heavySeat
   required property QtObject simulationVideo
   contentWidth: availableWidth
   clip: true
@@ -15,7 +16,7 @@ ScrollView {
   Shortcut {
     sequence: "F6"
     context: Qt.WindowShortcut
-    enabled: root.visible && root.viewModel.infantrySeat
+    enabled: root.visible && root.showBusinessAction
     autoRepeat: false
     onActivated: root.viewModel.requestBusinessAction()
   }
@@ -50,7 +51,7 @@ ScrollView {
       Button {
         objectName: "competitionActionButton"
         text: "赛事操作 (F6)"
-        visible: root.viewModel.infantrySeat
+        visible: root.showBusinessAction
         onClicked: root.viewModel.requestBusinessAction()
       }
       Label {
@@ -67,7 +68,7 @@ ScrollView {
       Layout.fillWidth: true
       objectName: "actionFeedbackLabel"
       text: root.viewModel.actionFeedback
-      visible: root.viewModel.infantrySeat && text.length > 0
+      visible: root.showBusinessAction && text.length > 0
       wrapMode: Text.Wrap
     }
 

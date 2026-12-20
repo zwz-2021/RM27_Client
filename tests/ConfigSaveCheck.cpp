@@ -94,6 +94,52 @@ void checkPersonalConfig(const QString &path)
     require(retry.config && afterRetry.config && afterRetry.config->mqtt.robotId == 4, "save retry failed");
 }
 
+void checkHeavySeat(const QString &path)
+{
+    using domain::OperatorSeat;
+    for (const auto &mode : {QStringLiteral("simulation"), QStringLiteral("official")}) {
+        QJsonObject profile{{"mode", mode}, {"seat", "heavy"}};
+        put(path, QJsonDocument(profile).toJson());
+        const auto defaults = config::loadConfig(path);
+        require(defaults.config && defaults.config->seat == OperatorSeat::Heavy
+                && defaults.config->mqtt.robotId == 1, "heavy default receiver changed");
+
+        // P-003. Only IDs 1 and 101 match an explicitly configured heavy seat.
+        for (int id : {1, 3, 4, 5, 6, 7, 8, 9, 101, 103, 104, 105, 106, 107, 108, 109}) {
+            profile.insert("mqtt", QJsonObject{{"robotId", id}});
+            profile.insert("seat", "heavy");
+            const auto original = QJsonDocument(profile).toJson(QJsonDocument::Compact);
+            put(path, original);
+            const auto opened = config::loadConfig(path);
+            if (id == 1 || id == 101) {
+                require(opened.config && opened.config->seat == OperatorSeat::Heavy
+                        && opened.config->mqtt.robotId == id && !opened.revision.isEmpty(),
+                        "heavy receiver not preserved");
+                for (int replacement : {id, 3}) {
+                    const auto denied = config::saveInfantryConfig(path, replacement, opened.revision);
+                    require(!denied.config && !denied.error.isEmpty() && get(path) == original,
+                            "infantry save overwrote a heavy profile");
+                }
+            } else {
+                require(!opened.config && opened.error.contains("mqtt.robotId"),
+                        "heavy receiver mismatch accepted or not explained");
+            }
+
+            // Receiver IDs never select or upgrade a local seat.
+            profile.insert("seat", "infantry");
+            put(path, QJsonDocument(profile).toJson());
+            const auto infantry = config::loadConfig(path);
+            require(infantry.config && infantry.config->seat == OperatorSeat::Infantry
+                    && infantry.config->mqtt.robotId == id, "infantry receiver changed seats");
+            profile.remove("seat");
+            put(path, QJsonDocument(profile).toJson());
+            const auto legacy = config::loadConfig(path);
+            require(legacy.config && legacy.config->seat == OperatorSeat::Unspecified
+                    && legacy.config->mqtt.robotId == id, "receiver ID implicitly selected a seat");
+        }
+    }
+}
+
 void checkRejectedSources(const QTemporaryDir &dir)
 {
     const QByteArray old = R"({"mode":"official"})";
@@ -138,6 +184,7 @@ int main(int argc, char **argv)
         QTemporaryDir dir;
         require(dir.isValid(), "temporary directory unavailable");
         checkPersonalConfig(dir.filePath("local.json"));
+        checkHeavySeat(dir.filePath("heavy.json"));
         checkRejectedSources(dir);
         std::cout << "PASS: old and new profiles, ID validation, atomic save/reopen, rejection and retry\n";
     } catch (const std::exception &e) {

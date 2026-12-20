@@ -226,6 +226,15 @@ void checkCapture()
     requireBaseTopics(capture());
     session.configureIdentity(1, "private", domain::OperatorSeat::Infantry);
     requireBaseTopics(capture());
+    for (int robotId : {1, 101}) {
+        session.configureIdentity(robotId, "private", domain::OperatorSeat::Heavy);
+        const auto heavy = capture();
+        requireBaseTopics(heavy);
+        require(child(heavy, "session").value("seat") == "heavy"
+                && child(heavy, "udp").value("state") == "not_available", "heavy diagnostics");
+        require(!session.requestBusinessAction() && session.actionFeedback().contains(QStringLiteral("重装席")),
+                "stopped heavy seat must reject business actions");
+    }
     session.configureIdentity(1, "private", domain::OperatorSeat::Unspecified);
     require(child(capture(), "udp").value("state") == "not_available", "unconfigured seat claims UDP");
 }

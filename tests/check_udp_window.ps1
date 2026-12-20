@@ -49,12 +49,17 @@ function Write-CachedSnapshot([string]$Action) {
 function Write-WindowSnapshot {
     $view = @{}
     $controls = Get-Controls
-    foreach ($id in @('connectionValue', 'seatLabel', 'identityValue', 'runeFreshness', 'runeStatus', 'runeArms', 'runeAverage', 'RuneStatusSyncStatus', 'RobotPerformanceSelectionSyncStatus',
+    foreach ($id in @('connectionValue', 'seatLabel', 'actionFeedbackLabel', 'identityValue', 'runeFreshness', 'runeStatus', 'runeArms', 'runeAverage', 'RuneStatusSyncStatus', 'RobotPerformanceSelectionSyncStatus',
                        'performanceFreshness', 'performanceChassis', 'performanceShooter', 'healthValue', 'dynamicSummary', 'staticSummary', 'unitsSummary',
                        'udpBindingLabel', 'udpCountersLabel', 'udpHeaderLabel', 'udpPacketAgeLabel', 'udpPacketRateLabel',
                        'udpFrameRateLabel', 'udpAssemblyLabel', 'udpLastFrameLabel', 'videoDecodeLabel', 'videoDecodeRateLabel',
                        'videoPresentationRateLabel', 'videoPreviewStatus')) {
         if ($controls.ContainsKey($id)) { $view[$id] = $controls[$id].Current.Name }
+    }
+    foreach ($id in @('receiverRobotBox', 'saveReceiverButton')) {
+        if ($controls.ContainsKey($id)) {
+            $view[$id] = $controls[$id].Current.IsEnabled
+        }
     }
     foreach ($id in $controls.Keys) {
         if ($id -like 'module_*' -or $id -like 'selfcheck_*' -or
@@ -97,6 +102,25 @@ $closed = Invoke-ProductWindow $ConfigFile $WindowTitle $Configuration $director
     [Console]::WriteLine('{"ready":true}')
     while ($null -ne ($action = [Console]::ReadLine())) {
         switch ($action) {
+            'actionShortcut' {
+                # Target this test's Qt window only. Never send keys to the foreground application.
+                if (-not ('RM27.WorkbenchKeys' -as [type])) {
+                    Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+namespace RM27 {
+    public static class WorkbenchKeys {
+        [DllImport("user32.dll")]
+        public static extern IntPtr SendMessage(IntPtr window, int message, IntPtr key, IntPtr data);
+    }
+}
+"@
+                }
+                (Get-Controls)['competitionActionButton'].SetFocus()
+                [void][RM27.WorkbenchKeys]::SendMessage($client.MainWindowHandle, 0x100, [IntPtr]0x75, [IntPtr]0)
+                [void][RM27.WorkbenchKeys]::SendMessage($client.MainWindowHandle, 0x101, [IntPtr]0x75, [IntPtr]0)
+                [Console]::WriteLine('{"invoked":true}')
+            }
             { $_ -in @('snapshot', 'runeSnapshot', 'performanceSnapshot') } {
                 $reading = [Diagnostics.Stopwatch]::StartNew()
                 while ($true) {
@@ -112,11 +136,13 @@ $closed = Invoke-ProductWindow $ConfigFile $WindowTitle $Configuration $director
                     }
                 }
             }
-            { $_ -in @('capturePreview', 'captureDiagnostics', 'captureDecodeRate', 'captureRune', 'capturePerformance', 'captureDynamic') } {
+            { $_ -in @('capturePreview', 'captureDiagnostics', 'captureDecodeRate', 'captureRune', 'capturePerformance', 'captureDynamic', 'captureHeavy') } {
                 if (-not (Get-Command Save-PreviewCapture -ErrorAction SilentlyContinue)) {
                     . (Join-Path $PSScriptRoot 'capture_qt_preview.ps1')
                 }
-                if ($action -eq 'captureDynamic') {
+                if ($action -eq 'captureHeavy') {
+                    $capture = Save-PreviewCapture $client.MainWindowHandle (Join-Path $directory 'heavy.png') -WholeWindow -Surface 'seatLabel'
+                } elseif ($action -eq 'captureDynamic') {
                     $capture = Save-PreviewCapture $client.MainWindowHandle (Join-Path $directory 'dynamic.png') -WholeWindow -Surface 'dynamicSummary'
                 } elseif ($action -eq 'capturePerformance') {
                     $capture = Save-PreviewCapture $client.MainWindowHandle (Join-Path $directory 'performance.png') -WholeWindow -Surface 'performanceShooter'
@@ -130,7 +156,7 @@ $closed = Invoke-ProductWindow $ConfigFile $WindowTitle $Configuration $director
                 }
                 [Console]::WriteLine((ConvertTo-Json $capture -Depth 4 -Compress))
             }
-            { $_ -in @('overviewTab', 'diagnosticsTab', 'stopButton', 'startButton', 'saveReceiverButton', 'saveDiagnosticSnapshotButton') } {
+            { $_ -in @('overviewTab', 'diagnosticsTab', 'stopButton', 'startButton', 'saveReceiverButton', 'competitionActionButton', 'saveDiagnosticSnapshotButton') } {
                 Invoke-Control $action
                 [Console]::WriteLine('{"invoked":true}')
             }

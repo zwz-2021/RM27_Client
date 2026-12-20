@@ -117,8 +117,10 @@ ConfigResult readConfig(const QString &source, QJsonObject &object)
         const auto seat = object.value("seat").toString();
         if (seat == QStringLiteral("infantry")) {
             config.seat = domain::OperatorSeat::Infantry;
+        } else if (seat == QStringLiteral("heavy")) {
+            config.seat = domain::OperatorSeat::Heavy;
         } else if (seat != QStringLiteral("unspecified")) {
-            return failure(QStringLiteral("字段 seat 仅支持字符串 infantry 或 unspecified。"));
+            return failure(QStringLiteral("字段 seat 仅支持字符串 infantry、heavy 或 unspecified。"));
         }
     }
 
@@ -153,6 +155,11 @@ ConfigResult readConfig(const QString &source, QJsonObject &object)
     if (!error.isEmpty()) return failure(error);
     error = checkReceiveId(config.mqtt.robotId);
     if (!error.isEmpty()) return failure(error);
+    if (config.seat == domain::OperatorSeat::Heavy) {
+        const auto identity = domain::identifyRobot(static_cast<std::uint32_t>(config.mqtt.robotId));
+        if (!identity || identity->role != domain::RobotRole::Heavy)
+            return failure(QStringLiteral("重装席位的 mqtt.robotId 必须为红方 1 或蓝方 101。"));
+    }
     error = readInteger(mqtt, "connectTimeoutMs", "mqtt.connectTimeoutMs", 100, 60000,
                         config.mqtt.connectTimeoutMs);
     if (!error.isEmpty()) return failure(error);
@@ -262,6 +269,9 @@ ConfigResult saveInfantryConfig(const QString &path, int robotId, const QByteArr
     }
     if (result.config->mode == domain::RunMode::Preview) {
         return failure(QStringLiteral("预览模式没有 MQTT 接收身份。"));
+    }
+    if (result.config->seat == domain::OperatorSeat::Heavy) {
+        return failure(QStringLiteral("不能用步兵接收设置覆盖重装席位配置。"));
     }
     object.insert(QStringLiteral("seat"), QStringLiteral("infantry"));
     auto mqtt = object.value(QStringLiteral("mqtt")).toObject();

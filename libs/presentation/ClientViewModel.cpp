@@ -348,8 +348,14 @@ QString ClientViewModel::sourceText() const
 QString ClientViewModel::seatText() const
 {
     if (!mode_ || preview()) return {};
+    if (heavySeat()) return QStringLiteral("本地席位 · 重装（只读）");
     return infantrySeat() ? QStringLiteral("本地席位 · 步兵（只读）")
                           : QStringLiteral("本地席位 · 未指定（只读）");
+}
+
+bool ClientViewModel::heavySeat() const
+{
+    return mode_.has_value() && !preview() && session_.seat() == domain::OperatorSeat::Heavy;
 }
 
 bool ClientViewModel::infantrySeat() const
@@ -378,7 +384,9 @@ void ClientViewModel::setPersonalConfigEditor(QString path, std::function<QStrin
 
 void ClientViewModel::saveInfantryConfig(int robotId)
 {
-    if (active()) {
+    if (heavySeat()) {
+        configFeedback_ = QStringLiteral("不能用步兵接收设置覆盖重装席位配置。");
+    } else if (active()) {
         configFeedback_ = QStringLiteral("请先停止数据源，再保存接收配置。");
     } else if (!saveConfig_) {
         configFeedback_ = QStringLiteral("请通过 --config 打开个人接收配置。");
@@ -445,6 +453,8 @@ QString ClientViewModel::staticSummary() const
     const auto &sample = session_.basicState().robotStatic;
     const auto *value = fresh(sample);
     if (!value) return unavailable(sample);
+    const auto identity = value->robot_id ? domain::identifyRobot(*value->robot_id) : std::nullopt;
+    const bool typeMismatch = identity && value->robot_type && *value->robot_type != identity->id % 100;
     return QStringLiteral("机器人连接 %1  ·  在场 %2  ·  存活 %3\n"
                           "血量上限 %4  ·  等级 %5  ·  类型原值 %6\n"
                           "热量上限 %7  ·  每秒冷却 %8\n"
@@ -459,7 +469,8 @@ QString ClientViewModel::staticSummary() const
              value->max_power ? number(value->max_power) + QStringLiteral(" W") : missing)
         .arg(bufferEnergyText(value->max_buffer_energy), number(value->max_chassis_energy),
              enumeration(value->performance_system_shooter, {QStringLiteral("未知值 0"), QStringLiteral("冷却"), QStringLiteral("爆发")}),
-             enumeration(value->performance_system_chassis, {QStringLiteral("未知值 0"), QStringLiteral("血量"), QStringLiteral("功率")}));
+             enumeration(value->performance_system_chassis, {QStringLiteral("未知值 0"), QStringLiteral("血量"), QStringLiteral("功率")}))
+        + (typeMismatch ? QStringLiteral("\nID 与类型不一致，按报文 ID 解释。") : QString{});
 }
 
 QString ClientViewModel::gameText() const
