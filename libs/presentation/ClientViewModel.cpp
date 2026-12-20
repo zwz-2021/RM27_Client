@@ -56,10 +56,10 @@ QString bufferEnergyText(const std::optional<std::uint32_t> &value)
     return value ? number(value) + QStringLiteral(" J") : missing;
 }
 
-QString cooldownRateText(const std::optional<float> &value)
+QString float32Text(const std::optional<float> &value, bool preserveSignedZero = false)
 {
     if (!value) return missing;
-    if (*value == 0) return QStringLiteral("0");
+    if (*value == 0 && !preserveSignedZero) return QStringLiteral("0");
     // Shortest decimal that round-trips to this float, without widening to double.
     char buffer[32];
     const auto result = std::to_chars(buffer, buffer + sizeof buffer, *value, std::chars_format::general);
@@ -162,6 +162,9 @@ ClientViewModel::ClientViewModel(application::ClientSession &session,
             this, &ClientViewModel::actionFeedbackChanged);
     udpPacketAgeRefresh_.setInterval(200);
     connect(&udpPacketAgeRefresh_, &QTimer::timeout, this, &ClientViewModel::udpPacketAgeChanged);
+    connect(this, &ClientViewModel::basicStateChanged, this, &ClientViewModel::refreshRuneReading);
+    connect(this, &ClientViewModel::identityChanged, this, &ClientViewModel::refreshRuneReading);
+    refreshRuneReading();
     connect(this, &ClientViewModel::stateChanged, this, &ClientViewModel::refreshSelfCheck);
     connect(this, &ClientViewModel::basicStateChanged, this, &ClientViewModel::refreshSelfCheck);
     connect(this, &ClientViewModel::identityChanged, this, &ClientViewModel::refreshSelfCheck);
@@ -447,7 +450,7 @@ QString ClientViewModel::staticSummary() const
              enumeration(value->alive_state, {QStringLiteral("未知"), QStringLiteral("存活"), QStringLiteral("战亡")}),
              value->max_health ? number(value->max_health) + QStringLiteral(" 点") : missing,
              number(value->level), number(value->robot_type),
-             number(value->max_heat), cooldownRateText(value->heat_cooldown_rate),
+             number(value->max_heat), float32Text(value->heat_cooldown_rate),
              value->max_power ? number(value->max_power) + QStringLiteral(" W") : missing)
         .arg(bufferEnergyText(value->max_buffer_energy), number(value->max_chassis_energy),
              enumeration(value->performance_system_shooter, {QStringLiteral("未知值 0"), QStringLiteral("冷却"), QStringLiteral("爆发")}),
@@ -768,6 +771,65 @@ QString ClientViewModel::baseEventSummary() const
 {
     const auto &event = session_.basicState().lastBaseEvent;
     return event ? positionEventSummary(*event) : QString{};
+}
+
+static QString runeStatusText(const domain::RuneReading &reading)
+{
+    using State = domain::RuneStatus;
+    switch (reading.status()) {
+    case State::Missing: return QStringLiteral("未提供");
+    case State::Inactive: return QStringLiteral("未激活");
+    case State::Activated: return QStringLiteral("已激活");
+    case State::Unknown: return QStringLiteral("未知（%1）").arg(*reading.raw().rune_status);
+    case State::Activating:
+        const auto size = reading.activatingSize();
+        if (!size) return QStringLiteral("正在激活 · 大小待定");
+        return *size == domain::RuneSize::Small ? QStringLiteral("正在激活 · 小机关")
+                                                : QStringLiteral("正在激活 · 大机关");
+    }
+    Q_UNREACHABLE();
+}
+
+static QString runeAverageText(const domain::RuneReading &reading)
+{
+    using State = domain::RuneAverage;
+    const auto value = float32Text(reading.raw().average_rings, true);
+    switch (reading.averageState()) {
+    case State::Missing: return QStringLiteral("未提供");
+    case State::NotApplicable: return QStringLiteral("原值 %1 · 不适用").arg(value);
+    case State::Unexpected: return QStringLiteral("原值 %1 · 与状态不符").arg(value);
+    case State::Unconfirmed: return QStringLiteral("原值 %1 · 待核对").arg(value);
+    case State::Zero: return QStringLiteral("原值 %1 · 暂无有效成绩").arg(value);
+    case State::OutOfRange: return QStringLiteral("原值 %1 · 超出范围").arg(value);
+    case State::Valid: return QStringLiteral("%1 环").arg(value);
+    }
+    Q_UNREACHABLE();
+}
+
+void ClientViewModel::refreshRuneReading()
+{
+    QVariantMap next;
+    if (infantrySeat() && session_.receivesRuneStatus()) {
+        const auto &sample = session_.basicState().rune;
+        const auto *reading = fresh(sample);
+        const bool invalidArms = reading && reading->armsState() == domain::RuneArms::OutOfRange;
+        QString arms = missing;
+        if (reading) {
+            const auto count = reading->raw().activated_arms;
+            arms = count ? QStringLiteral("%1 个").arg(*count) : QStringLiteral("未提供");
+            if (invalidArms) arms += QStringLiteral(" · 超出范围");
+        }
+        next = {{QStringLiteral("freshness"), status(sample)},
+                {QStringLiteral("stale"), sample.stale},
+                {QStringLiteral("status"), reading ? runeStatusText(*reading) : missing},
+                {QStringLiteral("arms"), arms},
+                {QStringLiteral("invalidArms"), invalidArms},
+                {QStringLiteral("average"), reading ? runeAverageText(*reading) : missing},
+                {QStringLiteral("validScore"), reading && reading->validAverage().has_value()}};
+    }
+    if (next == runeReading_) return;
+    runeReading_ = std::move(next);
+    emit runeReadingChanged();
 }
 
 QString ClientViewModel::runeEventStatus() const

@@ -57,7 +57,7 @@ ScrollView {
         Layout.fillWidth: true
         text: root.viewModel.preview
           ? "内置心跳仅用于界面预览。"
-          : "订阅就绪后仍需等待数据；过期和缺失值显示 —。"
+          : "订阅就绪后仍需等待数据。请留意各项接收状态。"
         color: "#526078"
         wrapMode: Text.Wrap
       }
@@ -143,6 +143,14 @@ ScrollView {
       textFormat: Text.PlainText
       color: "#b42318"
       wrapMode: Text.WrapAnywhere
+    }
+
+    Loader {
+      Layout.fillWidth: true
+      Layout.minimumWidth: 0
+      active: root.viewModel.runeReading.freshness !== undefined
+      visible: active
+      sourceComponent: RunePanel { reading: root.viewModel.runeReading }
     }
 
     GridLayout {

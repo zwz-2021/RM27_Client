@@ -1,13 +1,24 @@
 ﻿#requires -Version 5.1
 Add-Type -AssemblyName UIAutomationClient
 
+function Get-ProductWindow {
+    # Keep the HWND cached by the title match in Invoke-ProductWindow.
+    # Process.Refresh() can switch MainWindowHandle (including CloseMainWindow)
+    # to a temporary MicrosoftWindowsTooltip owned by the same process.
+    if ($client.HasExited) { throw 'Product exited before the window check' }
+    $window = [System.Windows.Automation.AutomationElement]::FromHandle($client.MainWindowHandle)
+    if ($window.Current.ProcessId -ne $client.Id -or $window.Current.Name -cne $WindowTitle) {
+        throw 'The test window no longer matches the launched client'
+    }
+    return $window
+}
+
 function Get-Controls {
     $query = [Diagnostics.Stopwatch]::StartNew()
     while ($true) {
         try {
             $items = @{}
-            $client.Refresh()
-            $window = [System.Windows.Automation.AutomationElement]::FromHandle($client.MainWindowHandle)
+            $window = Get-ProductWindow
             foreach ($element in $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
                      [System.Windows.Automation.Condition]::TrueCondition)) {
                 $id = $element.Current.AutomationId

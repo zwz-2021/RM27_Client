@@ -72,6 +72,27 @@ protected:
     }
 };
 
+static QJsonArray sceneBounds(QQuickItem *item)
+{
+    const auto rect = item->mapRectToScene(item->boundingRect());
+    return {rect.left(), rect.top(), rect.right(), rect.bottom()};
+}
+
+static void collectRuneLabels(QQuickItem *parent, QJsonArray &labels)
+{
+    for (auto *item : parent->childItems()) {
+        if (!item->isVisible()) continue;
+        if (item->property("text").isValid()) {
+            labels.append(QJsonObject{{"id", item->objectName()}, {"text", item->property("text").toString()},
+                                      {"lines", item->property("lineCount").toInt()},
+                                      {"bounds", sceneBounds(item)}, {"truncated", item->property("truncated").toBool()},
+                                      {"width", item->property("contentWidth").toDouble()},
+                                      {"height", item->property("contentHeight").toDouble()}});
+        }
+        collectRuneLabels(item, labels);
+    }
+}
+
 int main(int argc, char **argv)
 {
     QGuiApplication app(argc, argv);
@@ -117,6 +138,7 @@ int main(int argc, char **argv)
             QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center);
         }
     };
+    QJsonObject runeLayout;
     int commandSeq = 0;
     bool captured = false;
     QByteArray previous;
@@ -181,6 +203,7 @@ int main(int argc, char **argv)
             if (!grab.isNull()) captured = grab.save(parser.value("screenshot"));
         }
         row.insert("screenshotSaved", captured);
+        if (!runeLayout.isEmpty()) row.insert("runeLayout", runeLayout);
         const auto bytes = QJsonDocument(row).toJson(QJsonDocument::Compact);
         if (bytes != previous) {
             row.insert("elapsedMs", clock.elapsed());
@@ -216,6 +239,26 @@ int main(int argc, char **argv)
                     if (QGuiApplication::focusWindow() != window) window->requestActivate();
                 } else if (parts[1] == "release") {
                     releaseInPeerPending = true;
+                } else if (parts[1] == "show-rune" || parts[1] == "grab-rune") {
+                    auto *page = window->findChild<QQuickItem *>("overviewPage");
+                    auto *panel = window->findChild<QQuickItem *>("runePanel");
+                    auto *flick = page ? page->property("contentItem").value<QQuickItem *>() : nullptr;
+                    runeLayout = {};
+                    if (flick && panel && panel->isVisible()) {
+                        if (parts[1] == "show-rune") {
+                            const auto delta = panel->mapToItem(flick, panel->boundingRect().center()).y()
+                                - flick->height() / 2;
+                            flick->setProperty("contentY", qMax(0., flick->property("contentY").toDouble() + delta));
+                        } else {
+                            const auto path = parser.value("output") + QStringLiteral(".%1.png").arg(commandSeq);
+                            const auto image = window->grabWindow();
+                            QJsonArray labels;
+                            collectRuneLabels(panel, labels);
+                            runeLayout = {{"labels", labels}, {"panel", sceneBounds(panel)}, {"viewport", sceneBounds(flick)},
+                                          {"size", QJsonArray{image.width(), image.height()}},
+                                          {"scale", window->devicePixelRatio()}, {"saved", image.save(path)}};
+                        }
+                    }
                 } else if (parts[1] == "resize" && parts.size() == 4) {
                     window->resize(parts[2].toInt(), parts[3].toInt());
                 }

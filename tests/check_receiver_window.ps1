@@ -27,7 +27,7 @@ function Wait-View([string]$Description, [scriptblock]$Condition) {
         $all = Get-Controls
         $text = @{}
         foreach ($name in @('connectionValue', 'identityValue', 'seatLabel', 'healthValue',
-                'configFeedbackLabel', 'actionFeedbackLabel', 'diagnosticLabel', 'RuneStatusSyncStatus')) {
+                'configFeedbackLabel', 'actionFeedbackLabel', 'diagnosticLabel', 'runeFreshness', 'runeStatus', 'runeArms', 'runeAverage', 'RuneStatusSyncStatus')) {
             if ($all.ContainsKey($name)) { $text[$name] = $all[$name].Current.Name }
         }
         foreach ($name in @('receiverRobotBox', 'saveReceiverButton')) {
@@ -61,11 +61,23 @@ function Stop-Receiving {
     }
 }
 
+function Test-RuneHidden($view) {
+    foreach ($key in @('runeFreshness', 'runeStatus', 'runeArms', 'runeAverage')) {
+        if ($view.ContainsKey($key)) { return $false }
+    }
+    return $true
+}
+
+function Test-RuneEmpty($view) {
+    $view.runeFreshness -eq '未收到' -and $view.runeStatus -eq '—' -and
+        $view.runeArms -eq '—' -and $view.runeAverage -eq '—'
+}
+
 function Wait-Receiving([int]$Robot, [string]$Health, [string]$Seat) {
     Wait-View "receive as $Robot, HP $Health and read-only seat" {
         param($v)
         $v.connectionValue -eq '订阅就绪' -and $v.seatLabel -eq $Seat -and
-        $(if ($Robot -eq 103) { $v.RuneStatusSyncStatus -eq '已收到' } else { -not $v.ContainsKey('RuneStatusSyncStatus') }) -and
+        $(if ($Robot -eq 103) { $v.RuneStatusSyncStatus -eq '已收到' -and $v.runeFreshness -eq '已收到' -and $v.runeArms -eq '4 个' -and $v.runeAverage -eq '原值 7.25 · 待核对' } else { -not $v.ContainsKey('RuneStatusSyncStatus') -and (Test-RuneHidden $v) }) -and
         $v.identityValue -match "\b$Robot\b" -and $v.healthValue -eq $Health -and
         -not $v.receiverRobotBox -and -not $v.saveReceiverButton
     }
@@ -85,7 +97,7 @@ function Test-ProfileWindow($client) {
             Invoke-Control 'saveReceiverButton'
             Wait-View 'failed save explains the error and preserves the old seat' {
                 param($v)
-                $v.configFeedbackLabel -match '失败|无法|不能' -and $v.seatLabel -eq $legacy -and -not $v.ContainsKey('RuneStatusSyncStatus')
+                $v.configFeedbackLabel -match '失败|无法|不能' -and $v.seatLabel -eq $legacy -and -not $v.ContainsKey('RuneStatusSyncStatus') -and (Test-RuneHidden $v)
             }
             if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($ConfigFile)) -ne $original) {
                 throw 'Failed save changed the original file'
@@ -99,14 +111,14 @@ function Test-ProfileWindow($client) {
         Wait-View 'saved new seat and ID while stopped' {
             param($v)
             $v.configFeedbackLabel -match '已保存|保存成功' -and $v.seatLabel -eq $infantry -and
-            $v.connectionValue -eq '已停止' -and $v.healthValue -eq '—' -and $v.RuneStatusSyncStatus -eq '未收到'
+            $v.connectionValue -eq '已停止' -and $v.healthValue -eq '—' -and $v.RuneStatusSyncStatus -eq '未收到' -and (Test-RuneEmpty $v)
         }
         Invoke-Control 'startButton'
     } else {
         Wait-View 'reopened client rejects previous robot data' {
             param($v)
             $v.diagnosticLabel -match '配置机器人 103，收到 3' -and $v.identityValue -eq '—' -and
-            $v.healthValue -eq '—' -and $v.seatLabel -eq $infantry -and $v.RuneStatusSyncStatus -eq '未收到'
+            $v.healthValue -eq '—' -and $v.seatLabel -eq $infantry -and $v.RuneStatusSyncStatus -eq '未收到' -and (Test-RuneEmpty $v)
         }
         [IO.File]::WriteAllText((Join-Path $evidence 'allow-matching-data.flag'), '103')
     }
@@ -117,7 +129,7 @@ function Test-ProfileWindow($client) {
         [IO.File]::WriteAllText((Join-Path $evidence 'stop-test-broker.flag'), 'stop')
         Wait-View 'waiting for reconnect clears old data and disables editing' {
             param($v)
-            $v.connectionValue -eq '等待重连' -and $v.RuneStatusSyncStatus -eq '未收到' -and $v.healthValue -eq '—' -and $v.identityValue -eq '—' -and
+            $v.connectionValue -eq '等待重连' -and $v.RuneStatusSyncStatus -eq '未收到' -and (Test-RuneEmpty $v) -and $v.healthValue -eq '—' -and $v.identityValue -eq '—' -and
             -not $v.receiverRobotBox -and -not $v.saveReceiverButton
         }
         Stop-Receiving

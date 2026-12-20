@@ -768,6 +768,8 @@ async def exercise_recovery(executable, evidence):
                     "New connection reused old values or exceeded recovery target")
             require(not sample["qmlActionFeedback"] and sample["qmlSeat"] == INFANTRY_LABEL,
                     "Seat or action feedback crossed the reconnect boundary incorrectly")
+            await asyncio.to_thread(qt.perform, "focus", lambda s: s["windowFocused"],
+                                    "Qt window has focus before exercising F6 after reconnect")
             await asyncio.to_thread(qt.perform, "shortcut", lambda s: s["qmlActionFeedback"] == INFANTRY_FEEDBACK,
                                     "actual F6 event rejects independently after reconnect")
             first = len(qt.samples)

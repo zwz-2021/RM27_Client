@@ -171,16 +171,21 @@ async def verify(executable, folder, result):
     result["pending"] = await check_pending(executable, folder)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--configuration", choices=("Debug", "Release"), default="Debug")
-    args = parser.parse_args()
-    preset = "local-" + args.configuration.lower()
+def executable_for(configuration):
+    preset = "local-" + configuration.lower()
     exe = (ROOT / "build" / preset / "bin/RM27_MqttCheck.exe").resolve(strict=True)
     presets = json.loads((ROOT / "CMakeUserPresets.json").read_text(encoding="utf-8-sig"))
     tools = next(item["environment"] for item in presets["configurePresets"] if item["name"] == preset)
     os.environ["PATH"] = os.pathsep.join((str(Path(tools["RM27_QT_ROOT"]) / "bin"),
                                          str(Path(tools["RM27_MINGW_ROOT"]) / "bin"), os.environ["PATH"]))
+    return exe
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--configuration", choices=("Debug", "Release"), default="Debug")
+    args = parser.parse_args()
+    exe = executable_for(args.configuration)
     folder = ROOT / "logs" / datetime.now().strftime("check-rune-receive-%Y%m%d-%H%M%S-%f")
     folder.mkdir(parents=True)
     print(f"Rune receive evidence: {folder}", flush=True)

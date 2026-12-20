@@ -82,6 +82,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString outpostEventSummary READ outpostEventSummary NOTIFY basicStateChanged)
     Q_PROPERTY(QString baseEventStatus READ baseEventStatus NOTIFY basicStateChanged)
     Q_PROPERTY(QString baseEventSummary READ baseEventSummary NOTIFY basicStateChanged)
+    Q_PROPERTY(QVariantMap runeReading READ runeReading NOTIFY runeReadingChanged)
     Q_PROPERTY(QString runeEventStatus READ runeEventStatus NOTIFY basicStateChanged)
     Q_PROPERTY(QString runeEventSummary READ runeEventSummary NOTIFY basicStateChanged)
     Q_PROPERTY(QString runeResultEventStatus READ runeResultEventStatus NOTIFY basicStateChanged)
@@ -175,6 +176,7 @@ public:
     QString outpostEventSummary() const;
     QString baseEventStatus() const;
     QString baseEventSummary() const;
+    QVariantMap runeReading() const { return runeReading_; }
     QString runeEventStatus() const;
     QString runeEventSummary() const;
     QString runeResultEventStatus() const;
@@ -205,6 +207,7 @@ public:
 signals:
     void stateChanged();
     void snapshotChanged();
+    void runeReadingChanged();
     void topicStatesChanged();
     void basicStateChanged();
     void diagnosticChanged();
@@ -221,9 +224,11 @@ signals:
     void selfCheckChanged();
 
 private:
+    void refreshRuneReading();
     QVariantList buildSelfCheckRows() const;
     void refreshSelfCheck();
     application::ClientSession &session_;
+    QVariantMap runeReading_;
     std::optional<domain::RunMode> mode_;
     QString startupError_;
     QString logPath_;
