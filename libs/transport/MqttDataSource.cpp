@@ -24,12 +24,13 @@ struct ReceiveTopic {
     const char *queueLabel = nullptr;
     bool (*fieldAccess)(domain::OperatorSeat, int) = nullptr;
 };
+constexpr auto dynamicTopic = "RobotDynamicStatus";
 // Preserve ordered game and static packets so an intervening round, identity
 // or life transition cannot disappear. Keep events and the following reports ordered:
 // an invalid report immediately after a valid one must leave that value usable.
 constexpr std::array<ReceiveTopic, 12> topics{{
     {"GameStatus", 32, "比赛状态"}, {"GlobalUnitStatus"}, {"GlobalLogisticsStatus"},
-    {"RobotStaticStatus", 8, "静态身份"}, {"RobotDynamicStatus"}, {"RobotModuleStatus"},
+    {"RobotStaticStatus", 8, "静态身份"}, {dynamicTopic}, {"RobotModuleStatus"},
     {"RobotInjuryStat", 8, "受伤统计"}, {"RobotRespawnStatus", 8, "复活状态"},
     {"GlobalSpecialMechanism", 8, "全局特殊机制"}, {"Event", 32, "比赛事件"},
     {"RuneStatusSync", 8, "能量机关", domain::receivesRuneStatus},
@@ -130,7 +131,9 @@ struct MqttDataSource::Context {
         auto &queue = mailbox[index];
         Pending pending{{}, ++arrival, std::chrono::steady_clock::now()};
         const auto *data = static_cast<const char *>(message.payload);
-        if (topic.fieldAccess) {
+        const bool isDynamic = std::strcmp(topic.name, dynamicTopic) == 0;
+        const bool decodeBeforeQueue = topic.fieldAccess || isDynamic;
+        if (decodeBeforeQueue) {
             // Store only validated fields, not unknown data in the original envelope.
             // A corrupt frame cannot displace a valid pending sample.
             const auto name = QString::fromLatin1(topic.name);
@@ -140,13 +143,15 @@ struct MqttDataSource::Context {
                 return;
             }
             pending.payload = std::move(*decoded.message);
+            // Dynamic status has a single slot. Only a valid replacement may take it.
+            if (isDynamic) queue.clear();
         }
         if (topic.orderedCapacity && queue.size() >= topic.orderedCapacity) {
             failure = QStringLiteral("%1报文积压超过接收上限，已丢弃本次连接的数据。")
                 .arg(QString::fromUtf8(topic.queueLabel));
             return;
         }
-        if (!topic.fieldAccess) {
+        if (!decodeBeforeQueue) {
             if (!topic.orderedCapacity) queue.clear();
             pending.payload = QByteArray(data, message.payloadlen);
         }

@@ -133,6 +133,8 @@ class QtProbe:
                 "Stopped session still reports transport ready")
         require(sample["health"] is None and not sample["topics"],
                 "Stopped session retained active authoritative data")
+        require(sample["fireRate"] is None and sample["dynamicAt"] is None,
+                "Stopped session retained a dynamic sample")
         return sample
 
     def perform(self, action, predicate, description):
@@ -522,10 +524,15 @@ class FaultBroker:
                         # Publish before the final SUBACK, then hold the ACK.
                         # The receive time must survive the pre-ready mailbox.
                         for topic, payload in (("RobotStaticStatus", bytes.fromhex("20 03 28 03")),
-                                               ("RobotDynamicStatus", bytes.fromhex("08 c1 02"))):
+                                               ("RobotDynamicStatus", bytes.fromhex("08 c0 02 1d 00 00 00 00")),
+                                               ("RobotDynamicStatus", bytes.fromhex("08 c1 02 1d 00 00 48 41"))):
                             send_publish(topic, payload, "publish-before-final-suback")
                         await writer.drain()
                         await asyncio.sleep(1.3)
+                        # HP 444, +inf followed by 0. Reject the entire report before
+                        # replacing the last good pending sample (HP 321, rate 12.5).
+                        send_publish("RobotDynamicStatus", bytes.fromhex("08 bc 03 1d 00 00 80 7f 1d 00 00 00 00"),
+                                     "bad-dynamic-before-final-suback")
                         self.observed.append({"kind": "delayed-final-suback", "at": time.monotonic()})
                     if self.mode == "overflow" and subscribed_topics == TOPICS:
                         # The ninth static identity exceeds the engineering
@@ -540,11 +547,17 @@ class FaultBroker:
                         # Withhold the last SUBACK. Require PUBACKs for both
                         # old packets before dropping this TCP connection.
                         send_publish("RobotStaticStatus", bytes.fromhex("20 03 28 03"), "old-static", 1)
-                        send_publish("RobotDynamicStatus", bytes.fromhex("08 bc 03"), "old-hp444", 2)
+                        send_publish("RobotDynamicStatus", bytes.fromhex("08 bc 03 1d 00 00 48 41"), "old-hp444", 2)
                         pending_pubacks = {1, 2}
                         await writer.drain()
                         continue
                     writer.write(bytes([0x90, 2 + len(codes)]) + body[:2] + bytes(codes))
+                    if self.mode == "delayed" and subscribed_topics == TOPICS:
+                        await writer.drain()
+                        require(await asyncio.to_thread(self.identity_barrier.wait, 10),
+                                "Qt did not observe the pending sample before the correction")
+                        send_publish("RobotDynamicStatus", bytes.fromhex("08 c2 02 1d 00 00 00 00"),
+                                     "corrected-dynamic-after-suback")
                     if self.mode == "abandoned":
                         self.observed.append({"kind": "suback", "attempt": attempt, "codes": codes})
                         if subscribed_topics == TOPICS and attempt == 2:
@@ -556,7 +569,7 @@ class FaultBroker:
                             send_publish("RobotDynamicStatus", bytes.fromhex("08 c2 02"), "new-hp322")
                     if self.mode == "disconnect" and subscribed_topics == TOPICS:
                         send_publish("RobotStaticStatus", bytes.fromhex("20 03 28 03"), "publish-after-suback")
-                        send_publish("RobotDynamicStatus", bytes.fromhex("08 c1 02"), "publish-after-suback")
+                        send_publish("RobotDynamicStatus", bytes.fromhex("08 c1 02 1d 00 00 48 41"), "publish-after-suback")
                         await writer.drain()
                         await asyncio.sleep(0.3)
                         self.observed.append({"kind": "close-connected-peer", "at": time.monotonic()})
@@ -600,21 +613,32 @@ def exercise_fault(executable, evidence, mode, port, fixture=None):
             require(sample["connected"] and not sample["topics"] and sample["health"] is None,
                     "Connected empty broker created fake robot data")
         elif mode == "delayed":
-            qt.wait(lambda s: s["subscriptionsReady"] and s["health"] == "321"
+            pending = qt.wait(lambda s: s["subscriptionsReady"] and s["health"] == "321"
                     and "RobotDynamicStatus" in s["staleTopics"] and s["qmlHealth"] == "—",
                     "pre-ready Dynamic retains original age and is stale on delivery")
             require(all(s["health"] != "321" or "RobotDynamicStatus" in s["staleTopics"]
                         for s in qt.samples), "Pre-ready old Dynamic briefly became fresh")
             require(all(s["qmlHealth"] != "321" for s in qt.samples),
                     "Pre-ready old Dynamic briefly appeared live in QML")
+            require(pending["fireRate"] == 12.5 and "RobotDynamicStatus 坏包" in pending["error"],
+                    "Lost the last good fire rate or the bad packet diagnostic")
+            require(all(s["health"] not in ("320", "444") and s["qmlHealth"] not in ("320", "444")
+                        for s in qt.samples), "Delivered a superseded or corrupt pending sample")
+            fixture.identity_barrier.set()
+            corrected = qt.wait(lambda s: s["health"] == "322" and s["qmlHealth"] == "322"
+                                and s["fireRate"] == 0 and "RobotDynamicStatus" not in s["staleTopics"],
+                                "fresh correction with explicit zero fire rate")
+            require(corrected["dynamicAt"] - pending["dynamicAt"] >= 1000,
+                    "Correction and delayed sample did not retain their separate receipt times")
         elif mode == "disconnect":
             for _ in range(2):
                 qt.wait(lambda s: s["subscriptionsReady"] and s["health"] == "321"
-                        and s["qmlHealth"] == "321", "live HP before peer closes TCP")
+                        and s["qmlHealth"] == "321" and s["fireRate"] == 12.5, "live HP and rate before peer closes TCP")
                 sample = qt.wait(lambda s: s["retryWaiting"] and not s["topics"]
                                  and s["health"] is None and s["qmlHealth"] == "—",
                                  "connected peer loss clears data and actual QML")
                 require(not sample["subscriptionsReady"] and not sample["connected"]
+                        and sample["fireRate"] is None and sample["dynamicAt"] is None
                         and "断开" in sample["error"], "Connection loss was not diagnosed correctly")
         elif mode == "abandoned":
             qt.wait(lambda s: s["retryWaiting"], "first attempt fails without its final SUBACK")
@@ -628,6 +652,7 @@ def exercise_fault(executable, evidence, mode, port, fixture=None):
                     "fresh identity and HP after the observed game barrier")
             require(all(s["health"] != "444" and s["qmlHealth"] != "444" for s in qt.samples),
                     "Old pre-SUBACK HP444 was briefly accepted")
+            require(all(s["fireRate"] is None for s in qt.samples), "Old fire rate crossed connection attempts")
         elif mode == "overflow":
             sample = qt.wait(lambda s: s["retryWaiting"], "static identity queue overflow is visible")
             require("静态身份" in sample["error"] and "上限" in sample["error"],

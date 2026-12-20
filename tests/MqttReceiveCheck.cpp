@@ -191,6 +191,10 @@ int main(int argc, char **argv)
                 ? QJsonValue(int(*s.robotStatic.value->robot_id)) : QJsonValue(QJsonValue::Null)},
             {"health", s.robotDynamic.value ? number(s.robotDynamic.value->current_health) : QJsonValue(QJsonValue::Null)},
             {"heat", s.robotDynamic.value ? number(s.robotDynamic.value->current_heat) : QJsonValue(QJsonValue::Null)},
+            {"fireRate", s.robotDynamic.value && s.robotDynamic.value->last_projectile_fire_rate
+                ? QJsonValue(double(*s.robotDynamic.value->last_projectile_fire_rate)) : QJsonValue(QJsonValue::Null)},
+            {"dynamicAt", s.robotDynamic.value
+                ? QJsonValue(qint64(s.robotDynamic.receivedAtMs)) : QJsonValue(QJsonValue::Null)},
             {"totalEconomy", s.logistics.value ? number(s.logistics.value->total_economy_obtained) : QJsonValue(QJsonValue::Null)},
             {"gameCountdown", s.game.value ? number(s.game.value->stage_countdown_sec) : QJsonValue(QJsonValue::Null)},
             {"paused", s.game.value && s.game.value->is_paused ? QJsonValue(*s.game.value->is_paused) : QJsonValue(QJsonValue::Null)},
