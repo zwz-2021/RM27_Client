@@ -113,6 +113,7 @@ def create_app(args):
     def _build_console_state():
         """构造 Web 控制台统一状态，确保视频与工业相机状态总是一起返回。"""
         state = state_manager.get_state()
+        state["mqttConnected"] = bool(mqtt_publisher and mqtt_publisher.connected)
         state["eliminationRobotIds"] = ELIMINATION_ROBOT_IDS
         state["videos"] = video_streamer.get_available_videos()
         state["videoStatus"] = video_streamer.get_status()

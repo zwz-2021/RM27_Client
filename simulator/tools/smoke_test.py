@@ -152,7 +152,7 @@ def exercise_clients(base_url, mqtt_host, mqtt_port, video_directory):
 
     peer.on_connect, peer.on_subscribe, peer.on_message = on_connect, on_subscribe, on_message
     try:
-        for path in ("/", "/app.js", "/style.css", "/minimap_bg.png",
+        for path in ("/", "/app.js", "/performance_sample.js", "/style.css", "/minimap_bg.png",
                      "/vendor/vue.min.js", "/vendor/socket.io.min.js"):
             response = session.get(base_url + path, timeout=3)
             require(response.status_code == 200 and response.content,

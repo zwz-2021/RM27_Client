@@ -5,12 +5,13 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>RoboMaster Simulation Server</title>
-    <link rel="stylesheet" href="style.css?v=20261220_rune">
+    <link rel="stylesheet" href="style.css?v=20261221_performance">
     <script src="/vendor/socket.io.min.js" defer></script>
     <script src="/vendor/vue.min.js" defer></script>
     <script src="/map_geometry.js?v=20260809_01" defer></script>
     <script src="/rune_scenario.js?v=20261220_rune" defer></script>
-    <script src="/app.js?v=20261220_rune" defer></script>
+    <script src="/performance_sample.js?v=20261221_performance" defer></script>
+    <script src="/app.js?v=20261221_performance" defer></script>
 </head>
 
 <body>
@@ -34,7 +35,7 @@
                 <span class="hud-chip"><small>T−</small>{{ gameStatus.stage_countdown_sec }}s</span>
                 <div class="robot-selector">
                     <label>OPERATOR</label>
-                    <select v-model="currentRobotId" @change="onCurrentRobotChanged" :disabled="simulationIsActive">
+                    <select v-model="currentRobotId" @change="onCurrentRobotChanged" :disabled="!connected || simulationIsActive">
                         <option v-for="id in robotIds" :key="id" :value="id">{{ getRobotLabel(id) }}</option>
                     </select>
                 </div>
@@ -78,6 +79,7 @@
                 <div class="score-control-grid robot-status-grid">
                     <div class="score-control-card robot-status-card">
                         <h4>RobotStaticStatus</h4>
+                        <p class="hint">静态性能与<a href="#performance-sample">步兵性能同步样本</a>分开保存。</p>
                         <div class="control-line"><label>连接状态</label><input type="number" v-model.number="robotStaticStatusForm.connection_state" min="0"></div>
                         <div class="control-line"><label>上场状态</label><input type="number" v-model.number="robotStaticStatusForm.field_state" min="0"></div>
                         <div class="control-line"><label>存活状态</label><input type="number" v-model.number="robotStaticStatusForm.alive_state" min="0"></div>
@@ -1052,36 +1054,52 @@
             <section class="panel score-economy">
                 <h3>MQTT 下行补充控制</h3>
                 <div class="score-control-grid">
-                    <div class="score-control-card">
-                        <h4>机器人性能方案同步（默认发给登录机器人）</h4>
-                        <div class="control-line">
-                            <label>发射机构性能体系</label>
-                            <select v-model.number="robotPerformanceForm.shooter" @focus="isEditingRobotPerformanceForm=true" @blur="isEditingRobotPerformanceForm=false">
-                                <option v-for="option in robotPerformanceShooterOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-                            </select>
+                    <div id="performance-sample" class="score-control-card performance-sample">
+                        <div class="performance-heading">
+                            <h4>步兵性能同步样本</h4>
+                            <strong id="performance-owner">{{ performanceOwner }}</strong>
+                            <span id="performance-link" :class="{ offline: performanceMqtt === false }">
+                                {{ performanceLink }}
+                            </span>
                         </div>
-                        <div class="control-line">
-                            <label>底盘性能体系</label>
-                            <select v-model.number="robotPerformanceForm.chassis" @focus="isEditingRobotPerformanceForm=true" @blur="isEditingRobotPerformanceForm=false">
-                                <option v-for="option in robotPerformanceChassisOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-                            </select>
+                        <div id="performance-saved" aria-live="polite">
+                            <span v-for="line in performanceSaved" :key="line">{{ line }}</span>
                         </div>
-                        <div class="control-line">
-                            <label>哨兵控制方式选择</label>
-                            <select v-model.number="robotPerformanceForm.sentry_control" @focus="isEditingRobotPerformanceForm=true" @blur="isEditingRobotPerformanceForm=false">
-                                <option v-for="option in robotPerformanceSentryControlOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-                            </select>
-                        </div>
-                        <div class="control-line">
-                            <label>当前同步值</label>
-                            <strong>
-                                发射机构={{ getRobotPerformanceShooterName(robotPerformanceSelectionSync.shooter) }},
-                                底盘性能={{ getRobotPerformanceChassisName(robotPerformanceSelectionSync.chassis) }},
-                                哨兵控制={{ getRobotPerformanceSentryControlName(robotPerformanceSelectionSync.sentry_control) }}
-                            </strong>
-                        </div>
-                        <div class="actions">
-                            <button @click="sendRobotPerformanceSelection()">发送性能同步</button>
+                        <div v-if="performanceInfantry" :key="performanceContext.generation">
+                            <div class="performance-fields">
+                                <div v-for="field in performanceFields" :key="field.key" class="performance-field"
+                                    role="group" :aria-label="field.label">
+                                    <label :for="'performance-' + field.key">{{ field.label }}</label>
+                                    <span :class="{ invalid: performanceHint(field) === '输入无效' }">
+                                        {{ performanceHint(field) }}
+                                    </span>
+                                    <input type="text" inputmode="numeric" autocomplete="off" placeholder="留空省略"
+                                        :id="'performance-' + field.key" :value="performanceDraft[field.key]"
+                                        :disabled="!performanceEditable" :aria-invalid="performanceHint(field) === '输入无效'"
+                                        aria-describedby="performance-help performance-feedback"
+                                        @input="editPerformanceField(field.key, $event.target.value)">
+                                    <div class="performance-choices">
+                                        <button v-for="(label, code) in field.choices" :key="code" type="button"
+                                            :aria-pressed="performanceDraft[field.key] === code"
+                                            :disabled="!performanceEditable"
+                                            @click="editPerformanceField(field.key, code)">{{ code }} {{ label }}</button>
+                                        <button type="button" :aria-label="'省略' + field.label"
+                                            :disabled="!performanceEditable || !performanceDraft[field.key]"
+                                            @click="editPerformanceField(field.key, '')">省略</button>
+                                    </div>
+                                </div>
+                            </div>
+                            <p id="performance-help">留空省略该项，保存时替换整包。MQTT 连通并确认席位与局次后，样本每秒下发一次，空包也会下发。清除后停发。</p>
+                            <div class="performance-actions">
+                                <button id="performance-save" type="button" class="primary" :disabled="!performanceCanSave"
+                                    @click="savePerformanceSample(false)">{{ performanceEmpty ? '保存空包' : '保存样本' }}</button>
+                                <button id="performance-revert" type="button" :disabled="!performanceEditable || !performanceDirty"
+                                    @click="revertPerformanceDraft">还原草稿</button>
+                                <button id="performance-clear" type="button" :disabled="!performanceEditable || performanceContext.sample === null"
+                                    @click="savePerformanceSample(true)">清除样本</button>
+                                <span id="performance-feedback" role="status"
+                                    :class="{ invalid: performanceValues === null }">{{ performanceNotice }}</span>
+                            </div>
                         </div>
                     </div>
 

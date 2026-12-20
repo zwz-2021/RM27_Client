@@ -76,6 +76,7 @@ def check_environment():
     root = Path(__file__).resolve().parents[1]
     for relative in ("protocol/robomaster.proto", "server/config.json", "tools/video_sender.py",
                      "server/static/index.html", "server/static/app.js", "server/static/style.css",
+                     "server/static/performance_sample.js",
                      "server/static/minimap_bg.png", "server/static/map_geometry.js",
                      "server/static/vendor/vue.min.js", "server/static/vendor/socket.io.min.js"):
         if not (root / relative).is_file():

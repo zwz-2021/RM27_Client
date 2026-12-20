@@ -1,17 +1,18 @@
 const hasSocketIo = typeof window.io === "function";
 const hasVue = typeof window.Vue === "function";
 
-if (!hasSocketIo || !hasVue || !window.runeScenarioEditor) {
+if (!hasSocketIo || !hasVue || !window.runeScenarioEditor || !window.performanceSampleEditor) {
     window.addEventListener("DOMContentLoaded", () => {
         const appRoot = document.getElementById("app");
         if (appRoot) {
-            appRoot.innerHTML = "<section class='panel'><h3>前端依赖加载失败</h3><p>请检查 <code>/vendor/socket.io.min.js</code>、<code>/vendor/vue.min.js</code> 和 <code>/rune_scenario.js</code> 是否可访问。</p></section>";
+            appRoot.innerHTML = "<section class='panel'><h3>前端依赖加载失败</h3><p>请检查 <code>/vendor/socket.io.min.js</code>、<code>/vendor/vue.min.js</code>、<code>/rune_scenario.js</code> 和 <code>/performance_sample.js</code> 是否可访问。</p></section>";
         }
     });
     console.error("Missing frontend dependencies", {
         hasSocketIo,
         hasVue,
-        hasRuneScenario: Boolean(window.runeScenarioEditor)
+        hasRuneScenario: Boolean(window.runeScenarioEditor),
+        hasPerformanceEditor: Boolean(window.performanceSampleEditor)
     });
 } else {
     const socket = window.io();
@@ -30,7 +31,7 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor) {
     };
 
     new window.Vue({
-    mixins: [window.runeScenarioEditor(socket)],
+    mixins: [window.runeScenarioEditor(socket), window.performanceSampleEditor(socket)],
     el: '#app',
     data: {
         connected: false,
@@ -231,17 +232,6 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor) {
         respawnPublishing: true,
         respawnRequestedPublishing: null,
         respawnFeedback: '',
-        robotPerformanceSelectionSync: {
-            shooter: 1,
-            chassis: 1,
-            sentry_control: 0
-        },
-        robotPerformanceForm: {
-            shooter: 1,
-            chassis: 1,
-            sentry_control: 0
-        },
-        isEditingRobotPerformanceForm: false,
         robotStaticStatus: {
             connection_state: 1,
             field_state: 0,
@@ -389,29 +379,6 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor) {
             offset_y: [0, 24, 58],
             sender_id: 7
         },
-        robotPerformanceForm: {
-            shooter: 1,
-            chassis: 1,
-            sentry_control: 0
-        },
-        robotPerformanceShooterOptions: [
-            { value: 0, label: '0: 初始设置' },
-            { value: 1, label: '1: 冷却优先' },
-            { value: 2, label: '2: 爆发优先' },
-            { value: 3, label: '3: 英雄近战优先' },
-            { value: 4, label: '4: 英雄远程优先' }
-        ],
-        robotPerformanceChassisOptions: [
-            { value: 0, label: '0: 初始设置' },
-            { value: 1, label: '1: 血量优先' },
-            { value: 2, label: '2: 功率优先' },
-            { value: 3, label: '3: 英雄近战优先' },
-            { value: 4, label: '4: 英雄远程优先' }
-        ],
-        robotPerformanceSentryControlOptions: [
-            { value: 0, label: '0: 哨兵自动控制' },
-            { value: 1, label: '1: 哨兵半自动控制' }
-        ],
         sentryCtrlResultForm: {
             command_id: 0,
             result_code: 0
@@ -575,6 +542,7 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor) {
         document.addEventListener('fullscreenchange', this.fullscreenChangeHandler);
         document.addEventListener('webkitfullscreenchange', this.fullscreenChangeHandler);
 
+        // 刷新或重连时，以服务端首次同步的席位为准，避免用本页缓存覆盖其他操作员的选择。
         socket.on('connect', () => {
             this.connected = true;
             this.controlEventFeedback = '';
@@ -584,11 +552,10 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor) {
             this.simulationUiMessage = '';
             this.initCanvas();
             this.initPathPlanCanvas();
-            // 连接建立时，发送当前机器人 ID 给服务器
-            this.sendCommand('set_current_robot', { robot_id: this.currentRobotId });
         });
 
         socket.on('disconnect', () => {
+            this.resetPerformanceEditor();
             this.gameStatusReady = false;
             this.baseGameEdits = {};
             this.syncRuneScenario(null);
@@ -737,12 +704,7 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor) {
                 this.robotInjuryForm = Object.fromEntries(this.robotInjuryFields.map(field =>
                     [field.key, fixture[field.key] == null ? '' : String(fixture[field.key])]));
             }
-            this.robotPerformanceSelectionSync = data.robotPerformanceSelectionSync || this.robotPerformanceSelectionSync;
-            if (!this.isEditingRobotPerformanceForm) {
-                this.robotPerformanceForm.shooter = Number(this.robotPerformanceSelectionSync.shooter ?? this.robotPerformanceForm.shooter);
-                this.robotPerformanceForm.chassis = Number(this.robotPerformanceSelectionSync.chassis ?? this.robotPerformanceForm.chassis);
-                this.robotPerformanceForm.sentry_control = Number(this.robotPerformanceSelectionSync.sentry_control ?? this.robotPerformanceForm.sentry_control);
-            }
+            this.syncPerformanceSample(data);
             this.robotStaticStatus = data.robotStaticStatus || this.robotStaticStatus;
             if (this.robotStaticStatusDirty) {
                 if (this.isRobotStaticStatusFormEqual(this.robotStaticStatus)) {
@@ -856,6 +818,8 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor) {
     methods: {
         // 当前机器人改变时触发
         onCurrentRobotChanged() {
+            if (!this.connected || !socket.connected || this.simulationIsActive) return;
+            this.resetPerformanceEditor();
             this.resetStaticDraft();
             this.resetDynamicEdits();
             // 保存到 localStorage
@@ -1425,18 +1389,6 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor) {
         getSentryCommandName(commandId) {
             const option = this.sentryCommandOptions.find((item) => Number(item.value) === Number(commandId));
             return option ? option.label : `指令 ${Number(commandId) || 0}`;
-        },
-        getRobotPerformanceShooterName(value) {
-            const option = this.robotPerformanceShooterOptions.find((item) => Number(item.value) === Number(value));
-            return option ? option.label.replace(/^\d+:\s*/, '') : `射手 ${Number(value) || 0}`;
-        },
-        getRobotPerformanceChassisName(value) {
-            const option = this.robotPerformanceChassisOptions.find((item) => Number(item.value) === Number(value));
-            return option ? option.label.replace(/^\d+:\s*/, '') : `底盘 ${Number(value) || 0}`;
-        },
-        getRobotPerformanceSentryControlName(value) {
-            const option = this.robotPerformanceSentryControlOptions.find((item) => Number(item.value) === Number(value));
-            return option ? option.label.replace(/^\d+:\s*/, '') : `控制 ${Number(value) || 0}`;
         },
         syncRuneMetricsDraft() {
             const selectedRuneInfo = this.getRuneInfo(this.runeTeam);
@@ -2042,9 +1994,6 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor) {
                 const publishing = command === 'set_robot_module_publishing' ? payload.enabled : this.robotModulePublishing;
                 this.robotModuleFeedback = publishing ? '已保存；按 1 Hz 周期发布，客户端应在下一周期更新' : '已保存；模块周期发布已暂停，其他消息继续';
             });
-        },
-        sendRobotPerformanceSelection() {
-            this.sendCommand('set_robot_performance_selection_sync', Object.assign({}, this.robotPerformanceForm));
         },
         sendSentryStatusSync() {
             const sentryMode = Number(this.sentryStatusForm.is_weakened);
