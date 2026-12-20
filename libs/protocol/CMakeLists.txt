@@ -57,4 +57,10 @@ if(BUILD_TESTING)
     set_target_properties(RM27_PerformanceSyncCheck PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME protocol_performance_sync COMMAND RM27_PerformanceSyncCheck)
+
+    add_executable(RM27_SentryStatusSyncCheck tests/SentryStatusSyncCheck.cpp)
+    target_link_libraries(RM27_SentryStatusSyncCheck PRIVATE rm27_protocol)
+    set_target_properties(RM27_SentryStatusSyncCheck PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_test(NAME protocol_sentry_status_sync COMMAND RM27_SentryStatusSyncCheck)
 endif()

@@ -1,4 +1,4 @@
-"""Read each occurrence of known uint32, float and bytes fields in a flat RM27 message."""
+"""Read each occurrence of known uint32, bool, float and bytes fields in a flat RM27 message."""
 
 from collections.abc import Iterator
 import struct
@@ -37,6 +37,11 @@ def known_fields(payload: bytes, descriptor: Descriptor) -> Iterator[tuple[Field
         if item is not None:
             if item.type == item.TYPE_UINT32 and kind == 0:
                 yield item, varint()
+            elif item.type == item.TYPE_BOOL and kind == 0:
+                value = varint()
+                if value > 1:
+                    raise ValueError(f"{name}.{item.name} 布尔值只能为 0 或 1")
+                yield item, bool(value)
             elif item.type == item.TYPE_FLOAT and kind == 5:
                 if len(payload) - offset < 4:
                     raise ValueError(f"{name}.{item.name} 单精度字段不完整")

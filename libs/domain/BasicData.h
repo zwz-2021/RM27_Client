@@ -253,10 +253,29 @@ struct RuneStatusSync {
     std::optional<float> average_rings;
 };
 
+// §2.2.28. Keep an unknown ID distinct from an omitted one.
+enum class SentryPosture : std::uint32_t { Attack = 1, Defense = 2, Movement = 3 };
+
+struct SentryStatusSync {
+    std::optional<std::uint32_t> posture_id;
+    std::optional<bool> is_weakened, is_powered;
+
+    std::optional<SentryPosture> posture() const
+    {
+        switch (posture_id.value_or(0)) {
+        case 1: return SentryPosture::Attack;
+        case 2: return SentryPosture::Defense;
+        case 3: return SentryPosture::Movement;
+        default: return std::nullopt;
+        }
+    }
+};
+
 using BasicMessage = std::variant<GameData, GlobalUnitData, LogisticsData,
                                   RobotStaticData, RobotDynamicData, RobotModuleData,
                                   RobotInjuryData, RobotRespawnData, GlobalSpecialMechanismData, EventData,
-                                  RuneStatusSync, RobotPerformanceSelectionSync>;
+                                  RuneStatusSync, RobotPerformanceSelectionSync,
+                                  SentryStatusSync>;
 
 // Relative slots; blue IDs = red IDs + 100. Health includes both teams.
 inline constexpr std::array<int, 8> healthSlots{1, 3, 4, 7, 101, 103, 104, 107};

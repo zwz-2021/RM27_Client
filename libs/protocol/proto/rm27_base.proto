@@ -168,3 +168,10 @@ message RuneStatusSync {
   optional uint32 activated_arms = 2;
   optional float average_rings = 3;  // Only meaningful while activating the large rune.
 }
+
+// 2.2.28, PDF 73. Server to terminal, 1 Hz. Neither flag implies the other.
+message SentryStatusSync {
+  optional uint32 posture_id = 1;  // 1 attack, 2 defense, 3 movement.
+  optional bool is_weakened = 2;
+  optional bool is_powered = 3;
+}
