@@ -43,9 +43,11 @@ if TYPE_CHECKING:
 # Preserved RM26 protocol messages; no external sim/ import or sys.path mutation.
 from ..protocol import robomaster_pb2 as pb
 from ..protocol import rm27_base_pb2 as base_pb
+from .rune_activate_command import encode_rune_activate_command
 from .rune_result import rune_sync_fields, validate_rune_result
 
 
+RUNE_START_SAMPLE = encode_rune_activate_command()
 TRIGGERED_EVENT_PARAMS = {
     2: ("11", "111"),
     4: ("1", "2"),
@@ -132,6 +134,7 @@ class MQTTPublisher:
         self.current_robot_id: Optional[int] = int(current_robot_id or 1)
         # Keep anonymous per-robot packets ordered with their sampled identity and round.
         self.connection_generation = 0  # Local console guard, never added to MQTT payloads.
+        self._seat_generation = 0
         self._connection_lock = threading.RLock()
         self._status_publish_lock = threading.Lock()
         self._published_round = None
@@ -196,8 +199,35 @@ class MQTTPublisher:
             self.connected = False
         print(f"MQTTPublisher: 连接断开, rc={rc}")
 
+    def _receive_rune_request(self, client, msg):
+        # The legacy fixture has no seat, round or request ID. Fence changes
+        # after local receipt, including switching away and back while queued.
+        connection = self.connection_generation
+        seat = self._seat_generation
+        team = self._current_team_name()
+        context = self.state_manager.rune_request_context(team)
+        if (getattr(msg, "retain", False) or not isinstance(msg.payload, (bytes, bytearray))
+                or msg.payload != RUNE_START_SAMPLE):
+            print("MQTTPublisher: 忽略留存或非标准的 RuneActivateCommand 测试包")
+            return
+        with self._status_publish_lock, self._connection_lock:
+            if (self._stopping or not self.connected or client is not self.client or not client.is_connected()
+                    or connection != self.connection_generation or seat != self._seat_generation):
+                print("MQTTPublisher: 连接或选席已变化，忽略机关开启请求")
+                return
+            self.state_manager.activate_rune(team=team, expected_request=context)
+        print("MQTTPublisher: 已开始手动机关样本")
+
     def _on_message(self, client, userdata, msg):
         """消息接收回调 - 处理客户端发来的控制指令"""
+        if msg.topic == "RuneActivateCommand":
+            try:
+                self._receive_rune_request(client, msg)
+            except ValueError as exc:
+                print(f"MQTTPublisher: 拒绝机关开启请求，{exc}")
+            except Exception as exc:
+                print(f"MQTTPublisher: 处理机关开启请求失败，{exc}")
+            return
         print(f"MQTTPublisher: 收到消息 [{msg.topic}]: {len(msg.payload)} bytes")
         topic = msg.topic
         payload = msg.payload
@@ -210,7 +240,6 @@ class MQTTPublisher:
             "RobotPerformanceSelectionCommand",
             "CommonCommand",
             "HeroDeployModeEventCommand",
-            "RuneActivateCommand",
             "DartCommand",
             "SentryCtrlCommand",
             "AirSupportCommand",
@@ -332,22 +361,6 @@ class MQTTPublisher:
                 self.publish_deploy_mode_status_sync(status, team=team_name)
             except Exception as e:
                 print(f"MQTTPublisher: HeroDeployModeEventCommand parse error - {e}")
-            return
-
-        if topic == "RuneActivateCommand":
-            try:
-                # The legacy harness only needs the canonical "on" fixture.
-                # Its generated uint32 parser silently narrows 2**32 + 1 to 1.
-                if getattr(msg, "retain", False) or payload != b"\x08\x01":
-                    print("MQTTPublisher: 忽略留存或非标准的 RuneActivateCommand 测试包")
-                    return
-                with self._status_publish_lock:
-                    if self._stopping or not self.connected or client is not self.client or not client.is_connected():
-                        return
-                    self.state_manager.activate_rune(team=self._current_team_name())
-                print("MQTTPublisher: RuneActivateCommand activate=1")
-            except Exception as e:
-                print(f"MQTTPublisher: RuneActivateCommand parse error - {e}")
             return
 
         if topic == "DartCommand":
@@ -1047,7 +1060,8 @@ class MQTTPublisher:
             self.state_manager.select_robot(robot_id)
             if self.current_robot_id != robot_id:
                 self._static_identity_receipt = None
-            self.current_robot_id = robot_id
+                self.current_robot_id = robot_id
+                self._seat_generation += 1
 
     @staticmethod
     def _global_unit_protocol_robot_ids(team_name: str):

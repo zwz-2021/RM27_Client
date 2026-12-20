@@ -295,6 +295,7 @@ class StateManager:
 
     def _reset_rune_states(self):
         self._clear_rune_scenario_locked()
+        self._rune_edits = {team: 0 for team in self.TEAM_NAMES}
         self.pending_rune_results = {}
         self.referee_info_by_team = {
             team: self._create_rune_state() for team in self.TEAM_NAMES
@@ -2354,6 +2355,10 @@ class StateManager:
             )
             return True
 
+    def rune_request_context(self, team):
+        """Sample before waiting. Only the comparison under the write lock can authorize an edit."""
+        return self._rune_generation, self._rune_edits[team]
+
     def _clear_rune_scenario_locked(self):
         self._rune_scenario = None
         self._scenario_team = "red"
@@ -2445,10 +2450,13 @@ class StateManager:
                                           or self.game_status["current_round"] != expected_round):
             raise ValueError("局次已变化，请重新填写机关数据")
 
-    def activate_rune(self, rune_type=None, team="red", *, expected_round=None, expected_generation=None):
+    def activate_rune(self, rune_type=None, team="red", *, expected_round=None, expected_generation=None,
+                      expected_request=None):
         with self.lock:
             self._check_manual_rune_locked(expected_round, expected_generation)
             team_name = self._normalize_team(team)
+            if expected_request is not None and expected_request != self.rune_request_context(team_name):
+                raise ValueError("局次、场景或本方样本已变化，忽略旧机关请求")
             # A new start (including the legacy MQTT sample) is not an explicit reset.
             if team_name in self.pending_rune_results:
                 raise ValueError("请先按原值补发机关激活通知，或明确重置该方机关")
@@ -2463,6 +2471,7 @@ class StateManager:
             rune_status["activated_arms"] = 0
             rune_status["average_rings"] = 0
             rune_status["last_rune_activation"] = rune_label
+            self._rune_edits[team_name] += 1
             self.log(
                 "Referee",
                 f"{team_name.upper()} rune activation requested: type={rune_label}, status {previous_status} -> 2",
@@ -2488,6 +2497,7 @@ class StateManager:
             rune_status["activated_arms"] = arms
             rune_status["average_rings"] = rings
             rune_status["average_rings_text"] = str(average_rings)
+            self._rune_edits[team_name] += 1
             self.log(
                 "Referee",
                 f"{team_name.upper()} rune metrics updated: "
@@ -2526,6 +2536,7 @@ class StateManager:
                         raise ValueError(f"成绩未提交（事件 3），激活通知未发送（事件 4），可修改成绩后重试：{exc}") from exc
                     # If only the second publication fails, a deliberate retry sends just Event 4.
                     self.pending_rune_results[team_name] = result
+                    self._rune_edits[team_name] += 1
                     rune_status.update(activated_arms=arm_count, average_rings=average,
                                        average_rings_text=str(rings))
                     if self.active_rune_team == team_name:
@@ -2544,6 +2555,7 @@ class StateManager:
             rune_status["activated_arms"] = 0
             rune_status["average_rings"] = 0
             rune_status["last_rune_activation"] = f"{rune_label}_finished"
+            self._rune_edits[team_name] += 1
             self.log(
                 "Referee",
                 f"{team_name.upper()} rune activation finished: type={rune_label}, status {previous_status} -> 3",
@@ -2567,6 +2579,7 @@ class StateManager:
             rune_status["activated_arms"] = 0
             rune_status["average_rings"] = 0
             rune_status["last_rune_activation"] = f"{rune_label}_reset"
+            self._rune_edits[team_name] += 1
             self.log(
                 "Referee",
                 f"{team_name.upper()} rune activation reset: type={rune_label}, status {previous_status} -> 1",
@@ -2918,6 +2931,7 @@ class StateManager:
                     rune_state["average_rings"] = 0
                     rune_state["rune_status"] = 3
                     rune_state["last_rune_activation"] = f"{self._rune_type_label(queued_event['param'])}_finished"
+                    self._rune_edits[event_team] += 1
                     self.referee_info = dict(rune_state)
                 elif event_key == "dart_hit":
                     self.active_dart_team = event_team
