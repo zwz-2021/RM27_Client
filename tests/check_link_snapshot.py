@@ -16,7 +16,7 @@ import uuid
 
 from amqtt.broker import Broker
 from check_hevc_decode import json_file
-from check_mqtt_receive import ROOT, TOPICS, require
+from check_mqtt_receive import ROOT, INFANTRY_TOPICS, require
 from check_simulated_video_display import BLUE, RED, expect_pixels
 from check_simulated_video_loss import sending, simulator_console
 from check_udp_receive import exclusive_udp, open_window
@@ -44,7 +44,10 @@ def assert_snapshot(snapshot, raw, title):
     require(local.utcoffset() is not None and utc.utcoffset().total_seconds() == 0
             and local == utc, "Sampling timestamps must represent the same instant with explicit zones")
     require(snapshot["semantics"]["rate_window_ms"] == 1000, "Missing local rate-window units")
-    require(set(snapshot["mqtt"]["topics"]) == TOPICS, "Snapshot should contain ten exact MQTT topics")
+    require(set(snapshot["mqtt"]["topics"]) == INFANTRY_TOPICS, "Snapshot should contain the exact subscribed MQTT topics")
+    require(set(snapshot["mqtt"]["topics"]["RuneStatusSync"]) == {"received", "stale"}
+            and all(key not in raw for key in (b"rune_status", b"activated_arms", b"average_rings")),
+            "Snapshot exported rune contents")
     for forbidden in ("127.0.0.1", str(ROOT), str(ROOT).replace("\\", "/"), title, "infantry.json"):
         require(forbidden not in raw.decode("utf-8"), f"Snapshot exposed excluded configuration: {forbidden}")
     for group, field in RATE_FIELDS:
@@ -158,19 +161,28 @@ async def verify(configuration, evidence):
             web_port, set_health = await services.enter_async_context(simulator_console(mqtt_port))
             await set_health(321)
             await window.action("overviewTab")
-            await window.observe("live ten-topic MQTT path", connectionValue="^订阅就绪$", healthValue="^321$")
+            await window.observe("live MQTT path", connectionValue="^订阅就绪$", healthValue="^321$")
             # Allow the periodic simulator samples to arrive.
             await asyncio.sleep(1.1)
             await window.action("diagnosticsTab")
             mqtt = await save_snapshot(window, evidence, title, "mqtt-no-video")
             topics = mqtt["mqtt"]["topics"]
-            unset_topics = {"RobotInjuryStat", "RobotRespawnStatus", "GlobalSpecialMechanism", "Event"}
+            unset_topics = {"RobotInjuryStat", "RobotRespawnStatus", "GlobalSpecialMechanism", "Event", "RuneStatusSync"}
             require(all(topics[name] == {"received": False, "stale": None} for name in unset_topics)
                     and all(topics[name] == {"received": True, "stale": False}
-                            for name in TOPICS - unset_topics),
+                            for name in INFANTRY_TOPICS - unset_topics),
                     f"Simulator topics not fresh in diagnostic snapshot: {mqtt['mqtt']}")
             assert_empty(mqtt)
             snapshots["mqttNoVideo"] = "mqtt-no-video.json"
+
+            await window.action("overviewTab")
+            await broker.internal_message_broadcast("RuneStatusSync", bytes.fromhex("080210041d0000e840"), qos=0)
+            await window.observe("rune delivery", RuneStatusSyncStatus="^已收到$")
+            await window.action("diagnosticsTab")
+            rune = await save_snapshot(window, evidence, title, "rune-received")
+            require(rune["mqtt"]["topics"]["RuneStatusSync"] == {"received": True, "stale": False},
+                    "Missing fresh rune diagnostic")
+            snapshots["runeReceived"] = "rune-received.json"
 
             total_packets = 0
             with exclusive_udp(0) as sender:
@@ -259,6 +271,8 @@ async def verify(configuration, evidence):
             await window.action("diagnosticsTab")
             reopened = await save_snapshot(window, evidence, title, "reopened")
             assert_empty(reopened)
+            require(reopened["mqtt"]["topics"]["RuneStatusSync"] == {"received": False, "stale": None},
+                    "Reopened snapshot revived an old rune")
             require(reopened["decode"]["state"] == "waiting", "Reopened snapshot revived an old picture")
             snapshots["reopened"] = "reopened.json"
 
@@ -266,8 +280,8 @@ async def verify(configuration, evidence):
     json_file(evidence / "broker-client-packets.json", client_packets)
     topics = [tuple(pair) for row in client_packets if row["kind"] == "subscribe" for pair in row["topics"]]
     require(sum(row["kind"] == "connect" for row in client_packets) == 3
-            and sorted(topics) == sorted([(topic, 1) for topic in TOPICS] * 3),
-            "Expected exactly three ten-topic Qt connections at QoS 1")
+            and sorted(topics) == sorted([(topic, 1) for topic in INFANTRY_TOPICS] * 3),
+            "Expected exactly three fully subscribed Qt connections at QoS 1")
     require(not any(row["kind"] == "client-publish" for row in client_packets), "Unexpected client business publish")
     wire_health = {RobotDynamicStatus.FromString(bytes.fromhex(row["hex"])).current_health
                    for row in client_packets if row["kind"] == "broker-publish" and row["topic"] == "RobotDynamicStatus"}

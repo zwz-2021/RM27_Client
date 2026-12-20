@@ -14,7 +14,7 @@ import uuid
 
 from amqtt.broker import Broker
 from check_hevc_decode import json_file
-from check_mqtt_receive import ROOT, TOPICS, require
+from check_mqtt_receive import ROOT, INFANTRY_TOPICS, require
 from check_udp_receive import exclusive_udp, open_window
 from simulator.server.video_streamer import VideoStreamer
 
@@ -124,7 +124,7 @@ async def verify(configuration, evidence):
         pass
     json_file(evidence / "broker-packets.json", packets)
     topics = [tuple(pair) for row in packets if row["kind"] == "subscribe" for pair in row["topics"]]
-    require(sorted(topics) == sorted([(topic, 1) for topic in TOPICS] * 2), "Expected two ten-topic sessions")
+    require(sorted(topics) == sorted([(topic, 1) for topic in INFANTRY_TOPICS] * 2), "Expected two fully subscribed sessions")
     require(not any(row["kind"] == "client-publish" for row in packets), "Unexpected client business publish")
     return {"captures": captures, "clientBusinessPublishes": 0, "releasedUdpPort": port}
 

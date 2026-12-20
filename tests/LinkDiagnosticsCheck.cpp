@@ -64,7 +64,7 @@ void checkCapture()
         && child(snapshot, "udp").value("last_valid_packet_age_ms").isNull()
         && child(snapshot, "assembly").value("completed_frames_last_second").isNull(), "stopped or missing data look measured");
     const auto missing = child(child(snapshot, "mqtt"), "topics");
-    require(missing.size() == 10 && missing.contains("Event"), "MQTT topic set");
+    require(missing.size() == 11 && missing.contains("RuneStatusSync") && missing.contains("Event"), "MQTT topic set");
     for (auto it = missing.begin(); it != missing.end(); ++it)
         require(!it.value().toObject().value("received").toBool() && it.value().toObject().value("stale").isNull(), "missing MQTT sample");
     require(child(snapshot, "decode").value("state") == "not_available"
@@ -83,6 +83,13 @@ void checkCapture()
     domain::RobotStaticData identity;
     identity.robot_id = 3;
     source.basicMessageReceived(identity);
+    const auto rune = [&] { return child(child(child(capture(), "mqtt"), "topics"), "RuneStatusSync"); };
+    source.basicMessageReceived(domain::RuneStatusSync{2, 4, 7.25f});
+    require(rune().size() == 2 && rune().value("received") == true && rune().value("stale") == false,
+            "rune not received or business fields exported");
+    source.basicMessageReceived(domain::RuneStatusSync{}, 3000);
+    require(rune().size() == 2 && rune().value("received") == true && rune().value("stale") == true,
+            "empty or expired rune sample lost");
     domain::RobotDynamicData dynamic;
     dynamic.current_health = 987654321;
     source.basicMessageReceived(dynamic, 1000);
@@ -153,6 +160,11 @@ void checkCapture()
         require(!bytes.contains(secret), "private configuration, payload or free-text escaped whitelist");
     require(bytes.size() < client::MaxLinkSnapshotBytes, "normal snapshot exceeds file budget");
 
+    auto requireBaseTopics = [](const QJsonObject &value) {
+        const auto base = child(child(value, "mqtt"), "topics");
+        require(base.size() == 10 && !base.contains("RuneStatusSync"),
+                "rune diagnostics shown for an ineligible source or seat");
+    };
     // Active official reception has no local simulation assembly/decoding contract.
     const auto official = client::captureLinkDiagnostics(session, domain::RunMode::Official, udp, decode);
     require(child(official, "udp").value("state") == "bound"
@@ -161,6 +173,7 @@ void checkCapture()
         && child(official, "decode").value("decoded_frames_total").isNull(), "official source falsely claims simulation decode");
     for (const auto mode : {std::optional<domain::RunMode>{domain::RunMode::Preview}, std::optional<domain::RunMode>{}}) {
         const auto unavailable = client::captureLinkDiagnostics(session, mode, udp, decode);
+        requireBaseTopics(unavailable);
         require(child(unavailable, "mqtt").value("state") == "not_available"
             && child(unavailable, "udp").value("valid_packets_total").isNull()
             && child(unavailable, "decode").value("state") == "not_available", "unavailable source marked live");
@@ -195,6 +208,10 @@ void checkCapture()
     require(child(capture(), "udp").value("valid_packets_last_second") == "0"
         && child(capture(), "udp").value("last_header").isNull(), "restart retained old UDP state");
     session.stop();
+    session.configureIdentity(3, "private", domain::OperatorSeat::Unspecified);
+    requireBaseTopics(capture());
+    session.configureIdentity(1, "private", domain::OperatorSeat::Infantry);
+    requireBaseTopics(capture());
     session.configureIdentity(1, "private", domain::OperatorSeat::Unspecified);
     require(child(capture(), "udp").value("state") == "not_available", "unconfigured seat claims UDP");
 }

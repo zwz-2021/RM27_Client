@@ -1,6 +1,7 @@
 #pragma once
 
 #include "application/IDataSource.h"
+#include "domain/OperatorSeat.h"
 
 #include <QElapsedTimer>
 #include <QTimer>
@@ -16,9 +17,9 @@ class MqttDataSource final : public application::IDataSource {
     Q_OBJECT
 public:
     MqttDataSource(QString host, int port, int robotId, int connectTimeoutMs,
-                   QObject *parent = nullptr);
+                   domain::OperatorSeat seat, QObject *parent = nullptr);
     ~MqttDataSource() override;
-    void setRobotIdWhileStopped(int robotId);
+    void setIdentityWhileStopped(int robotId, domain::OperatorSeat seat);
     void start() override;
     void stop() override;
 
@@ -34,6 +35,7 @@ private:
     QString host_;
     int port_;
     int robotId_;
+    domain::OperatorSeat seat_;
     int timeoutMs_;
     QTimer poll_;
     QTimer retryTimer_;

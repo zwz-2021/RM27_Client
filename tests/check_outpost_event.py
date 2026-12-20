@@ -12,7 +12,7 @@ import uuid
 from amqtt.broker import Broker
 
 from check_hevc_decode import json_file
-from check_mqtt_receive import ROOT, TOPICS, require
+from check_mqtt_receive import ROOT, INFANTRY_TOPICS, require
 from check_robot_injury import submit_form, until_packets
 from check_robot_module_status import console_service
 from check_udp_receive import exclusive_udp, open_window
@@ -235,7 +235,7 @@ async def verify(configuration, evidence, browser):
 
     client = [p for p in packets if p["clientId"] == "3"]
     subscriptions = [tuple(pair) for p in client if p["kind"] == "subscribe" for pair in p["topics"]]
-    require(sorted(subscriptions) == sorted([(topic, 1) for topic in TOPICS] * 3),
+    require(sorted(subscriptions) == sorted([(topic, 1) for topic in INFANTRY_TOPICS] * 3),
             "Expected exact QoS 1 subscriptions across three connections")
     require(not any(p["kind"] == "client-publish" for p in client), "Read-only client published")
     with exclusive_udp(udp):

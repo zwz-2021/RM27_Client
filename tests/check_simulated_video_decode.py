@@ -18,7 +18,7 @@ import uuid
 
 from amqtt.broker import Broker
 from check_hevc_decode import HEIGHT, WIDTH, compare_frames, json_file
-from check_mqtt_receive import ROOT, TOPICS, require
+from check_mqtt_receive import INFANTRY_TOPICS, ROOT, TOPICS, require
 from check_udp_receive import exclusive_udp, open_window
 from simulator.server.video_streamer import VideoStreamer
 from simulator.tools.video_sender import send_video_as_hevc_udp
@@ -144,8 +144,14 @@ async def verify(configuration, evidence):
     compare_frames(live_trace, live_expected)
     compare_frames(finite_trace, finite_hashes)
     json_file(evidence / "broker-packets.json", packets)
-    topics = [tuple(pair) for row in packets if row["kind"] == "subscribe" for pair in row["topics"]]
-    require(sorted(topics) == sorted([(topic, 1) for topic in TOPICS] * 3), "Expected three ten-topic sessions")
+    starts = [i for i, row in enumerate(packets) if row["kind"] == "connect"]
+    require(len(starts) == 3, "Expected legacy and two saved infantry sessions")
+    for index, expected in enumerate((TOPICS, INFANTRY_TOPICS, INFANTRY_TOPICS)):
+        begin = starts[index]
+        end = starts[index + 1] if index + 1 < len(starts) else len(packets)
+        topics = [tuple(pair) for row in packets[begin:end] if row["kind"] == "subscribe" for pair in row["topics"]]
+        require(packets[begin]["clientId"] == "3" and sorted(topics) == sorted((topic, 1) for topic in expected),
+                f"Unexpected subscriptions in session {index + 1}: {topics}")
     require(not any(row["kind"] == "client-publish" for row in packets), "Unexpected client business publish")
     with exclusive_udp(port), socket.socket() as probe:
         probe.settimeout(1)

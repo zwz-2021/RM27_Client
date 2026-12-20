@@ -31,6 +31,24 @@ template<class T> QJsonArray array(const std::vector<T> &values)
     return result;
 }
 
+// Business values stay in the test process. Production diagnostics contain
+// only the receipt and freshness flags.
+void observeRune(QJsonObject &row, const domain::BasicSample<domain::RuneReading> &sample)
+{
+    const QJsonValue absent(QJsonValue::Null);
+    QJsonObject fields;
+    if (sample.value) {
+        const auto &raw = sample.value->raw();
+        if (raw.rune_status) fields.insert("rune_status", qint64(*raw.rune_status));
+        if (raw.activated_arms) fields.insert("activated_arms", qint64(*raw.activated_arms));
+        if (raw.average_rings) fields.insert("average_rings", *raw.average_rings);
+    }
+    row.insert("rune", sample.value ? QJsonValue(fields) : absent);
+    row.insert("runeAt", sample.value ? QJsonValue(qint64(sample.receivedAtMs)) : absent);
+    const auto average = sample.value ? sample.value->validAverage() : std::nullopt;
+    row.insert("runeValidAverage", average ? QJsonValue(*average) : absent);
+}
+
 class WindowInputs : public QObject {
 public:
     int presses = 0;
@@ -70,7 +88,7 @@ int main(int argc, char **argv)
     const auto &settings = *result.config;
     const auto &mqtt = settings.mqtt;
     const int robotId = mqtt.robotId;
-    transport::MqttDataSource source(mqtt.host, mqtt.port, robotId, mqtt.connectTimeoutMs);
+    transport::MqttDataSource source(mqtt.host, mqtt.port, robotId, mqtt.connectTimeoutMs, settings.seat);
     application::ClientSession session(source);
     session.configureIdentity(robotId, QStringLiteral("MQTT %1:%2 · clientID %3")
         .arg(mqtt.host).arg(mqtt.port).arg(robotId), settings.seat);
@@ -121,6 +139,7 @@ int main(int argc, char **argv)
         topic("RobotRespawnStatus", s.robotRespawn);
         topic("GlobalSpecialMechanism", s.globalSpecialMechanism);
         topic("Event", s.event);
+        topic("RuneStatusSync", s.rune);
         QJsonObject row{{"commandSeq", commandSeq}, {"running", session.active()},
             {"connected", session.connectionState() == domain::ConnectionState::Connected
                 || session.connectionState() == domain::ConnectionState::Subscribing},
@@ -145,6 +164,7 @@ int main(int argc, char **argv)
             {"wPresses", inputs.presses}, {"wReleases", inputs.releases},
             {"peerFocusedWReleases", peerInputs.focusedReleases}, {"mouseMoves", inputs.moves},
             {"source", session.sourceDescription()}, {"ui", QJsonObject::fromVariantMap(model.basicEvidence())}};
+        observeRune(row, s.rune);
         if (auto *health = window->findChild<QObject *>("healthValue"))
             row.insert("qmlHealth", health->property("text").toString());
         if (auto *connection = window->findChild<QObject *>("connectionValue"))

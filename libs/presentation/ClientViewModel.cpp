@@ -152,6 +152,8 @@ ClientViewModel::ClientViewModel(application::ClientSession &session,
             this, &ClientViewModel::snapshotChanged);
     connect(&session_, &application::ClientSession::basicStateChanged,
             this, &ClientViewModel::basicStateChanged);
+    connect(this, &ClientViewModel::identityChanged, this, &ClientViewModel::topicStatesChanged);
+    connect(this, &ClientViewModel::basicStateChanged, this, &ClientViewModel::topicStatesChanged);
     connect(&session_, &application::ClientSession::diagnosticChanged,
             this, &ClientViewModel::diagnosticChanged);
     connect(&session_, &application::ClientSession::identityChanged,
@@ -936,7 +938,7 @@ QVariantList ClientViewModel::moduleRows() const
 QVariantList ClientViewModel::topicStates() const
 {
     const auto &state = session_.basicState();
-    return {topicEntry(QStringLiteral("GameStatus"), state.game),
+    QVariantList entries{topicEntry(QStringLiteral("GameStatus"), state.game),
             topicEntry(QStringLiteral("GlobalUnitStatus"), state.units),
             topicEntry(QStringLiteral("GlobalLogisticsStatus"), state.logistics),
             topicEntry(QStringLiteral("GlobalSpecialMechanism"), state.globalSpecialMechanism),
@@ -946,6 +948,9 @@ QVariantList ClientViewModel::topicStates() const
             topicEntry(QStringLiteral("RobotModuleStatus"), state.robotModule),
             topicEntry(QStringLiteral("RobotInjuryStat"), state.robotInjury),
             topicEntry(QStringLiteral("RobotRespawnStatus"), state.robotRespawn)};
+    if (session_.receivesRuneStatus())
+        entries.append(topicEntry(QStringLiteral("RuneStatusSync"), state.rune));
+    return entries;
 }
 
 QVariantMap ClientViewModel::basicEvidence() const

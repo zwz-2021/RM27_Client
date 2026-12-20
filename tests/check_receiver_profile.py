@@ -13,7 +13,7 @@ import traceback
 import uuid
 
 from amqtt.broker import Broker
-from check_mqtt_receive import ROOT, TOPICS, require
+from check_mqtt_receive import INFANTRY_PERIODIC_TOPICS, PERIODIC_TOPICS, ROOT, receive_topics, require
 
 
 async def exercise_window(phase, configuration, config, title, broker, services):
@@ -39,6 +39,7 @@ async def exercise_window(phase, configuration, config, title, broker, services)
                 is_blue = subscribers == {"103"} and not waiting_for_mismatch
                 for topic, payload in (
                     ("RobotStaticStatus", "20 67 28 03" if is_blue else "20 03 28 03"),
+                    ("RuneStatusSync", "08 02 10 04 1d 00 00 e8 40"),
                     ("RobotModuleStatus", "08 01"),
                     ("RobotInjuryStat", "08 07 50 00"),
                     ("RobotRespawnStatus", "20 00 28 2a"),
@@ -101,8 +102,11 @@ async def verify(configuration, evidence):
     counts = []
     for rows in sessions:
         topics = [pair for row in rows if row["kind"] == "subscribe" for pair in row["topics"]]
-        require(sorted(topics) == sorted((topic, 1) for topic in TOPICS), "Incorrect topic set or subscription QoS")
-        require({r["topic"] for r in rows if r["kind"] == "broker-publish"} == TOPICS - {"Event"},
+        robot = int(rows[0]["clientId"])
+        expected_topics = receive_topics(robot, "infantry" if robot == 103 else None)
+        periodic = INFANTRY_PERIODIC_TOPICS if robot == 103 else PERIODIC_TOPICS
+        require(sorted(topics) == sorted((topic, 1) for topic in expected_topics), "Incorrect topic set or subscription QoS")
+        require({r["topic"] for r in rows if r["kind"] == "broker-publish"} == periodic,
                 "Expected all periodic profile samples and no untriggered events")
         require(not any(r["kind"] == "client-publish" for r in rows), "Client sent a business PUBLISH")
         acks = sum(r["kind"] == "client-puback" for r in rows)

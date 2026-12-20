@@ -24,7 +24,7 @@ import socketio
 import uvicorn
 
 from check_hevc_decode import json_file
-from check_mqtt_receive import ROOT, TOPICS, require
+from check_mqtt_receive import ROOT, receive_topics, require
 from check_udp_receive import exclusive_udp, open_window
 from simulator.server.app import create_app
 from simulator.server.main import build_parser
@@ -225,9 +225,15 @@ async def verify(configuration, evidence, browser_handoff):
             await command('set_robot_module_publishing', enabled=False)
     clients = [row for row in packets if row.get('clientId') in ('1', '3', '6')]
     json_file(evidence / 'broker-packets.json', packets)
-    topics = [tuple(pair) for row in clients if row['kind'] == 'subscribe' for pair in row['topics']]
-    require(sorted(topics) == sorted([(topic, 1) for topic in TOPICS] * connections),
-            'Missing, extra, repeated or wrong-QoS subscriptions')
+    # This fixture deliberately uses the infantry UI with three different IDs.
+    for robot_id in (1, 3, 6):
+        rows = [row for row in clients if row['clientId'] == str(robot_id)]
+        starts = [i for i, row in enumerate(rows) if row['kind'] == 'connect']
+        require(len(starts) == 2, f'Expected two connections for ID {robot_id}')
+        expected = sorted((topic, 1) for topic in receive_topics(robot_id, 'infantry'))
+        for begin, end in zip(starts, [starts[1], len(rows)]):
+            topics = [tuple(pair) for row in rows[begin:end] if row['kind'] == 'subscribe' for pair in row['topics']]
+            require(sorted(topics) == expected, f'Unexpected subscriptions for ID {robot_id}: {topics}')
     require(not any(row['kind'] == 'client-publish' for row in clients), 'Read-only Qt published business data')
     return {'checks': results, 'connections': connections, 'clientBusinessPublishes': 0,
             'scope': 'local simulator/AMQTT and normal Qt; official hardware not verified'}

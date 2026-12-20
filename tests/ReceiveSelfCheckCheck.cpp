@@ -145,6 +145,18 @@ void checkStateAndLifecycle()
     require(row(view, "decode").value("reason").toString().contains("参数集和关键帧"), "decode starting point hidden");
     view.setVideoReceiveHealth({video::VideoReceiveState::Playing, false, {}});
     state(view, "decode", "ready");
+    // Receiving a periodic score does not establish link, identity or video health.
+    {
+        const auto rows = view.selfCheckRows();
+        const auto summary = view.selfCheckSummary();
+        for (const auto age : {0, 3000}) {
+            source.send(domain::RuneStatusSync{2, 4, 7.25f}, age);
+            const auto &rune = session.basicState().rune;
+            require(rune.value && rune.stale == (age == 3000), "expected live then expired rune");
+            require(view.selfCheckRows() == rows && view.selfCheckSummary() == summary,
+                    "rune affected the receive self-check");
+        }
+    }
     // MQTT recovery is independent of the still-running UDP/decoder path.
     source.connectionChanged(domain::ConnectionState::RetryWaiting, "broker disconnected");
     state(view, "mqtt", "error");

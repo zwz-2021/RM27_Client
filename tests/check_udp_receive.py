@@ -15,7 +15,7 @@ import traceback
 import uuid
 
 from amqtt.broker import Broker
-from check_mqtt_receive import ROOT, TOPICS, require
+from check_mqtt_receive import ROOT, INFANTRY_TOPICS, require
 from simulator.tools.video_sender import send_video_as_hevc_udp
 
 
@@ -280,7 +280,7 @@ async def verify(configuration, evidence):
         require(probe.connect_ex(("127.0.0.1", mqtt_port)) != 0, "Test broker still listening")
     (evidence / "broker-packets.json").write_text(json.dumps(packets, indent=2), encoding="utf-8")
     topics = [tuple(pair) for row in packets if row["kind"] == "subscribe" for pair in row["topics"]]
-    require(sorted(topics) == sorted([(topic, 1) for topic in TOPICS] * 2), "Expected two ten-topic MQTT sessions")
+    require(sorted(topics) == sorted([(topic, 1) for topic in INFANTRY_TOPICS] * 2), "Expected two fully subscribed MQTT sessions")
     require(not any(row["kind"] == "client-publish" for row in packets), "Unexpected client business publish")
     log_file, = evidence.glob("client-*.jsonl")
     records = [json.loads(line) for line in log_file.read_text(encoding="utf-8").splitlines()]

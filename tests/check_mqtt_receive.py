@@ -31,6 +31,14 @@ sys.path.insert(0, str(ROOT))
 PERIODIC_TOPICS = {"GameStatus", "GlobalUnitStatus", "GlobalLogisticsStatus", "GlobalSpecialMechanism",
                    "RobotStaticStatus", "RobotDynamicStatus", "RobotModuleStatus", "RobotInjuryStat", "RobotRespawnStatus"}
 TOPICS = PERIODIC_TOPICS | {"Event"}
+INFANTRY_PERIODIC_TOPICS = PERIODIC_TOPICS | {"RuneStatusSync"}
+INFANTRY_TOPICS = TOPICS | {"RuneStatusSync"}
+
+
+def receive_topics(robot_id, seat):
+    return INFANTRY_TOPICS if seat == "infantry" and robot_id in (3, 4, 5, 103, 104, 105) else TOPICS
+
+
 TOTAL_ECONOMY = "18446744073709551615"
 INFANTRY_LABEL = "本地席位 · 步兵（只读）"
 UNSPECIFIED_LABEL = "本地席位 · 未指定（只读）"
@@ -687,12 +695,13 @@ async def exercise_recovery(executable, evidence):
     async def publish(topic, wire_hex):
         await broker.internal_message_broadcast(topic, bytes.fromhex(wire_hex), qos=1)
 
-    async def publish_all(hp_hex):
+    async def publish_all(hp_hex, arms_hex):
         await publish("RobotStaticStatus", "20 03 28 03")
         await publish("GameStatus", "30 0a")
         await publish("GlobalUnitStatus", "5a 08 01 02 03 04 05 06 07 08 62 06 01 02 03 04 05 06")
         await publish("GlobalLogisticsStatus", "10 2a")
         await publish("RobotDynamicStatus", hp_hex)
+        await publish("RuneStatusSync", "08 02 10 " + arms_hex)
         await publish("RobotModuleStatus", "08 01 10 02 38 00")
         await publish("RobotInjuryStat", "08 0c 50 00")
         await publish("RobotRespawnStatus", "20 00 28 2a")
@@ -719,24 +728,26 @@ async def exercise_recovery(executable, evidence):
             and str(delay) + " 毫秒" in s["connectionDetail"] and "重连" in s.get("qmlConnection", "")
             and not s["subscriptionsReady"] and not s["topics"] and not s["staleTopics"]
             and s["receivedRobotId"] is None and s.get("qmlHealth") == "—",
-            f"clear all ten topics and show {delay}ms retry", 15)
+            f"clear all topics and show {delay}ms retry", 15)
 
     try:
         await start_broker("before-loss")
         with QtProbe(executable, evidence, "qt-recovery", port, seat="infantry") as qt:
-            await asyncio.to_thread(qt.wait, lambda s: s["subscriptionsReady"], "initial ten SUBACKs")
-            await publish_all("08 c1 02")
-            before = await asyncio.to_thread(qt.wait, lambda s: set(s["topics"]) == TOPICS and s["qmlHealth"] == "321",
-                                             "all ten topics before AMQTT shutdown")
+            await asyncio.to_thread(qt.wait, lambda s: s["subscriptionsReady"], "initial SUBACKs")
+            await publish_all("08 c1 02", "05")
+            before = await asyncio.to_thread(qt.wait, lambda s: set(s["topics"]) == INFANTRY_TOPICS and s["qmlHealth"] == "321",
+                                             "all subscribed topics before AMQTT shutdown")
+            require(before["rune"] == {"rune_status": 2, "activated_arms": 5}, "initial rune reading missing")
             require(before["qmlSeat"] == INFANTRY_LABEL and before["actionAvailable"] and not before["qmlActionFeedback"],
                     "Infantry seat/action/initial feedback not rendered from configuration")
             await asyncio.to_thread(qt.perform, "click-action", lambda s: s["qmlActionFeedback"] == INFANTRY_FEEDBACK,
                                     "actual Qt button click explains infantry refusal")
             await asyncio.to_thread(qt.blur_with_input)
-            await publish_all("08 c3 02")
+            await publish_all("08 c3 02", "06")
             await asyncio.to_thread(qt.wait, lambda s: s["peerFocused"] and s["qmlHealth"] == "323"
-                                    and set(s["topics"]) == TOPICS and not s["staleTopics"],
-                                    "fresh ten-topic receiving during loss of input focus")
+                                    and s["rune"] == {"rune_status": 2, "activated_arms": 6}
+                                    and set(s["topics"]) == INFANTRY_TOPICS and not s["staleTopics"],
+                                    "fresh data during loss of input focus")
             await asyncio.to_thread(qt.perform, "focus", lambda s: s["windowFocused"], "focus restored to product")
             await stop_broker()
             last = None
@@ -762,6 +773,7 @@ async def exercise_recovery(executable, evidence):
             first = len(qt.samples)
             # No robot ID on Dynamic: identity from the first connection must
             # never authorize new HP. Game is an ordered independent barrier.
+            await publish("RuneStatusSync", "08 02 10 08")
             await publish("RobotDynamicStatus", "08 bc 03")
             await publish("RobotRespawnStatus", "28 2a")
             await publish("GlobalSpecialMechanism", "0a 01 03 12 01 02")
@@ -771,6 +783,7 @@ async def exercise_recovery(executable, evidence):
             require(sample["topics"] == ["GameStatus"] and sample["qmlHealth"] == "—",
                     "New Dynamic was used before the new static identity")
             await publish("RobotStaticStatus", "20 67 28 03")
+            await publish("RuneStatusSync", "08 02 10 09")
             await publish("RobotDynamicStatus", "08 bc 03")
             await publish("RobotRespawnStatus", "28 2a")
             await publish("GlobalSpecialMechanism", "0a 01 03 12 01 02")
@@ -779,10 +792,13 @@ async def exercise_recovery(executable, evidence):
                                              "wrong robot ID ignored on recovered connection")
             require(sample["topics"] == ["GameStatus"] and "静态身份" in sample["error"],
                     "Recovered session accepted mismatching robot identity")
-            await publish_all("08 c2 02")
-            await asyncio.to_thread(qt.wait, lambda s: set(s["topics"]) == TOPICS
+            await publish_all("08 c2 02", "07")
+            await asyncio.to_thread(qt.wait, lambda s: set(s["topics"]) == INFANTRY_TOPICS
                                     and s["receivedRobotId"] == 3 and s["qmlHealth"] == "322"
-                                    and not s["staleTopics"], "all ten fresh topics after matching identity")
+                                    and s["rune"] == {"rune_status": 2, "activated_arms": 7}
+                                    and not s["staleTopics"], "all topics restored after matching identity")
+            require(all(s["rune"] in (None, {"rune_status": 2, "activated_arms": 7}) for s in qt.samples[first:]),
+                    "Old or unbound rune briefly appeared")
             require(all(s["health"] not in ("321", "444") and s["qmlHealth"] not in ("321", "444")
                         for s in qt.samples[first:]), "Old HP or unbound HP briefly appeared")
 
@@ -829,21 +845,21 @@ async def exercise_recovery(executable, evidence):
                     and connections[0]["cleanSession"], f"{phase}: expected one clean robot3 connection")
             subs = [row for row in rows if row["kind"] == "subscribe"]
             topics = [pair for row in subs for pair in row["topics"]]
-            require(sorted(topics) == sorted((topic, 1) for topic in TOPICS),
+            require(sorted(topics) == sorted((topic, 1) for topic in INFANTRY_TOPICS),
                     f"{phase}: missing, duplicate or incorrect subscription")
             acks = [(row["id"], row["codes"]) for row in rows if row["kind"] == "suback"]
             require(sorted(acks) == sorted((row["id"], [1] * len(row["topics"])) for row in subs),
                     f"{phase}: subscriptions did not all receive the expected SUBACK")
-            require({row["topic"] for row in rows if row["kind"] == "broker-publish"} == TOPICS,
-                    f"{phase}: broker capture missing one of the ten topics")
+            require({row["topic"] for row in rows if row["kind"] == "broker-publish"} == INFANTRY_TOPICS,
+                    f"{phase}: broker capture missing a subscribed topic")
             require(not any(row["kind"] == "client-publish" for row in rows),
                     f"{phase}: read-only client sent a business PUBLISH")
-        return [f"real AMQTT stop/restart: ten resubscriptions in {recovery_ms} ms, "
-                "all ten fresh after new identity, QML HP 321 -> 323 unfocused -> missing -> 322",
+        return [f"real AMQTT stop/restart: {len(INFANTRY_TOPICS)} resubscriptions in {recovery_ms} ms, "
+                "all topics fresh after new identity, QML HP 321 -> 323 unfocused -> missing -> 322",
                 "one configured infantry Qt process: visible button/F6 refusal, key/mouse, focus transfer, stop and "
                 "reconnect with zero client PUBLISH; explicit infantry seat also refused for robot ID 1",
                 "bounded retries 500/1000/2000/4000/4000 ms; stop cancels, quit releases pending retry",
-                "one clean robot3 CONNECT per live broker, ten QoS1 subscriptions and ACKs per connection, "
+                "one clean robot3 CONNECT per live broker, all QoS1 subscriptions and ACKs per connection, "
                 "zero client PUBLISH across recovery"]
     finally:
         await stop_broker()
@@ -913,6 +929,18 @@ async def run(args, evidence):
     require(all(row["clientId"] for row in broker_packets), "Unattributed packets in broker capture")
     for client_id in ("3", "103"):
         packets = [row for row in broker_packets if row["clientId"] == client_id]
+        # The baseline console publishes only its ten common topics. The
+        # independent AMQTT recovery exercise above also delivers rune data.
+        expected = receive_topics(int(client_id), "infantry" if client_id == "103" else None)
+        starts = [i for i, row in enumerate(packets) if row["kind"] == "connect"]
+        require(starts and starts[0] == 0, f"Client {client_id}: missing CONNECT")
+        for start, end in zip(starts, starts[1:] + [len(packets)]):
+            batch = packets[start:end]
+            requests = [r for r in batch if r["kind"] == "subscribe"]
+            require(sorted(pair for r in requests for pair in r["topics"]) == sorted((topic, 1) for topic in expected)
+                    and sorted((r["id"], [1]) for r in requests)
+                    == sorted((r["id"], r["codes"]) for r in batch if r["kind"] == "suback"),
+                    f"Client {client_id}: incorrect seat subscriptions or SUBACKs")
         require({row["topic"] for row in packets if row["kind"] == "broker-publish"} == TOPICS
                 and any(row["kind"] == "client-puback" for row in packets)
                 and not any(row["kind"] == "client-publish" for row in packets),

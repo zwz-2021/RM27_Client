@@ -102,7 +102,7 @@ int ClientApplication::run(QGuiApplication &app)
         source = std::make_unique<transport::MockDataSource>(settings.simulation.intervalMs);
     } else if (result.config) {
         source = std::make_unique<transport::MqttDataSource>(settings.mqtt.host,
-            settings.mqtt.port, settings.mqtt.robotId, settings.mqtt.connectTimeoutMs);
+            settings.mqtt.port, settings.mqtt.robotId, settings.mqtt.connectTimeoutMs, settings.seat);
     } else {
         source = std::make_unique<transport::UnavailableDataSource>();
     }
@@ -180,7 +180,7 @@ int ClientApplication::run(QGuiApplication &app)
                     return saved.error;
                 }
                 revision = saved.revision;
-                mqttSource->setRobotIdWhileStopped(robotId);
+                mqttSource->setIdentityWhileStopped(robotId, saved.config->seat);
                 configureIdentity(session, *saved.config);
                 if (logOpen && !logger.write(QStringLiteral("info"), QStringLiteral("config.saved"),
                         QStringLiteral("步兵只读 · MQTT clientID %1").arg(robotId))) {

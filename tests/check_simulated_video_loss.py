@@ -18,7 +18,7 @@ import socketio
 import uvicorn
 
 from check_hevc_decode import json_file
-from check_mqtt_receive import ROOT, TOPICS, require
+from check_mqtt_receive import ROOT, INFANTRY_TOPICS, require
 from check_simulated_video_display import BLUE, EMPTY, RED, expect_pixels
 from check_udp_receive import exclusive_udp, open_window
 from simulator.protocol.rm27_base_pb2 import RobotDynamicStatus
@@ -410,7 +410,7 @@ async def verify(configuration, evidence, scenario):
     json_file(evidence / "broker-client-packets.json", client_packets)
     topics = [tuple(pair) for row in client_packets if row["kind"] == "subscribe" for pair in row["topics"]]
     require(sum(row["kind"] == "connect" for row in client_packets) == 1
-            and sorted(topics) == sorted((topic, 1) for topic in TOPICS), "Expected one ten-topic Qt connection")
+            and sorted(topics) == sorted((topic, 1) for topic in INFANTRY_TOPICS), "Expected one Qt connection with all subscriptions")
     require(not any(row["kind"] == "client-publish" for row in client_packets), "Unexpected client business publish")
     wire_health = {RobotDynamicStatus.FromString(bytes.fromhex(row["hex"])).current_health
                    for row in client_packets if row["kind"] == "broker-publish" and row["topic"] == "RobotDynamicStatus"}

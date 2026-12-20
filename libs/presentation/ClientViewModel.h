@@ -95,7 +95,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString moduleStatusText READ moduleStatusText NOTIFY basicStateChanged)
     Q_PROPERTY(QString moduleSummary READ moduleSummary NOTIFY basicStateChanged)
     Q_PROPERTY(QVariantList moduleRows READ moduleRows NOTIFY basicStateChanged)
-    Q_PROPERTY(QVariantList topicStates READ topicStates NOTIFY basicStateChanged)
+    Q_PROPERTY(QVariantList topicStates READ topicStates NOTIFY topicStatesChanged)
     Q_PROPERTY(QVariantList selfCheckRows READ selfCheckRows NOTIFY selfCheckChanged)
     Q_PROPERTY(QString selfCheckSummary READ selfCheckSummary NOTIFY selfCheckChanged)
 
@@ -205,6 +205,7 @@ public:
 signals:
     void stateChanged();
     void snapshotChanged();
+    void topicStatesChanged();
     void basicStateChanged();
     void diagnosticChanged();
     void udpChanged();

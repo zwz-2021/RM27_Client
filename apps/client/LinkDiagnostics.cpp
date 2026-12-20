@@ -106,7 +106,7 @@ QJsonObject captureLinkDiagnostics(const application::ClientSession &session,
     const bool assemblyAvailable = udpAvailable && mode == domain::RunMode::Simulation;
     const auto &samples = session.basicState();
     const auto &stats = udp.assembly;
-    const QJsonObject topics{
+    QJsonObject topics{
         {"GameStatus", sampleState(samples.game)},
         {"GlobalUnitStatus", sampleState(samples.units)},
         {"GlobalLogisticsStatus", sampleState(samples.logistics)},
@@ -118,6 +118,8 @@ QJsonObject captureLinkDiagnostics(const application::ClientSession &session,
         {"RobotInjuryStat", sampleState(samples.robotInjury)},
         {"RobotRespawnStatus", sampleState(samples.robotRespawn)}
     };
+    if (mqttAvailable && session.receivesRuneStatus())
+        topics.insert(QStringLiteral("RuneStatusSync"), sampleState(samples.rune));
     const QJsonObject header = udp.lastHeader ? QJsonObject{
         {"frame_id", udp.lastHeader->frameId}, {"fragment_index", udp.lastHeader->fragmentIndex},
         {"frame_bytes", static_cast<qint64>(udp.lastHeader->frameBytes)}} : QJsonObject{};

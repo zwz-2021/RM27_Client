@@ -14,7 +14,7 @@ from amqtt.broker import Broker
 import paho.mqtt.client as mqtt
 
 from check_hevc_decode import json_file
-from check_mqtt_receive import ROOT, TOPICS, require
+from check_mqtt_receive import ROOT, INFANTRY_TOPICS, require
 from check_outpost_event import BLUE_BASE_CONTROLS, RED_BASE_CONTROLS, RED_CONTROLS, SMALL_RUNE
 from check_outpost_stopped import simulator_page
 from check_robot_injury import until_packets
@@ -233,7 +233,7 @@ async def verify(configuration, evidence):
     for robot in checks:
         subscriptions = [tuple(pair) for row in packets if row["kind"] == "subscribe" and row["clientId"] == robot
                          for pair in row["topics"]]
-        require(sorted(subscriptions) == sorted([(name, 1) for name in TOPICS] * 3),
+        require(sorted(subscriptions) == sorted([(name, 1) for name in INFANTRY_TOPICS] * 3),
                 f"Unexpected subscription set for the three connections on {robot}")
     recorded = sum(step["published"] for steps in checks.values() for step in steps)
     require(sum(row["topic"] == "Event" for row in sent) == recorded, "Event published outside checked actions")

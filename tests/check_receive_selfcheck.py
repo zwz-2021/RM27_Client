@@ -19,7 +19,7 @@ import uuid
 from amqtt.broker import Broker
 
 from check_hevc_decode import json_file
-from check_mqtt_receive import ROOT, TOPICS, require
+from check_mqtt_receive import ROOT, INFANTRY_TOPICS, require
 from check_robot_module_status import FIELDS, INFANTRY, console_service, literal, wire_match
 from check_simulated_video_display import BLUE, EMPTY, RED, expect_pixels
 from check_simulated_video_loss import sending
@@ -208,8 +208,8 @@ async def verify(configuration, evidence, window_width):
     json_file(evidence / 'broker-packets.json', packets)
     clients = [row for row in packets if row.get('clientId') == '3']
     subscriptions = [tuple(pair) for row in clients if row['kind'] == 'subscribe' for pair in row['topics']]
-    require(sorted(subscriptions) == sorted([(topic, 1) for topic in TOPICS] * connections),
-            'Expected exactly the ten QoS1 subscriptions for each receive session')
+    require(sorted(subscriptions) == sorted([(topic, 1) for topic in INFANTRY_TOPICS] * connections),
+            'Expected the complete QoS 1 subscription set in each receive session')
     require(not any(row['kind'] == 'client-publish' for row in clients), 'Read-only client published business data')
     return {'checks': observations, 'captures': captures, 'connections': connections,
             'clientBusinessPublishes': 0, 'moduleWireOracle': 'literal field tags from communication PDF63-64',

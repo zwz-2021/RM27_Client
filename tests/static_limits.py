@@ -10,7 +10,7 @@ import traceback
 from amqtt.broker import Broker
 
 from check_hevc_decode import json_file
-from check_mqtt_receive import ROOT, TOPICS, require
+from check_mqtt_receive import ROOT, INFANTRY_TOPICS, require
 from check_udp_receive import exclusive_udp, open_window
 from simulator.protocol.rm27_base_pb2 import RobotStaticStatus
 
@@ -64,7 +64,7 @@ async def verify(configuration, evidence, verify_seat, monitored):
         require(len(connections) == 2, f"Expected a reconnect for {client}")
         for begin, end in zip(connections, [connections[1], len(rows)]):
             topics = [tuple(pair) for p in rows[begin:end] if p["kind"] == "subscribe" for pair in p["topics"]]
-            require(sorted(topics) == sorted((topic, 1) for topic in TOPICS), f"Unexpected subscriptions: {topics}")
+            require(sorted(topics) == sorted((topic, 1) for topic in INFANTRY_TOPICS), f"Unexpected subscriptions: {topics}")
         require(not any(p["kind"] == "client-publish" for p in rows), f"Read-only seat {client} published data")
     sent = [p for p in packets if p["kind"] == "client-publish" and p["topic"] in monitored]
     require({p["topic"] for p in sent} == set(monitored), "Missing simulator publications")

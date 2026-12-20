@@ -14,7 +14,7 @@ import uuid
 from amqtt.broker import Broker
 
 from check_hevc_decode import json_file
-from check_mqtt_receive import ROOT, TOPICS, require
+from check_mqtt_receive import ROOT, INFANTRY_TOPICS, require
 from check_robot_module_status import console_service
 from check_udp_receive import exclusive_udp, open_window
 from simulator.protocol.rm27_base_pb2 import RobotStaticStatus
@@ -133,7 +133,7 @@ async def verify(configuration, evidence, browser_form):
 
     clients = [p for p in packets if p["clientId"] == "3"]
     subs = [tuple(pair) for p in clients if p["kind"] == "subscribe" for pair in p["topics"]]
-    require(sorted(subs) == sorted([(name, 1) for name in TOPICS] * 2), "Incorrect subscription set or QoS")
+    require(sorted(subs) == sorted([(name, 1) for name in INFANTRY_TOPICS] * 2), "Incorrect subscription set or QoS")
     require(not any(p["kind"] == "client-publish" for p in clients), "Read-only client published business data")
     published = [p for p in packets if p["kind"] == "client-publish" and p["topic"] == TOPIC]
     require(published and all(p["qos"] == 1 for p in published), "Wrong simulator publishing QoS")

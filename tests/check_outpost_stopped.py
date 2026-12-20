@@ -13,7 +13,7 @@ import uuid
 from amqtt.broker import Broker
 
 from check_hevc_decode import json_file
-from check_mqtt_receive import ROOT, TOPICS, require
+from check_mqtt_receive import ROOT, INFANTRY_TOPICS, require
 from check_outpost_event import (
     BLUE_BASE_CONTROLS, BLUE_CONTROLS, BLUE_OUTPOST, LARGE_RUNE, RED_BASE_CONTROLS, RED_CONTROLS, RED_OUTPOST,
     ROUND_TWO_RESULT, RUNE_RESULT, SMALL_RUNE,
@@ -394,7 +394,7 @@ async def verify(configuration, evidence, browser):
     for robot in ("3", "103"):
         rows = [row for row in packets if row["clientId"] == robot]
         subscriptions = [tuple(pair) for row in rows if row["kind"] == "subscribe" for pair in row["topics"]]
-        require(sorted(subscriptions) == sorted([(name, 1) for name in TOPICS] * 2),
+        require(sorted(subscriptions) == sorted([(name, 1) for name in INFANTRY_TOPICS] * 2),
                 f"Unexpected subscription set across the two connections for {robot}")
         require(not any(row["kind"] == "client-publish" for row in rows), f"Read-only seat {robot} published")
     publications = [row for row in packets if row["kind"] == "client-publish" and row["topic"] == "Event"]

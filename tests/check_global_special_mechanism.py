@@ -11,7 +11,7 @@ import uuid
 from amqtt.broker import Broker
 
 from check_hevc_decode import json_file
-from check_mqtt_receive import ROOT, TOPICS, require
+from check_mqtt_receive import ROOT, INFANTRY_TOPICS, require
 from check_robot_injury import submit_form, until_packets
 from check_robot_module_status import console_service
 from check_udp_receive import exclusive_udp, open_window
@@ -113,7 +113,7 @@ async def verify(configuration, evidence, browser):
     for robot, sessions in [("3", 2), ("103", 1)]:
         client = [p for p in packets if p["clientId"] == robot]
         subscriptions = [tuple(pair) for p in client if p["kind"] == "subscribe" for pair in p["topics"]]
-        require(sorted(subscriptions) == sorted([(t, 1) for t in TOPICS] * sessions), f"Unexpected subscriptions for {robot}")
+        require(sorted(subscriptions) == sorted([(t, 1) for t in INFANTRY_TOPICS] * sessions), f"Unexpected subscriptions for {robot}")
         require(not any(p["kind"] == "client-publish" for p in client), f"Infantry seat {robot} published")
     publications = [p for p in packets if p["kind"] == "client-publish" and p["topic"] == TOPIC]
     require(publications and all(p["qos"] == 1 for p in publications), "Wrong simulator QoS")

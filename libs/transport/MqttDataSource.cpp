@@ -1,5 +1,6 @@
 #include "MqttDataSource.h"
 
+#include "domain/PositionAccess.h"
 #include "protocol/BasicCodec.h"
 #include <MQTTAsync.h>
 #include <QHostAddress>
@@ -12,6 +13,7 @@
 #include <mutex>
 #include <optional>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace rm27::transport {
@@ -20,15 +22,17 @@ struct ReceiveTopic {
     const char *name;
     std::size_t orderedCapacity = 0; // zero keeps only the latest packet
     const char *queueLabel = nullptr;
+    bool (*fieldAccess)(domain::OperatorSeat, int) = nullptr;
 };
 // Preserve ordered game and static packets so an intervening round, identity
 // or life transition cannot disappear. Keep events and the following reports ordered:
 // an invalid report immediately after a valid one must leave that value usable.
-constexpr std::array<ReceiveTopic, 10> topics{{
+constexpr std::array<ReceiveTopic, 11> topics{{
     {"GameStatus", 32, "比赛状态"}, {"GlobalUnitStatus"}, {"GlobalLogisticsStatus"},
     {"RobotStaticStatus", 8, "静态身份"}, {"RobotDynamicStatus"}, {"RobotModuleStatus"},
     {"RobotInjuryStat", 8, "受伤统计"}, {"RobotRespawnStatus", 8, "复活状态"},
-    {"GlobalSpecialMechanism", 8, "全局特殊机制"}, {"Event", 32, "比赛事件"}
+    {"GlobalSpecialMechanism", 8, "全局特殊机制"}, {"Event", 32, "比赛事件"},
+    {"RuneStatusSync", 8, "能量机关", domain::receivesRuneStatus},
 }};
 constexpr int maximumPayload = 1024 * 1024;
 // Local retry policy, measured from the end of each failed attempt.
@@ -45,13 +49,14 @@ QString codeText(int code)
 struct MqttDataSource::Context {
     struct Subscription { Context *owner; std::size_t index; };
     struct Pending {
-        QByteArray payload;
+        std::variant<QByteArray, domain::BasicMessage> payload;
         quint64 arrival;
         std::chrono::steady_clock::time_point receivedAt;
     };
     std::mutex mutex;
     bool accepting = true;
     bool connected = false;
+    std::vector<std::size_t> topicIndices;
     std::array<bool, topics.size()> accepted{};
     using Mailbox = std::array<std::vector<Pending>, topics.size()>;
     Mailbox mailbox;
@@ -60,9 +65,13 @@ struct MqttDataSource::Context {
     QString failure;
     QString diagnostic;
 
-    Context()
+    Context(domain::OperatorSeat seat, int robotId)
     {
-        for (std::size_t i = 0; i < topics.size(); ++i) subscriptions[i] = {this, i};
+        for (std::size_t i = 0; i < topics.size(); ++i) {
+            if (const auto allowed = topics[i].fieldAccess; allowed && !allowed(seat, robotId)) continue;
+            topicIndices.push_back(i);
+            subscriptions[i] = {this, i};
+        }
     }
 
     static void connectedCallback(void *data, MQTTAsync_successData *)
@@ -113,6 +122,36 @@ struct MqttDataSource::Context {
             self.failure = QStringLiteral("订阅失败：%1，%2").arg(topic, codeText(code));
         }
     }
+    // Called under the per-attempt mutex after the common MQTT checks.
+    void enqueue(std::size_t index, const MQTTAsync_message &message)
+    {
+        const auto &topic = topics[index];
+        auto &queue = mailbox[index];
+        Pending pending{{}, ++arrival, std::chrono::steady_clock::now()};
+        const auto *data = static_cast<const char *>(message.payload);
+        if (topic.fieldAccess) {
+            // Store only validated fields, not unknown data in the original envelope.
+            // A corrupt frame cannot displace a valid pending sample.
+            const auto name = QString::fromLatin1(topic.name);
+            auto decoded = protocol::decode(name, QByteArray::fromRawData(data, message.payloadlen));
+            if (!decoded.message) {
+                diagnostic = QStringLiteral("已丢弃 %1 坏包：%2").arg(name, decoded.error);
+                return;
+            }
+            pending.payload = std::move(*decoded.message);
+        }
+        if (topic.orderedCapacity && queue.size() >= topic.orderedCapacity) {
+            failure = QStringLiteral("%1报文积压超过接收上限，已丢弃本次连接的数据。")
+                .arg(QString::fromUtf8(topic.queueLabel));
+            return;
+        }
+        if (!topic.fieldAccess) {
+            if (!topic.orderedCapacity) queue.clear();
+            pending.payload = QByteArray(data, message.payloadlen);
+        }
+        queue.push_back(std::move(pending));
+    }
+
     static int messageArrived(void *data, char *name, int nameLength, MQTTAsync_message *message)
     {
         auto &self = *static_cast<Context *>(data);
@@ -122,7 +161,7 @@ struct MqttDataSource::Context {
                 // Respect an explicit topic length (embedded NULs must not match).
                 const int length = nameLength > 0 ? nameLength : static_cast<int>(std::strlen(name));
                 std::optional<std::size_t> index;
-                for (std::size_t i = 0; i < topics.size(); ++i) {
+                for (const auto i : self.topicIndices) {
                     if (length == static_cast<int>(std::strlen(topics[i].name))
                         && std::memcmp(name, topics[i].name, length) == 0) index = i;
                 }
@@ -136,18 +175,7 @@ struct MqttDataSource::Context {
                     self.diagnostic = QStringLiteral("已丢弃 %1：QoS 或负载长度超出接收边界。")
                         .arg(QString::fromLatin1(topics[*index].name));
                 } else {
-                    Pending pending{
-                        QByteArray(static_cast<const char *>(message->payload), message->payloadlen),
-                        ++self.arrival, std::chrono::steady_clock::now()};
-                    auto &queue = self.mailbox[*index];
-                    const auto &topic = topics[*index];
-                    if (topic.orderedCapacity && queue.size() >= topic.orderedCapacity) {
-                        self.failure = QStringLiteral("%1报文积压超过接收上限，已丢弃本次连接的数据。")
-                            .arg(QString::fromUtf8(topic.queueLabel));
-                    } else {
-                        if (!topic.orderedCapacity) queue.clear();
-                        queue.push_back(std::move(pending));
-                    }
+                    self.enqueue(*index, *message);
                 }
             }
         }
@@ -159,8 +187,8 @@ struct MqttDataSource::Context {
 };
 
 MqttDataSource::MqttDataSource(QString host, int port, int robotId, int connectTimeoutMs,
-                             QObject *parent)
-    : IDataSource(parent), host_(std::move(host)), port_(port), robotId_(robotId),
+                             domain::OperatorSeat seat, QObject *parent)
+    : IDataSource(parent), host_(std::move(host)), port_(port), robotId_(robotId), seat_(seat),
       timeoutMs_(connectTimeoutMs), poll_(this), retryTimer_(this)
 {
     poll_.setInterval(20);
@@ -172,10 +200,12 @@ MqttDataSource::MqttDataSource(QString host, int port, int robotId, int connectT
 
 MqttDataSource::~MqttDataSource() { releaseAttempt(); }
 
-void MqttDataSource::setRobotIdWhileStopped(int robotId)
+void MqttDataSource::setIdentityWhileStopped(int robotId, domain::OperatorSeat seat)
 {
     Q_ASSERT(QThread::currentThread() == thread() && !active_);
-    if (!active_) robotId_ = robotId;
+    if (active_) return;
+    robotId_ = robotId;
+    seat_ = seat;
 }
 
 void MqttDataSource::start()
@@ -191,7 +221,7 @@ void MqttDataSource::beginAttempt()
 {
     if (!active_ || context_) return;
     const auto generation = generation_;
-    context_ = std::make_unique<Context>();
+    context_ = std::make_unique<Context>(seat_, robotId_);
     phaseClock_.start();
     poll_.start();
     emit connectionChanged(domain::ConnectionState::Connecting,
@@ -250,9 +280,9 @@ void MqttDataSource::subscribe()
     subscribing_ = true;
     phaseClock_.restart();
     emit connectionChanged(domain::ConnectionState::Subscribing,
-        QStringLiteral("MQTT 已连接，正在确认 %1 类消息的订阅……").arg(topics.size()));
+        QStringLiteral("MQTT 已连接，正在确认 %1 类消息的订阅……").arg(context_->topicIndices.size()));
     if (!active_ || generation != generation_) return;
-    for (std::size_t i = 0; i < topics.size(); ++i) {
+    for (const auto i : context_->topicIndices) {
         MQTTAsync_responseOptions options = MQTTAsync_responseOptions_initializer;
         options.context = &context_->subscriptions[i];
         options.onSuccess = &Context::subscribed;
@@ -278,7 +308,7 @@ void MqttDataSource::drain()
         failure.swap(context_->failure);
         diagnostic.swap(context_->diagnostic);
         connected = context_->connected;
-        for (bool accepted : context_->accepted) allAccepted = allAccepted && accepted;
+        for (const auto i : context_->topicIndices) allAccepted = allAccepted && context_->accepted[i];
         // Leave early arrivals in the bounded slots until every SUBACK succeeds.
         if (allAccepted) mailbox.swap(context_->mailbox);
     }
@@ -290,7 +320,7 @@ void MqttDataSource::drain()
         ready_ = true;
         nextRetryMs_ = initialRetryMs;
         emit connectionChanged(domain::ConnectionState::Connected,
-            QStringLiteral("%1 类消息订阅就绪（QoS≤1）；收到报文后显示数据。").arg(topics.size()));
+            QStringLiteral("%1 类消息订阅就绪（QoS≤1）；收到报文后显示数据。").arg(context_->topicIndices.size()));
         if (!active_ || generation != generation_) return;
     }
     if (!ready_ && phaseClock_.elapsed() >= timeoutMs_) {
@@ -309,12 +339,17 @@ void MqttDataSource::drain()
     });
     for (const auto &[i, pending] : packets) {
         if (!active_ || generation != generation_) return;
-        const auto decoded = protocol::decode(QString::fromLatin1(topics[i].name), pending.payload);
-        if (decoded.message) {
-            const auto age = std::chrono::duration_cast<std::chrono::milliseconds>(
+        const auto age = [&pending] {
+            return std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - pending.receivedAt).count();
-            emit basicMessageReceived(*decoded.message, static_cast<qint64>(age));
+        };
+        if (const auto *message = std::get_if<domain::BasicMessage>(&pending.payload)) {
+            emit basicMessageReceived(*message, age());
+            continue;
         }
+        const auto decoded = protocol::decode(QString::fromLatin1(topics[i].name),
+                                              std::get<QByteArray>(pending.payload));
+        if (decoded.message) emit basicMessageReceived(*decoded.message, age());
         else emit diagnosticReceived(QStringLiteral("已丢弃 %1 坏包：%2")
             .arg(QString::fromLatin1(topics[i].name), decoded.error));
     }
