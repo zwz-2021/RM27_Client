@@ -21,6 +21,11 @@ if(BUILD_TESTING)
     target_link_libraries(RM27_HeavyControlMqttCheck PRIVATE rm27_transport)
     set_target_properties(RM27_HeavyControlMqttCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
+    add_executable(RM27_HeavyControlStreamCheck ../../tests/HeavyControlStreamCheck.cpp
+        LocalHeavyControlSession.cpp LocalHeavyControlSession.h)
+    target_link_libraries(RM27_HeavyControlStreamCheck PRIVATE rm27_transport)
+    set_target_properties(RM27_HeavyControlStreamCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
     add_executable(RM27_UdpVideoCheck ../../tests/UdpVideoCheck.cpp)
     target_link_libraries(RM27_UdpVideoCheck PRIVATE rm27_transport Qt6::Network Qt6::Test)
     set_target_properties(RM27_UdpVideoCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

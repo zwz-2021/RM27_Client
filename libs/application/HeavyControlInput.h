@@ -9,6 +9,7 @@ namespace rm27::application {
 
 class ClientSession;
 class HeavyControlScheduler;
+class HeavyControlWriteClock;
 
 // Access on the session thread. A source must obtain a ticket at capture time,
 // before any asynchronous delivery, and return that same ticket with the data.
@@ -35,7 +36,8 @@ public:
     bool submit(const Ticket &ticket, const QByteArray &bytes);
     // Binding or replacing a synchronous receiver invalidates older captures.
     // With a receiver, only the scheduler can consume a submitted sample.
-    void setReceiver(std::function<void(QByteArray)> receiver);
+    void setReceiver(std::function<void(QByteArray)> receiver,
+                     std::shared_ptr<const HeavyControlWriteClock> writes = {});
     std::optional<QByteArray> take();
 
 private:

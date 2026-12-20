@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
+from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
@@ -50,20 +52,25 @@ class Trace(RecoveryPacketLog):
             if not any(s is session for s in self.sessions):
                 self.sessions.append(session)
             row["connection"] = next(i for i, s in enumerate(self.sessions, 1) if s is session)
-        if row.get("topic") == TOPIC:
+        if row.get("topic") in (TOPIC, GAME, STATIC):
             row.update(hex=packet.payload.data.hex(), qos=packet.qos, retain=bool(packet.retain_flag))
         super()._record(row, session, packet)
 
 
-@asynccontextmanager
-async def probe(directory, configuration, port, robot, seat, observations):
+def qt_probe(configuration, executable):
     preset = "local-" + configuration.lower()
-    binary = (ROOT / "build" / preset / "bin" / "RM27_HeavyControlMqttCheck.exe").resolve(strict=True)
+    binary = (ROOT / "build" / preset / "bin" / executable).resolve(strict=True)
     presets = json.loads((ROOT / "CMakeUserPresets.json").read_text(encoding="utf-8-sig"))
     paths = next(p["environment"] for p in presets["configurePresets"] if p["name"] == preset)
     env = os.environ.copy()
     env["PATH"] = os.pathsep.join((str(Path(paths["RM27_QT_ROOT"]) / "bin"),
                                    str(Path(paths["RM27_MINGW_ROOT"]) / "bin"), env["PATH"]))
+    return binary, env
+
+
+@asynccontextmanager
+async def probe(directory, configuration, port, robot, seat, observations):
+    binary, env = qt_probe(configuration, "RM27_HeavyControlMqttCheck.exe")
     commands = directory / f"{seat}-{robot}.commands"
     commands.touch(exist_ok=False)
     with commands.with_suffix(".log").open("wb") as errors:
@@ -182,19 +189,20 @@ async def exercise_seat(directory, configuration, broker, port, rows, callbacks,
     require([r.get("hex") for r in sent] == (list(SAMPLES.values()) if heavy else []), f"unexpected uplink {sent}")
 
 
-async def exercise(directory, *, configuration):
-    broker = FixtureBroker({"listeners": {"default": {"type": "tcp", "bind": "127.0.0.1:0"}},
+@asynccontextmanager
+async def control_service(directory, broker_type=Broker):
+    broker = broker_type({"listeners": {"default": {"type": "tcp", "bind": "127.0.0.1:0"}},
                             "plugins": {"amqtt.plugins.authentication.AnonymousAuthPlugin": {"allow_anonymous": True},
-                                        f"{__name__}.Trace": {}}})
+                                        f"{Trace.__module__}.Trace": {}}})
     rows = broker.plugins_manager.get_plugin("Trace").packets
-    callbacks, observations = [], []
+    callbacks = []
     async with AsyncExitStack() as services:
-        for name, data in (("broker", rows), ("callbacks", callbacks), ("observations", observations)):
+        for name, data in (("broker", rows), ("callbacks", callbacks)):
             services.callback(json_file, directory / f"{name}.json", data)
         await broker.start()
         services.push_async_callback(broker.shutdown)
         port = broker._servers["default"].instance.sockets[0].getsockname()[1]
-        url, _, state, app = await services.enter_async_context(console_service(port, include_app=True))
+        url, command, state, app = await services.enter_async_context(console_service(port, include_app=True))
         receiver = app.fastapi_app.state.simulator.mqtt_publisher
         source = receiver.client_id
         await wait_for(lambda: any(r["kind"] == "subscribe" and r["clientId"] == source
@@ -206,22 +214,35 @@ async def exercise(directory, *, configuration):
         forward = receiver.client.on_message
 
         def capture(client, userdata, msg):
+            at = time.monotonic_ns()
             forward(client, userdata, msg)
             if msg.topic == TOPIC:
-                callbacks.append(dict(hex=msg.payload.hex(), qos=msg.qos, retain=msg.retain))
+                callbacks.append(dict(atNs=at, hex=msg.payload.hex(), qos=msg.qos, retain=msg.retain))
 
         services.callback(setattr, receiver.client, "on_message", forward)
         receiver.client.on_message = capture
-        before = await state()
-        for robot, seat in SEATS:
-            await exercise_seat(directory, configuration, broker, port, rows, callbacks, observations, robot, seat)
-        after = await state()
-        for key in ("currentRobotId", "robotStaticStatus", "robotDynamicStatus"):
-            require(before[key] == after[key], f"uplink changed {key}")
-
-    ports = [port, urlsplit(url).port]
+        ports = [port, urlsplit(url).port]
+        yield SimpleNamespace(broker=broker, port=port, ports=ports, rows=rows, callbacks=callbacks,
+                              source=source, state=state, command=command)
     for target in ports:
         check_closed(target)
+
+
+async def exercise(directory, *, configuration):
+    observations = []
+    try:
+        async with control_service(directory, FixtureBroker) as link:
+            before = await link.state()
+            for robot, seat in SEATS:
+                await exercise_seat(directory, configuration, link.broker, link.port, link.rows,
+                                    link.callbacks, observations, robot, seat)
+            after = await link.state()
+            for key in ("currentRobotId", "robotStaticStatus", "robotDynamicStatus"):
+                require(before[key] == after[key], f"uplink changed {key}")
+    finally:
+        json_file(directory / "observations.json", observations)
+
+    rows, callbacks, source = link.rows, link.callbacks, link.source
     connects = [r["clientId"] for r in rows if r["kind"] == "connect"]
     require(connects == [source, *(str(r) for r, _ in SEATS)], f"unexpected connection: {connects}")
     sent = [r for r in rows if r["kind"] == "client-publish" and r["clientId"] != source]
@@ -237,7 +258,7 @@ async def exercise(directory, *, configuration):
         require(f"格式通过，data 为 {len(bytes.fromhex(wire)) - 2} 字节" in text, f"unexpected receiver: {text}")
     return dict(passed=True, configuration=configuration, qtConnections=len(SEATS), samples=len(sent),
                 denied=sum(o["reply"]["result"] == "denied" for o in observations),
-                transportRejected=sum("duringStateChange" in o["reply"] for o in observations), closedPorts=ports)
+                transportRejected=sum("duringStateChange" in o["reply"] for o in observations), closedPorts=link.ports)
 
 
 if __name__ == "__main__":

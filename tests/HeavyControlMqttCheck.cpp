@@ -80,7 +80,7 @@ int main(int argc, char **argv)
     bool armStateCheck = false;
     bool insideStateCheck = false;
     std::optional<QString> stateError;
-    rm27::transport::LocalHeavyControlSession link(port, id, seat, [&](const QString &error) {
+    rm27::transport::LocalHeavyControlSession link(port, id, seat, [&](const QString &error, const QByteArray &) {
         if (insideStateCheck) { stateError = error; return; }
         if (current.isEmpty() || outcome) { app.exit(3); return; }
         outcome = error;

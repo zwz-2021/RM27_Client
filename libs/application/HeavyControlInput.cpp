@@ -11,13 +11,14 @@ HeavyControlInput::HeavyControlInput(const ClientSession &session) : session_(se
 
 HeavyControlInput::~HeavyControlInput() = default;
 
-void HeavyControlInput::setReceiver(std::function<void(QByteArray)> receiver)
+void HeavyControlInput::setReceiver(std::function<void(QByteArray)> receiver,
+                                    std::shared_ptr<const HeavyControlWriteClock> writes)
 {
     clear();
     // Keep the last delivery time across detach, reconnect and session restart.
     if (!scheduler_ && receiver)
         scheduler_ = std::make_unique<HeavyControlScheduler>([this] { return takePending(); });
-    if (scheduler_) scheduler_->setReceiver(std::move(receiver));
+    if (scheduler_) scheduler_->setReceiver(std::move(receiver), std::move(writes));
 }
 
 void HeavyControlInput::clear()

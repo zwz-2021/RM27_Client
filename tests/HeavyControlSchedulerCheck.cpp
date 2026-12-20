@@ -84,6 +84,42 @@ void boundariesAndDelay()
     require(f.received.size() == 4 && f.received.back() == "next", "lost or repeated after delay");
 }
 
+void delayedWrite()
+{
+    Fixture f;
+    auto writes = std::make_shared<rm27::application::HeavyControlWriteClock>();
+    f.scheduler.setReceiver([&](QByteArray data) { f.received.push_back(std::move(data)); }, writes);
+    require(!writes->last() && writes->ready(f.now), "first transmission blocked");
+    f.submit("first");
+    f.now += 12ms;
+    writes->record(f.now); // The transport caught up long after the receiver returned.
+    f.now += 2ms;
+    f.submit("intermediate");
+    require(f.pulls == 1 && !writes->ready(f.now), "local completion bypassed delayed write");
+    f.now = Time{} + 12ms + period - 1ns;
+    f.submit("latest");
+    require(f.pulls == 1 && !writes->ready(f.now), "early transmission");
+    f.now += 1ns;
+    require(writes->ready(f.now), "missed first safe transport slot");
+    f.scheduler.request();
+    require(f.pulls == 2 && f.received.back() == "latest", "late pull did not coalesce");
+
+    // A completion between local admission and the transport lock must close
+    // that slot. Cancellation, detaching or a stale timestamp cannot reopen it.
+    f.now += 100ms;
+    require(writes->ready(f.now), "unexpected busy slot");
+    writes->record(f.now);
+    writes->record(f.now - 2s);
+    require(!writes->ready(f.now) && !writes->ready(f.now - 1s), "late completion ignored");
+    f.scheduler.setReceiver({});
+    f.scheduler.setReceiver([&](QByteArray data) { f.received.push_back(std::move(data)); });
+    f.submit("new receiver");
+    require(f.pulls == 2, "receiver switch lost the last write");
+    f.now += period;
+    f.scheduler.request();
+    require(f.pulls == 3 && f.received.back() == "new receiver", "receiver switch lost the sample");
+}
+
 void sustainedOverload()
 {
     Fixture f;
@@ -224,6 +260,7 @@ int main(int argc, char **argv)
     QCoreApplication app(argc, argv);
     try {
         boundariesAndDelay();
+        delayedWrite();
         sustainedOverload();
         cancelAndSwitch();
         reentrantDelivery();

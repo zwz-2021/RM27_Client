@@ -18,6 +18,24 @@ using namespace std::chrono;
 constexpr auto interval = ceil<nanoseconds>(duration<int, std::ratio<1, 75>>{1});
 } // namespace
 
+void HeavyControlWriteClock::record(Clock::time_point at)
+{
+    std::lock_guard lock(mutex_);
+    if (!last_ || *last_ < at) last_ = at;
+}
+
+std::optional<HeavyControlWriteClock::Clock::time_point> HeavyControlWriteClock::last() const
+{
+    std::lock_guard lock(mutex_);
+    return last_;
+}
+
+bool HeavyControlWriteClock::ready(Clock::time_point now) const
+{
+    const auto previous = last();
+    return !previous || (now >= *previous && now - *previous >= interval);
+}
+
 // Windows can round an ordinary timer up by most of a millisecond. Use
 // a one-shot waitable timer when available, still on Qt's event loop.
 // The timer is only a wake-up. The monotonic check is always authoritative.
@@ -96,9 +114,11 @@ HeavyControlScheduler::HeavyControlScheduler(Take take, Now now)
 
 HeavyControlScheduler::~HeavyControlScheduler() = default;
 
-void HeavyControlScheduler::setReceiver(Receiver receiver)
+void HeavyControlScheduler::setReceiver(Receiver receiver, std::shared_ptr<const HeavyControlWriteClock> writes)
 {
     cancel();
+    if (writes_) lastCompletion_ = std::max(lastCompletion_, writes_->last());
+    writes_ = receiver ? std::move(writes) : nullptr;
     receiver_ = receiver ? std::make_shared<Receiver>(std::move(receiver)) : nullptr;
 }
 
@@ -116,6 +136,9 @@ void HeavyControlScheduler::request()
         requestedAgain_ = true;
         return;
     }
+    // A delayed QoS 0 write moves the earliest next delivery forward.
+    // Leave the latest sample in the input until both clocks allow a pull.
+    if (writes_) lastCompletion_ = std::max(lastCompletion_, writes_->last());
     if (lastCompletion_) {
         const auto now = now_();
         const auto elapsed = now < *lastCompletion_ ? Clock::duration::zero() : now - *lastCompletion_;

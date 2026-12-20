@@ -1,5 +1,6 @@
 #include "MqttDataSource.h"
 
+#include "application/HeavyControlScheduler.h"
 #include "domain/PositionAccess.h"
 #include "protocol/BasicCodec.h"
 #include <MQTTAsync.h>
@@ -66,6 +67,7 @@ struct MqttDataSource::Context {
     quint64 arrival = 0;
     std::size_t pendingControlState = 0;
     bool controlInFlight = false;
+    std::shared_ptr<application::HeavyControlWriteClock> controlWrites;
     std::array<Subscription, topics.size()> subscriptions;
     QString failure;
     QString diagnostic;
@@ -89,7 +91,9 @@ struct MqttDataSource::Context {
     {
         auto &self = *static_cast<Context *>(data);
         std::lock_guard lock(self.mutex);
-        self.controlInFlight = false; // QoS 0 has no broker acknowledgement.
+        // QoS 0 success means Paho completed its local write, not a broker ACK.
+        self.controlWrites->record(std::chrono::steady_clock::now());
+        self.controlInFlight = false;
     }
 
     static void controlFailed(void *data, MQTTAsync_failureData *response)
@@ -255,6 +259,7 @@ void MqttDataSource::beginAttempt()
     if (!active_ || context_) return;
     const auto generation = generation_;
     context_ = std::make_unique<Context>(seat_, robotId_);
+    context_->controlWrites = controlWrites_;
     phaseClock_.start();
     poll_.start();
     emit connectionChanged(domain::ConnectionState::Connecting,
@@ -400,7 +405,7 @@ QString MqttDataSource::submitLocalHeavyControl(int sessionRobotId, const QByteA
 {
     Q_ASSERT(QThread::currentThread() == thread());
     const auto identity = domain::identifyRobot(static_cast<std::uint32_t>(robotId_));
-    if (host_ != QStringLiteral("127.0.0.1") || port_ < 1 || port_ > 65535
+    if (!controlWrites_ || host_ != QStringLiteral("127.0.0.1") || port_ < 1 || port_ > 65535
         || seat_ != domain::OperatorSeat::Heavy || sessionRobotId != robotId_
         || !identity || identity->role != domain::RobotRole::Heavy)
         return QStringLiteral("仅允许本机隔离联测的匹配重装席位。");
@@ -417,6 +422,9 @@ QString MqttDataSource::submitLocalHeavyControl(int sessionRobotId, const QByteA
             return QStringLiteral("请等待本次身份或比赛状态处理完成。");
         if (context_->controlInFlight)
             return QStringLiteral("上一份自定义控制数据仍在传输中。");
+        // A pending write can finish between the scheduler check and this lock.
+        if (!context_->controlWrites->ready(std::chrono::steady_clock::now()))
+            return QStringLiteral("距离上次写出不足 1/75 秒，已丢弃本次样本。");
         context_->controlInFlight = true;
     }
 

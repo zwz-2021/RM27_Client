@@ -7,6 +7,8 @@
 #include <QTimer>
 #include <memory>
 
+namespace rm27::application { class HeavyControlWriteClock; }
+
 namespace rm27::transport {
 
 // MQTT 3.1.1 receiver. The Paho callbacks never access Qt objects;
@@ -45,6 +47,7 @@ private:
     QTimer retryTimer_;
     int nextRetryMs_ = 0;
     QElapsedTimer phaseClock_;
+    std::shared_ptr<application::HeavyControlWriteClock> controlWrites_;
     std::unique_ptr<Context> context_;
     void *client_ = nullptr;
     int lookupId_ = -1;

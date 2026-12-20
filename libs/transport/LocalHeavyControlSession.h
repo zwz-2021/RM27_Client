@@ -2,7 +2,9 @@
 
 #include "MqttDataSource.h"
 #include "application/ClientSession.h"
+#include <chrono>
 #include <functional>
+#include <optional>
 
 namespace rm27::transport {
 
@@ -11,10 +13,11 @@ namespace rm27::transport {
 class LocalHeavyControlSession final {
 public:
     // An empty error indicates local Paho submission only.
-    using OnSubmit = std::function<void(const QString &)>;
+    using OnSubmit = std::function<void(const QString &, const QByteArray &)>;
     LocalHeavyControlSession(int port, int robotId, domain::OperatorSeat seat, OnSubmit onSubmit);
 
     application::ClientSession &session() { return session_; }
+    std::optional<std::chrono::steady_clock::time_point> lastWrite() const;
 
 private:
     MqttDataSource source_;
