@@ -514,6 +514,14 @@ def create_app(args):
             # for the console, so repeated clicks cannot exceed the frequency.
         elif cmd == "set_robot_module_publishing":
             state_manager.set_robot_module_publishing(data.get("enabled"))
+        elif cmd == "set_performance_sample":
+            # Only an explicit null clears the sample. {} is a configured empty report.
+            if data.keys() != {"command", "sample", "expected_robot_id", "expected_round", "expected_generation"}:
+                raise ValueError("性能同步请求字段不完整或含多余字段，请核对后重试")
+            details["performanceGeneration"] = state_manager.set_performance_sample(
+                data["sample"], expected_robot_id=data["expected_robot_id"],
+                expected_round=data["expected_round"], expected_generation=data["expected_generation"],
+            )
         elif cmd == "set_robot_performance_selection_sync":
             state_manager.set_robot_performance_selection_sync(
                 shooter=data.get("shooter", 1),

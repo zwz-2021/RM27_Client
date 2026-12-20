@@ -1312,7 +1312,7 @@ class StateManager:
         self._performance_samples = {}
         self._performance_generation = uuid4().hex
 
-    def set_performance_sample(self, sample, *, expected_robot_id, expected_round, expected_generation):
+    def set_performance_sample(self, sample, *, expected_robot_id, expected_round, expected_generation) -> str:
         """Replace the selected infantry fixture. None stops it, {} is a valid empty report."""
         fields = None if sample is None else checked_performance_sample(sample)
         with self.lock:
@@ -1327,6 +1327,7 @@ class StateManager:
             else:
                 self._performance_samples[expected_robot_id] = fields
             self._performance_generation = uuid4().hex
+            return self._performance_generation
 
     def set_robot_performance_selection_sync(
         self, shooter=1, chassis=1, sentry_control=0
