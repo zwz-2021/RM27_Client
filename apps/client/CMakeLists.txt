@@ -27,6 +27,16 @@ if(BUILD_TESTING)
     set_target_properties(RM27_SessionCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME basic_session COMMAND RM27_SessionCheck)
 
+    add_executable(RM27_RuneSessionCheck ../../tests/RuneSessionCheck.cpp)
+    target_link_libraries(RM27_RuneSessionCheck PRIVATE rm27_application)
+    set_target_properties(RM27_RuneSessionCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_test(NAME rune_session COMMAND RM27_RuneSessionCheck)
+
+    add_executable(RM27_RuneReadingCheck ../../tests/RuneReadingCheck.cpp)
+    target_link_libraries(RM27_RuneReadingCheck PRIVATE rm27_protocol)
+    set_target_properties(RM27_RuneReadingCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_test(NAME rune_reading COMMAND RM27_RuneReadingCheck)
+
     add_executable(RM27_ModuleStatusCheck ../../tests/ModuleStatusCheck.cpp)
     target_link_libraries(RM27_ModuleStatusCheck PRIVATE rm27_presentation rm27_protocol)
     set_target_properties(RM27_ModuleStatusCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

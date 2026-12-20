@@ -132,3 +132,10 @@ message RobotModuleStatus {
   // Heavy robot's permission to install the modular 42mm launcher: only 0/1.
   optional uint32 modular_42mm = 11;
 }
+
+// 2.2.27, PDF 72-73. Periodic server report, separate from Event 3 and 4.
+message RuneStatusSync {
+  optional uint32 rune_status = 1;  // 1 inactive, 2 activating, 3 activated.
+  optional uint32 activated_arms = 2;
+  optional float average_rings = 3;  // Only meaningful while activating the large rune.
+}

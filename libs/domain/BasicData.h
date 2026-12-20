@@ -239,9 +239,17 @@ struct RobotRespawnData {
     std::optional<bool> can_pay_for_respawn;
 };
 
+// §2.2.27 contains no size, team or activation opportunities. Preserve
+// presence and the raw values separately from the triggered result event.
+struct RuneStatusSync {
+    std::optional<std::uint32_t> rune_status, activated_arms;
+    std::optional<float> average_rings;
+};
+
 using BasicMessage = std::variant<GameData, GlobalUnitData, LogisticsData,
                                   RobotStaticData, RobotDynamicData, RobotModuleData,
-                                  RobotInjuryData, RobotRespawnData, GlobalSpecialMechanismData, EventData>;
+                                  RobotInjuryData, RobotRespawnData, GlobalSpecialMechanismData, EventData,
+                                  RuneStatusSync>;
 
 // Relative slots; blue IDs = red IDs + 100. Health includes both teams.
 inline constexpr std::array<int, 8> healthSlots{1, 3, 4, 7, 101, 103, 104, 107};

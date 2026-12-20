@@ -5,6 +5,9 @@ add_library(rm27_domain STATIC
     BasicData.cpp
     BasicData.h
     ConnectionState.h
+    RuneReading.cpp
+    RuneReading.h
+    PositionAccess.h
     OperatorSeat.h
 )
 set_target_properties(rm27_domain PROPERTIES AUTOMOC OFF)

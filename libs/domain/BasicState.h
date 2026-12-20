@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BasicData.h"
+#include "RuneReading.h"
 #include <deque>
 
 namespace rm27::domain {
@@ -10,6 +11,13 @@ template<class T> struct BasicSample {
     std::optional<T> value;
     bool stale = false;
     std::int64_t receivedAtMs = -1;
+
+    bool clear()
+    {
+        if (!value) return false;
+        *this = {};
+        return true;
+    }
 };
 
 struct BasicState {
@@ -22,6 +30,7 @@ struct BasicState {
     BasicSample<RobotInjuryData> robotInjury;
     BasicSample<RobotRespawnData> robotRespawn;
     BasicSample<GlobalSpecialMechanismData> globalSpecialMechanism;
+    BasicSample<RuneReading> rune;
     BasicSample<EventData> event;
     std::optional<Elimination> lastElimination;
     std::optional<AssemblyResult> lastAssemblyResult;

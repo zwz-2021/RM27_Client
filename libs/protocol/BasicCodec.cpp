@@ -1,23 +1,29 @@
 #include "BasicCodec.h"
 #include "rm27_base.pb.h"
 
+#include <google/protobuf/descriptor.h>
 #include <google/protobuf/io/coded_stream.h>
 #include <google/protobuf/unknown_field_set.h>
 #include <google/protobuf/wire_format_lite.h>
+#include <QByteArrayView>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <algorithm>
+#include <initializer_list>
 #include <array>
 #include <cmath>
 #include <limits>
 #include <type_traits>
+#include <vector>
 
 namespace rm27::protocol {
 namespace {
-constexpr std::array<TopicContract, 10> contracts{{
+constexpr std::array<TopicContract, 11> contracts{{
     {"GameStatus", 5, 1}, {"GlobalUnitStatus", 1, 1},
     {"GlobalLogisticsStatus", 1, 1}, {"RobotStaticStatus", 1, 1},
     {"RobotDynamicStatus", 10, 1}, {"RobotModuleStatus", 1, 1}, {"RobotInjuryStat", 1, 1},
-    {"RobotRespawnStatus", 1, 1}, {"GlobalSpecialMechanism", 1, 1}, {"Event", 0, 1}
+    {"RobotRespawnStatus", 1, 1}, {"GlobalSpecialMechanism", 1, 1}, {"Event", 0, 1},
+    {"RuneStatusSync", 1, 1}
 }};
 
 domain::GameData fromWire(const wire::GameStatus &source)
@@ -319,6 +325,24 @@ wire::RobotRespawnStatus toWire(const domain::RobotRespawnData &source)
     return result;
 }
 
+domain::RuneStatusSync fromWire(const wire::RuneStatusSync &source)
+{
+    domain::RuneStatusSync result;
+    if (source.has_rune_status()) result.rune_status = source.rune_status();
+    if (source.has_activated_arms()) result.activated_arms = source.activated_arms();
+    if (source.has_average_rings()) result.average_rings = source.average_rings();
+    return result;
+}
+
+wire::RuneStatusSync toWire(const domain::RuneStatusSync &source)
+{
+    wire::RuneStatusSync result;
+    if (source.rune_status) result.set_rune_status(*source.rune_status);
+    if (source.activated_arms) result.set_activated_arms(*source.activated_arms);
+    if (source.average_rings) result.set_average_rings(*source.average_rings);
+    return result;
+}
+
 QString validateEvent(const domain::EventData &value)
 {
     QString reason;
@@ -404,6 +428,11 @@ QString validate(const domain::BasicMessage &message)
             if ((value.current_heat && !std::isfinite(*value.current_heat))
                 || (value.last_projectile_fire_rate && !std::isfinite(*value.last_projectile_fire_rate)))
                 return QStringLiteral("机器人热量或射速不是有限数值。");
+        } else if constexpr (std::is_same_v<T, domain::RuneStatusSync>) {
+            // The wire has no small/large discriminator. Leave applicability
+            // to the reader. Do not silently change an unusual report to zero.
+            if (value.average_rings && !std::isfinite(*value.average_rings))
+                return QStringLiteral("RuneStatusSync.average_rings 必须为有限数值。");
         } else if constexpr (std::is_same_v<T, domain::RobotModuleData>) {
             for (const auto field : {value.power_manager, value.rfid, value.light_strip,
                     value.small_shooter, value.big_shooter, value.uwb, value.armor,
@@ -418,67 +447,117 @@ QString validate(const domain::BasicMessage &message)
     }, message);
 }
 
-template<class Wire>
-QString validateRobotEnergyAndLimits(const QByteArray &payload)
+bool fitsVarintField(std::uint64_t value, google::protobuf::FieldDescriptor::Type type)
 {
-    // A generated reader can narrow large values, coerce nonzero values to
-    // true or skip a wrong wire type. Check each occurrence before merging.
-    constexpr bool dynamic = std::is_same_v<Wire, wire::RobotDynamicStatus>;
-    const auto topic = dynamic ? QStringLiteral("RobotDynamicStatus") : QStringLiteral("RobotStaticStatus");
-    using Format = google::protobuf::internal::WireFormatLite;
-    google::protobuf::io::CodedInputStream stream(
-        reinterpret_cast<const std::uint8_t *>(payload.constData()), static_cast<int>(payload.size()));
-    const auto malformed = topic + QStringLiteral(" 负载不完整或格式错误。");
-    while (stream.CurrentPosition() < payload.size()) {
-        const auto tagStart = stream.CurrentPosition();
-        std::uint64_t rawTag = 0;
-        if (!stream.ReadVarint64(&rawTag) || rawTag > std::numeric_limits<std::uint32_t>::max()
-            || stream.CurrentPosition() - tagStart > 5) return malformed;
-        const auto tag = static_cast<std::uint32_t>(rawTag);
-        const auto field = Format::GetTagFieldNumber(tag);
-        if (!field) return malformed;
-        // A later finite value must not mask an invalid occurrence of field 11.
-        if (!dynamic && field == wire::RobotStaticStatus::kHeatCooldownRateFieldNumber) {
-            std::uint32_t bits = 0;
-            if (Format::GetTagWireType(tag) != Format::WIRETYPE_FIXED32
-                || !stream.ReadLittleEndian32(&bits) || !std::isfinite(Format::DecodeFloat(bits)))
-                return QStringLiteral("RobotStaticStatus 第 11 字段应为有限的 float。");
-            continue;
-        }
-        const bool dynamicFlag = dynamic && (field == wire::RobotDynamicStatus::kIsOutOfCombatFieldNumber
-            || field == wire::RobotDynamicStatus::kCanRemoteHealFieldNumber
-            || field == wire::RobotDynamicStatus::kCanRemoteAmmoFieldNumber);
-        const bool checked = dynamic
-            ? field == wire::RobotDynamicStatus::kCurrentHealthFieldNumber
-                || (field >= wire::RobotDynamicStatus::kCurrentBufferEnergyFieldNumber
-                    && field <= wire::RobotDynamicStatus::kCanRemoteAmmoFieldNumber)
-            : field >= wire::RobotStaticStatus::kMaxHealthFieldNumber
-                && field <= wire::RobotStaticStatus::kMaxChassisEnergyFieldNumber;
-        if (!checked) {
-            if (!Format::SkipField(&stream, tag)) return malformed;
-            continue;
-        }
-        const auto start = stream.CurrentPosition();
-        std::uint64_t value = 0;
-        // A nonzero tenth octet exceeds either range, even if the
-        // varint reader truncated bits above the 64-bit accumulator.
-        if (Format::GetTagWireType(tag) != Format::WIRETYPE_VARINT || !stream.ReadVarint64(&value)
-            || value > (dynamicFlag ? 1u : std::numeric_limits<std::uint32_t>::max())
-            || (stream.CurrentPosition() - start == 10 && payload.at(start + 9) != 0))
-            return QStringLiteral("%1 第 %2 字段应为有效的 %3。").arg(topic).arg(field)
-                .arg(dynamicFlag ? QStringLiteral("bool") : QStringLiteral("uint32"));
+    using Field = google::protobuf::FieldDescriptor;
+    switch (type) {
+    case Field::TYPE_UINT32: return value <= std::numeric_limits<std::uint32_t>::max();
+    case Field::TYPE_UINT64: return true;
+    case Field::TYPE_INT32:
+        // Negative int32 values are sign extended on the wire.
+        return value <= std::numeric_limits<std::int32_t>::max()
+            || value >= static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::min());
+    case Field::TYPE_BOOL: return value <= 1;
+    default: return false;
     }
+}
+
+QString validateWireFields(QByteArrayView payload, const google::protobuf::Descriptor &message,
+                           int firstField, int lastField, std::initializer_list<int> extras = {})
+{
+    using google::protobuf::internal::WireFormatLite;
+    google::protobuf::io::CodedInputStream input(
+        reinterpret_cast<const std::uint8_t *>(payload.constData()), static_cast<int>(payload.size()));
+    constexpr auto uint32Max = std::numeric_limits<std::uint32_t>::max();
+    const auto malformed = [&] {
+        return QStringLiteral("%1 负载不完整或格式错误。").arg(QString::fromStdString(message.name()));
+    };
+    const auto readLength = [&](int &size) {
+        const auto start = input.CurrentPosition();
+        return input.ReadVarintSizeAsInt(&size) && input.CurrentPosition() - start <= 5
+            && size <= input.BytesUntilLimit();
+    };
+    const auto readInteger = [&](google::protobuf::FieldDescriptor::Type type) {
+        const auto start = input.CurrentPosition();
+        std::uint64_t value = 0;
+        // The protobuf reader can discard bits past bit 63 in the tenth byte.
+        return input.ReadVarint64(&value) && fitsVarintField(value, type)
+            && (input.CurrentPosition() - start < 10
+                || static_cast<unsigned char>(payload.at(input.CurrentPosition() - 1)) <= 1);
+    };
+    std::vector<int> groups;
+    while (input.CurrentPosition() < payload.size()) {
+        const auto tagStart = input.CurrentPosition();
+        std::uint64_t rawTag = 0;
+        if (!input.ReadVarint64(&rawTag) || rawTag > uint32Max || input.CurrentPosition() - tagStart > 5)
+            return malformed();
+        const auto tag = static_cast<std::uint32_t>(rawTag);
+        const auto field = WireFormatLite::GetTagFieldNumber(tag);
+        if (field == 0) return malformed();
+        const bool checked = (field >= firstField && field <= lastField)
+            || std::find(extras.begin(), extras.end(), field) != extras.end();
+        const auto *descriptor = checked && groups.empty() ? message.FindFieldByNumber(field) : nullptr;
+        const auto wireType = WireFormatLite::GetTagWireType(tag);
+        if (!descriptor) {
+            // Unknown values still have to fit their wire type. A group contains
+            // nested tags, but a length-delimited extension is opaque.
+            if (wireType == WireFormatLite::WIRETYPE_VARINT) {
+                if (!readInteger(google::protobuf::FieldDescriptor::TYPE_UINT64)) return malformed();
+            } else if (wireType == WireFormatLite::WIRETYPE_LENGTH_DELIMITED) {
+                int size = 0;
+                if (!readLength(size) || !input.Skip(size)) return malformed();
+            } else if (wireType == WireFormatLite::WIRETYPE_START_GROUP) {
+                if (!input.IncrementRecursionDepth()) return malformed();
+                groups.push_back(field);
+            } else if (wireType == WireFormatLite::WIRETYPE_END_GROUP) {
+                if (groups.empty() || groups.back() != field) return malformed();
+                groups.pop_back();
+                input.DecrementRecursionDepth();
+            } else if (!WireFormatLite::SkipField(&input, tag)) {
+                return malformed();
+            }
+            continue;
+        }
+        // Check each occurrence, including values that a later field replaces.
+        if (descriptor->type() == google::protobuf::FieldDescriptor::TYPE_FLOAT) {
+            std::uint32_t bits = 0;
+            if (wireType != WireFormatLite::WIRETYPE_FIXED32
+                || !input.ReadLittleEndian32(&bits) || !std::isfinite(WireFormatLite::DecodeFloat(bits)))
+                return QStringLiteral("%1 第 %2 字段应为有限的 float。")
+                    .arg(QString::fromStdString(message.name())).arg(field);
+            continue;
+        }
+        if (wireType != WireFormatLite::WIRETYPE_VARINT || !readInteger(descriptor->type()))
+            return QStringLiteral("%1 第 %2 字段应为有效的 %3。")
+                .arg(QString::fromStdString(message.name())).arg(field).arg(QString::fromLatin1(descriptor->type_name()));
+    }
+    if (!groups.empty()) return malformed();
     return {};
 }
 
 template<class Wire>
 DecodeResult parse(const QByteArray &payload)
 {
+    if constexpr (std::is_same_v<Wire, wire::RuneStatusSync>) {
+        const auto error = validateWireFields(payload, *Wire::descriptor(),
+            Wire::kRuneStatusFieldNumber, Wire::kAverageRingsFieldNumber);
+        if (!error.isEmpty()) return {std::nullopt, error};
+    }
     Wire message;
     if (!message.ParseFromArray(payload.constData(), static_cast<int>(payload.size())))
         return {std::nullopt, QStringLiteral("Protobuf 负载不完整或格式错误。")};
-    if constexpr (std::is_same_v<Wire, wire::RobotStaticStatus> || std::is_same_v<Wire, wire::RobotDynamicStatus>) {
-        const auto error = validateRobotEnergyAndLimits<Wire>(payload);
+    if constexpr (std::is_same_v<Wire, wire::GameStatus>) {
+        const auto error = validateWireFields(payload, *Wire::descriptor(),
+            Wire::kCurrentRoundFieldNumber, Wire::kEndReasonFieldNumber);
+        if (!error.isEmpty()) return {std::nullopt, error};
+    } else if constexpr (std::is_same_v<Wire, wire::RobotStaticStatus>) {
+        const auto error = validateWireFields(payload, *Wire::descriptor(),
+            Wire::kConnectionStateFieldNumber, Wire::kMaxChassisEnergyFieldNumber);
+        if (!error.isEmpty()) return {std::nullopt, error};
+    } else if constexpr (std::is_same_v<Wire, wire::RobotDynamicStatus>) {
+        const auto error = validateWireFields(payload, *Wire::descriptor(),
+            Wire::kCurrentBufferEnergyFieldNumber, Wire::kCanRemoteAmmoFieldNumber,
+            {Wire::kCurrentHealthFieldNumber});
         if (!error.isEmpty()) return {std::nullopt, error};
     } else if constexpr (std::is_same_v<Wire, wire::GlobalSpecialMechanism>) {
         if (message.mechanism_id_size() != message.mechanism_time_sec_size())
@@ -535,6 +614,7 @@ DecodeResult decode(const QString &topic, const QByteArray &payload)
     if (topic == QLatin1String("RobotModuleStatus")) return parse<wire::RobotModuleStatus>(payload);
     if (topic == QLatin1String("RobotInjuryStat")) return parse<wire::RobotInjuryStat>(payload);
     if (topic == QLatin1String("RobotRespawnStatus")) return parse<wire::RobotRespawnStatus>(payload);
+    if (topic == QLatin1String("RuneStatusSync")) return parse<wire::RuneStatusSync>(payload);
     return {std::nullopt, QStringLiteral("未找到解析器。")};
 }
 
@@ -559,6 +639,7 @@ EncodeResult encode(const domain::BasicMessage &message)
         if constexpr (std::is_same_v<T, domain::RobotModuleData>) topic = QStringLiteral("RobotModuleStatus");
         if constexpr (std::is_same_v<T, domain::RobotInjuryData>) topic = QStringLiteral("RobotInjuryStat");
         if constexpr (std::is_same_v<T, domain::RobotRespawnData>) topic = QStringLiteral("RobotRespawnStatus");
+        if constexpr (std::is_same_v<T, domain::RuneStatusSync>) topic = QStringLiteral("RuneStatusSync");
         return {topic, QByteArray(bytes.data(), static_cast<qsizetype>(bytes.size())), {}};
     }, message);
 }

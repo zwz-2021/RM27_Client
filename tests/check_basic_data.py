@@ -299,6 +299,75 @@ def check_dynamic_samples(executable, path):
         "6880808080808080808002", "6880"))
 
 
+def check_rune_status_sync(exe, fixtures):
+    # §2.2.27, PDF 72–73. Keep the raw state and finite ring value even
+    # when the receiver lacks the context to use the average.
+    topic = "RuneStatusSync"
+    path = fixtures / f"python-{topic}.bin"
+    descriptor = pb.RuneStatusSync.DESCRIPTOR
+    require(descriptor.full_name == "rm27.wire.RuneStatusSync" and
+            [(f.name, f.number, f.type, f.is_repeated, f.has_presence) for f in descriptor.fields] == [
+                ("rune_status", 1, 13, False, True), ("activated_arms", 2, 13, False, True),
+                ("average_rings", 3, 2, False, True)], f"{topic}: optional uint32, uint32, float")
+
+    fixture = (fixtures / f"{topic}.bin").read_bytes()
+    require(fixture == bytes.fromhex("08 02 10 04 1d 0000e840"), f"{topic}: C++ fixture bytes")
+    maximum = float.fromhex("0x1.fffffep127")
+    samples = [
+        (fixture, {"rune_status": 2, "activated_arms": 4, "average_rings": 7.25}),
+        (bytes.fromhex("08 01 10 00 1d 00000000"), {"rune_status": 1, "activated_arms": 0, "average_rings": 0.0}),
+        (bytes.fromhex("08 03 10 05 1d 000020c0"), {"rune_status": 3, "activated_arms": 5, "average_rings": -2.5}),
+        (bytes.fromhex("08 7f 1d 00000080"), {"rune_status": 127, "average_rings": -0.0}),
+        (bytes.fromhex("08 ffffffff0f 10 ffffffff0f 1d ffff7f7f"),
+         {"rune_status": 4294967295, "activated_arms": 4294967295, "average_rings": maximum}),
+        (bytes.fromhex("1d ffff7fff"), {"average_rings": -maximum}),
+        (bytes.fromhex("1d 01000000"), {"average_rings": 2**-149}),
+    ]
+    zeroes = (("rune_status", "0800"), ("activated_arms", "1000"), ("average_rings", "1d00000000"))
+    for mask in range(8):
+        selected = [pair for i, pair in enumerate(zeroes) if mask & (1 << i)]
+        samples.append((bytes.fromhex("".join(raw for _, raw in selected)), {name: 0 for name, _ in selected}))
+    for payload, expected in samples:
+        require(pb.RuneStatusSync(**expected).SerializeToString() == payload, f"{topic}: Python bytes for {expected}")
+
+    # Valid duplicates replace earlier values. Unknown fields may contain
+    # what would be malformed known fields at the top level.
+    extra = [
+        (bytes.fromhex("1d 0000e840 10 04 08 01 10 00 1d 00000000 08 03"),
+         {"rune_status": 3, "activated_arms": 0, "average_rings": 0.0}),
+        (bytes.fromhex("22 0b 1d 0000c07f 08 8080808010 10 02"), {"activated_arms": 2}),
+        (bytes.fromhex("20 ffffffffffffffffff01 25 0000807f 08 01"), {"rune_status": 1}),
+        (bytes.fromhex("23 1d 000080ff 24 1d 0000e840"), {"average_rings": 7.25}),
+    ]
+    for payload, expected in samples + extra:
+        fields = {field.name: value for field, value in pb.RuneStatusSync.FromString(payload).ListFields()}
+        require(fields == expected, f"{topic}: Python fields/presence for {payload.hex()}")
+        path.write_bytes(payload)
+        require(inspect(exe, topic, path) == expected, f"{topic}: C++ fields/presence for {payload.hex()}")
+
+    # Feed the original packet to the strict decoder. A generated parser
+    # can silently narrow uint32 or hide a bad value behind a duplicate.
+    malformed = [
+        "08 02 00", "8880808010 02", "10 04 22 03 00", "23 08 02", "08 02 24",
+        "08 02 1d 0000e8", "18 00 1d 0000e840", "1d 0000e840 1a 04 00000000",
+        "19 0000000000000000", "1b 1c",
+    ]
+    for tag, fixed, packed in (("08", "0d", "0a"), ("10", "15", "12")):
+        malformed.extend((
+            f"{tag} 80", f"{tag} 01 {tag} 8080808010", f"{tag} 8080808010 {tag} 02",
+            f"{tag} 80808080808080808002 {tag} 01", f"{fixed} 00000000 {tag} 01", f"{tag} 02 {packed} 0101",
+        ))
+    for raw in ("0000807f", "000080ff", "0000c07f", "0100807f"):
+        malformed.extend((f"08 02 1d {raw}", f"1d {raw} 1d 0000e840 10 04"))
+    for wire in malformed:
+        path.write_bytes(bytes.fromhex(wire))
+        result = subprocess.run([str(exe), "--decode", topic, str(path)], capture_output=True)
+        require(result.returncode == 1 and not result.stdout.strip() and result.stderr.strip(),
+                f"{topic}: malformed input returned partial data or no diagnostic: {wire}")
+    print(f"PASS: T-048/T-063 {topic}, {len(samples) + len(extra)} valid packets including all 8 presence masks, "
+          f"{len(malformed)} rejected packets and C++ -> Python fixture.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client-check", type=Path, required=True)
@@ -354,6 +423,7 @@ def main():
             require(inspect(executable, topic, path) == empty_expected, f"{topic}: explicit zero presence")
 
         subprocess.run([str(executable), "--emit-fixtures", str(directory)], check=True)
+        check_rune_status_sync(executable, directory)
         # §2.2.7: unlike a partial periodic sample, an event needs an ID to be usable.
         fields = pb.Event.DESCRIPTOR.fields
         require([(f.name, f.number, f.type, f.is_repeated, f.has_presence) for f in fields] == [

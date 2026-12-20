@@ -1,8 +1,37 @@
 #include "ClientSession.h"
 #include <algorithm>
+#include <cmath>
 #include <type_traits>
 
 namespace rm27::application {
+
+namespace {
+// Local freshness windows, independent of the protocol's publication rates.
+constexpr qint64 fastSampleMs = 1000;
+constexpr qint64 slowSampleMs = 3000;
+
+const domain::GameData *freshGame(const domain::BasicState &state, qint64 elapsed)
+{
+    const auto &game = state.game;
+    return game.value && !game.stale && game.receivedAtMs > elapsed - fastSampleMs
+        ? &*game.value : nullptr;
+}
+
+// Check the old clock before replacing it. The event loop can be busy long
+// enough for the clock or the previous rune sample to expire between ticks.
+bool refreshRune(domain::BasicState &state, qint64 elapsed)
+{
+    auto &sample = state.rune;
+    if (!sample.value) return false;
+    const auto phase = sample.value->phase();
+    const bool expired = sample.receivedAtMs <= elapsed - slowSampleMs;
+    const bool changed = expired != sample.stale;
+    sample.stale = expired;
+    sample.value->observeGame(expired ? nullptr : freshGame(state, elapsed));
+    return changed || sample.value->phase() != phase;
+}
+
+}
 
 ClientSession::ClientSession(IDataSource &source, QObject *parent)
     : QObject(parent), source_(source)
@@ -60,16 +89,15 @@ void ClientSession::start()
     if (active_) {
         return;
     }
-    const auto generation = ++startGeneration_;
     receiveClock_.start();
     freshnessTimer_.start();
     active_ = true;
     connectionState_ = domain::ConnectionState::Connecting;
     connectionDetail_ = QStringLiteral("正在启动数据源……");
-    clearSessionData();
+    const auto generation = clearSessionData();
     emit stateChanged();
     // A direct signal handler can stop or replace this start before it returns.
-    if (active_ && generation == startGeneration_) source_.start();
+    if (active_ && generation == dataGeneration_) source_.start();
 }
 
 void ClientSession::stop()
@@ -90,8 +118,9 @@ void ClientSession::stop()
     emit stateChanged();
 }
 
-void ClientSession::clearSessionData()
+quint64 ClientSession::clearSessionData()
 {
+    const auto generation = ++dataGeneration_;
     // Finish every state change before notifying synchronous observers.
     const bool notifySnapshot = hasSnapshot_;
     const bool notifyDiagnostic = !diagnostic_.isEmpty();
@@ -109,6 +138,7 @@ void ClientSession::clearSessionData()
     if (notifySnapshot) emit snapshotChanged();
     if (notifyDiagnostic) emit diagnosticChanged();
     if (notifyAction) emit actionFeedbackChanged();
+    return generation;
 }
 
 void ClientSession::configureIdentity(int robotId, const QString &description, domain::OperatorSeat seat)
@@ -149,16 +179,36 @@ void ClientSession::setDiagnostic(const QString &detail)
 void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint64 ageMs)
 {
     if (!active_ || connectionState_ != domain::ConnectionState::Connected) return;
+    const auto generation = dataGeneration_;
     ageMs = qMax<qint64>(0, ageMs);
-    const auto now = receiveClock_.elapsed() - ageMs;
+    const auto elapsed = receiveClock_.elapsed();
+    const auto now = elapsed - ageMs;
     const auto &identity = basicState_.robotStatic;
     const bool identityReady = identity.value && !identity.stale
-        && receiveClock_.elapsed() - identity.receivedAtMs < 3000
+        && identity.receivedAtMs > elapsed - slowSampleMs
         && identity.value->robot_id == static_cast<std::uint32_t>(robotId_);
+    auto &rune = basicState_.rune;
+    const bool readingsChanged = identityReady ? refreshRune(basicState_, elapsed) : rune.clear();
+    if (const auto *sample = std::get_if<domain::RuneStatusSync>(&message)) {
+        bool accepted = false;
+        if (identityReady && receivesRuneStatus()) {
+            if (sample->average_rings && !std::isfinite(*sample->average_rings)) {
+                setDiagnostic(QStringLiteral("已丢弃 RuneStatusSync 坏包，平均环数必须为有限数值。"));
+            } else {
+                const bool stale = ageMs >= slowSampleMs;
+                const auto *game = stale ? nullptr : freshGame(basicState_, elapsed);
+                const auto *previous = rune.value && !rune.stale ? &*rune.value : nullptr;
+                rune = {domain::RuneReading{*sample, game, previous}, stale, now};
+                accepted = true;
+            }
+        }
+        if ((accepted || readingsChanged) && generation == dataGeneration_) emit basicStateChanged();
+        return;
+    }
     std::visit([&](const auto &data) {
         using T = std::decay_t<decltype(data)>;
         const qint64 threshold = std::is_same_v<T, domain::GameData>
-            || std::is_same_v<T, domain::RobotDynamicData> ? 1000 : 3000;
+            || std::is_same_v<T, domain::RobotDynamicData> ? fastSampleMs : slowSampleMs;
         const auto save = [&](auto &sample) { sample = {data, ageMs >= threshold, now}; };
         if constexpr (std::is_same_v<T, domain::GameData>) {
             bool roundChanged = false;
@@ -167,6 +217,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
             if (data.current_round && *data.current_round > 0) {
                 if (lastKnownRound_ && lastKnownRound_ != data.current_round) {
                     roundChanged = true;
+                    rune = {};
                     basicState_.globalSpecialMechanism = {};
                     basicState_.clearEvents();
                     basicState_.robotInjury = {};
@@ -176,11 +227,13 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
                 lastKnownRound_ = data.current_round;
             }
             save(basicState_.game);
+            refreshRune(basicState_, elapsed);
             if (roundChanged) clearEventDiagnostic();
         } else if constexpr (std::is_same_v<T, domain::RobotStaticData>) {
             // Dynamic/global messages have no robot ID. Bind them only after a
             // matching static identity in this session, never infer identity from HP.
             if (data.robot_id != static_cast<std::uint32_t>(robotId_)) {
+                rune = {};
                 identityRejected_ = true;
                 rejectedRobotId_ = data.robot_id;
                 basicState_.units = {};
@@ -205,6 +258,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
                     observedDead_ = false;
                 }
                 save(basicState_.robotStatic);
+                if (identity.stale) rune = {};
                 if (diagnostic_.startsWith(QStringLiteral("静态身份"))) setDiagnostic({});
             }
         } else if (identityReady) {
@@ -220,7 +274,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
             if constexpr (std::is_same_v<T, domain::RobotRespawnData>) save(basicState_.robotRespawn);
         }
     }, message);
-    emit basicStateChanged();
+    if (generation == dataGeneration_) emit basicStateChanged();
 }
 
 void ClientSession::acceptEvent(const domain::EventData &event, qint64 receivedAtMs)
@@ -287,19 +341,20 @@ void ClientSession::refreshFreshness()
     const auto now = receiveClock_.elapsed();
     bool changed = false;
     const auto refresh = [&](auto &sample, qint64 timeout) {
-        const bool stale = sample.value && now - sample.receivedAtMs >= timeout;
+        const bool stale = sample.value && sample.receivedAtMs <= now - timeout;
         if (stale != sample.stale) { sample.stale = stale; changed = true; }
     };
-    // Engineering diagnostics: 1s for 5/10Hz, 3s for 1Hz. These are not rules.
-    refresh(basicState_.game, 1000);
-    refresh(basicState_.units, 3000);
-    refresh(basicState_.logistics, 3000);
-    refresh(basicState_.globalSpecialMechanism, 3000);
-    refresh(basicState_.robotStatic, 3000);
-    refresh(basicState_.robotDynamic, 1000);
-    refresh(basicState_.robotModule, 3000);
-    refresh(basicState_.robotInjury, 3000);
-    refresh(basicState_.robotRespawn, 3000);
+    refresh(basicState_.game, fastSampleMs);
+    refresh(basicState_.units, slowSampleMs);
+    refresh(basicState_.logistics, slowSampleMs);
+    refresh(basicState_.globalSpecialMechanism, slowSampleMs);
+    refresh(basicState_.robotStatic, slowSampleMs);
+    refresh(basicState_.robotDynamic, fastSampleMs);
+    refresh(basicState_.robotModule, slowSampleMs);
+    refresh(basicState_.robotInjury, slowSampleMs);
+    refresh(basicState_.robotRespawn, slowSampleMs);
+    if (basicState_.robotStatic.stale) changed |= basicState_.rune.clear();
+    else changed |= refreshRune(basicState_, now);
     if (changed) emit basicStateChanged();
 }
 

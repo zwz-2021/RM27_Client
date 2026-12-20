@@ -1,7 +1,7 @@
 #pragma once
 
 #include "IDataSource.h"
-#include "domain/OperatorSeat.h"
+#include "domain/PositionAccess.h"
 #include <QElapsedTimer>
 #include <QTimer>
 
@@ -26,6 +26,7 @@ public:
     std::optional<std::uint32_t> rejectedRobotId() const { return rejectedRobotId_; }
     int robotId() const { return robotId_; }
     domain::OperatorSeat seat() const { return seat_; }
+    bool receivesRuneStatus() const { return domain::receivesRuneStatus(seat_, robotId_); }
     const QString &actionFeedback() const { return actionFeedback_; }
     QString diagnostic() const { return diagnostic_; }
     QString sourceDescription() const { return sourceDescription_; }
@@ -46,7 +47,7 @@ signals:
     void actionFeedbackChanged();
 
 private:
-    void clearSessionData();
+    quint64 clearSessionData();
     void acceptEvent(const domain::EventData &event, qint64 receivedAtMs);
     void clearEventDiagnostic();
     void acceptBasicMessage(const domain::BasicMessage &message, qint64 ageMs);
@@ -60,7 +61,7 @@ private:
     domain::ClientSnapshot snapshot_;
     bool hasSnapshot_ = false;
     bool active_ = false;
-    quint64 startGeneration_ = 0;
+    quint64 dataGeneration_ = 0;
     domain::BasicState basicState_;
     std::optional<std::uint32_t> lastKnownRound_;
     bool observedDead_ = false;

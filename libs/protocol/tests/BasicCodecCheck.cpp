@@ -147,6 +147,11 @@ QJsonObject toJson(const domain::BasicMessage &message)
             if (value.event_id) result.insert(QStringLiteral("event_id"), *value.event_id);
             if (value.param) result.insert(QStringLiteral("param"), QString::fromStdString(*value.param));
         }
+        if constexpr (std::is_same_v<T, domain::RuneStatusSync>) {
+            if (value.rune_status) result.insert(QStringLiteral("rune_status"), qint64(*value.rune_status));
+            if (value.activated_arms) result.insert(QStringLiteral("activated_arms"), qint64(*value.activated_arms));
+            if (value.average_rings) result.insert(QStringLiteral("average_rings"), static_cast<double>(*value.average_rings));
+        }
         return result;
     }, message);
 }
@@ -634,8 +639,68 @@ void checkOutOfCombat()
     }
 }
 
+domain::RuneStatusSync runeFixture()
+{
+    return {2, 4, 7.25f};
+}
+
+void checkRuneStatusSync()
+{
+    // RM27 Table 2-1 and §2.2.27: two optional varints and a little-endian fixed32 float.
+    using Rune = domain::RuneStatusSync;
+    constexpr auto topicName = "RuneStatusSync";
+    const auto topic = QString::fromLatin1(topicName);
+    const auto *contract = protocol::contractFor(topic);
+    check(contract && contract->frequencyHz == 1 && contract->maximumQos == 1,
+          "RuneStatusSync downlink at 1 Hz, maximum QoS 1");
+    const auto verify = [&](const char *hex, const Rune &expected) {
+        const auto value = decoded<Rune>(topicName, hex);
+        check(value.rune_status == expected.rune_status && value.activated_arms == expected.activated_arms
+              && value.average_rings == expected.average_rings, "RuneStatusSync raw values and field presence");
+        const auto encoded = protocol::encode(value);
+        check(encoded.topic == topic && encoded.error.isEmpty() && encoded.payload == QByteArray::fromHex(hex),
+              "RuneStatusSync canonical bytes, including signed zero");
+    };
+    verify("", {});
+    verify("0800", {0, {}, {}});
+    verify("1000", {{}, 0, {}});
+    verify("1d00000000", {{}, {}, 0.f});
+    verify("08001000", {0, 0, {}});
+    verify("08001d00000000", {0, {}, 0.f});
+    verify("10001d00000000", {{}, 0, 0.f});
+    verify("080010001d00000000", {0, 0, 0.f});
+    verify("080210041d0000e840", runeFixture());
+    // Context determines whether to display the average. Preserve the reported value here.
+    verify("080110071d000040bf", {1, 7, -0.75f});
+    verify("08031d00000080", {3, {}, -0.f});
+    constexpr auto max = std::numeric_limits<std::uint32_t>::max();
+    verify("08ffffffff0f10ffffffff0f1dffff7f7f", {max, max, std::numeric_limits<float>::max()});
+    verify("1dffff7fff", {{}, {}, std::numeric_limits<float>::lowest()});
+    verify("1d01000000", {{}, {}, std::numeric_limits<float>::denorm_min()});
+
+    const auto repeated = decoded<Rune>(topicName, "080110031d0000803f 2201ff 23180124 1d0000e84010040802");
+    check(repeated.rune_status == 2 && repeated.activated_arms == 4 && repeated.average_rings == 7.25f,
+          "last valid rune fields win across opaque bytes and grouped extensions");
+
+    // A later valid value must not hide a bad wire type, uint32 overflow or non-finite float.
+    for (const auto *hex : {"0d000000000802", "12001004", "18001d0000e840",
+                            "0880808080100802", "1080808080101004",
+                            "1d0000807f1d0000e840", "1d000080ff1d0000e840", "1d0000c07f1d0000e840",
+                            "10040880", "08021080", "080210041d0000e8", "08022202ff"}) {
+        const auto bad = protocol::decode(topic, QByteArray::fromHex(hex));
+        check(!bad.message && !bad.error.isEmpty(), "invalid RuneStatusSync must not yield partial data");
+    }
+    for (const float invalid : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(),
+                                -std::numeric_limits<float>::infinity()}) {
+        const auto encoded = protocol::encode(Rune{2, 4, invalid});
+        check(!encoded.error.isEmpty() && encoded.topic.isEmpty() && encoded.payload.isEmpty(),
+              "refuse to encode a non-finite rune average");
+    }
+}
+
 void selfTest()
 {
+    checkRuneStatusSync();
     checkEvents();
     checkStaticMaxHealth();
     checkStaticMaxHeat();
@@ -873,7 +938,7 @@ void emitFixtures(const QString &directory)
     const domain::GlobalSpecialMechanismData mechanisms{{{1, 30}, {3, -17}, {6, 0}}};
     const domain::EventData outpost{6, "1"};
     for (const domain::BasicMessage &message :
-            std::vector<domain::BasicMessage>{game,unit,logistics,stat,dynamic,injury,respawn,mechanisms,outpost}) {
+            std::vector<domain::BasicMessage>{game,unit,logistics,stat,dynamic,injury,respawn,mechanisms,outpost,runeFixture()}) {
         const auto encoded = protocol::encode(message);
         check(encoded.error.isEmpty(), "encode C++ fixture");
         QFile file(dir.filePath(encoded.topic + QStringLiteral(".bin")));
