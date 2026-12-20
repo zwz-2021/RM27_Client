@@ -19,6 +19,12 @@ bool refreshAge(domain::BasicSample<T> &sample, qint64 now, qint64 timeout)
     return true;
 }
 
+bool freshIdentity(const domain::BasicSample<domain::RobotStaticData> &identity, int robotId, qint64 elapsed)
+{
+    return identity.value && !identity.stale && identity.receivedAtMs > elapsed - slowSampleMs
+        && identity.value->robot_id == static_cast<std::uint32_t>(robotId);
+}
+
 const domain::GameData *freshGame(const domain::BasicState &state, qint64 elapsed)
 {
     const auto &game = state.game;
@@ -161,6 +167,43 @@ void ClientSession::configureIdentity(int robotId, const QString &description, d
     emit identityChanged();
 }
 
+HeavyControlState ClientSession::heavyControlState() const
+{
+    using State = HeavyControlState;
+    const auto configured = domain::identifyRobot(static_cast<std::uint32_t>(robotId_));
+    if (seat_ != domain::OperatorSeat::Heavy || !configured || configured->role != domain::RobotRole::Heavy)
+        return State::SeatDenied;
+    if (!active_) return State::Stopped;
+    if (connectionState_ != domain::ConnectionState::Connected) return State::WaitingForConnection;
+
+    // Recheck arrival times even if the Qt freshness timer hasn't run yet.
+    const auto now = receiveClock_.elapsed();
+    const auto *game = freshGame(basicState_, now);
+    // Rule 6.5 applies to the whole field, including a newly connected seat.
+    if (game && game->current_stage == 3u) return State::Countdown;
+    if (!freshIdentity(basicState_.robotStatic, robotId_, now)) {
+        const auto &identity = basicState_.robotStatic.value;
+        return identity && identity->robot_id == static_cast<std::uint32_t>(robotId_)
+            ? State::ExpiredIdentity : State::MissingIdentity;
+    }
+    if (!game) return basicState_.game.value ? State::ExpiredGame : State::MissingGame;
+    if (!game->current_stage) return State::MissingStage;
+    switch (*game->current_stage) {
+    case 0: return State::BeforeMatch;
+    case 1: return State::Preparation;
+    case 2: return State::SelfCheck;
+    case 4: break;
+    case 5: return State::Settlement;
+    default: return State::UnknownStage;
+    }
+
+    // Only positive round numbers and an explicit unpaused flag substantiate
+    // a running match. Do not borrow fields from the previous GameStatus.
+    if (!game->current_round.value_or(0)) return State::MissingRound;
+    if (!game->is_paused) return State::MissingPause;
+    return *game->is_paused ? State::Paused : State::MatchInProgress;
+}
+
 bool ClientSession::requestBusinessAction()
 {
     // Evaluate the seat even while disconnected. A denied intent has no payload
@@ -196,9 +239,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
     const auto elapsed = receiveClock_.elapsed();
     const auto now = elapsed - ageMs;
     const auto &identity = basicState_.robotStatic;
-    const bool identityReady = identity.value && !identity.stale
-        && identity.receivedAtMs > elapsed - slowSampleMs
-        && identity.value->robot_id == static_cast<std::uint32_t>(robotId_);
+    const bool identityReady = freshIdentity(identity, robotId_, elapsed);
     auto &selection = basicState_.performanceSelection;
     auto &rune = basicState_.rune;
     bool readingsChanged = identityReady ? refreshRune(basicState_, elapsed) : rune.clear();

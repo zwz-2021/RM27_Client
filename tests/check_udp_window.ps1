@@ -49,8 +49,8 @@ function Write-CachedSnapshot([string]$Action) {
 function Write-WindowSnapshot {
     $view = @{}
     $controls = Get-Controls
-    foreach ($id in @('connectionValue', 'seatLabel', 'actionFeedbackLabel', 'identityValue', 'runeFreshness', 'runeStatus', 'runeArms', 'runeAverage', 'RuneStatusSyncStatus', 'RobotPerformanceSelectionSyncStatus',
-                       'performanceFreshness', 'performanceChassis', 'performanceShooter', 'healthValue', 'dynamicSummary', 'staticSummary', 'unitsSummary',
+    foreach ($id in @('connectionValue', 'seatLabel', 'heavyControlLabel', 'actionFeedbackLabel', 'identityValue', 'runeFreshness', 'runeStatus', 'runeArms', 'runeAverage', 'RuneStatusSyncStatus', 'RobotPerformanceSelectionSyncStatus',
+                       'performanceFreshness', 'performanceChassis', 'performanceShooter', 'healthValue', 'dynamicSummary', 'staticSummary', 'unitsSummary', 'gameSummary',
                        'udpBindingLabel', 'udpCountersLabel', 'udpHeaderLabel', 'udpPacketAgeLabel', 'udpPacketRateLabel',
                        'udpFrameRateLabel', 'udpAssemblyLabel', 'udpLastFrameLabel', 'videoDecodeLabel', 'videoDecodeRateLabel',
                        'videoPresentationRateLabel', 'videoPreviewStatus')) {

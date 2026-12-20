@@ -35,6 +35,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString seatText READ seatText NOTIFY identityChanged)
     Q_PROPERTY(bool infantrySeat READ infantrySeat NOTIFY identityChanged)
     Q_PROPERTY(bool heavySeat READ heavySeat NOTIFY identityChanged)
+    Q_PROPERTY(QString heavyControlText READ heavyControlText NOTIFY heavyControlChanged)
     Q_PROPERTY(int configuredRobotId READ configuredRobotId NOTIFY identityChanged)
     Q_PROPERTY(QVariantList receiverChoices READ receiverChoices CONSTANT)
     Q_PROPERTY(QString personalConfigPath READ personalConfigPath NOTIFY personalConfigPathChanged)
@@ -126,6 +127,7 @@ public:
     QString seatText() const;
     bool infantrySeat() const;
     bool heavySeat() const;
+    QString heavyControlText() const { return heavyControlText_; }
     int configuredRobotId() const { return session_.robotId(); }
     QVariantList receiverChoices() const;
     QString personalConfigPath() const { return personalConfigPath_; }
@@ -222,6 +224,7 @@ signals:
     void videoDecodeRateChanged();
     void videoPresentationRateChanged();
     void identityChanged();
+    void heavyControlChanged();
     void actionFeedbackChanged();
     void personalConfigPathChanged();
     void configFeedbackChanged();
@@ -229,6 +232,7 @@ signals:
     void selfCheckChanged();
 
 private:
+    void refreshHeavyControl();
     void refreshPerformanceReading();
     void refreshRuneReading();
     QVariantList buildSelfCheckRows() const;
@@ -237,6 +241,7 @@ private:
     QVariantMap performanceReading_;
     QVariantMap runeReading_;
     std::optional<domain::RunMode> mode_;
+    QString heavyControlText_;
     QString startupError_;
     QString logPath_;
     std::function<void()> saveSnapshot_;

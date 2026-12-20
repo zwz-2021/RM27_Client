@@ -55,7 +55,18 @@ ScrollView {
         onClicked: root.viewModel.requestBusinessAction()
       }
       Label {
+        objectName: "heavyControlLabel"
+        Accessible.id: objectName
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        visible: root.viewModel.heavySeat
+        text: "重装控制 · " + root.viewModel.heavyControlText
+        color: "#29486b"
+        wrapMode: Text.Wrap
+      }
+      Label {
+        Layout.fillWidth: true
+        visible: !root.viewModel.heavySeat
         text: root.viewModel.preview
           ? "内置心跳仅用于界面预览。"
           : "订阅就绪后仍需等待数据。请留意各项接收状态。"

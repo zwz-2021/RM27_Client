@@ -7,6 +7,14 @@
 
 namespace rm27::application {
 
+// Match-phase prerequisites only. No state grants permission to transmit.
+enum class HeavyControlState {
+    SeatDenied, Stopped, WaitingForConnection,
+    MissingIdentity, ExpiredIdentity, MissingGame, ExpiredGame,
+    MissingStage, UnknownStage, BeforeMatch, Preparation, SelfCheck, Countdown, Settlement,
+    MissingRound, MissingPause, Paused, MatchInProgress
+};
+
 // 统一保存会话状态；不创建网络连接，也不暴露 QML 属性。
 // 数据源由应用组合根持有，生命周期必须长于 ClientSession。
 class ClientSession : public QObject {
@@ -37,6 +45,7 @@ public:
 
     void start();
     void stop();
+    HeavyControlState heavyControlState() const;
     bool requestBusinessAction();
 
 signals:

@@ -140,6 +140,35 @@ template<class T> QVariantMap topicEntry(const QString &topic, const domain::Bas
             {QStringLiteral("receivedAtMs"), static_cast<qlonglong>(sample.receivedAtMs)}};
 }
 
+QString describeHeavyControl(const application::ClientSession &session)
+{
+    using State = application::HeavyControlState;
+    switch (session.heavyControlState()) {
+    case State::SeatDenied: return QStringLiteral("当前席位或编号不属于重装");
+    case State::Stopped: return QStringLiteral("数据源已停止");
+    case State::WaitingForConnection: return QStringLiteral("等待本次连接订阅就绪");
+    case State::MissingIdentity: return QStringLiteral("等待与本机编号匹配的身份");
+    case State::ExpiredIdentity: return QStringLiteral("身份已过期");
+    case State::MissingGame: return QStringLiteral("等待比赛状态");
+    case State::ExpiredGame: return QStringLiteral("比赛状态已过期");
+    case State::MissingStage: return QStringLiteral("未提供比赛阶段");
+    case State::UnknownStage:
+        return QStringLiteral("未知阶段 %1").arg(*session.basicState().game.value->current_stage);
+    case State::BeforeMatch: return QStringLiteral("比赛未开始");
+    case State::Preparation: return QStringLiteral("准备阶段");
+    case State::SelfCheck: return QStringLiteral("十五秒自检");
+    case State::Countdown: return QStringLiteral("五秒倒计时，机器人控制受限");
+    case State::Settlement: return QStringLiteral("比赛结算中");
+    case State::MissingRound: return QStringLiteral("等待有效局号");
+    case State::MissingPause: return QStringLiteral("未提供暂停状态");
+    case State::Paused: return QStringLiteral("比赛已暂停");
+    case State::MatchInProgress:
+        return QStringLiteral("第 %1 局比赛中，身份与阶段已核对，发送未开放")
+            .arg(*session.basicState().game.value->current_round);
+    }
+    return {};
+}
+
 } // namespace
 
 ClientViewModel::ClientViewModel(application::ClientSession &session,
@@ -164,6 +193,10 @@ ClientViewModel::ClientViewModel(application::ClientSession &session,
             this, &ClientViewModel::actionFeedbackChanged);
     udpPacketAgeRefresh_.setInterval(200);
     connect(&udpPacketAgeRefresh_, &QTimer::timeout, this, &ClientViewModel::udpPacketAgeChanged);
+    connect(this, &ClientViewModel::stateChanged, this, &ClientViewModel::refreshHeavyControl);
+    connect(this, &ClientViewModel::identityChanged, this, &ClientViewModel::refreshHeavyControl);
+    connect(this, &ClientViewModel::basicStateChanged, this, &ClientViewModel::refreshHeavyControl);
+    refreshHeavyControl();
     connect(this, &ClientViewModel::basicStateChanged, this, &ClientViewModel::refreshPerformanceReading);
     connect(this, &ClientViewModel::identityChanged, this, &ClientViewModel::refreshPerformanceReading);
     refreshPerformanceReading();
@@ -351,6 +384,14 @@ QString ClientViewModel::seatText() const
     if (heavySeat()) return QStringLiteral("本地席位 · 重装（只读）");
     return infantrySeat() ? QStringLiteral("本地席位 · 步兵（只读）")
                           : QStringLiteral("本地席位 · 未指定（只读）");
+}
+
+void ClientViewModel::refreshHeavyControl()
+{
+    const QString text = heavySeat() ? describeHeavyControl(session_) : QString{};
+    if (heavyControlText_ == text) return;
+    heavyControlText_ = text;
+    emit heavyControlChanged();
 }
 
 bool ClientViewModel::heavySeat() const
