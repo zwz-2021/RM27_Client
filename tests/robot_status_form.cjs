@@ -138,6 +138,7 @@ async function operateForm(page, form, capture, values, mode) {
         return;
     }
     const dynamicInputs = {
+        "last-projectile-fire-rate": ["上一次弹丸射速", "rate"],
         "current-health": ["当前血量", "health", " 点"],
         "current-buffer-energy": ["当前缓冲能量（J）", "joules", " J"],
         "current-experience": ["当前经验值", "experience"],
@@ -172,20 +173,25 @@ async function operateForm(page, form, capture, values, mode) {
                 // A normal select only offers valid choices. Exercise rejection before sending.
                 await input.evaluate((select, value) => select.add(new Option(value, value)), values.invalid);
             }
-            if (!values.submitDraft) await edit(values.invalid ?? expected);
+            if (!values.submitDraft) await edit(values.invalid ?? values.decimal ?? expected);
             for (const [key, value] of Object.entries(values.neighbors ?? {})) {
                 await page.waitForFunction(([id, text]) => document.getElementById(id).value === text,
                     ["robot-" + key.replaceAll("_", "-"), rawValue(value)]);
             }
             if (values.submitDraft) {
                 assert.equal(await input.inputValue(), rawValue(expected), "Concurrent edit replaced the draft");
+                if (valueKey === "rate") {
+                    const saved = await page.locator("#robot-" + form + "-value").innerText();
+                    assert.equal(saved, rawValue(values.saved));
+                }
                 if (boolean) {
                     const saved = await page.locator("#robot-" + form + "-value").innerText();
                     assert.equal(saved, values.saved == null ? "—" : values.saved ? "是" : "否");
                 }
             }
             await page.getByRole("button", { name: "发送动态状态", exact: true }).click();
-            const error = boolean ? "选项无效" : "必须是 0～4294967295 的整数";
+            const error = valueKey === "rate" ? "必须是 float32 范围内的非负数，或留空以省略"
+                : boolean ? "选项无效" : "必须是 0～4294967295 的整数";
             const message = values.invalid ? label + error : "已保存，按 10 Hz 发布";
             await feedback.filter({ hasText: message }).waitFor();
         }
@@ -202,10 +208,21 @@ async function operateForm(page, form, capture, values, mode) {
         }
         if (values.capture) {
             const card = page.locator(".robot-status-card").filter({ has: input });
+            const viewport = page.viewportSize();
+            if (valueKey === "rate") {
+                const height = await card.evaluate(node => node.offsetHeight);
+                await page.setViewportSize({ width: viewport.width, height: height + 400 });
+            }
             await card.evaluate(element => element.scrollIntoView({ block: "center", behavior: "instant" }));
+            if (valueKey === "rate") {
+                const box = await card.boundingBox();
+                const bar = await page.locator(".app-header").boundingBox();
+                assert.ok(box.y >= bar.y + bar.height && box.y + box.height <= page.viewportSize().height);
+            }
             await card.screenshot({
                 path: capture.replace(/\.png$/, '-' + (energy ? 'current-buffer' : form) + '-' + values.capture + '.png'),
             });
+            if (valueKey === "rate") await page.setViewportSize(viewport);
         }
         return;
     }

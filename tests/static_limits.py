@@ -29,13 +29,16 @@ def check_closed(port):
 
 
 @asynccontextmanager
-async def limit_window(robot, configuration, directory, port):
+async def limit_window(robot, configuration, directory, port, *, window_size=None):
     directory.mkdir()
     title = f"RM27 {directory.parent.name} {robot}"
     config = directory / "infantry.json"
     with exclusive_udp(0) as reservation:
         udp = reservation.getsockname()[1]
-    json_file(config, {"mode": "simulation", "seat": "infantry", "window": {"title": title},
+    window_config = {"title": title}
+    if window_size is not None:
+        window_config.update(width=window_size[0], height=window_size[1])
+    json_file(config, {"mode": "simulation", "seat": "infantry", "window": window_config,
                        "mqtt": {"host": "127.0.0.1", "port": port, "robotId": robot},
                        "video": {"bindAddress": "127.0.0.1", "port": udp}})
     async with open_window(config, title, configuration) as window:

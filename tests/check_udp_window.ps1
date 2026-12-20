@@ -112,11 +112,13 @@ $closed = Invoke-ProductWindow $ConfigFile $WindowTitle $Configuration $director
                     }
                 }
             }
-            { $_ -in @('capturePreview', 'captureDiagnostics', 'captureDecodeRate', 'captureRune', 'capturePerformance') } {
+            { $_ -in @('capturePreview', 'captureDiagnostics', 'captureDecodeRate', 'captureRune', 'capturePerformance', 'captureDynamic') } {
                 if (-not (Get-Command Save-PreviewCapture -ErrorAction SilentlyContinue)) {
                     . (Join-Path $PSScriptRoot 'capture_qt_preview.ps1')
                 }
-                if ($action -eq 'capturePerformance') {
+                if ($action -eq 'captureDynamic') {
+                    $capture = Save-PreviewCapture $client.MainWindowHandle (Join-Path $directory 'dynamic.png') -WholeWindow -Surface 'dynamicSummary'
+                } elseif ($action -eq 'capturePerformance') {
                     $capture = Save-PreviewCapture $client.MainWindowHandle (Join-Path $directory 'performance.png') -WholeWindow -Surface 'performanceShooter'
                 } elseif ($action -eq 'captureRune') {
                     $capture = Save-PreviewCapture $client.MainWindowHandle (Join-Path $directory 'rune.png') -WholeWindow -Surface 'runeAverage'

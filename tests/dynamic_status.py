@@ -22,14 +22,14 @@ def dynamic_fields(wire):
 class EditCase:
     field: str
     label: str
-    opening: int | bool | None
+    opening: int | float | bool | None
     opening_view: dict
     static_edit: dict
     dynamic_edit: dict
-    draft: int | bool
+    draft: int | float | bool
     concurrent_edit: dict
-    corrected: int | bool
-    readings: Callable[[int | bool | None], dict[str, str]]
+    corrected: int | float | bool
+    readings: Callable[[int | float | bool | str | None], dict[str, str]]
     check_team_counts: bool = False
     after_reset: Callable | None = None
 
@@ -43,7 +43,7 @@ class WireCase:
     draft: str
     malformed: dict[str, str]
     corrected: str
-    fresh: tuple[str, int | bool]
+    fresh: tuple[str, int | float | bool]
 
 
 async def verify_seat(robot, configuration, directory, broker, port, packets, *, case: EditCase, wire_case: WireCase):
@@ -64,7 +64,9 @@ async def verify_seat(robot, configuration, directory, broker, port, packets, *,
         await receive(start, topic, lambda data: data == wire)
         steps.append({"injected": topic, "wire": wire})
 
-    async with limit_window(robot, configuration, directory, port) as window:
+    # Fit the whole dynamic card below the other workbench panels for the paired captures.
+    size = (1440, 1960) if case.field == "last_projectile_fire_rate" else None
+    async with limit_window(robot, configuration, directory, port, window_size=size) as window:
         await window.observe("waiting for identity", **waiting)
         async with console_service(port) as (url, command, state):
             await command("set_current_robot", robot_id=robot)
@@ -74,11 +76,19 @@ async def verify_seat(robot, configuration, directory, broker, port, packets, *,
 
                 async def check_opening(label):
                     await receive(len(packets), STATIC, lambda data: static_fields(data) == opening["robotStaticStatus"])
-                    wire = await receive(len(packets), DYNAMIC)
-                    require(dynamic_fields(wire) == opening["robotDynamicStatus"], f"{label}: wrong opening payload")
+                    # Check a complete 20-interval run at both openings, independently of browser speed.
+                    # Keep round transitions in the overall publisher timing check below.
+                    frames = await until_packets(packets, len(packets), DYNAMIC, lambda _: True,
+                                                 count=21, client_id=str(robot))
+                    wire = frames[0]["hex"]
+                    require(dynamic_fields(wire) == opening["robotDynamicStatus"]
+                            and all(row["hex"] == wire for row in frames), f"{label}: wrong opening payload")
+                    mean = (frames[-1]["at"] - frames[0]["at"]) / (len(frames) - 1)
+                    require(.095 <= mean <= .105, f"{label}: unexpected delivery period {mean}")
                     await browser(form, {case.label: case.opening, "read": True})
                     await window.observe(label, **case.opening_view)
-                    steps.append({"check": label, DYNAMIC: wire})
+                    steps.append({"check": label, DYNAMIC: wire, "openingFrames": len(frames),
+                                  "meanPeriodSeconds": mean})
 
                 await check_opening("opening")
                 if case.check_team_counts:
@@ -106,8 +116,10 @@ async def verify_seat(robot, configuration, directory, broker, port, packets, *,
                         order = order[4:] + order[:4]
                     health = dict(zip(saved["robotIds"], saved["globalUnitStatus"]["robot_health"], strict=True))
 
-                async def check_saved(label, value, **options):
-                    await browser(form, {case.label: value, **options})
+                async def check_saved(label, value, *, display=None, **options):
+                    shown = value if display is None else display
+                    await browser(form, {case.label: shown, **options})
+                    saved_at = len(packets)
                     if value is None:
                         dynamic.pop(case.field, None)
                     else:
@@ -117,7 +129,7 @@ async def verify_seat(robot, configuration, directory, broker, port, packets, *,
                     require(snapshot["robotStaticStatus"] == static, f"{label}: static snapshot changed")
                     wire = await receive(len(packets), DYNAMIC)
                     require(dynamic_fields(wire) == dynamic, f"{label}: unexpected dynamic payload {wire}")
-                    readings = case.readings(value)
+                    readings = case.readings(shown)
                     step = {"check": label, case.label: value, DYNAMIC: wire}
                     if case.field == "current_health":
                         if value is not None:
@@ -130,6 +142,12 @@ async def verify_seat(robot, configuration, directory, broker, port, packets, *,
                         readings["unitsSummary"] = rf"\b{robot}: {health[robot]}\s+·"
                         step["GlobalUnitStatus"] = units
                     await window.observe(label, **readings)
+                    if case.field == "last_projectile_fire_rate":
+                        if options.get("capture"):
+                            step["capture"] = await window.action("captureDynamic")
+                            output = window.evidence / f"rate-{options['capture']}.png"
+                            (window.evidence / "dynamic.png").rename(output)
+                        step["savedRange"] = [saved_at, len(packets)]
                     steps.append(step)
                     json_file(directory / "steps.json", steps)
 
@@ -150,6 +168,13 @@ async def verify_seat(robot, configuration, directory, broker, port, packets, *,
                         require("布尔值" in reply.get("error", ""), f"Missing boolean diagnostic: {reply}")
                         await check_saved(f"reject {bad!r}", None, read=True)
                     await check_saved("reject invalid option", None, invalid="2")
+                elif isinstance(case.draft, float):
+                    await check_saved("rounded decimal", 0.10000000149011612, display="0.1", decimal="1e-1")
+                    await check_saved("float32 minimum positive", 2.0 ** -149, display="1e-45")
+                    maximum, text = 3.4028234663852886e38, "3.4028235e+38"
+                    await check_saved("float32 maximum", maximum, display=text, capture="maximum")
+                    for bad in ("-1", "NaN", "Infinity", "1e-999", "1e-46", "3.5e38", "1_2"):
+                        await check_saved(f"reject {bad}", maximum, display=text, invalid=bad)
                 else:
                     await check_saved("uint32 maximum", 4294967295, capture="maximum")
                     for bad in ("-1", "1.5", "1e2", "4294967296", "abc"):
@@ -185,7 +210,7 @@ async def verify_seat(robot, configuration, directory, broker, port, packets, *,
                     require(len(team_intervals) >= 8 and .95 <= sum(team_intervals) / len(team_intervals) <= 1.05,
                             f"Unexpected 1 Hz timing: {team_intervals}")
                 dyn = intervals(packets[start:], DYNAMIC)
-                require(len(dyn) >= 20 and .095 <= sum(dyn) / len(dyn) <= .105, f"Unexpected 10 Hz timing: {dyn}")
+                require(len(dyn) >= 40 and .095 <= sum(dyn) / len(dyn) <= .105, f"Unexpected 10 Hz timing: {dyn}")
 
         check_closed(int(url.rsplit(":", 1)[-1]))
         await window.observe("stale after service stop", connectionValue="^订阅就绪$", dynamicSummary="数据已过期")
