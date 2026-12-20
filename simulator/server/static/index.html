@@ -5,13 +5,13 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>RoboMaster Simulation Server</title>
-    <link rel="stylesheet" href="style.css?v=20261221_performance_link">
+    <link rel="stylesheet" href="style.css?v=20261221_fire_rate">
     <script src="/vendor/socket.io.min.js" defer></script>
     <script src="/vendor/vue.min.js" defer></script>
     <script src="/map_geometry.js?v=20260809_01" defer></script>
     <script src="/rune_scenario.js?v=20261220_rune" defer></script>
     <script src="/performance_sample.js?v=20261221_performance" defer></script>
-    <script src="/app.js?v=20261221_performance" defer></script>
+    <script src="/app.js?v=20261221_fire_rate" defer></script>
 </head>
 
 <body>
@@ -102,23 +102,26 @@
                     </div>
                     <div class="score-control-card robot-status-card">
                         <h4>RobotDynamicStatus</h4>
-                        <p class="hint">只保存修改过的项。当前血量、缓冲能量、经验、单机计数和脱战倒计时填非负整数，留空表示省略。第 4 字段为保留位。</p>
+                        <p class="hint">只保存修改过的项。上一次弹丸射速可填非负小数，当前血量、缓冲能量、经验、单机计数和脱战倒计时填非负整数。这些读数留空表示省略。第 4 字段为保留位。</p>
                         <div class="control-line" v-for="field in robotDynamicFields" :key="field.key">
                             <label :for="dynamicFieldId(field.key)">{{ field.label }}</label>
-                            <select v-if="field.boolean" :id="dynamicFieldId(field.key)" :value="dynamicInput(field.key)"
+                            <select v-if="field.boolean" :id="dynamicFieldId(field.key)" :disabled="robotDynamicBusy" :value="dynamicInput(field.key)"
                                 @change="editDynamicField(field.key, $event.target.value)">
                                 <option value="">未填</option>
                                 <option value="0">否</option>
                                 <option value="1">是</option>
                             </select>
-                            <input v-else-if="field.optional" :id="dynamicFieldId(field.key)" type="text" inputmode="numeric"
+                            <input v-else-if="field.optional" :id="dynamicFieldId(field.key)" :disabled="robotDynamicBusy" type="text" :inputmode="field.float ? 'decimal' : 'numeric'"
                                 placeholder="省略字段" :value="dynamicInput(field.key)" @input="editDynamicField(field.key, $event.target.value)">
-                            <input v-else :id="dynamicFieldId(field.key)" type="number" min="0" :step="field.step || 1"
+                            <input v-else :id="dynamicFieldId(field.key)" :disabled="robotDynamicBusy" type="number" min="0" :step="field.step || 1"
                                 :value="dynamicInput(field.key)" @input="editDynamicField(field.key, $event.target.value)">
                         </div>
                         <p class="hint">已保存的当前血量　<strong id="robot-current-health-value">{{ robotDynamicStatus.current_health == null ? '—' : robotDynamicStatus.current_health + ' 点' }}</strong><br>
                             留空仅省略动态血量，全局血量保持原值。
                             <span v-if="robotDynamicStatus.current_health > 65535">此血量超出兼容 UDP 范围，相关旧报文暂停发送。</span>
+                        </p>
+                        <p class="hint">已保存的上一次弹丸射速　<strong id="robot-last-projectile-fire-rate-value">{{ float32Value(robotDynamicStatus.last_projectile_fire_rate) ?? '—' }}</strong><br>
+                            留空只省略动态射速，机器人卡片保留演示值。
                         </p>
                         <p class="hint">已保存的当前缓冲能量　<strong id="robot-current-buffer-energy-value">{{ robotDynamicStatus.current_buffer_energy == null ? '—' : robotDynamicStatus.current_buffer_energy + ' J' }}</strong></p>
                         <p class="hint">已保存的经验（修改不会自动升级）<br>
@@ -958,7 +961,9 @@
                                 <button @click="issueWarning(card.index, 1)">黄牌</button>
                                 <button @click="issueWarning(card.index, 3)">红牌</button>
                                 <button @click="triggerOverheat(card.index)">超热量</button>
-                                <button @click="triggerOverfire(card.index)">超射速</button>
+                                <button :key="'overfire-' + robotDynamicGeneration"
+                                    :disabled="!dynamicContextReady || teamFireRateEdits[card.index]?.pending"
+                                    @mousedown.prevent @click="triggerOverfire(card.index)">超射速</button>
                                 <button @click="triggerOverpower(card.index)">超功率</button>
                             </div>
                             <div class="details-control">
@@ -974,10 +979,13 @@
                                         @focus="startEditRobotDetail(card.index)"
                                         @blur="finishEditRobotDetail(card.index)"
                                         @input="setDetail(card.index)"></label>
-                                <label>射速: <input type="number" v-model.number="globalUnitStatus.robot_fire_rate[card.index]"
-                                        @focus="startEditRobotDetail(card.index)"
-                                        @blur="finishEditRobotDetail(card.index)"
-                                        @input="setDetail(card.index)"></label>
+                                <label>射速 <input type="text" inputmode="decimal" class="team-fire-rate"
+                                        :id="'team-fire-rate-' + card.robotId" :aria-label="getRobotLabel(card.robotId) + '详情射速'"
+                                        :disabled="!dynamicContextReady || teamFireRateEdits[card.index]?.pending"
+                                        :value="teamFireRateEdits[card.index]?.text ?? float32Value(globalUnitStatus.robot_fire_rate[card.index])"
+                                        @input="editTeamFireRate(card.index, $event.target.value)"
+                                        @keydown.enter.prevent="$event.target.blur()" @blur="saveTeamFireRate(card.index)"></label>
+                                <span v-if="teamFireRateEdits[card.index]?.error" class="team-fire-rate-error" role="alert">{{ teamFireRateEdits[card.index].error }}</span>
                                 <label>功率: <input type="number" v-model.number="globalUnitStatus.robot_power[card.index]"
                                         @focus="startEditRobotDetail(card.index)"
                                         @blur="finishEditRobotDetail(card.index)"
@@ -1016,7 +1024,9 @@
                                 <button @click="issueWarning(card.index, 2)">黄牌</button>
                                 <button @click="issueWarning(card.index, 3)">红牌</button>
                                 <button @click="triggerOverheat(card.index)">超热量</button>
-                                <button @click="triggerOverfire(card.index)">超射速</button>
+                                <button :key="'overfire-' + robotDynamicGeneration"
+                                    :disabled="!dynamicContextReady || teamFireRateEdits[card.index]?.pending"
+                                    @mousedown.prevent @click="triggerOverfire(card.index)">超射速</button>
                                 <button @click="triggerOverpower(card.index)">超功率</button>
                             </div>
                             <div class="details-control">
@@ -1032,10 +1042,13 @@
                                         @focus="startEditRobotDetail(card.index)"
                                         @blur="finishEditRobotDetail(card.index)"
                                         @input="setDetail(card.index)"></label>
-                                <label>射速: <input type="number" v-model.number="globalUnitStatus.robot_fire_rate[card.index]"
-                                        @focus="startEditRobotDetail(card.index)"
-                                        @blur="finishEditRobotDetail(card.index)"
-                                        @input="setDetail(card.index)"></label>
+                                <label>射速 <input type="text" inputmode="decimal" class="team-fire-rate"
+                                        :id="'team-fire-rate-' + card.robotId" :aria-label="getRobotLabel(card.robotId) + '详情射速'"
+                                        :disabled="!dynamicContextReady || teamFireRateEdits[card.index]?.pending"
+                                        :value="teamFireRateEdits[card.index]?.text ?? float32Value(globalUnitStatus.robot_fire_rate[card.index])"
+                                        @input="editTeamFireRate(card.index, $event.target.value)"
+                                        @keydown.enter.prevent="$event.target.blur()" @blur="saveTeamFireRate(card.index)"></label>
+                                <span v-if="teamFireRateEdits[card.index]?.error" class="team-fire-rate-error" role="alert">{{ teamFireRateEdits[card.index].error }}</span>
                                 <label>功率: <input type="number" v-model.number="globalUnitStatus.robot_power[card.index]"
                                         @focus="startEditRobotDetail(card.index)"
                                         @blur="finishEditRobotDetail(card.index)"

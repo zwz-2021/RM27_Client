@@ -24,7 +24,7 @@ import struct
 import threading
 import time
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Callable, Optional
 
 from google.protobuf.message import Message
 
@@ -138,6 +138,7 @@ class MQTTPublisher:
         self._seat_generation = 0
         self._connection_lock = threading.RLock()
         self._status_publish_lock = threading.Lock()
+        self._round_submitted = threading.Event()
         self._published_round = None
         self._round_status_receipt = None
         self._static_identity_receipt = None
@@ -736,18 +737,24 @@ class MQTTPublisher:
                 print(f"MQTTPublisher: 1Hz 发布错误 - {e}")
             self._stop_event.wait(1.0)
 
-    def _publish_dynamic_tick(self):
-        # The wire sample has no seat or round. Serialize it with seat changes
-        # and skip ticks until the broker confirms both prerequisites.
+    def _publish_dynamic_tick(self) -> Optional[Callable[[float], object]]:
+        """Publish a fresh anonymous sample, or return the prerequisite to wait on outside the lock."""
         with self._status_publish_lock, self._periodic_publish_log_scope():
             if (not self.connected or self._awaiting_replay or not self._last_game_status_ok
-                    or self._round_status_receipt is None or not self._round_status_receipt.is_published()
-                    or self._static_identity_receipt is None or not self._static_identity_receipt.is_published()):
-                return
+                    or self._round_status_receipt is None or self._static_identity_receipt is None):
+                return None
+            for receipt in (self._round_status_receipt, self._static_identity_receipt):
+                if not receipt.is_published():
+                    return receipt.wait_for_publish
             state = self.state_manager.get_state()
-            if (state["currentRobotId"] == self.current_robot_id
-                    and state["gameStatus"]["current_round"] == self._published_round):
+            if state["gameStatus"]["current_round"] != self._published_round:
+                # The 5 Hz worker submits under this same lock. Its notification
+                # cannot be lost between checking the round and beginning the wait.
+                self._round_submitted.clear()
+                return self._round_submitted.wait
+            if state["currentRobotId"] == self.current_robot_id:
                 self._publish_robot_dynamic_status(state)
+        return None
 
     def _publish_loop_10hz(self):
         """10Hz RobotDynamicStatus, table 2-1 of the fixed 2027 protocol."""
@@ -756,7 +763,13 @@ class MQTTPublisher:
         while self.running:
             try:
                 if self.connected:
-                    self._publish_dynamic_tick()
+                    wait_for_ready = self._publish_dynamic_tick()
+                    if wait_for_ready is not None:
+                        # A new round or PUBACK can arrive just after a tick.
+                        # Recheck with a fresh snapshot and never catch up in a burst.
+                        wait_for_ready(period)
+                        deadline = time.monotonic()
+                        continue
             except Exception as e:
                 print(f"MQTTPublisher: 10Hz 发布错误 - {e}")
             # Keep processing time and Windows timer jitter out of the next
@@ -943,6 +956,7 @@ class MQTTPublisher:
             if self._last_game_status_ok:
                 self._published_round = msg.current_round
                 self._round_status_receipt = result
+                self._round_submitted.set()
         return result
 
     def _publish_global_unit_status(self, state: dict):

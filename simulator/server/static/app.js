@@ -268,7 +268,7 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor || !window.performance
         robotDynamicFields: [
             { key: 'current_health', label: '当前血量', optional: true },
             { key: 'current_heat', label: '当前热量', step: 'any' },
-            { key: 'last_projectile_fire_rate', label: '上一次弹丸射速', step: '0.1' },
+            { key: 'last_projectile_fire_rate', label: '上一次弹丸射速', optional: true, float: true },
             { key: 'current_buffer_energy', label: '当前缓冲能量（J）', optional: true },
             { key: 'current_experience', label: '当前经验值', optional: true },
             { key: 'experience_for_upgrade', label: '距下级仍需经验', optional: true },
@@ -281,6 +281,7 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor || !window.performance
         ],
         robotDynamicStatus: {},
         robotDynamicEdits: {},
+        teamFireRateEdits: {},
         robotDynamicGeneration: null,
         robotDynamicBusy: false,
         robotDynamicFeedback: '',
@@ -1216,7 +1217,7 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor || !window.performance
         },
         mergeGlobalUnitStatusPreservingEdits(incomingStatus = {}) {
             const merged = Object.assign({}, this.globalUnitStatus, incomingStatus);
-            const detailKeys = ['robot_health', 'robot_bullets', 'robot_fire_rate', 'robot_level', 'robot_heat', 'robot_power'];
+            const detailKeys = ['robot_health', 'robot_bullets', 'robot_level', 'robot_heat', 'robot_power'];
 
             detailKeys.forEach((key) => {
                 if (!Array.isArray(merged[key])) {
@@ -1432,6 +1433,7 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor || !window.performance
         },
         resetDynamicEdits(feedback = '') {
             this.robotDynamicEdits = {};
+            this.teamFireRateEdits = {};
             this.robotDynamicBusy = false;
             this.robotDynamicFeedback = feedback;
         },
@@ -1440,6 +1442,7 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor || !window.performance
         },
         dynamicInput(key) {
             const saved = this.robotDynamicStatus[key];
+            if (key === 'last_projectile_fire_rate') return this.robotDynamicEdits[key] ?? this.float32Value(saved) ?? '';
             return this.robotDynamicEdits[key] ?? (typeof saved === 'boolean' ? Number(saved) : saved) ?? '';
         },
         savedDynamicFlag(key) {
@@ -1861,7 +1864,10 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor || !window.performance
         },
         robotStaticValue(key) {
             const value = this.robotStaticStatus[key];
-            if (key !== 'heat_cooldown_rate' || value == null) return value;
+            return key === 'heat_cooldown_rate' ? this.float32Value(value) : value;
+        },
+        float32Value(value) {
+            if (typeof value !== 'number') return value;
             // Show the shortest decimal that still gives the saved float32 sample.
             for (let digits = 1; digits <= 9; ++digits) {
                 const rounded = Number(value.toPrecision(digits));
@@ -1923,11 +1929,17 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor || !window.performance
             if (!this.canSendRobotDynamicStatus) return;
             const edits = { ...this.robotDynamicEdits };
             const fields = {};
-            for (const { key, label, optional, boolean, step } of this.robotDynamicFields) {
+            for (const { key, label, optional, boolean, float, step } of this.robotDynamicFields) {
                 if (!(key in edits)) continue;
                 const text = edits[key];
                 if (optional && text === '') {
                     fields[key] = null;
+                } else if (float) {
+                    if (key === 'last_projectile_fire_rate' && !this.validFireRate(text)) {
+                        this.robotDynamicFeedback = label + '必须是 float32 范围内的非负数，或留空以省略';
+                        return;
+                    }
+                    fields[key] = text;
                 } else if (boolean) {
                     if (text !== '0' && text !== '1') {
                         this.robotDynamicFeedback = label + '选项无效，请重新选择';
@@ -2408,18 +2420,46 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor || !window.performance
                 level: Number(this.globalUnitStatus.robot_level[index] ?? 1),
                 heat: 300,
                 power: Number(this.globalUnitStatus.robot_power[index] ?? 0),
-                fire_rate: Number(this.globalUnitStatus.robot_fire_rate[index] ?? 0),
                 bullets: Number(this.globalUnitStatus.robot_bullets[index] ?? 0)
             });
         },
+        validFireRate(text) {
+            // Check the original significand too, since Number('1e-999') is already zero.
+            const decimal = /^([0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/.exec(text);
+            if (!decimal) return false;
+            const rate = Math.fround(Number(text));
+            return Number.isFinite(rate) && (rate !== 0 || !/[1-9]/.test(decimal[1]));
+        },
         triggerOverfire(index) {
-            this.sendCommand('set_robot_detail', {
-                robot_id: index,
-                level: Number(this.globalUnitStatus.robot_level[index] ?? 1),
-                heat: Number(this.globalUnitStatus.robot_heat[index] ?? 0),
-                power: Number(this.globalUnitStatus.robot_power[index] ?? 0),
-                fire_rate: 40,
-                bullets: Number(this.globalUnitStatus.robot_bullets[index] ?? 0)
+            this.editTeamFireRate(index, '40');
+            this.saveTeamFireRate(index);
+        },
+        editTeamFireRate(index, text) {
+            this.$set(this.teamFireRateEdits, index, { text, pending: false, error: '' });
+        },
+        saveTeamFireRate(index) {
+            const draft = this.teamFireRateEdits[index];
+            if (!draft || draft.pending || !this.dynamicContextReady || !socket.connected) return;
+            if (!this.validFireRate(draft.text)) {
+                draft.error = draft.text === '' ? '请填写射速。要省略该项，请在动态状态中留空。'
+                    : '射速必须是 float32 范围内的非负数';
+                return;
+            }
+            draft.pending = true;
+            draft.error = '';
+            // A detail row also contains older readings for level, heat and power.
+            // Submit only this cell and discard its reply after editing or switching seats.
+            socket.volatile.timeout(5000).emit('referee_command', {
+                command: 'set_basic_robot_values', robot_index: index, fire_rate: draft.text,
+                expected_round: this.gameStatus.current_round, expected_generation: this.robotDynamicGeneration
+            }, (error, reply) => {
+                if (this.teamFireRateEdits[index] !== draft) return;
+                draft.pending = false;
+                if (error || !reply?.ok) {
+                    draft.error = error ? '保存超时，请核对射速后重试' : reply?.error || '射速未保存';
+                    return;
+                }
+                this.$delete(this.teamFireRateEdits, index);
             });
         },
         triggerOverpower(index) {
@@ -2428,7 +2468,6 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor || !window.performance
                 level: Number(this.globalUnitStatus.robot_level[index] ?? 1),
                 heat: Number(this.globalUnitStatus.robot_heat[index] ?? 0),
                 power: 150,
-                fire_rate: Number(this.globalUnitStatus.robot_fire_rate[index] ?? 0),
                 bullets: Number(this.globalUnitStatus.robot_bullets[index] ?? 0)
             });
         },
@@ -2590,7 +2629,6 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor || !window.performance
                 heat: this.globalUnitStatus.robot_heat[index],
                 hold_heat: Boolean(options.holdHeat),
                 power: this.globalUnitStatus.robot_power[index],
-                fire_rate: this.globalUnitStatus.robot_fire_rate[index],
                 bullets: this.globalUnitStatus.robot_bullets[index]
             });
         },
@@ -2878,9 +2916,11 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor || !window.performance
         }
     },
     computed: {
+        dynamicContextReady() {
+            return this.connected && this.robotDynamicGeneration != null && this.statusRobotId === this.currentRobotId;
+        },
         canSendRobotDynamicStatus() {
-            return this.connected && !this.robotDynamicBusy && this.robotDynamicGeneration != null
-                && this.statusRobotId === this.currentRobotId && Object.keys(this.robotDynamicEdits).length > 0;
+            return this.dynamicContextReady && !this.robotDynamicBusy && Object.keys(this.robotDynamicEdits).length > 0;
         },
         staticFormReady() {
             return this.connected && !this.robotStaticBusy && this.injuryFormGeneration != null

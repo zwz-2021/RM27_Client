@@ -737,6 +737,17 @@ button.active:hover {
     gap: 0.75rem;
 }
 
+.details-control .team-fire-rate {
+    width: 15ch;
+    max-width: 100%;
+}
+
+.team-fire-rate-error {
+    color: #ffb4aa;
+    overflow-wrap: anywhere;
+    font-size: 0.85rem;
+}
+
 .details-control input {
     width: 72px;
     background: #222;

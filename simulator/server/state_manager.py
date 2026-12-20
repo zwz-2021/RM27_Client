@@ -2072,6 +2072,10 @@ class StateManager:
 
     def set_basic_robot_values(self, robot_index, payload):
         """Manual protocol fixtures have no legacy death/respawn side effects."""
+        if "fire_rate" in payload and (type(robot_index) is not int
+                                       or type(payload.get("expected_round")) is not int
+                                       or type(payload.get("expected_generation")) is not int):
+            raise ValueError("请核对机器人和局次后重新编辑射速")
         index = int(robot_index)
         if not 0 <= index < len(self.robot_ids):
             raise ValueError("机器人索引不存在")
@@ -2088,7 +2092,13 @@ class StateManager:
             if not math.isfinite(value) or not 0 <= value <= 3.4028234663852886e38:
                 raise ValueError("热量必须是有限、非负的 float 数值")
             updates["robot_heat"] = value
+        if "fire_rate" in payload:
+            updates["robot_fire_rate"] = self._check_status_float32(payload["fire_rate"], "上一次弹丸射速")
         with self.lock:
+            if "fire_rate" in payload:
+                self._check_game_status_round_locked(payload["expected_round"])
+                if payload["expected_generation"] != self.life_form_generation:
+                    raise ValueError("局次或机器人已变化，请重新编辑射速")
             for key, value in updates.items():
                 self.global_unit_status[key][index] = value
             if "robot_heat" in updates:

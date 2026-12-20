@@ -89,6 +89,60 @@ class FireRateTest(unittest.TestCase):
         self.assertEqual(self.shared(), .125)
         self.assertEqual(self.state.get_robot_dynamic_status()[FIELD], .125)
 
+    def test_team_cell_rejects_bad_indices_and_expired_forms_before_writing(self):
+        def form():
+            context = self.context()
+            return dict(expected_round=context["expected_round"], expected_generation=context["expected_generation"],
+                        fire_rate="8.5", heat=25)
+
+        save = self.state.set_basic_robot_values
+        self.edit("3.75")
+        good = form()
+        before = self.snapshot()
+        for key in ("expected_round", "expected_generation"):
+            incomplete = good.copy()
+            incomplete.pop(key)
+            with self.assertRaises(ValueError):
+                save(self.index, incomplete)
+            for invalid in (None, True, 0.5, str(good[key]), good[key] + 1):
+                with self.assertRaises(ValueError):
+                    save(self.index, {**good, key: invalid})
+        for index in (-1, len(self.state.robot_ids), True, "1", 1.5, None):
+            with self.assertRaises(ValueError):
+                save(index, good)
+        for raw in (*BAD, None):
+            with self.assertRaises(ValueError):
+                save(self.index, {**good, "fire_rate": raw})
+        self.assertEqual(self.snapshot(), before)
+        for change in ("seat", "round", "reset"):
+            draft = form()
+            if change == "seat":
+                self.pub.select_robot(103)
+                self.pub.select_robot(3)
+            elif change == "round":
+                self.state.set_round_config(current_round=2)
+                self.state.set_round_config(current_round=1)
+            else:
+                self.state.reset_all()
+            before = self.snapshot()
+            with self.assertRaises(ValueError):
+                save(self.index, draft)
+            self.assertEqual(self.snapshot(), before)
+
+    def test_team_cell_can_update_another_seat_without_restoring_tag(self):
+        self.edit(None)
+        self.pub.select_robot(103)
+        self.edit(7.5)
+        selected = self.state.get_robot_dynamic_status()
+        ctx = self.context()
+        self.state.set_basic_robot_values(self.index, {
+            "expected_round": ctx["expected_round"], "expected_generation": ctx["expected_generation"],
+            "fire_rate": "0.1"})
+        self.assertEqual(self.shared(), 0.10000000149011612)
+        self.assertEqual(self.state.get_robot_dynamic_status(), selected)
+        self.pub.select_robot(3)
+        self.assertNotIn(FIELD, self.state.get_robot_dynamic_status())
+
     def test_invalid_input_rejects_whole_edit_in_both_paths(self):
         self.edit("12.5")
         original = self.snapshot()
@@ -148,6 +202,50 @@ class FireRateTest(unittest.TestCase):
                 for rid in self.state.robot_ids:
                     self.pub.select_robot(rid)
                     self.assertEqual(self.state.get_robot_dynamic_status()[FIELD], 0)
+
+    def test_round_notification_and_ack_wake_dynamic_worker_without_a_burst(self):
+        pub = self.pub
+        pub.connected = pub.running = True
+        messages, waiting = [], []
+        receipts = []
+
+        def publish(topic, raw, qos=1):
+            info = MQTTMessageInfo(len(receipts) + 1)
+            receipts.append(info)
+            if topic == "RobotDynamicStatus":
+                messages.append(RobotDynamicStatus.FromString(raw).last_projectile_fire_rate)
+            return info
+
+        pub._publish = publish
+        pub._publish_game_status(self.state.get_state())
+        pub.publish_robot_static_status()
+        for info in receipts:
+            info._set_as_published()
+        self.state.set_round_config(current_round=2)
+        self.edit(3.5)
+
+        def submit(timeout):
+            waiting.append(("round", timeout, pub._status_publish_lock.locked()))
+            if pub._status_publish_lock.locked():
+                raise RuntimeError("Round submission would block on the publisher lock")
+            with pub._status_publish_lock:
+                pub._publish_game_status(self.state.get_state())
+            return pub._round_submitted.is_set()
+
+        def acknowledge(info, timeout):
+            waiting.append(("ack", timeout, pub._status_publish_lock.locked()))
+            self.edit(7.25)
+            info._set_as_published()
+
+        with (patch.object(pub._round_submitted, "wait", side_effect=submit),
+              patch.object(MQTTMessageInfo, "wait_for_publish", acknowledge),
+              patch.object(pub._stop_event, "wait", return_value=True) as pause):
+            pub._publish_loop_10hz()
+        self.assertEqual(waiting, [("round", .1, False), ("ack", .1, False)])
+        self.assertTrue(pub._round_submitted.is_set())
+        self.assertEqual(messages, [7.25])
+        pause.assert_called_once()
+        self.assertGreater(pause.call_args.args[0], 0)
 
     def test_dynamic_tick_waits_for_current_round_and_identity_without_blocking(self):
         sent = []
