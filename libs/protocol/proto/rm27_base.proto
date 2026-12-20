@@ -4,6 +4,11 @@ syntax = "proto3";
 // Package is an internal code namespace; MQTT topic and payload have no wrapper.
 package rm27.wire;
 
+// 2.2.2, PDF 53. Terminal to robot via the video link (0x0311).
+message CustomControl {
+  optional bytes data = 1;  // Up to 60 bytes of opaque data, excluding protobuf framing.
+}
+
 message GameStatus {
   optional uint32 current_round = 1;
   optional uint32 total_rounds = 2;

@@ -32,6 +32,18 @@ struct EncodeResult {
 DecodeResult decode(const QString &topic, const QByteArray &payload);
 EncodeResult encode(const domain::BasicMessage &message);
 
+// §2.2.2. Offline wire contract only. Absence is distinct from an explicit empty block.
+inline constexpr TopicContract customControlContract{"CustomControl", 75, 1};
+inline constexpr qsizetype customControlMaxDataBytes = 60;
+
+struct CustomControlDecodeResult {
+    std::optional<QByteArray> data;
+    QString error;
+};
+
+EncodeResult encodeCustomControl(const std::optional<QByteArray> &data);
+CustomControlDecodeResult decodeCustomControl(const QByteArray &payload);
+
 // Triggered uplink, 10 Hz maximum. Kept out of the downlink contract table.
 inline constexpr TopicContract runeActivateCommandContract{"RuneActivateCommand", 10, 1};
 

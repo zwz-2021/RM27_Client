@@ -468,6 +468,11 @@ QString validate(const domain::BasicMessage &message)
     }, message);
 }
 
+QString customControlLengthError()
+{
+    return QStringLiteral("CustomControl.data 不得超过 %1 字节。").arg(customControlMaxDataBytes);
+}
+
 bool fitsVarintField(std::uint64_t value, google::protobuf::FieldDescriptor::Type type)
 {
     using Field = google::protobuf::FieldDescriptor;
@@ -540,6 +545,15 @@ QString validateWireFields(QByteArrayView payload, const google::protobuf::Descr
             continue;
         }
         // Check each occurrence, including values that a later field replaces.
+        if (&message == wire::CustomControl::descriptor()) {
+            if (wireType != WireFormatLite::WIRETYPE_LENGTH_DELIMITED)
+                return QStringLiteral("CustomControl.data 应为字节字段。");
+            int size = 0;
+            if (!readLength(size)) return malformed();
+            if (size > customControlMaxDataBytes) return customControlLengthError();
+            if (!input.Skip(size)) return malformed();
+            continue;
+        }
         if (descriptor->type() == google::protobuf::FieldDescriptor::TYPE_FLOAT) {
             std::uint32_t bits = 0;
             if (wireType != WireFormatLite::WIRETYPE_FIXED32
@@ -614,6 +628,34 @@ DecodeResult parse(const QByteArray &payload)
     return {std::move(result), {}};
 }
 } // namespace
+
+EncodeResult encodeCustomControl(const std::optional<QByteArray> &data)
+{
+    wire::CustomControl request;
+    if (data) {
+        if (data->size() > customControlMaxDataBytes) return {{}, {}, customControlLengthError()};
+        request.set_data(data->constData(), static_cast<std::size_t>(data->size()));
+    }
+    std::string bytes;
+    if (!request.SerializeToString(&bytes))
+        return {{}, {}, QStringLiteral("CustomControl Protobuf 编码失败。")};
+    return {QString::fromLatin1(customControlContract.name), QByteArray::fromStdString(bytes), {}};
+}
+
+CustomControlDecodeResult decodeCustomControl(const QByteArray &payload)
+{
+    if (payload.size() > maxLocalPayloadBytes)
+        return {std::nullopt, QStringLiteral("负载超过本地 1 MiB 防护上限。")};
+    using Request = wire::CustomControl;
+    const auto error = validateWireFields(payload, *Request::descriptor(),
+        Request::kDataFieldNumber, Request::kDataFieldNumber);
+    if (!error.isEmpty()) return {std::nullopt, error};
+    Request request;
+    if (!request.ParseFromArray(payload.constData(), static_cast<int>(payload.size())))
+        return {std::nullopt, QStringLiteral("CustomControl Protobuf 负载不完整或格式错误。")};
+    if (!request.has_data()) return {std::nullopt, {}};
+    return {QByteArray::fromStdString(request.data()), {}};
+}
 
 EncodeResult encodeRuneActivateCommand()
 {

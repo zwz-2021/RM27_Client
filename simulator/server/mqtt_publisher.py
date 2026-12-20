@@ -43,6 +43,7 @@ if TYPE_CHECKING:
 # Preserved RM26 protocol messages; no external sim/ import or sys.path mutation.
 from ..protocol import robomaster_pb2 as pb
 from ..protocol import rm27_base_pb2 as base_pb
+from .custom_control import decode_custom_control
 from .performance_sync import INFANTRY_IDS, encode_performance_sample
 from .rune_activate_command import encode_rune_activate_command
 from .rune_result import rune_sync_fields, validate_rune_result
@@ -236,6 +237,16 @@ class MQTTPublisher:
 
     def _on_message(self, client, userdata, msg):
         """消息接收回调 - 处理客户端发来的控制指令"""
+        if msg.topic == "CustomControl":
+            # Only inspect the desktop payload. No controller interpretation or robot action.
+            try:
+                data = decode_custom_control(msg.payload)
+            except ValueError as exc:
+                print(f"MQTTPublisher: 拒绝 CustomControl，{exc}")
+            else:
+                detail = "未提供 data" if data is None else f"data 为 {len(data)} 字节"
+                print(f"MQTTPublisher: CustomControl 格式通过，{detail}")
+            return
         if msg.topic == "RuneActivateCommand":
             try:
                 self._receive_rune_request(client, msg)
@@ -250,7 +261,6 @@ class MQTTPublisher:
 
         if topic not in {
             "KeyboardMouseControl",
-            "CustomControl",
             "MapClickInfoNotify",
             "AssemblyCommand",
             "RobotPerformanceSelectionCommand",
@@ -281,17 +291,6 @@ class MQTTPublisher:
                 )
             except Exception as e:
                 print(f"MQTTPublisher: KeyboardMouseControl parse error - {e}")
-            return
-
-        if topic == "CustomControl":
-            try:
-                custom = pb.CustomControl()
-                custom.ParseFromString(payload)
-                print(
-                    f"MQTTPublisher: CustomControl {len(custom.data)} bytes"
-                )
-            except Exception as e:
-                print(f"MQTTPublisher: CustomControl parse error - {e}")
             return
 
         if topic == "MapClickInfoNotify":
