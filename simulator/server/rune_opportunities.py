@@ -4,7 +4,8 @@ from bisect import bisect_right
 from typing import Self
 
 
-_GRANTS = {1: (0, 90), 2: (180, 255, 330)}
+LARGE_RUNE_START = 180
+_GRANTS = {1: (0, 90), 2: (LARGE_RUNE_START, 255, 330)}
 _BATTLE_END = 420
 
 
@@ -33,7 +34,11 @@ class RuneOpportunities:
     def rune_type(self) -> int | None:
         if self._round_id is None:
             return None
-        return 1 if self._elapsed < _GRANTS[2][0] else 2
+        return 1 if self._elapsed < LARGE_RUNE_START else 2
+
+    @property
+    def elapsed(self) -> int | None:
+        return self._elapsed if self._round_id is not None else None
 
     def advance(self, round_id: int, elapsed: int) -> None:
         """Use battle elapsed seconds, never arrival time or a countdown."""
@@ -56,13 +61,16 @@ class RuneOpportunities:
             return None
         return bisect_right(_GRANTS[current], self._elapsed) - self._used[team]
 
-    def consume(self, team: str, rune_type: int, expected_round: int) -> bool:
-        """Debit once after the caller has checked all other start conditions."""
+    def matches(self, rune_type: int, expected_round: int) -> bool:
         _check_round(expected_round)
         if type(rune_type) is not int or rune_type not in _GRANTS:
             raise ValueError("机关类型须为 1 或 2")
+        return expected_round == self._round_id and rune_type == self.rune_type
+
+    def consume(self, team: str, rune_type: int, expected_round: int) -> bool:
+        """Debit once after the caller has checked all other start conditions."""
         remaining = self.remaining(team)
-        if expected_round != self._round_id or rune_type != self.rune_type or not remaining:
+        if not self.matches(rune_type, expected_round) or not remaining:
             return False
         self._used[team] += 1
         return True
