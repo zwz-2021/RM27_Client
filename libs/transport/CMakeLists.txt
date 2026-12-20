@@ -16,6 +16,11 @@ target_compile_definitions(rm27_transport PRIVATE PAHO_MQTT_STATIC=1)
 
 if(BUILD_TESTING)
     find_package(Qt6 REQUIRED COMPONENTS Test)
+    add_executable(RM27_HeavyControlMqttCheck ../../tests/HeavyControlMqttCheck.cpp
+        LocalHeavyControlSession.cpp LocalHeavyControlSession.h)
+    target_link_libraries(RM27_HeavyControlMqttCheck PRIVATE rm27_transport)
+    set_target_properties(RM27_HeavyControlMqttCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
     add_executable(RM27_UdpVideoCheck ../../tests/UdpVideoCheck.cpp)
     target_link_libraries(RM27_UdpVideoCheck PRIVATE rm27_transport Qt6::Network Qt6::Test)
     set_target_properties(RM27_UdpVideoCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

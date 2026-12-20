@@ -5,6 +5,7 @@
 #include <MQTTAsync.h>
 #include <QHostAddress>
 #include <QHostInfo>
+#include <QPointer>
 #include <QThread>
 #include <algorithm>
 #include <array>
@@ -63,6 +64,8 @@ struct MqttDataSource::Context {
     using Mailbox = std::array<std::vector<Pending>, topics.size()>;
     Mailbox mailbox;
     quint64 arrival = 0;
+    std::size_t pendingControlState = 0;
+    bool controlInFlight = false;
     std::array<Subscription, topics.size()> subscriptions;
     QString failure;
     QString diagnostic;
@@ -74,6 +77,29 @@ struct MqttDataSource::Context {
             topicIndices.push_back(i);
             subscriptions[i] = {this, i};
         }
+    }
+
+    static bool affectsControl(std::size_t index)
+    {
+        const auto *name = topics[index].name;
+        return std::strcmp(name, "GameStatus") == 0 || std::strcmp(name, "RobotStaticStatus") == 0;
+    }
+
+    static void controlSent(void *data, MQTTAsync_successData *)
+    {
+        auto &self = *static_cast<Context *>(data);
+        std::lock_guard lock(self.mutex);
+        self.controlInFlight = false; // QoS 0 has no broker acknowledgement.
+    }
+
+    static void controlFailed(void *data, MQTTAsync_failureData *response)
+    {
+        auto &self = *static_cast<Context *>(data);
+        std::lock_guard lock(self.mutex);
+        self.controlInFlight = false;
+        if (self.accepting)
+            self.diagnostic = QStringLiteral("自定义控制数据发送失败：%1")
+                .arg(codeText(response ? response->code : MQTTASYNC_FAILURE));
     }
 
     static void connectedCallback(void *data, MQTTAsync_successData *)
@@ -156,6 +182,7 @@ struct MqttDataSource::Context {
             pending.payload = QByteArray(data, message.payloadlen);
         }
         queue.push_back(std::move(pending));
+        if (affectsControl(index)) ++pendingControlState;
     }
 
     static int messageArrived(void *data, char *name, int nameLength, MQTTAsync_message *message)
@@ -305,6 +332,7 @@ void MqttDataSource::subscribe()
 void MqttDataSource::drain()
 {
     if (!active_ || !context_) return;
+    const QPointer<MqttDataSource> alive(this);
     const auto generation = generation_;
     QString failure, diagnostic;
     bool connected = false, allAccepted = true;
@@ -320,14 +348,14 @@ void MqttDataSource::drain()
     }
     if (!failure.isEmpty()) { fail(failure); return; }
     if (!diagnostic.isEmpty()) emit diagnosticReceived(diagnostic);
-    if (!active_ || generation != generation_) return;
+    if (!alive || !active_ || generation != generation_) return;
     if (connected && !subscribing_) { subscribe(); return; }
     if (!ready_ && allAccepted) {
         ready_ = true;
         nextRetryMs_ = initialRetryMs;
         emit connectionChanged(domain::ConnectionState::Connected,
             QStringLiteral("%1 类消息订阅就绪（QoS≤1）；收到报文后显示数据。").arg(context_->topicIndices.size()));
-        if (!active_ || generation != generation_) return;
+        if (!alive || !active_ || generation != generation_) return;
     }
     if (!ready_ && phaseClock_.elapsed() >= timeoutMs_) {
         fail(subscribing_ ? QStringLiteral("MQTT 订阅确认超时，请检查 Broker 权限。")
@@ -344,21 +372,67 @@ void MqttDataSource::drain()
         return left.second.arrival < right.second.arrival;
     });
     for (const auto &[i, pending] : packets) {
-        if (!active_ || generation != generation_) return;
+        if (!alive || !active_ || generation != generation_) return;
         const auto age = [&pending] {
             return std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - pending.receivedAt).count();
         };
         if (const auto *message = std::get_if<domain::BasicMessage>(&pending.payload)) {
             emit basicMessageReceived(*message, age());
-            continue;
+        } else {
+            const auto decoded = protocol::decode(QString::fromLatin1(topics[i].name),
+                                                  std::get<QByteArray>(pending.payload));
+            if (decoded.message) emit basicMessageReceived(*decoded.message, age());
+            else emit diagnosticReceived(QStringLiteral("已丢弃 %1 坏包：%2")
+                .arg(QString::fromLatin1(topics[i].name), decoded.error));
         }
-        const auto decoded = protocol::decode(QString::fromLatin1(topics[i].name),
-                                              std::get<QByteArray>(pending.payload));
-        if (decoded.message) emit basicMessageReceived(*decoded.message, age());
-        else emit diagnosticReceived(QStringLiteral("已丢弃 %1 坏包：%2")
-            .arg(QString::fromLatin1(topics[i].name), decoded.error));
+        // Count through synchronous observers, including packets already moved
+        // out of the mailbox. A callback may stop and replace this connection.
+        if (Context::affectsControl(i)) {
+            if (!alive || !active_ || generation != generation_) return;
+            std::lock_guard lock(context_->mutex);
+            --context_->pendingControlState;
+        }
     }
+}
+
+QString MqttDataSource::submitLocalHeavyControl(int sessionRobotId, const QByteArray &data)
+{
+    Q_ASSERT(QThread::currentThread() == thread());
+    const auto identity = domain::identifyRobot(static_cast<std::uint32_t>(robotId_));
+    if (host_ != QStringLiteral("127.0.0.1") || port_ < 1 || port_ > 65535
+        || seat_ != domain::OperatorSeat::Heavy || sessionRobotId != robotId_
+        || !identity || identity->role != domain::RobotRole::Heavy)
+        return QStringLiteral("仅允许本机隔离联测的匹配重装席位。");
+    if (!active_ || !ready_ || !client_ || !context_)
+        return QStringLiteral("当前 MQTT 连接尚未就绪。");
+
+    const auto packet = protocol::encodeCustomControl(data);
+    if (!packet.error.isEmpty()) return packet.error;
+    {
+        std::lock_guard lock(context_->mutex);
+        if (!context_->accepting || !context_->connected || !context_->failure.isEmpty())
+            return QStringLiteral("当前 MQTT 连接已失效。");
+        if (context_->pendingControlState)
+            return QStringLiteral("请等待本次身份或比赛状态处理完成。");
+        if (context_->controlInFlight)
+            return QStringLiteral("上一份自定义控制数据仍在传输中。");
+        context_->controlInFlight = true;
+    }
+
+    // Paho copies the bytes on submission. No offline queue or retained value.
+    // Never hold the callback mutex while entering the Paho API.
+    MQTTAsync_responseOptions options = MQTTAsync_responseOptions_initializer;
+    options.context = context_.get();
+    options.onSuccess = &Context::controlSent;
+    options.onFailure = &Context::controlFailed;
+    const auto topic = packet.topic.toUtf8();
+    const int result = MQTTAsync_send(client_, topic.constData(), static_cast<int>(packet.payload.size()),
+                                      packet.payload.constData(), 0, 0, &options);
+    if (result == MQTTASYNC_SUCCESS) return {};
+    std::lock_guard lock(context_->mutex);
+    context_->controlInFlight = false;
+    return QStringLiteral("无法提交自定义控制数据：%1").arg(codeText(result));
 }
 
 void MqttDataSource::releaseAttempt()

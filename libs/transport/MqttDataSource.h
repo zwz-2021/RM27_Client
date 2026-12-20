@@ -24,6 +24,10 @@ public:
     void stop() override;
 
 private:
+    // Only the isolated loopback composition can submit scheduled samples.
+    friend class LocalHeavyControlSession;
+    QString submitLocalHeavyControl(int sessionRobotId, const QByteArray &data);
+
     struct Context;
     void beginAttempt();
     void connectAddress(const QString &address);
