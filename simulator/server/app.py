@@ -279,6 +279,13 @@ def create_app(args):
             state_manager.log("WebConsole", str(error), type="error")
             return {"ok": False, "error": str(error)}
 
+    # Local console edits share the same form. Each setter checks its own seat and revision.
+    sample_commands = {
+        "set_performance_sample": ("性能同步", "performanceGeneration", state_manager.set_performance_sample),
+        "set_sentry_status_sample": ("哨兵姿态", "sentryStatusGeneration", state_manager.set_sentry_status_sample),
+        "set_dart_status_sample": ("飞镖状态", "dartStatusGeneration", state_manager.set_dart_status_sample),
+    }
+
     async def _apply_referee_command(sid, data):
         """
         处理来自 Web 控制台的裁判指令
@@ -514,11 +521,12 @@ def create_app(args):
             # for the console, so repeated clicks cannot exceed the frequency.
         elif cmd == "set_robot_module_publishing":
             state_manager.set_robot_module_publishing(data.get("enabled"))
-        elif cmd == "set_performance_sample":
+        elif isinstance(cmd, str) and cmd in sample_commands:
+            label, generation_key, save = sample_commands[cmd]
             # Only an explicit null clears the sample. {} is a configured empty report.
             if data.keys() != {"command", "sample", "expected_robot_id", "expected_round", "expected_generation"}:
-                raise ValueError("性能同步请求字段不完整或含多余字段，请核对后重试")
-            details["performanceGeneration"] = state_manager.set_performance_sample(
+                raise ValueError(f"{label}请求字段不完整或含多余字段，请核对后重试")
+            details[generation_key] = save(
                 data["sample"], expected_robot_id=data["expected_robot_id"],
                 expected_round=data["expected_round"], expected_generation=data["expected_generation"],
             )
@@ -529,13 +537,6 @@ def create_app(args):
                 sentry_control=data.get("sentry_control", 0),
             )
 
-        elif cmd == "set_sentry_status_sample":
-            if data.keys() != {"command", "sample", "expected_robot_id", "expected_round", "expected_generation"}:
-                raise ValueError("哨兵姿态请求字段不完整或含多余字段，请核对后重试")
-            details["sentryStatusGeneration"] = state_manager.set_sentry_status_sample(
-                data["sample"], expected_robot_id=data["expected_robot_id"],
-                expected_round=data["expected_round"], expected_generation=data["expected_generation"],
-            )
         elif cmd == "set_sentry_status_sync":
             state_manager.set_sentry_status_sync(
                 posture_id=data.get("posture_id", 0),
