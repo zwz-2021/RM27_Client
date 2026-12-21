@@ -58,6 +58,7 @@ struct BasicState {
     BasicSample<RobotPerformanceSelectionSync> performanceSelection;
     BasicSample<SentryStatusSync> sentryStatus;
     SentryResultReadings sentryResults;
+    BasicSample<DartSelectTargetStatusSync> dartStatus;
     BasicSample<RuneReading> rune;
     BasicSample<EventData> event;
     std::optional<Elimination> lastElimination;
@@ -72,6 +73,14 @@ struct BasicState {
     std::optional<EventData> lastBaseEvent;
     std::optional<RuneSize> lastActivatedRune;
     std::optional<LargeRuneResult> lastLargeRuneResult;
+
+    bool clearCommanderReadings()
+    {
+        bool changed = sentryStatus.clear();
+        changed |= sentryResults.clear();
+        changed |= dartStatus.clear();
+        return changed;
+    }
 
     void appendEvent(const EventData &notification)
     {

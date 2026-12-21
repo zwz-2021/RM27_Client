@@ -34,6 +34,11 @@ inline bool receivesSentryCtrlResult(OperatorSeat seat, int robotId)
     return isCommanderSeat(seat, robotId);
 }
 
+inline bool receivesDartStatus(OperatorSeat seat, int robotId)
+{
+    return isCommanderSeat(seat, robotId);
+}
+
 inline bool receivesRuneStatus(OperatorSeat seat, int robotId)
 {
     return isInfantryFieldSeat(seat, robotId);
