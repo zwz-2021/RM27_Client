@@ -252,6 +252,10 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
     bool readingsChanged = identityReady ? refreshRune(basicState_, elapsed) : rune.clear();
     readingsChanged |= identityReady ? refreshAge(selection, elapsed, slowSampleMs) : selection.clear();
     readingsChanged |= identityReady ? refreshAge(sentry, elapsed, slowSampleMs) : sentry.clear();
+    // A queued message can detect the expired commander identity before the
+    // timer. Report that reason in the same update that drops the posture.
+    if (!identityReady && receivesSentryStatus())
+        readingsChanged |= refreshAge(basicState_.robotStatic, elapsed, slowSampleMs);
     if (const auto *sample = std::get_if<domain::RobotPerformanceSelectionSync>(&message)) {
         const bool accepted = identityReady && receivesPerformanceSelection();
         // A complete report can omit all three fields. Never merge it with

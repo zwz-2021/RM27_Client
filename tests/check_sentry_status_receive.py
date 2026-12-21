@@ -53,6 +53,7 @@ def check_packets(rows, robot, wanted, sent):
 def check_sample(row, expected, *, eligible=True, stale=False):
     present = expected is not None
     value = row["sentryStatus"]
+    require(row["sentryVisible"] == eligible, "sentry panel visibility disagrees with seat")
     require(value == expected and (not present or all(type(v) is type(expected[k]) for k, v in value.items()))
             and (TOPIC in row["topics"]) == present == (row["sentryAt"] is not None)
             and (TOPIC in row["staleTopics"]) == stale, f"wrong posture at {row['elapsedMs']} ms: {value}")

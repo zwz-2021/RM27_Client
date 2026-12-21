@@ -200,6 +200,9 @@ ClientViewModel::ClientViewModel(application::ClientSession &session,
     connect(this, &ClientViewModel::basicStateChanged, this, &ClientViewModel::refreshPerformanceReading);
     connect(this, &ClientViewModel::identityChanged, this, &ClientViewModel::refreshPerformanceReading);
     refreshPerformanceReading();
+    connect(this, &ClientViewModel::basicStateChanged, this, &ClientViewModel::refreshSentryReading);
+    connect(this, &ClientViewModel::identityChanged, this, &ClientViewModel::refreshSentryReading);
+    refreshSentryReading();
     connect(this, &ClientViewModel::basicStateChanged, this, &ClientViewModel::refreshRuneReading);
     connect(this, &ClientViewModel::identityChanged, this, &ClientViewModel::refreshRuneReading);
     refreshRuneReading();
@@ -889,6 +892,48 @@ void ClientViewModel::refreshPerformanceReading()
     if (next == performanceReading_) return;
     performanceReading_ = std::move(next);
     emit performanceReadingChanged();
+}
+
+void ClientViewModel::refreshSentryReading()
+{
+    QVariantMap next;
+    if (commanderSeat() && session_.receivesSentryStatus()) {
+        const auto &state = session_.basicState();
+        const auto &sample = state.sentryStatus;
+        const bool rejected = session_.identityRejected();
+        auto freshness = status(sample);
+        if (rejected)
+            freshness = session_.rejectedRobotId() ? QStringLiteral("身份不符") : QStringLiteral("缺少编号");
+        else if (state.robotStatic.stale)
+            freshness = QStringLiteral("身份已过期");
+
+        // Expired values stay in the session for diagnostics, never as current readings.
+        const auto *raw = fresh(sample);
+        auto posture = missing;
+        if (raw) {
+            if (const auto known = raw->posture()) {
+                switch (*known) {
+                case domain::SentryPosture::Attack: posture = QStringLiteral("进攻"); break;
+                case domain::SentryPosture::Defense: posture = QStringLiteral("防御"); break;
+                case domain::SentryPosture::Movement: posture = QStringLiteral("移动"); break;
+                }
+            } else {
+                posture = raw->posture_id ? QStringLiteral("未知值 %1").arg(*raw->posture_id)
+                                          : QStringLiteral("未提供");
+            }
+        }
+        const auto flag = [](const std::optional<bool> &value) {
+            return value ? number(value) : QStringLiteral("未提供");
+        };
+        next = {{QStringLiteral("freshness"), freshness},
+                {QStringLiteral("attention"), rejected || state.robotStatic.stale || sample.stale},
+                {QStringLiteral("posture"), posture},
+                {QStringLiteral("weakened"), raw ? flag(raw->is_weakened) : missing},
+                {QStringLiteral("powered"), raw ? flag(raw->is_powered) : missing}};
+    }
+    if (next == sentryReading_) return;
+    sentryReading_ = std::move(next);
+    emit sentryReadingChanged();
 }
 
 void ClientViewModel::refreshRuneReading()

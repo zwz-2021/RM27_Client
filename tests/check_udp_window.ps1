@@ -30,6 +30,14 @@ function Write-CachedSnapshot([string]$Action) {
         $id = $element.Cached.AutomationId
         if ($id) {
             $key = $id.Split('.')[-1]
+            if ($Action -eq 'sentrySnapshot') {
+                if ($key -in @('connectionValue', 'identityValue', 'gameSummary', 'diagnosticLabel',
+                               'sentryFreshness', 'sentryPosture', 'sentryWeakened', 'sentryPowered',
+                               'SentryStatusSyncStatus')) {
+                    $view[$key] = $element.Cached.Name
+                }
+                continue
+            }
             if ($Action -eq 'performanceSnapshot') {
                 if ($key -in @('connectionValue', 'identityValue', 'gameSummary', 'staticSummary', 'healthValue',
                                'performanceFreshness', 'performanceChassis', 'performanceShooter',
@@ -50,7 +58,7 @@ function Write-WindowSnapshot {
     $view = @{}
     $controls = Get-Controls
     foreach ($id in @('connectionValue', 'seatLabel', 'sourceDescription', 'heavyControlLabel', 'actionFeedbackLabel', 'identityValue', 'runeFreshness', 'runeStatus', 'runeArms', 'runeAverage', 'RuneStatusSyncStatus', 'RobotPerformanceSelectionSyncStatus',
-                       'SentryStatusSyncStatus',
+                       'SentryStatusSyncStatus', 'sentryFreshness', 'sentryPosture', 'sentryWeakened', 'sentryPowered',
                        'performanceFreshness', 'performanceChassis', 'performanceShooter', 'healthValue', 'dynamicSummary', 'staticSummary', 'unitsSummary', 'gameSummary',
                        'udpBindingLabel', 'udpCountersLabel', 'udpHeaderLabel', 'udpPacketAgeLabel', 'udpPacketRateLabel',
                        'udpFrameRateLabel', 'udpAssemblyLabel', 'udpLastFrameLabel', 'videoDecodeLabel', 'videoDecodeRateLabel',
@@ -122,7 +130,7 @@ namespace RM27 {
                 [void][RM27.WorkbenchKeys]::SendMessage($client.MainWindowHandle, 0x101, [IntPtr]0x75, [IntPtr]0)
                 [Console]::WriteLine('{"invoked":true}')
             }
-            { $_ -in @('snapshot', 'runeSnapshot', 'performanceSnapshot') } {
+            { $_ -in @('snapshot', 'runeSnapshot', 'performanceSnapshot', 'sentrySnapshot') } {
                 $reading = [Diagnostics.Stopwatch]::StartNew()
                 while ($true) {
                     try {

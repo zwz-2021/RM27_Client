@@ -1,4 +1,4 @@
-"""AT-029/048/060. Measure text and actual captures on the Qt workbench."""
+"""AT-029/048/049/060. Measure text and actual captures on the Qt workbench."""
 import asyncio
 from itertools import combinations
 from math import isclose
@@ -42,17 +42,17 @@ async def capture(qt, panel, scale, size, expected, captions):
     return {"size": size, "image": f"{qt.output.name}.{row['commandSeq']}.png"}
 
 
-async def verify_scales(exe, folder, panel, feed, exercise):
+async def verify_scales(exe, folder, panel, feed, exercise, *, seat="infantry", robots=(3, 103)):
     # QT_SCALE_FACTOR multiplies the desktop scale. Measure it in the same
     # Qt window first, then check the effective scale of every captured image.
     key = panel + "Layout"
     with patch.dict(os.environ, QT_SCALE_FACTOR="1"):
-        async with feed(folder, 3, "native") as (port, _):
-            with QtProbe(exe, folder, "native", port, 3, seat="infantry", timeout_ms=4000) as qt:
+        async with feed(folder, robots[0], "native") as (port, _):
+            with QtProbe(exe, folder, "native", port, robots[0], seat=seat, timeout_ms=4000) as qt:
                 await asyncio.to_thread(qt.wait, lambda r: r["subscriptionsReady"], "ready")
                 row = await asyncio.to_thread(qt.perform, "grab-" + panel, lambda r: key in r, "desktop scale")
                 native = row[key]["scale"]
-    for robot in (3, 103):
+    for robot in robots:
         for scale in (1, 1.25, 1.5):
             with patch.dict(os.environ, QT_SCALE_FACTOR=str(scale / native)):
                 captures = await exercise(exe, folder, robot, scale)

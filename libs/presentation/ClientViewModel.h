@@ -86,6 +86,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString baseEventStatus READ baseEventStatus NOTIFY basicStateChanged)
     Q_PROPERTY(QString baseEventSummary READ baseEventSummary NOTIFY basicStateChanged)
     Q_PROPERTY(QVariantMap performanceReading READ performanceReading NOTIFY performanceReadingChanged)
+    Q_PROPERTY(QVariantMap sentryReading READ sentryReading NOTIFY sentryReadingChanged)
     Q_PROPERTY(QVariantMap runeReading READ runeReading NOTIFY runeReadingChanged)
     Q_PROPERTY(QString runeEventStatus READ runeEventStatus NOTIFY basicStateChanged)
     Q_PROPERTY(QString runeEventSummary READ runeEventSummary NOTIFY basicStateChanged)
@@ -184,6 +185,7 @@ public:
     QString baseEventStatus() const;
     QString baseEventSummary() const;
     QVariantMap performanceReading() const { return performanceReading_; }
+    QVariantMap sentryReading() const { return sentryReading_; }
     QVariantMap runeReading() const { return runeReading_; }
     QString runeEventStatus() const;
     QString runeEventSummary() const;
@@ -216,6 +218,7 @@ signals:
     void stateChanged();
     void snapshotChanged();
     void performanceReadingChanged();
+    void sentryReadingChanged();
     void runeReadingChanged();
     void topicStatesChanged();
     void basicStateChanged();
@@ -236,11 +239,13 @@ signals:
 private:
     void refreshHeavyControl();
     void refreshPerformanceReading();
+    void refreshSentryReading();
     void refreshRuneReading();
     QVariantList buildSelfCheckRows() const;
     void refreshSelfCheck();
     application::ClientSession &session_;
     QVariantMap performanceReading_;
+    QVariantMap sentryReading_;
     QVariantMap runeReading_;
     std::optional<domain::RunMode> mode_;
     QString heavyControlText_;

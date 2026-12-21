@@ -14,36 +14,6 @@ Frame {
     border.color: "#dde3ec"
   }
 
-  component PerformanceValue: ColumnLayout {
-    required property string caption
-    required property string key
-    required property string value
-    Layout.fillWidth: true
-    Layout.preferredWidth: 215
-    Layout.minimumWidth: 0
-    spacing: 4
-
-    Label {
-      Layout.fillWidth: true
-      text: parent.caption
-      color: "#526078"
-      font.pixelSize: 14
-      wrapMode: Text.Wrap
-    }
-    Label {
-      Layout.fillWidth: true
-      Layout.minimumWidth: 0
-      objectName: parent.key
-      Accessible.id: objectName
-      text: parent.value
-      textFormat: Text.PlainText
-      color: "#17243b"
-      font.pixelSize: 17
-      font.bold: true
-      wrapMode: Text.Wrap
-    }
-  }
-
   GridLayout {
     id: grid
     anchors.fill: parent
@@ -74,12 +44,14 @@ Frame {
       }
     }
 
-    PerformanceValue {
+    ReadingValue {
+      Layout.preferredWidth: 215
       caption: "底盘性能"
       key: "performanceChassis"
       value: root.reading.chassis ?? ""
     }
-    PerformanceValue {
+    ReadingValue {
+      Layout.preferredWidth: 215
       caption: "发射性能"
       key: "performanceShooter"
       value: root.reading.shooter ?? ""
