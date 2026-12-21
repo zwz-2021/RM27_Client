@@ -23,6 +23,7 @@ BAD = (("080710", "第 2 字段"), ("0a0008071000", "第 1 字段"),
 
 def check_results(row, reports, eligible=True):
     present = bool(reports)
+    require(row["sentryResultVisible"] == eligible, "result panel visibility disagrees with seat")
     at = row["sentryResultAt"]
     latest, history = row["sentryResult"], row["sentryResultHistory"]
     require(row["sentryResultCount"] == len(reports) and history == reports[-5:]

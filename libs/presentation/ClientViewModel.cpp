@@ -53,6 +53,32 @@ template<class T> QString number(const std::optional<T> &value)
     }
 }
 
+QVariantMap sentryResultItem(const domain::SentryCtrlResult &report)
+{
+    // §2.2.31–32. Keep the two optional fields independent, including explicit zero.
+    static const QStringList names{
+        QStringLiteral("无效指令"), QStringLiteral("补血点补弹"), QStringLiteral("未定义指令"),
+        QStringLiteral("远程补弹"), QStringLiteral("远程回血"), QStringLiteral("确认复活"),
+        QStringLiteral("确认花费金币复活"), QStringLiteral("进攻姿态"), QStringLiteral("防御姿态"),
+        QStringLiteral("移动姿态"), QStringLiteral("强化进攻姿态"), QStringLiteral("强化防御姿态"),
+        QStringLiteral("强化移动姿态")};
+    auto command = QStringLiteral("未提供");
+    if (report.command_id) {
+        const auto id = *report.command_id;
+        const auto name = id < names.size() ? names.at(id) : QStringLiteral("未知指令");
+        command = QStringLiteral("%1 · %2").arg(id).arg(name);
+    }
+    auto result = QStringLiteral("未提供 · 未知");
+    auto outcome = QStringLiteral("unknown");
+    if (report.result_code) {
+        const auto code = *report.result_code;
+        result = QStringLiteral("%1 · %2").arg(code).arg(code == 0 ? QStringLiteral("成功") : QStringLiteral("失败"));
+        outcome = code == 0 ? QStringLiteral("success") : QStringLiteral("failure");
+    }
+    return {{QStringLiteral("command"), command}, {QStringLiteral("result"), result},
+            {QStringLiteral("outcome"), outcome}};
+}
+
 QString bufferEnergyText(const std::optional<std::uint32_t> &value)
 {
     return value ? number(value) + QStringLiteral(" J") : missing;
@@ -203,6 +229,9 @@ ClientViewModel::ClientViewModel(application::ClientSession &session,
     connect(this, &ClientViewModel::basicStateChanged, this, &ClientViewModel::refreshSentryReading);
     connect(this, &ClientViewModel::identityChanged, this, &ClientViewModel::refreshSentryReading);
     refreshSentryReading();
+    connect(this, &ClientViewModel::basicStateChanged, this, &ClientViewModel::refreshSentryResultReading);
+    connect(this, &ClientViewModel::identityChanged, this, &ClientViewModel::refreshSentryResultReading);
+    refreshSentryResultReading();
     connect(this, &ClientViewModel::basicStateChanged, this, &ClientViewModel::refreshRuneReading);
     connect(this, &ClientViewModel::identityChanged, this, &ClientViewModel::refreshRuneReading);
     refreshRuneReading();
@@ -894,18 +923,22 @@ void ClientViewModel::refreshPerformanceReading()
     emit performanceReadingChanged();
 }
 
+QString ClientViewModel::sentryIdentityIssue() const
+{
+    if (session_.identityRejected())
+        return session_.rejectedRobotId() ? QStringLiteral("身份不符") : QStringLiteral("缺少编号");
+    if (session_.basicState().robotStatic.stale) return QStringLiteral("身份已过期");
+    return {};
+}
+
 void ClientViewModel::refreshSentryReading()
 {
     QVariantMap next;
     if (commanderSeat() && session_.receivesSentryStatus()) {
         const auto &state = session_.basicState();
         const auto &sample = state.sentryStatus;
-        const bool rejected = session_.identityRejected();
-        auto freshness = status(sample);
-        if (rejected)
-            freshness = session_.rejectedRobotId() ? QStringLiteral("身份不符") : QStringLiteral("缺少编号");
-        else if (state.robotStatic.stale)
-            freshness = QStringLiteral("身份已过期");
+        const auto issue = sentryIdentityIssue();
+        const auto freshness = issue.isEmpty() ? status(sample) : issue;
 
         // Expired values stay in the session for diagnostics, never as current readings.
         const auto *raw = fresh(sample);
@@ -926,7 +959,7 @@ void ClientViewModel::refreshSentryReading()
             return value ? number(value) : QStringLiteral("未提供");
         };
         next = {{QStringLiteral("freshness"), freshness},
-                {QStringLiteral("attention"), rejected || state.robotStatic.stale || sample.stale},
+                {QStringLiteral("attention"), !issue.isEmpty() || sample.stale},
                 {QStringLiteral("posture"), posture},
                 {QStringLiteral("weakened"), raw ? flag(raw->is_weakened) : missing},
                 {QStringLiteral("powered"), raw ? flag(raw->is_powered) : missing}};
@@ -934,6 +967,25 @@ void ClientViewModel::refreshSentryReading()
     if (next == sentryReading_) return;
     sentryReading_ = std::move(next);
     emit sentryReadingChanged();
+}
+
+void ClientViewModel::refreshSentryResultReading()
+{
+    QVariantMap next;
+    if (commanderSeat() && session_.receivesSentryCtrlResult()) {
+        const auto &results = session_.basicState().sentryResults;
+        const auto issue = sentryIdentityIssue();
+        QVariantList items;
+        for (auto it = results.history.crbegin(); it != results.history.crend(); ++it)
+            items.append(sentryResultItem(*it));
+        next = {{QStringLiteral("freshness"), issue.isEmpty() ? status(results.latest) : issue},
+                {QStringLiteral("attention"), !issue.isEmpty()},
+                {QStringLiteral("count"), QString::number(results.count)},
+                {QStringLiteral("items"), items}};
+    }
+    if (next == sentryResultReading_) return;
+    sentryResultReading_ = std::move(next);
+    emit sentryResultReadingChanged();
 }
 
 void ClientViewModel::refreshRuneReading()

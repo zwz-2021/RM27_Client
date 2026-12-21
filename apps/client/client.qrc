@@ -4,6 +4,7 @@
     <file alias="components/RunePanel.qml">qml/components/RunePanel.qml</file>
     <file alias="components/PerformancePanel.qml">qml/components/PerformancePanel.qml</file>
     <file alias="components/SentryPanel.qml">qml/components/SentryPanel.qml</file>
+    <file alias="components/SentryResultPanel.qml">qml/components/SentryResultPanel.qml</file>
     <file alias="components/ReadingValue.qml">qml/components/ReadingValue.qml</file>
     <file alias="components/InfoCard.qml">qml/components/InfoCard.qml</file>
     <file alias="components/SimulationVideoPreview.qml">qml/components/SimulationVideoPreview.qml</file>

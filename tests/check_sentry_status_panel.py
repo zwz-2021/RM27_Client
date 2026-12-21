@@ -22,17 +22,17 @@ BAD = "08011002"  # A valid attack posture followed by an invalid bool.
 
 
 @asynccontextmanager
-async def feed(folder, robot, name, port=0):
+async def feed(folder, robot, name, port=0, *, topic=TOPIC):
     broker = Broker({"listeners": {"default": {"type": "tcp", "bind": f"127.0.0.1:{port}"}},
                      "plugins": {"amqtt.plugins.authentication.AnonymousAuthPlugin": {"allow_anonymous": True},
                                  f"{SentryLog.__module__}.SentryLog": {}}})
     rows = broker.plugins_manager.get_plugin("SentryLog").packets
     sent = []
 
-    async def send(topic, wire):
+    async def send(channel, wire):
         payload = bytes.fromhex(wire)
-        await broker.internal_message_broadcast(topic, payload, qos=0)
-        if topic == TOPIC:
+        await broker.internal_message_broadcast(channel, payload, qos=0)
+        if channel == topic:
             sent.append((payload.hex(), 0))
 
     await broker.start()
@@ -41,8 +41,8 @@ async def feed(folder, robot, name, port=0):
     finally:
         await broker.shutdown()
         dump(folder / f"{name}-packets.json", rows)
-    checks = check_packets(rows, robot, COMMANDER_TOPICS, [sent])
-    if name == "initial":
+    checks = check_packets(rows, robot, COMMANDER_TOPICS, [sent], topic=topic)
+    if name == "initial" and topic == TOPIC:
         require(sent.count((BAD, 0)) >= 2, "malformed reports did not continue through expiry")
     dump(folder / f"{name}-checks.json", checks)
 
@@ -133,14 +133,20 @@ async def exercise(window, robot, send):
         await observe("fresh before disconnect", FULL, MOVING, current_round=2)
 
 
-async def check_seat(configuration, folder, robot):
+async def recovery(window, robot, resumed):
+    async with live(window, robot, resumed) as observe:
+        await observe("identity after reconnect", current_round=2)
+        await observe("independent replacement", "080210011800", ("防御", "是", "否"), current_round=2)
+
+
+async def check_seat(configuration, folder, robot, *, topic=TOPIC, exercise=exercise, panel=panel, recovery=recovery):
     folder.mkdir()
     config = folder / "commander.json"
     title = "RM27 sentry panel " + uuid.uuid4().hex
     async with AsyncExitStack() as initial:
         reservation = initial.enter_context(exclusive_udp(0))
         udp = reservation.getsockname()[1]
-        port, send = await initial.enter_async_context(feed(folder, robot, "initial"))
+        port, send = await initial.enter_async_context(feed(folder, robot, "initial", topic=topic))
         dump(config, {"mode": "simulation", "seat": "commander", "window": {"title": title},
                       "mqtt": {"host": "127.0.0.1", "port": port, "robotId": robot},
                       "video": {"bindAddress": "127.0.0.1", "port": udp}})
@@ -148,14 +154,12 @@ async def check_seat(configuration, folder, robot):
         async with open_window(config, title, configuration) as window:
             await exercise(window, robot, send)
             await initial.aclose()
-            await panel(window, "disconnect clears posture", connection="等待重连")
-            async with feed(folder, robot, "recovery", port) as (_, resumed):
-                await panel(window, "resubscription does not restore posture")
-                async with live(window, robot, resumed) as observe:
-                    await observe("identity after reconnect", current_round=2)
-                    await observe("independent replacement", "080210011800", ("防御", "是", "否"), current_round=2)
+            await panel(window, "disconnect clears panel", connection="等待重连")
+            async with feed(folder, robot, "recovery", port, topic=topic) as (_, resumed):
+                await panel(window, "resubscription does not restore panel data")
+                await recovery(window, robot, resumed)
                 await window.action("stopButton")
-                await panel(window, "stop clears posture", connection="已停止")
+                await panel(window, "stop clears panel", connection="已停止")
     require(config.read_bytes() == original, "read-only commander configuration changed")
     check_closed(port)
     closed = json.loads((folder / "closed.json").read_text(encoding="utf-8"))

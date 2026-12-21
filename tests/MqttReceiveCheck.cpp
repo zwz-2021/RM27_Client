@@ -254,6 +254,8 @@ int main(int argc, char **argv)
         row.insert("performanceVisible", panel && panel->isVisible());
         const auto *sentry = window->findChild<QQuickItem *>("sentryPanel");
         row.insert("sentryVisible", sentry && sentry->isVisible());
+        const auto *results = window->findChild<QQuickItem *>("sentryResultPanel");
+        row.insert("sentryResultVisible", results && results->isVisible());
         if (auto *health = window->findChild<QObject *>("healthValue"))
             row.insert("qmlHealth", health->property("text").toString());
         if (auto *summary = window->findChild<QQuickItem *>("dynamicSummary"))
@@ -311,6 +313,7 @@ int main(int argc, char **argv)
                 } else if (parts[1] == "show-rune" || parts[1] == "grab-rune"
                            || parts[1] == "show-performance" || parts[1] == "grab-performance"
                            || parts[1] == "show-sentry" || parts[1] == "grab-sentry"
+                           || parts[1] == "show-sentryResult" || parts[1] == "grab-sentryResult"
                            || parts[1] == "show-dynamic" || parts[1] == "grab-dynamic") {
                     const auto section = parts[1].section('-', 1);
                     layoutKey = section + QStringLiteral("Layout");

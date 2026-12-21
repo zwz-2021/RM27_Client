@@ -183,6 +183,14 @@ ScrollView {
       sourceComponent: SentryPanel { reading: root.viewModel.sentryReading }
     }
 
+    Loader {
+      Layout.fillWidth: true
+      Layout.minimumWidth: 0
+      active: root.viewModel.sentryResultReading.freshness !== undefined
+      visible: active
+      sourceComponent: SentryResultPanel { reading: root.viewModel.sentryResultReading }
+    }
+
     GridLayout {
       Layout.fillWidth: true
       visible: !root.viewModel.preview
