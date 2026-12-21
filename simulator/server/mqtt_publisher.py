@@ -46,6 +46,7 @@ from ..protocol import rm27_base_pb2 as base_pb
 from .custom_control import decode_custom_control
 from .map_click_cmd import decode_map_click_cmd
 from .performance_sync import INFANTRY_IDS, encode_performance_sample
+from ..protocol.dart import decode_dart_command
 from ..protocol.performance_command import decode_performance_command
 from ..protocol.sentry_ctrl import decode_sentry_ctrl_command
 from .sentry_status_sample import COMMANDER_IDS, encode_sentry_status_sample
@@ -278,27 +279,35 @@ class MQTTPublisher:
         return (not self._stopping and self.connected and client is self.client and client.is_connected()
                 and connection == self.connection_generation and seat == self._seat_generation)
 
-    def _receive_performance_request(self, client, msg):
+    def _receive_observed_request(self, client, msg):
+        """Inspect requests with no local gameplay action or immediate reply."""
         connection = self.connection_generation
         seat = self._seat_generation
         context = self.state_manager.request_context()
+        topic = msg.topic
         if getattr(msg, "retain", False):
-            print("MQTTPublisher: 忽略 RobotPerformanceSelectionCommand 留存报文")
+            print(f"MQTTPublisher: 忽略 {topic} 留存报文")
             return
         qos = getattr(msg, "qos", 0)
         if isinstance(qos, bool) or not isinstance(qos, int) or qos not in (0, 1):
             raise ValueError("QoS 超过协议范围")
-        values = decode_performance_command(msg.payload)
-        fields = {f.name: values[f.name] for f in base_pb.RobotPerformanceSelectionCommand.DESCRIPTOR.fields
-                  if f.name in values}
-        # No seat or round in the payload. Keep raw observations separate from
-        # the 1 Hz reports. Parsing itself must not hold any publication lock.
+        if topic == "DartCommand":
+            message, decode = base_pb.DartCommand, decode_dart_command
+        else:
+            message, decode = base_pb.RobotPerformanceSelectionCommand, decode_performance_command
+        # Parse outside the locks. Neither request carries a seat or round.
+        values = decode(msg.payload)
+        fields = {f.name: values[f.name] for f in message.DESCRIPTOR.fields if f.name in values}
+        detail = json.dumps(fields, separators=(",", ":"))
         with self._status_publish_lock, self._connection_lock:
             if not self._request_is_current(client, connection, seat):
                 raise ValueError("连接或选席已变化，旧请求已丢弃")
+            if topic == "DartCommand":
+                self.state_manager.record_dart_request(
+                    detail, robot_id=self.current_robot_id, expected_context=context)
+                return
             self.state_manager.record_performance_request(
                 fields, robot_id=self.current_robot_id, expected_context=context)
-        detail = json.dumps(fields, separators=(",", ":"))
         print(f"MQTTPublisher: RobotPerformanceSelectionCommand 格式通过，{detail}")
 
     def _receive_sentry_request(self, client, msg):
@@ -365,13 +374,13 @@ class MQTTPublisher:
 
     def _on_message(self, client, userdata, msg):
         """消息接收回调 - 处理客户端发来的控制指令"""
-        if msg.topic == "RobotPerformanceSelectionCommand":
+        if msg.topic in ("DartCommand", "RobotPerformanceSelectionCommand"):
             try:
-                self._receive_performance_request(client, msg)
+                self._receive_observed_request(client, msg)
             except ValueError as exc:
-                print(f"MQTTPublisher: 拒绝 RobotPerformanceSelectionCommand，{exc}")
+                print(f"MQTTPublisher: 拒绝 {msg.topic}，{exc}")
             except Exception as exc:
-                print(f"MQTTPublisher: 处理性能选择请求失败，{exc}")
+                print(f"MQTTPublisher: 处理 {msg.topic} 请求失败，{exc}")
             return
         if msg.topic == "MapClickCmd":
             self._receive_map_click_cmd(msg)
@@ -411,7 +420,6 @@ class MQTTPublisher:
             "AssemblyCommand",
             "CommonCommand",
             "HeroDeployModeEventCommand",
-            "DartCommand",
             "AirSupportCommand",
         }:
             return
@@ -478,35 +486,6 @@ class MQTTPublisher:
                 self.publish_deploy_mode_status_sync(status, team=team_name)
             except Exception as e:
                 print(f"MQTTPublisher: HeroDeployModeEventCommand parse error - {e}")
-            return
-
-        if topic == "DartCommand":
-            try:
-                command = pb.DartCommand()
-                command.ParseFromString(payload)
-                team_name = self._current_team_name()
-                if hasattr(self.state_manager, "handle_dart_command"):
-                    self.state_manager.handle_dart_command(
-                        command.target_id,
-                        command.open,
-                        command.launch_confirm,
-                        team_name,
-                    )
-                dart_status = {}
-                if hasattr(self.state_manager, "get_dart_status"):
-                    dart_status = self.state_manager.get_dart_status(team_name)
-                self.publish_dart_select_target_status(
-                    dart_status.get("target_id", command.target_id),
-                    dart_status.get("open", 1 if command.open else 0),
-                    team=team_name,
-                )
-                print(
-                    "MQTTPublisher: DartCommand "
-                    f"target_id={command.target_id} open={command.open} "
-                    f"launch_confirm={command.launch_confirm}"
-                )
-            except Exception as e:
-                print(f"MQTTPublisher: DartCommand parse error - {e}")
             return
 
         if topic == "AirSupportCommand":
@@ -1669,40 +1648,6 @@ class MQTTPublisher:
                 rune_type, team, expected_round=current_round, arms=arms, rings=rings,
                 expected_generation=expected_generation, publish=publish)
         return submitted_events
-
-    def publish_dart_select_target_status(
-        self,
-        target_id: Optional[int] = None,
-        open_state: Optional[int] = None,
-        team: Optional[str] = None,
-        state: Optional[dict] = None,
-    ):
-        if pb is None:
-            return False
-
-        try:
-            if target_id is None or open_state is None:
-                source = state or self.state_manager.get_state()
-                team_name = self._normalize_team_name(
-                    team or self._current_team_name()
-                )
-                dart_status = (
-                    source.get("dartStatusByTeam", {}).get(team_name)
-                    or source.get("dartStatus", {})
-                )
-                target_id = dart_status.get("target_id", 2)
-                open_state = dart_status.get("open", 0)
-            msg = pb.DartSelectTargetStatusSync()
-            msg.target_id = max(0, int(target_id))
-            msg.open = max(0, int(open_state))
-            self._publish("DartSelectTargetStatusSync", msg.SerializeToString())
-            return True
-        except Exception as e:
-            print(
-                "MQTTPublisher: publish DartSelectTargetStatusSync failed - "
-                f"{e}"
-            )
-            return False
 
     def _enqueue_sentry_result(self, payload: bytes):
         # One-shot, not retained. QoS 0 avoids Paho replaying an old result on reconnect.

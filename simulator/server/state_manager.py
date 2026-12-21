@@ -333,8 +333,6 @@ class StateManager:
         return {
             "target_id": 2,
             "open": 0,
-            "opening_started_ts": 0.0,
-            "opening_duration_sec": 2.0,
         }
 
     @staticmethod
@@ -834,21 +832,6 @@ class StateManager:
                     # 更新基准时间，避免浮点累积
                     self._last_respawn_tick += delta_sec
 
-                # --- Dart 开闸推进 ---
-                for team_name, dart_status in self.dart_status_by_team.items():
-                    if int(dart_status.get("open", 0)) != 1:
-                        continue
-                    started_ts = float(dart_status.get("opening_started_ts", 0.0))
-                    opening_duration = float(dart_status.get("opening_duration_sec", 2.0))
-                    if started_ts > 0.0 and (now - started_ts) >= opening_duration:
-                        dart_status["open"] = 2
-                        self.log("Referee", f"{team_name.upper()} dart gate state -> opened (2)")
-                self.dart_status = dict(
-                    self.dart_status_by_team.get(
-                        self.active_dart_team, self._create_dart_status()
-                    )
-                )
-
                 active_team = str(self.air_support.get("active_team", "")).strip().lower()
                 if active_team in ("red", "blue"):
                     left_key = f"{active_team}_left_time"
@@ -1106,47 +1089,6 @@ class StateManager:
             self.event_queue.append({"id": 3002, "type": "reset_all"})
             self.log("Referee", "全局重置，阶段回到未开始")
 
-    def handle_dart_command(self, target_id, open_flag, launch_confirm, team=None):
-        """处理 DartCommand（客户端 -> 服务端）。"""
-        with self.lock:
-            team_name = self._normalize_team(team or self.active_dart_team)
-            dart_status = self.dart_status_by_team.setdefault(
-                team_name, self._create_dart_status()
-            )
-            try:
-                normalized_target = int(target_id)
-            except Exception:
-                normalized_target = int(dart_status.get("target_id", 2))
-            normalized_target = max(1, min(5, normalized_target))
-
-            dart_status["target_id"] = normalized_target
-
-            if bool(open_flag):
-                # 请求开闸：进入开启中
-                dart_status["open"] = 1
-                dart_status["opening_started_ts"] = time.time()
-                self.log(
-                    "Referee",
-                    f"{team_name.upper()} dart command open accepted: target_id={normalized_target}",
-                )
-
-            if bool(launch_confirm):
-                # 确认发射：仅在已开启状态下允许，发射后闸门关闭
-                if int(dart_status.get("open", 0)) == 2:
-                    dart_status["open"] = 0
-                    dart_status["opening_started_ts"] = 0.0
-                    self.log(
-                        "Referee",
-                        f"{team_name.upper()} dart launch confirmed: target_id={normalized_target}",
-                    )
-                else:
-                    self.log(
-                        "Referee",
-                        f"{team_name.upper()} dart launch ignored (gate not ready): target_id={normalized_target}",
-                    )
-            self.active_dart_team = team_name
-            self.dart_status = dict(dart_status)
-
     def get_dart_status(self, team=None):
         with self.lock:
             team_name = self._normalize_team(team or self.active_dart_team)
@@ -1166,8 +1108,6 @@ class StateManager:
             )
             dart_status["target_id"] = max(1, min(5, int(target_id or 2)))
             dart_status["open"] = max(0, min(2, int(open_state or 0)))
-            if dart_status["open"] != 1:
-                dart_status["opening_started_ts"] = 0.0
             self.log(
                 "Referee",
                 f"Set {team_name.upper()} DartSelectTargetStatusSync: "
@@ -1377,11 +1317,20 @@ class StateManager:
                 raise ValueError("性能同步样本已变更，等待下一周期")
             return enqueue()
 
+    def _check_request_context_locked(self, robot_id, expected_context):
+        if robot_id != self.current_robot_id or expected_context != self.request_context():
+            raise ValueError("席位或局次已变化，旧请求已丢弃")
+
+    def record_dart_request(self, detail: str, *, robot_id, expected_context):
+        """§2.2.29. A received request is only an observation in the console log."""
+        with self.lock:
+            self._check_request_context_locked(robot_id, expected_context)
+            self.log("MQTT", f"DartCommand 格式通过，{detail}")
+
     def record_performance_request(self, fields: dict[str, int], *, robot_id, expected_context):
         """Replace only the legacy inspection table with an already decoded §2.2.23 request."""
         with self.lock:
-            if robot_id != self.current_robot_id or expected_context != self.request_context():
-                raise ValueError("席位或局次已变化，旧请求已丢弃")
+            self._check_request_context_locked(robot_id, expected_context)
             self.robot_performance_selection_sync = dict(fields)
             self.log("MQTT", f"收到 RobotPerformanceSelectionCommand {fields}")
 
@@ -1685,8 +1634,7 @@ class StateManager:
             raise ValueError("哨兵演示须明确填写结果码")
         payload = encode_sentry_ctrl_result(command_id, result_code)
         with self.lock:
-            if robot_id != self.current_robot_id or expected_context != self.request_context():
-                raise ValueError("席位或局次已变化，旧请求已丢弃")
+            self._check_request_context_locked(robot_id, expected_context)
             # Nonblocking submission only. Never wait for a receipt on the Paho callback thread.
             enqueue(payload)
             self.last_sentry_ctrl_result = {"command_id": command_id, "result_code": result_code}
