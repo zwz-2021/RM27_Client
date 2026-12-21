@@ -20,6 +20,31 @@ template<class T> struct BasicSample {
     }
 };
 
+// Triggered §2.2.32 reports in arrival order. A command kind is not a
+// request ID. Count local observations, including duplicates, not actions.
+struct SentryResultReadings {
+    BasicSample<SentryCtrlResult> latest;
+    std::deque<SentryCtrlResult> history;
+    std::uint64_t count = 0;
+
+    void append(const SentryCtrlResult &report, std::int64_t receivedAtMs)
+    {
+        constexpr std::size_t limit = 5;
+        if (history.size() == limit) history.pop_front();
+        history.push_back(report);
+        latest = {report, false, receivedAtMs};
+        ++count;
+    }
+
+    bool clear()
+    {
+        if (!latest.clear()) return false;
+        history.clear();
+        count = 0;
+        return true;
+    }
+};
+
 struct BasicState {
     BasicSample<GameData> game;
     BasicSample<GlobalUnitData> units;
@@ -32,6 +57,7 @@ struct BasicState {
     BasicSample<GlobalSpecialMechanismData> globalSpecialMechanism;
     BasicSample<RobotPerformanceSelectionSync> performanceSelection;
     BasicSample<SentryStatusSync> sentryStatus;
+    SentryResultReadings sentryResults;
     BasicSample<RuneReading> rune;
     BasicSample<EventData> event;
     std::optional<Elimination> lastElimination;

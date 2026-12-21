@@ -248,13 +248,15 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
     const bool identityReady = freshIdentity(identity, robotId_, elapsed);
     auto &selection = basicState_.performanceSelection;
     auto &sentry = basicState_.sentryStatus;
+    auto &results = basicState_.sentryResults;
     auto &rune = basicState_.rune;
     bool readingsChanged = identityReady ? refreshRune(basicState_, elapsed) : rune.clear();
     readingsChanged |= identityReady ? refreshAge(selection, elapsed, slowSampleMs) : selection.clear();
     readingsChanged |= identityReady ? refreshAge(sentry, elapsed, slowSampleMs) : sentry.clear();
+    if (!identityReady) readingsChanged |= results.clear();
     // A queued message can detect the expired commander identity before the
-    // timer. Report that reason in the same update that drops the posture.
-    if (!identityReady && receivesSentryStatus())
+    // timer. Report that reason in the same update that drops the readings.
+    if (!identityReady && (receivesSentryStatus() || receivesSentryCtrlResult()))
         readingsChanged |= refreshAge(basicState_.robotStatic, elapsed, slowSampleMs);
     if (const auto *sample = std::get_if<domain::RobotPerformanceSelectionSync>(&message)) {
         const bool accepted = identityReady && receivesPerformanceSelection();
@@ -268,6 +270,14 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
         const bool accepted = identityReady && receivesSentryStatus();
         // Even an empty report replaces the whole reading. The wire carries no owner or timers.
         if (accepted) sentry = {*sample, ageMs >= slowSampleMs, now};
+        if ((accepted || readingsChanged) && generation == dataGeneration_) emit basicStateChanged();
+        return;
+    }
+    if (const auto *result = std::get_if<domain::SentryCtrlResult>(&message)) {
+        const bool accepted = identityReady && receivesSentryCtrlResult();
+        // Silence is normal after a trigger. Do not refresh the posture or
+        // infer that this terminal requested the operation.
+        if (accepted) results.append(*result, now);
         if ((accepted || readingsChanged) && generation == dataGeneration_) emit basicStateChanged();
         return;
     }
@@ -318,6 +328,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
                     heavyControlInput_.clear();
                     selection = {};
                     sentry = {};
+                    results.clear();
                     rune = {};
                     basicState_.globalSpecialMechanism = {};
                     basicState_.clearEvents();
@@ -339,6 +350,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
                 heavyControlInput_.clear();
                 selection = {};
                 sentry = {};
+                results.clear();
                 rune = {};
                 identityRejected_ = true;
                 rejectedRobotId_ = data.robot_id;
@@ -369,6 +381,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
                 if (identity.stale) {
                     selection = {};
                     sentry = {};
+                    results.clear();
                     rune = {};
                 }
                 if (diagnostic_.startsWith(QStringLiteral("静态身份"))) setDiagnostic({});
@@ -470,6 +483,7 @@ void ClientSession::refreshFreshness()
     if (basicState_.robotStatic.stale) {
         changed |= basicState_.performanceSelection.clear();
         changed |= basicState_.sentryStatus.clear();
+        changed |= basicState_.sentryResults.clear();
         changed |= basicState_.rune.clear();
     } else {
         changed |= refreshRune(basicState_, now);

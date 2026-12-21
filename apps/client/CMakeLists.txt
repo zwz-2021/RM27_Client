@@ -81,6 +81,11 @@ if(BUILD_TESTING)
     set_target_properties(RM27_PerformanceSessionCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME performance_session COMMAND RM27_PerformanceSessionCheck)
 
+    add_executable(RM27_SentryCtrlSessionCheck ../../tests/SentryCtrlSessionCheck.cpp)
+    target_link_libraries(RM27_SentryCtrlSessionCheck PRIVATE rm27_application rm27_protocol)
+    set_target_properties(RM27_SentryCtrlSessionCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_test(NAME sentry_ctrl_session COMMAND RM27_SentryCtrlSessionCheck)
+
     add_executable(RM27_SentryStatusSessionCheck ../../tests/SentryStatusSessionCheck.cpp)
     target_link_libraries(RM27_SentryStatusSessionCheck PRIVATE rm27_application rm27_protocol)
     set_target_properties(RM27_SentryStatusSessionCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
