@@ -17,6 +17,13 @@ inline bool receivesPerformanceSelection(OperatorSeat seat, int robotId)
     return isInfantryFieldSeat(seat, robotId);
 }
 
+// P-007: the local commander connects as the aerial seat even if it is not fielded.
+inline bool receivesSentryStatus(OperatorSeat seat, int robotId)
+{
+    const auto identity = identifyRobot(static_cast<std::uint32_t>(robotId));
+    return seat == OperatorSeat::Commander && identity && identity->role == RobotRole::Aerial;
+}
+
 inline bool receivesRuneStatus(OperatorSeat seat, int robotId)
 {
     return isInfantryFieldSeat(seat, robotId);
