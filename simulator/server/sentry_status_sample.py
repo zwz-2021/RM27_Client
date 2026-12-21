@@ -3,9 +3,6 @@
 from ..protocol.rm27_base_pb2 import SentryStatusSync
 
 
-COMMANDER_IDS = (6, 106)
-
-
 def checked_sentry_status_sample(sample: dict) -> dict[str, int | bool]:
     """Validate the entire replacement, preserving missing fields and unknown posture IDs."""
     if type(sample) is not dict or len(sample) > 3:

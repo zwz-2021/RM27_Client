@@ -49,7 +49,8 @@ from .performance_sync import INFANTRY_IDS, encode_performance_sample
 from ..protocol.dart import decode_dart_command
 from ..protocol.performance_command import decode_performance_command
 from ..protocol.sentry_ctrl import decode_sentry_ctrl_command
-from .sentry_status_sample import COMMANDER_IDS, encode_sentry_status_sample
+from .commander_samples import COMMANDER_IDS
+from .sentry_status_sample import encode_sentry_status_sample
 from .rune_activate_command import encode_rune_activate_command
 from .rune_result import rune_sync_fields, validate_rune_result
 

@@ -25,7 +25,9 @@ from datetime import datetime
 from uuid import uuid4
 from .performance_sync import INFANTRY_IDS, checked_performance_sample
 from ..protocol.sentry_ctrl import checked_sentry_ctrl_command_id, encode_sentry_ctrl_result
-from .sentry_status_sample import COMMANDER_IDS, checked_sentry_status_sample
+from .commander_samples import CommanderSamples
+from .dart_status_sample import checked_dart_status_sample
+from .sentry_status_sample import checked_sentry_status_sample
 from .rune_scenario import RuneScenario
 from .rune_result import rune_metrics
 
@@ -99,7 +101,7 @@ class StateManager:
         self._reset_rune_states()
         self._reset_request_context_locked()
         self._reset_performance_samples_locked()
-        self._reset_sentry_status_samples_locked()
+        self._reset_commander_samples_locked()
 
         self.air_support = {
             "red_status": 0,
@@ -995,7 +997,7 @@ class StateManager:
         self._reset_rune_states()
         self._reset_request_context_locked()
         self._reset_performance_samples_locked()
-        self._reset_sentry_status_samples_locked()
+        self._reset_commander_samples_locked()
         self.air_support["red_status"] = 0
         self.air_support["blue_status"] = 0
         self.air_support["red_left_time"] = 30
@@ -1254,37 +1256,29 @@ class StateManager:
         self._request_epoch = uuid4().hex
         self.last_sentry_ctrl_result = {}
 
-    def _reset_sentry_status_samples_locked(self):
-        self._sentry_status_samples = {}
-        self._sentry_status_generation = uuid4().hex
+    def _reset_commander_samples_locked(self):
+        self._sentry_samples = CommanderSamples("sentryStatus", "哨兵姿态", checked_sentry_status_sample)
+        self._dart_samples = CommanderSamples("dartStatus", "飞镖状态", checked_dart_status_sample)
 
     def set_sentry_status_sample(self, sample, *, expected_robot_id, expected_round, expected_generation) -> str:
-        """Replace one local commander's fixture. None clears it, {} is an empty report."""
-        fields = None if sample is None else checked_sentry_status_sample(sample)
         with self.lock:
-            if type(expected_robot_id) is not int or expected_robot_id not in COMMANDER_IDS:
-                raise ValueError("哨兵姿态样本仅支持本机指挥席 6、106")
-            if (expected_robot_id != self.current_robot_id
-                    or type(expected_round) is not int or expected_round != self.game_status["current_round"]
-                    or type(expected_generation) is not str or expected_generation != self._sentry_status_generation):
-                raise ValueError("席位、局次或哨兵姿态样本已变更，请核对后重试")
-            if fields is None:
-                self._sentry_status_samples.pop(expected_robot_id, None)
-            else:
-                self._sentry_status_samples[expected_robot_id] = fields
-            self._sentry_status_generation = uuid4().hex
-            return self._sentry_status_generation
+            return self._sentry_samples.replace(
+                sample, self.current_robot_id, self.game_status["current_round"], expected_robot_id=expected_robot_id,
+                expected_round=expected_round, expected_generation=expected_generation)
 
     def submit_sentry_status_sample(self, snapshot, enqueue):
-        """Keep the final check and nonblocking queue submission together."""
         with self.lock:
-            current = self._sentry_status_samples.get(self.current_robot_id)
-            if (current is None or snapshot.get("sentryStatusGeneration") != self._sentry_status_generation
-                    or snapshot["currentRobotId"] != self.current_robot_id
-                    or snapshot["gameStatus"]["current_round"] != self.game_status["current_round"]
-                    or snapshot["sentryStatusSample"] != current):
-                raise ValueError("哨兵姿态样本已变更，等待下一周期")
-            return enqueue()
+            return self._sentry_samples.submit(snapshot, self.current_robot_id, self.game_status["current_round"], enqueue)
+
+    def set_dart_status_sample(self, sample, *, expected_robot_id, expected_round, expected_generation) -> str:
+        with self.lock:
+            return self._dart_samples.replace(
+                sample, self.current_robot_id, self.game_status["current_round"], expected_robot_id=expected_robot_id,
+                expected_round=expected_round, expected_generation=expected_generation)
+
+    def submit_dart_status_sample(self, snapshot, enqueue):
+        with self.lock:
+            return self._dart_samples.submit(snapshot, self.current_robot_id, self.game_status["current_round"], enqueue)
 
     def _reset_performance_samples_locked(self):
         self._performance_samples = {}
@@ -1383,7 +1377,8 @@ class StateManager:
         with self.lock:
             if self.current_robot_id != rid:
                 self._performance_generation = uuid4().hex
-                self._sentry_status_generation = uuid4().hex
+                self._sentry_samples.invalidate()
+                self._dart_samples.invalidate()
                 self._reset_request_context_locked()
                 self.life_form_generation += 1
                 self.pending_outpost_stops.clear()
@@ -1995,7 +1990,7 @@ class StateManager:
                 self._reset_rune_states()
                 self._reset_request_context_locked()
                 self._reset_performance_samples_locked()
-                self._reset_sentry_status_samples_locked()
+                self._reset_commander_samples_locked()
             self.game_status["current_round"] = next_round
 
             self.log(
@@ -3332,7 +3327,6 @@ class StateManager:
         with self.lock:
             self._sync_basic_robot_locked()
             performance = self._performance_samples.get(self.current_robot_id)
-            sentry_sample = self._sentry_status_samples.get(self.current_robot_id)
             logistics_payload = self.global_logistics_status.copy()
             # JSON numbers above 2**53 are lossy in browsers; preserve uint64.
             for team_name in self.TEAM_NAMES:
@@ -3383,8 +3377,8 @@ class StateManager:
                 },
                 "performanceSample": None if performance is None else performance.copy(),
                 "performanceGeneration": self._performance_generation,
-                "sentryStatusSample": None if sentry_sample is None else sentry_sample.copy(),
-                "sentryStatusGeneration": self._sentry_status_generation,
+                **self._sentry_samples.snapshot(self.current_robot_id),
+                **self._dart_samples.snapshot(self.current_robot_id),
                 "robotPerformanceSelectionSync": dict(
                     self.robot_performance_selection_sync
                 ),
