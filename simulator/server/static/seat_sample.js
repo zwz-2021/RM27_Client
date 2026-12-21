@@ -83,7 +83,10 @@ window.seatSampleEditor = function (vm, socket, spec) {
             if (!this.supported) return [spec.unsupported];
             const sample = state.context.sample;
             if (sample === null) return ['未配置，暂停下发'];
-            if (!Object.keys(sample).length) return ['已保存空包，三项均省略'];
+            if (!Object.keys(sample).length) {
+                const count = ({ 2: '两', 3: '三' })[fields.length] || fields.length;
+                return ['已保存空包，' + count + '项均省略'];
+            }
             return ['已保存', ...fields.map(field => {
                 const value = sample[field.key];
                 if (value === undefined) return field.label + ' 省略';

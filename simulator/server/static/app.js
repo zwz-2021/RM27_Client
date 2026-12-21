@@ -2,11 +2,12 @@ const hasSocketIo = typeof window.io === "function";
 const hasVue = typeof window.Vue === "function";
 
 if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
-    !window.seatSampleEditor || !window.performanceSampleEditor || !window.sentryStatusSampleEditor) {
+    !window.seatSampleEditor || !window.performanceSampleEditor || !window.sentryStatusSampleEditor ||
+    !window.dartStatusSampleEditor) {
     window.addEventListener("DOMContentLoaded", () => {
         const appRoot = document.getElementById("app");
         if (appRoot) {
-            appRoot.innerHTML = "<section class='panel'><h3>前端依赖加载失败</h3><p>请检查 <code>/vendor/socket.io.min.js</code>、<code>/vendor/vue.min.js</code>、<code>/rune_scenario.js</code>、<code>/seat_sample.js</code>、<code>/performance_sample.js</code> 和 <code>/sentry_status_sample.js</code> 是否可访问。</p></section>";
+            appRoot.innerHTML = "<section class='panel'><h3>前端依赖加载失败</h3><p>请检查 <code>/vendor/socket.io.min.js</code>、<code>/vendor/vue.min.js</code>、<code>/rune_scenario.js</code>、<code>/seat_sample.js</code>、<code>/performance_sample.js</code>、<code>/sentry_status_sample.js</code> 和 <code>/dart_status_sample.js</code> 是否可访问。</p></section>";
         }
     });
     console.error("Missing frontend dependencies", {
@@ -15,7 +16,8 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
         hasRuneScenario: Boolean(window.runeScenarioEditor),
         hasSeatSampleEditor: Boolean(window.seatSampleEditor),
         hasPerformanceEditor: Boolean(window.performanceSampleEditor),
-        hasSentryEditor: Boolean(window.sentryStatusSampleEditor)
+        hasSentryEditor: Boolean(window.sentryStatusSampleEditor),
+        hasDartEditor: Boolean(window.dartStatusSampleEditor)
     });
 } else {
     const socket = window.io();
@@ -35,7 +37,7 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
 
     new window.Vue({
     mixins: [window.runeScenarioEditor(socket),
-        window.performanceSampleEditor(socket), window.sentryStatusSampleEditor(socket)],
+        window.performanceSampleEditor(socket), window.sentryStatusSampleEditor(socket), window.dartStatusSampleEditor(socket)],
     el: '#app',
     data: {
         connected: false,
@@ -553,8 +555,7 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
         });
 
         socket.on('disconnect', () => {
-            this.performanceEditor.reset();
-            this.sentryEditor.reset();
+            this.seatEditors.forEach(editor => editor.reset());
             this.sentryStatusDirty = false;
             this.resetSentryResult();
             this.gameStatusReady = false;
@@ -705,8 +706,7 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
                 this.robotInjuryForm = Object.fromEntries(this.robotInjuryFields.map(field =>
                     [field.key, fixture[field.key] == null ? '' : String(fixture[field.key])]));
             }
-            this.performanceEditor.sync(data);
-            this.sentryEditor.sync(data);
+            this.seatEditors.forEach(editor => editor.sync(data));
             this.robotStaticStatus = data.robotStaticStatus || this.robotStaticStatus;
             if (this.robotStaticStatusDirty) {
                 if (this.isRobotStaticStatusFormEqual(this.robotStaticStatus)) {
@@ -829,8 +829,7 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
         // 当前机器人改变时触发
         onCurrentRobotChanged() {
             if (!this.connected || !socket.connected || this.simulationIsActive) return;
-            this.performanceEditor.reset();
-            this.sentryEditor.reset();
+            this.seatEditors.forEach(editor => editor.reset());
             this.sentryStatusDirty = false;
             this.resetSentryResult();
             this.resetStaticDraft();
@@ -1382,14 +1381,7 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
             return this.dartStatusByTeam[teamName] || this.dartStatus;
         },
         getDartTargetName(targetId) {
-            const labels = {
-                1: '目标 1',
-                2: '目标 2',
-                3: '目标 3',
-                4: '目标 4',
-                5: '目标 5'
-            };
-            return labels[Number(targetId)] || `目标 ${Number(targetId) || 0}`;
+            return this.dartTargets[Number(targetId)] || `目标 ${Number(targetId) || 0}`;
         },
         getBuffTypeName(buffType) {
             const option = this.buffPresetOptions.find((item) => Number(item.buff_type) === Number(buffType));
@@ -2960,6 +2952,9 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
         }
     },
     computed: {
+        seatEditors() {
+            return [this.performanceEditor, this.sentryEditor, this.dartEditor];
+        },
         sentryCtrlCodeValid() {
             return /^[0-9]+$/.test(this.sentryCtrlCode) && Number(this.sentryCtrlCode) <= 4294967295;
         },

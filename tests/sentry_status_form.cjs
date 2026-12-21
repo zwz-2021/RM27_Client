@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { setTimeout: delay } = require("node:timers/promises");
+const { until, observe, referee, captureCard } = require("./seat_sample_form.cjs");
 const { chromium } = require("playwright-core");
 
 const COMMAND = "set_sentry_status_sample";
@@ -11,74 +11,6 @@ const BLUE = { posture_id: 4294967295, is_weakened: true, is_powered: true };
 const ZERO = { posture_id: 0, is_weakened: false };
 const FIELDS = ["posture_id", "is_weakened", "is_powered"];
 const ui = (page, key) => page.locator("#sentry-" + key);
-
-async function until(test, message) {
-    const end = Date.now() + 8000;
-    while (!await test()) {
-        assert.ok(Date.now() < end, message);
-        await delay(25);
-    }
-}
-
-// Delay a real outgoing edit or its reply. Never synthesize a state or acknowledgement.
-async function observe(page) {
-    const wire = { commands: [], writes: [], updates: [], hold: null };
-    await page.routeWebSocket(/\/socket\.io\//, client => {
-        const server = client.connectToServer();
-        wire.close = async () => {
-            await server.close({ code: 1000 });
-            await page.locator(".connection.active").waitFor({ state: "hidden" });
-        };
-        const ids = new Map();
-        client.onMessage(frame => {
-            const match = typeof frame === "string" && /^42(\d*)(\[.*\])$/.exec(frame);
-            if (match) {
-                const [event, body] = JSON.parse(match[2]);
-                if (event === "referee_command") {
-                    wire.commands.push(body.command);
-                    if (body.command === COMMAND) {
-                        const item = { body, hold: wire.hold };
-                        wire.hold = null;
-                        ids.set(match[1], item);
-                        wire.writes.push(item);
-                        if (item.hold === "request") {
-                            item.release = () => server.send(frame);
-                            return;
-                        }
-                    }
-                }
-            }
-            server.send(frame);
-        });
-        server.onMessage(frame => {
-            const ack = typeof frame === "string" && /^43(\d+)(\[.*\])$/.exec(frame);
-            if (ack && ids.has(ack[1])) {
-                const item = ids.get(ack[1]);
-                item.reply = JSON.parse(ack[2])[0];
-                if (item.hold === "reply") {
-                    item.release = () => client.send(frame);
-                    return;
-                }
-            }
-            if (typeof frame === "string" && frame.startsWith('42["update",')) {
-                wire.updates.push(JSON.parse(frame.slice(2))[1].sentryStatusGeneration);
-            }
-            client.send(frame);
-        });
-    });
-    return wire;
-}
-
-async function referee(page, command, fields = {}) {
-    const reply = await page.evaluate(body => {
-        const socket = window.io({ forceNew: true, reconnection: false, transports: ["websocket"] });
-        return new Promise((resolve, reject) => {
-            socket.on("connect_error", reject);
-            socket.timeout(5000).emit("referee_command", body, (err, result) => err ? reject(err) : resolve(result));
-        }).finally(() => socket.disconnect());
-    }, { command, ...fields });
-    assert.equal(reply?.ok, true, JSON.stringify(reply));
-}
 
 async function fill(page, sample) {
     await ui(page, "posture_id").fill(String(sample.posture_id ?? ""));
@@ -122,7 +54,7 @@ async function run() {
     }
     try {
         const a = await open();
-        wire = await observe(a);
+        wire = await observe(a, COMMAND, view => view.sentryStatusGeneration);
         const card = ui(a, "sample"), save = ui(a, "save"), saved = ui(a, "saved"), clear = ui(a, "clear");
         async function state() {
             const reply = await a.request.get("/api/state", { headers: { Connection: "close" } });
@@ -183,22 +115,7 @@ async function run() {
                 return lines.slice(0, -1).some(line => JSON.parse(line).hex === hex);
             }, "Subscriber did not receive " + (hex || "a zero-byte report"));
         }
-        async function capture(name) {
-            await card.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
-            await card.screenshot({ path: path.join(directory, name + ".png") });
-            const size = await card.evaluate(el => {
-                const box = el.getBoundingClientRect();
-                const controls = [...el.querySelectorAll("input, button, select")].filter(node => node.offsetWidth);
-                const clipped = controls.filter(node => {
-                    const r = node.getBoundingClientRect();
-                    return r.left < box.left - 1 || r.right > box.right + 1 || node.scrollWidth > node.clientWidth + 2;
-                }).map(node => node.id || node.textContent);
-                return { left: box.left, right: box.right, width: innerWidth, overflow: el.scrollWidth - el.clientWidth, clipped };
-            });
-            assert.ok(size.left >= -1 && size.right <= size.width + 1 && size.overflow <= 2, JSON.stringify(size));
-            assert.deepEqual(size.clipped, []);
-            screenshots.push({ name, ...size });
-        }
+        const capture = name => captureCard(card, directory, name, screenshots);
 
         await a.goto(url);
         await a.locator(".connection.active").waitFor();

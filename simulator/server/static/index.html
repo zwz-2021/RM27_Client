@@ -10,10 +10,11 @@
     <script src="/vendor/vue.min.js" defer></script>
     <script src="/map_geometry.js?v=20260809_01" defer></script>
     <script src="/rune_scenario.js?v=20261220_rune" defer></script>
-    <script src="/seat_sample.js?v=20261221_sentry" defer></script>
+    <script src="/seat_sample.js?v=20261221_dart" defer></script>
     <script src="/performance_sample.js?v=20261221_sentry" defer></script>
     <script src="/sentry_status_sample.js?v=20261221_sentry" defer></script>
-    <script src="/app.js?v=20261221_sentry_order" defer></script>
+    <script src="/dart_status_sample.js?v=20261221_dart" defer></script>
+    <script src="/app.js?v=20261221_dart" defer></script>
 </head>
 
 <body>
@@ -81,7 +82,7 @@
                 <div class="score-control-grid robot-status-grid">
                     <div class="score-control-card robot-status-card">
                         <h4>RobotStaticStatus</h4>
-                        <p class="hint">静态性能与<a href="#performance-sample">步兵性能同步样本</a>分开保存。指挥席可编辑<a href="#sentry-sample">哨兵姿态同步样本</a>。</p>
+                        <p class="hint">静态性能与<a href="#performance-sample">步兵性能同步样本</a>分开保存。指挥席可编辑<a href="#sentry-sample">哨兵姿态同步样本</a>和<a href="#dart-sample">飞镖目标与闸门同步样本</a>。</p>
                         <div class="control-line"><label>连接状态</label><input type="number" v-model.number="robotStaticStatusForm.connection_state" min="0"></div>
                         <div class="control-line"><label>上场状态</label><input type="number" v-model.number="robotStaticStatusForm.field_state" min="0"></div>
                         <div class="control-line"><label>存活状态</label><input type="number" v-model.number="robotStaticStatusForm.alive_state" min="0"></div>
@@ -849,8 +850,8 @@
                     <div class="air-support-panel">
                         <div class="rune-panel-header">
                             <div>
-                                <h4>飞镖闸门状态同步</h4>
-                                <p>当前同步: {{ getDartTargetName(getDartStatus(dartGateTeam).target_id) }}, open={{ getDartStatus(dartGateTeam).open }}</p>
+                                <h4>飞镖闸门手动演示</h4>
+                                <p>演示闸门{{ dartGates[getDartStatus(dartGateTeam).open] || '状态未知' }}。演示值与<a href="#dart-sample">飞镖同步样本</a>分开保存。</p>
                             </div>
                             <div class="team-selector">
                                 <label><input type="radio" value="red" v-model="dartGateTeam"> 红方</label>
@@ -866,11 +867,8 @@
                                     <strong>{{ getDartTargetName(getDartStatus(dartGateTeam).target_id) }}</strong>
                                 </div>
                                 <div class="actions air-support-actions">
-                                    <button @click="setDartTarget(1)">前哨站</button>
-                                    <button @click="setDartTarget(2)">基地固定目标</button>
-                                    <button @click="setDartTarget(3)">基地随机目标</button>
-                                    <button @click="setDartTarget(4)">基地随机移动目标</button>
-                                    <button @click="setDartTarget(5)">基地末端移动目标</button>
+                                    <button v-for="(label, id) in dartTargets" :key="id"
+                                        @click="setDartTarget(Number(id))">{{ label }}</button>
                                 </div>
                                 <div class="actions air-support-actions">
                                     <button @click="setDartGateStatus(0, getDartStatus(dartGateTeam).target_id)">关闭</button>
@@ -1069,7 +1067,7 @@
             <section class="panel score-economy">
                 <h3>MQTT 下行补充控制</h3>
                 <div class="score-control-grid">
-                    <div v-for="editor in [performanceEditor, sentryEditor]" :key="editor.id"
+                    <div v-for="editor in seatEditors" :key="editor.id"
                         :id="editor.id + '-sample'" class="score-control-card seat-sample">
                         <div class="seat-sample-heading">
                             <h4>{{ editor.title }}</h4>
@@ -1114,6 +1112,7 @@
                             </div>
                             <p :id="editor.id + '-help'" class="seat-sample-help">
                                 <span v-if="editor.id === 'sentry'">姿态可留空。弱化、强化分别选择，“否”会发送 false，“省略”不发该项。</span>
+                                <span v-else-if="editor.id === 'dart'">留空省略该项，闸门填 0 表示关闭。样本不触发开闸或发射。</span>
                                 <span v-else>留空省略该项。</span>
                                 保存时替换整包。MQTT 连通并确认席位和局次后，每秒下发一次。空包照发，清除停发。
                             </p>
@@ -1124,7 +1123,7 @@
                                     :disabled="!editor.editable || !editor.dirty" @click="editor.revert()">还原草稿</button>
                                 <button :id="editor.id + '-clear'" type="button" class="seat-sample-clear"
                                     :disabled="!editor.editable || editor.context.sample === null"
-                                    @click="editor.save(true)">{{ editor.id === 'sentry' ? '清除并停发' : '清除样本' }}</button>
+                                    @click="editor.save(true)">{{ editor.id === 'performance' ? '清除样本' : '清除并停发' }}</button>
                                 <span :id="editor.id + '-feedback'" role="status" class="seat-sample-feedback"
                                     :class="{ invalid: editor.values === null }">{{ editor.notice }}</span>
                             </div>

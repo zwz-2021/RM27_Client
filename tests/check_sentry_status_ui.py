@@ -22,12 +22,13 @@ from static_limits import check_closed
 
 
 @contextmanager
-def observer(host, port, directory):
+def observer(host, port, directory, *, topics=("SentryStatusSync", "SentryCtrlCommand", "SentryCtrlResult"),
+             client_id="sentry_ui_observer"):
     ready, grants = Event(), []
-    peer = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="sentry_ui_observer", reconnect_on_failure=False)
+    peer = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=client_id, reconnect_on_failure=False)
 
     def subscribe(client, _data, _flags, _reason, _props):
-        client.subscribe([("SentryStatusSync", 0), ("SentryCtrlCommand", 0), ("SentryCtrlResult", 0)])
+        client.subscribe([(topic, 0) for topic in topics])
 
     def subscribed(_client, _data, _mid, codes, _props):
         grants.extend(code.value for code in codes)
@@ -42,7 +43,7 @@ def observer(host, port, directory):
         peer.connect(host, port)
         peer.loop_start()
         try:
-            require(ready.wait(6) and grants == [0, 0, 0], f"Observer subscriptions failed: {grants}")
+            require(ready.wait(6) and grants == [0] * len(topics), f"Observer subscriptions failed: {grants}")
             yield
             require(peer.is_connected(), "MQTT observer disconnected during browser exercise")
         finally:
