@@ -530,6 +530,13 @@ def create_app(args):
                 sentry_control=data.get("sentry_control", 0),
             )
 
+        elif cmd == "set_sentry_status_sample":
+            if data.keys() != {"command", "sample", "expected_robot_id", "expected_round", "expected_generation"}:
+                raise ValueError("哨兵姿态请求字段不完整或含多余字段，请核对后重试")
+            details["sentryStatusGeneration"] = state_manager.set_sentry_status_sample(
+                data["sample"], expected_robot_id=data["expected_robot_id"],
+                expected_round=data["expected_round"], expected_generation=data["expected_generation"],
+            )
         elif cmd == "set_sentry_status_sync":
             state_manager.set_sentry_status_sync(
                 posture_id=data.get("posture_id", 0),

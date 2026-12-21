@@ -3354,17 +3354,11 @@ class StateManager:
             self.logs.pop(0)
         print(f"[{entry['timestamp']}] [{source}] [{type.upper()}] {message}")
 
-    def get_state(self, *, include_rune_action=False, include_sentry_sample=False):
+    def get_state(self, *, include_rune_action=False):
         with self.lock:
             self._sync_basic_robot_locked()
             performance = self._performance_samples.get(self.current_robot_id)
-            sentry_fields = {}
-            if include_sentry_sample:
-                sample = self._sentry_status_samples.get(self.current_robot_id)
-                sentry_fields = {
-                    "sentryStatusSample": None if sample is None else sample.copy(),
-                    "sentryStatusGeneration": self._sentry_status_generation,
-                }
+            sentry_sample = self._sentry_status_samples.get(self.current_robot_id)
             logistics_payload = self.global_logistics_status.copy()
             # JSON numbers above 2**53 are lossy in browsers; preserve uint64.
             for team_name in self.TEAM_NAMES:
@@ -3415,7 +3409,8 @@ class StateManager:
                 },
                 "performanceSample": None if performance is None else performance.copy(),
                 "performanceGeneration": self._performance_generation,
-                **sentry_fields,
+                "sentryStatusSample": None if sentry_sample is None else sentry_sample.copy(),
+                "sentryStatusGeneration": self._sentry_status_generation,
                 "robotPerformanceSelectionSync": dict(
                     self.robot_performance_selection_sync
                 ),

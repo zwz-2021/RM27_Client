@@ -30,7 +30,7 @@ class SentryStatusSampleTest(unittest.TestCase):
         self.state.select_robot(6)
 
     def view(self):
-        return self.state.get_state(include_sentry_sample=True)
+        return self.state.get_state()
 
     def context(self):
         view = self.view()
@@ -73,7 +73,7 @@ class SentryStatusSampleTest(unittest.TestCase):
                 self.assertEqual(payload, bytes.fromhex(wire))
                 snapshot["posture_id"] = 99
                 self.assertEqual(self.view()["sentryStatusSample"], sample)
-        self.assertTrue({"sentryStatusSample", "sentryStatusGeneration"}.isdisjoint(self.state.get_state()))
+        self.assertEqual(self.state.get_state()["sentryStatusSample"], {})
         old = self.context()
         self.save({})
         self.reject(None, **old)
