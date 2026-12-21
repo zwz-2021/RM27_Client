@@ -97,6 +97,7 @@ class StateManager:
         self.pending_outpost_stops = {}
 
         self._reset_rune_states()
+        self._reset_request_context_locked()
         self._reset_performance_samples_locked()
         self._reset_sentry_status_samples_locked()
 
@@ -1009,6 +1010,7 @@ class StateManager:
         self.global_unit_status["total_damage_red"] = 0
         self.global_unit_status["total_damage_blue"] = 0
         self._reset_rune_states()
+        self._reset_request_context_locked()
         self._reset_performance_samples_locked()
         self._reset_sentry_status_samples_locked()
         self.air_support["red_status"] = 0
@@ -1308,12 +1310,11 @@ class StateManager:
                 "sender_id": int(self.robot_path_plan_info["sender_id"]),
             }
 
-    def _reset_sentry_ctrl_locked(self):
-        self._sentry_request_epoch = uuid4().hex
+    def _reset_request_context_locked(self):
+        self._request_epoch = uuid4().hex
         self.last_sentry_ctrl_result = {}
 
     def _reset_sentry_status_samples_locked(self):
-        self._reset_sentry_ctrl_locked()
         self._sentry_status_samples = {}
         self._sentry_status_generation = uuid4().hex
 
@@ -1376,6 +1377,14 @@ class StateManager:
                 raise ValueError("性能同步样本已变更，等待下一周期")
             return enqueue()
 
+    def record_performance_request(self, fields: dict[str, int], *, robot_id, expected_context):
+        """Replace only the legacy inspection table with an already decoded §2.2.23 request."""
+        with self.lock:
+            if robot_id != self.current_robot_id or expected_context != self.request_context():
+                raise ValueError("席位或局次已变化，旧请求已丢弃")
+            self.robot_performance_selection_sync = dict(fields)
+            self.log("MQTT", f"收到 RobotPerformanceSelectionCommand {fields}")
+
     def set_robot_performance_selection_sync(
         self, shooter=1, chassis=1, sentry_control=0
     ):
@@ -1426,7 +1435,7 @@ class StateManager:
             if self.current_robot_id != rid:
                 self._performance_generation = uuid4().hex
                 self._sentry_status_generation = uuid4().hex
-                self._reset_sentry_ctrl_locked()
+                self._reset_request_context_locked()
                 self.life_form_generation += 1
                 self.pending_outpost_stops.clear()
             if (self.current_robot_id >= 100) != (rid >= 100):
@@ -1664,10 +1673,10 @@ class StateManager:
         with self.lock:
             return dict(self.sentry_status_sync)
 
-    def sentry_request_context(self):
+    def request_context(self):
         # Snapshot before parsing or waiting. A seat/round change and back
         # replaces the token. Editing the independent periodic sample does not.
-        return self._sentry_request_epoch, self.current_robot_id, self.game_status["current_round"]
+        return self._request_epoch, self.current_robot_id, self.game_status["current_round"]
 
     def submit_sentry_result(self, command_id, result_code, *, robot_id, expected_context, enqueue):
         """One demo update per accepted local submission. No delivery or permission is implied."""
@@ -1676,7 +1685,7 @@ class StateManager:
             raise ValueError("哨兵演示须明确填写结果码")
         payload = encode_sentry_ctrl_result(command_id, result_code)
         with self.lock:
-            if robot_id != self.current_robot_id or expected_context != self.sentry_request_context():
+            if robot_id != self.current_robot_id or expected_context != self.request_context():
                 raise ValueError("席位或局次已变化，旧请求已丢弃")
             # Nonblocking submission only. Never wait for a receipt on the Paho callback thread.
             enqueue(payload)
@@ -2036,6 +2045,7 @@ class StateManager:
                 self._reset_life_fixtures_locked()
                 self._clear_mechanism_samples_locked()
                 self._reset_rune_states()
+                self._reset_request_context_locked()
                 self._reset_performance_samples_locked()
                 self._reset_sentry_status_samples_locked()
             self.game_status["current_round"] = next_round
@@ -3436,7 +3446,7 @@ class StateManager:
                 "robotModuleStatus": dict(self.robot_module_status),
                 "robotModulePublishing": self.robot_module_publishing,
                 "sentryStatusSync": dict(self.sentry_status_sync),
-                "sentryCtrlGeneration": self._sentry_request_epoch,
+                "sentryCtrlGeneration": self._request_epoch,
                 "lastSentryCtrlResult": dict(self.last_sentry_ctrl_result),
                 "robotPathPlanInfo": {
                     "intention": int(self.robot_path_plan_info["intention"]),

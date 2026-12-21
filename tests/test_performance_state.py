@@ -7,6 +7,7 @@ from contextlib import redirect_stdout
 from io import StringIO
 from threading import Barrier
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from simulator.server.mqtt_publisher import MQTTPublisher
 from simulator.server.performance_sync import encode_performance_sync
@@ -142,6 +143,9 @@ class PerformanceStateTest(unittest.TestCase):
         self.assertEqual(self.state.get_state()["performanceSample"], {"shooter": 0})
         # Invoke the real callback without opening a connection. The command must not become a report.
         client = MQTTPublisher(self.state, current_robot_id=3).client
+        self.enterContext(patch.object(client, "subscribe"))
+        self.enterContext(patch.object(client, "is_connected", return_value=True))
+        client.on_connect(client, None, {}, 0)
         message = SimpleNamespace(topic="RobotPerformanceSelectionCommand", payload=bytes.fromhex("080110021800"))
         context = self.context()
         client.on_message(client, None, message)

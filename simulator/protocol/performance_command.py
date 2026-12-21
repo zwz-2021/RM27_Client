@@ -1,4 +1,4 @@
-"""§2.2.23 offline uplink samples. No selection policy, transmission or confirmation."""
+"""§2.2.23 raw request decoding and offline samples. No transmission or confirmation."""
 
 from .optional_uint32 import decode_optional_uint32
 from .rm27_base_pb2 import RobotPerformanceSelectionCommand

@@ -46,6 +46,7 @@ from ..protocol import rm27_base_pb2 as base_pb
 from .custom_control import decode_custom_control
 from .map_click_cmd import decode_map_click_cmd
 from .performance_sync import INFANTRY_IDS, encode_performance_sample
+from ..protocol.performance_command import decode_performance_command
 from ..protocol.sentry_ctrl import decode_sentry_ctrl_command
 from .sentry_status_sample import COMMANDER_IDS, encode_sentry_status_sample
 from .rune_activate_command import encode_rune_activate_command
@@ -272,12 +273,40 @@ class MQTTPublisher:
             return "等待当前机器人静态身份的 MQTT 确认，确认后请重新提交。"
         return ""
 
+    def _request_is_current(self, client, connection, seat):
+        # Caller holds the seat and connection locks, in that order.
+        return (not self._stopping and self.connected and client is self.client and client.is_connected()
+                and connection == self.connection_generation and seat == self._seat_generation)
+
+    def _receive_performance_request(self, client, msg):
+        connection = self.connection_generation
+        seat = self._seat_generation
+        context = self.state_manager.request_context()
+        if getattr(msg, "retain", False):
+            print("MQTTPublisher: 忽略 RobotPerformanceSelectionCommand 留存报文")
+            return
+        qos = getattr(msg, "qos", 0)
+        if isinstance(qos, bool) or not isinstance(qos, int) or qos not in (0, 1):
+            raise ValueError("QoS 超过协议范围")
+        values = decode_performance_command(msg.payload)
+        fields = {f.name: values[f.name] for f in base_pb.RobotPerformanceSelectionCommand.DESCRIPTOR.fields
+                  if f.name in values}
+        # No seat or round in the payload. Keep raw observations separate from
+        # the 1 Hz reports. Parsing itself must not hold any publication lock.
+        with self._status_publish_lock, self._connection_lock:
+            if not self._request_is_current(client, connection, seat):
+                raise ValueError("连接或选席已变化，旧请求已丢弃")
+            self.state_manager.record_performance_request(
+                fields, robot_id=self.current_robot_id, expected_context=context)
+        detail = json.dumps(fields, separators=(",", ":"))
+        print(f"MQTTPublisher: RobotPerformanceSelectionCommand 格式通过，{detail}")
+
     def _receive_sentry_request(self, client, msg):
         # No sender, round or request sequence is present on the wire. Only
         # fence changes after local receipt, without inferring an authorized seat.
         connection = self.connection_generation
         seat = self._seat_generation
-        context = self.state_manager.sentry_request_context()
+        context = self.state_manager.request_context()
         if getattr(msg, "retain", False):
             print("MQTTPublisher: 忽略 SentryCtrlCommand 留存报文")
             return
@@ -287,8 +316,7 @@ class MQTTPublisher:
             raise ValueError(reason)
         command_id = decode_sentry_ctrl_command(msg.payload)
         with self._status_publish_lock, self._connection_lock:
-            if (self._stopping or not self.connected or client is not self.client or not client.is_connected()
-                    or connection != self.connection_generation or seat != self._seat_generation):
+            if not self._request_is_current(client, connection, seat):
                 raise ValueError("连接或选席已变化，旧请求已丢弃")
             if reason := self._sentry_ctrl_wait(context):
                 raise ValueError(reason)
@@ -309,8 +337,7 @@ class MQTTPublisher:
             print("MQTTPublisher: 忽略留存或非标准的 RuneActivateCommand 测试包")
             return
         with self._status_publish_lock, self._connection_lock:
-            if (self._stopping or not self.connected or client is not self.client or not client.is_connected()
-                    or connection != self.connection_generation or seat != self._seat_generation):
+            if not self._request_is_current(client, connection, seat):
                 print("MQTTPublisher: 连接或选席已变化，忽略机关开启请求")
                 return
             self.state_manager.activate_rune(team=team, expected_request=context)
@@ -338,6 +365,14 @@ class MQTTPublisher:
 
     def _on_message(self, client, userdata, msg):
         """消息接收回调 - 处理客户端发来的控制指令"""
+        if msg.topic == "RobotPerformanceSelectionCommand":
+            try:
+                self._receive_performance_request(client, msg)
+            except ValueError as exc:
+                print(f"MQTTPublisher: 拒绝 RobotPerformanceSelectionCommand，{exc}")
+            except Exception as exc:
+                print(f"MQTTPublisher: 处理性能选择请求失败，{exc}")
+            return
         if msg.topic == "MapClickCmd":
             self._receive_map_click_cmd(msg)
             return
@@ -374,7 +409,6 @@ class MQTTPublisher:
         if topic not in {
             "KeyboardMouseControl",
             "AssemblyCommand",
-            "RobotPerformanceSelectionCommand",
             "CommonCommand",
             "HeroDeployModeEventCommand",
             "DartCommand",
@@ -413,29 +447,6 @@ class MQTTPublisher:
                 )
             except Exception as e:
                 print(f"MQTTPublisher: AssemblyCommand parse error - {e}")
-            return
-
-        if topic == "RobotPerformanceSelectionCommand":
-            try:
-                command = pb.RobotPerformanceSelectionCommand()
-                command.ParseFromString(payload)
-                if hasattr(self.state_manager, "set_robot_performance_selection_sync"):
-                    self.state_manager.set_robot_performance_selection_sync(
-                        shooter=command.shooter,
-                        chassis=command.chassis,
-                        sentry_control=command.sentry_control,
-                    )
-                # Legacy tools can inspect the command table. Only the 1 Hz worker sends a sync.
-                print(
-                    "MQTTPublisher: RobotPerformanceSelectionCommand "
-                    f"shooter={command.shooter} chassis={command.chassis} "
-                    f"sentry_control={command.sentry_control}"
-                )
-            except Exception as e:
-                print(
-                    "MQTTPublisher: RobotPerformanceSelectionCommand parse error - "
-                    f"{e}"
-                )
             return
 
         if topic == "CommonCommand":
@@ -1707,7 +1718,7 @@ class MQTTPublisher:
         if set(form) != {"command", "command_id", "result_code", "expected_generation",
                          "expected_mqtt_generation"}:
             raise ValueError("哨兵演示结果字段不完整或含多余字段，请刷新页面后重试")
-        context = self.state_manager.sentry_request_context()
+        context = self.state_manager.request_context()
         if type(form["expected_generation"]) is not str or form["expected_generation"] != context[0]:
             raise ValueError("席位或局次已变化，请重新填写哨兵演示结果")
         waiting_on_entry = self._sentry_ctrl_wait(context)
