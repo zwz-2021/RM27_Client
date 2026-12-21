@@ -175,3 +175,14 @@ message SentryStatusSync {
   optional bool is_weakened = 2;
   optional bool is_powered = 3;
 }
+
+// 2.2.31, PDF 74-75. Triggered uplink, at most 10 Hz.
+message SentryCtrlCommand {
+  optional uint32 command_id = 1;  // 1 and 3..12 are defined. 0 is invalid.
+}
+
+// 2.2.32, PDF 75. No request sequence number or seat ID.
+message SentryCtrlResult {
+  optional uint32 command_id = 1;
+  optional uint32 result_code = 2;  // Explicit 0 means success. Nonzero means failure.
+}

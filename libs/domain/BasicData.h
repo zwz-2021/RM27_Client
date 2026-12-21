@@ -271,11 +271,16 @@ struct SentryStatusSync {
     }
 };
 
+// §2.2.32. A result carries a command kind, not a unique request ID.
+struct SentryCtrlResult {
+    std::optional<std::uint32_t> command_id, result_code;
+};
+
 using BasicMessage = std::variant<GameData, GlobalUnitData, LogisticsData,
                                   RobotStaticData, RobotDynamicData, RobotModuleData,
                                   RobotInjuryData, RobotRespawnData, GlobalSpecialMechanismData, EventData,
                                   RuneStatusSync, RobotPerformanceSelectionSync,
-                                  SentryStatusSync>;
+                                  SentryStatusSync, SentryCtrlResult>;
 
 // Relative slots; blue IDs = red IDs + 100. Health includes both teams.
 inline constexpr std::array<int, 8> healthSlots{1, 3, 4, 7, 101, 103, 104, 107};

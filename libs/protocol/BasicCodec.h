@@ -8,6 +8,7 @@
 #include <QString>
 #include <cstdint>
 #include <optional>
+#include <type_traits>
 
 namespace rm27::protocol {
 
@@ -68,5 +69,20 @@ struct RuneActivateDecodeResult {
 // Offline only. There is just one defined request and no implied permission or outcome.
 EncodeResult encodeRuneActivateCommand();
 RuneActivateDecodeResult decodeRuneActivateCommand(const QByteArray &payload);
+
+// §2.2.31. Only a defined operation can be constructed. A raw received
+// code (including zero or an unknown number) does not authorize an action.
+inline constexpr TopicContract sentryCtrlCommandContract{"SentryCtrlCommand", 10, 1};
+
+struct SentryCtrlCommandDecodeResult {
+    std::optional<std::uint32_t> command_id;
+    QString error;
+};
+
+EncodeResult encodeSentryCtrlCommand(std::int64_t commandId);
+// Prevent true or a fractional input from implicitly selecting an operation.
+template<class T, std::enable_if_t<!std::is_integral_v<T> || std::is_same_v<T, bool>, int> = 0>
+EncodeResult encodeSentryCtrlCommand(T) = delete;
+SentryCtrlCommandDecodeResult decodeSentryCtrlCommand(const QByteArray &payload);
 
 } // namespace rm27::protocol
