@@ -152,6 +152,10 @@ QJsonObject toJson(const domain::BasicMessage &message)
             if (value.is_weakened) result.insert(QStringLiteral("is_weakened"), *value.is_weakened);
             if (value.is_powered) result.insert(QStringLiteral("is_powered"), *value.is_powered);
         }
+        if constexpr (std::is_same_v<T, domain::DartSelectTargetStatusSync>) {
+            if (value.target_id) result.insert(QStringLiteral("target_id"), qint64(*value.target_id));
+            if (value.open) result.insert(QStringLiteral("open"), qint64(*value.open));
+        }
         if constexpr (std::is_same_v<T, domain::SentryCtrlResult>) {
             if (value.command_id) result.insert(QStringLiteral("command_id"), qint64(*value.command_id));
             if (value.result_code) result.insert(QStringLiteral("result_code"), qint64(*value.result_code));

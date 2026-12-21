@@ -276,11 +276,16 @@ struct SentryCtrlResult {
     std::optional<std::uint32_t> command_id, result_code;
 };
 
+// §2.2.30. Preserve raw target and gate codes, including unknown values.
+struct DartSelectTargetStatusSync {
+    std::optional<std::uint32_t> target_id, open;
+};
+
 using BasicMessage = std::variant<GameData, GlobalUnitData, LogisticsData,
                                   RobotStaticData, RobotDynamicData, RobotModuleData,
                                   RobotInjuryData, RobotRespawnData, GlobalSpecialMechanismData, EventData,
                                   RuneStatusSync, RobotPerformanceSelectionSync,
-                                  SentryStatusSync, SentryCtrlResult>;
+                                  SentryStatusSync, SentryCtrlResult, DartSelectTargetStatusSync>;
 
 // Relative slots; blue IDs = red IDs + 100. Health includes both teams.
 inline constexpr std::array<int, 8> healthSlots{1, 3, 4, 7, 101, 103, 104, 107};

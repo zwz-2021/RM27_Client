@@ -2,6 +2,7 @@
 
 #include "domain/BasicData.h"
 #include "domain/CustomControl.h"
+#include "domain/DartCommand.h"
 #include "domain/MapClickCmd.h"
 #include "domain/PerformanceSelectionCommand.h"
 
@@ -82,6 +83,18 @@ struct PerformanceCommandDecodeResult {
 
 EncodeResult encodePerformanceCommand(const domain::RobotPerformanceSelectionCommand &command);
 PerformanceCommandDecodeResult decodePerformanceCommand(const QByteArray &payload);
+
+// §2.2.29. Offline samples only. The gate switch and launch confirmation
+// are independent booleans. Neither is an observed gate state or a launch result.
+inline constexpr TopicContract dartCommandContract{"DartCommand", 10, 1};
+
+struct DartCommandDecodeResult {
+    std::optional<domain::DartCommand> command;
+    QString error;
+};
+
+EncodeResult encodeDartCommand(const domain::DartCommand &command);
+DartCommandDecodeResult decodeDartCommand(const QByteArray &payload);
 
 // §2.2.31. Only a defined operation can be constructed. A raw received
 // code (including zero or an unknown number) does not authorize an action.

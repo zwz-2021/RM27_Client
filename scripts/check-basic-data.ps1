@@ -29,7 +29,7 @@ try {
     $oldPath = $env:PATH
     try {
         $env:PATH = (Join-Path $qtRoot 'bin') + ";$compilerBin;$oldPath"
-        & $ctest --test-dir $buildDirectory --output-on-failure -R '^(protocol_basic|protocol_custom_control|protocol_map_click_cmd|protocol_rune_activate|protocol_performance_sync|protocol_sentry_status_sync|protocol_sentry_ctrl|protocol_performance_command)$'
+        & $ctest --test-dir $buildDirectory --output-on-failure -R '^(protocol_basic|protocol_custom_control|protocol_map_click_cmd|protocol_rune_activate|protocol_performance_sync|protocol_sentry_status_sync|protocol_sentry_ctrl|protocol_performance_command|protocol_dart)$'
         if ($LASTEXITCODE -ne 0) { throw 'C++ basic protocol checks failed.' }
         & $python (Join-Path $projectRoot 'tests/check_basic_data.py') --client-check (Join-Path $buildDirectory 'bin/RM27_ProtocolCheck.exe')
         if ($LASTEXITCODE -ne 0) { throw 'Python/C++ basic protocol checks failed.' }
@@ -47,6 +47,8 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Python/C++ sentry control checks failed.' }
         & $python (Join-Path $projectRoot 'tests/check_performance_command.py') --client-check (Join-Path $buildDirectory 'bin/RM27_PerformanceCommandCheck.exe')
         if ($LASTEXITCODE -ne 0) { throw 'Python/C++ performance request checks failed.' }
+        & $python (Join-Path $projectRoot 'tests/check_dart.py') --client-check (Join-Path $buildDirectory 'bin/RM27_DartCheck.exe')
+        if ($LASTEXITCODE -ne 0) { throw 'Python/C++ dart protocol checks failed.' }
         Push-Location -LiteralPath $projectRoot
         try {
             & $python -m simulator.tools.check_base_data

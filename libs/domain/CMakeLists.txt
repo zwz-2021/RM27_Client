@@ -5,6 +5,7 @@ add_library(rm27_domain STATIC
     BasicData.cpp
     BasicData.h
     CustomControl.h
+    DartCommand.h
     FieldBounds.h
     MapClickCmd.h
     MapClickContent.h

@@ -75,4 +75,10 @@ if(BUILD_TESTING)
     set_target_properties(RM27_PerformanceCommandCheck PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME protocol_performance_command COMMAND RM27_PerformanceCommandCheck)
+
+    add_executable(RM27_DartCheck tests/DartCheck.cpp)
+    target_link_libraries(RM27_DartCheck PRIVATE rm27_protocol)
+    set_target_properties(RM27_DartCheck PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_test(NAME protocol_dart COMMAND RM27_DartCheck)
 endif()

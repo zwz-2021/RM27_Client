@@ -183,6 +183,19 @@ message SentryStatusSync {
   optional bool is_powered = 3;
 }
 
+// 2.2.29, PDF 73-74. Triggered uplink, at most 10 Hz.
+message DartCommand {
+  optional uint32 target_id = 1;  // 1 outpost, 2-5 base targets.
+  optional bool open = 2;
+  optional bool launch_confirm = 3;
+}
+
+// 2.2.30, PDF 74. Server to terminal at 1 Hz. No launch confirmation.
+message DartSelectTargetStatusSync {
+  optional uint32 target_id = 1;
+  optional uint32 open = 2;  // 0 closed, 1 opening, 2 fully open.
+}
+
 // 2.2.31, PDF 74-75. Triggered uplink, at most 10 Hz.
 message SentryCtrlCommand {
   optional uint32 command_id = 1;  // 1 and 3..12 are defined. 0 is invalid.

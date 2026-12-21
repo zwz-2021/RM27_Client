@@ -20,13 +20,14 @@ namespace rm27::protocol {
 namespace {
 constexpr auto maxLocalPayloadBytes = 1024 * 1024; // Memory guard, not an official packet size.
 
-constexpr std::array<TopicContract, 14> contracts{{
+constexpr std::array<TopicContract, 15> contracts{{
     {"GameStatus", 5, 1}, {"GlobalUnitStatus", 1, 1},
     {"GlobalLogisticsStatus", 1, 1}, {"RobotStaticStatus", 1, 1},
     {"RobotDynamicStatus", 10, 1}, {"RobotModuleStatus", 1, 1}, {"RobotInjuryStat", 1, 1},
     {"RobotRespawnStatus", 1, 1}, {"GlobalSpecialMechanism", 1, 1}, {"Event", 0, 1},
     {"RuneStatusSync", 1, 1},
-    {"RobotPerformanceSelectionSync", 1, 1}, {"SentryStatusSync", 1, 1}, {"SentryCtrlResult", 0, 1}
+    {"RobotPerformanceSelectionSync", 1, 1}, {"SentryStatusSync", 1, 1}, {"SentryCtrlResult", 0, 1},
+    {"DartSelectTargetStatusSync", 1, 1}
 }};
 
 domain::GameData fromWire(const wire::GameStatus &source)
@@ -377,6 +378,22 @@ wire::SentryStatusSync toWire(const domain::SentryStatusSync &source)
     return result;
 }
 
+domain::DartSelectTargetStatusSync fromWire(const wire::DartSelectTargetStatusSync &source)
+{
+    domain::DartSelectTargetStatusSync result;
+    if (source.has_target_id()) result.target_id = source.target_id();
+    if (source.has_open()) result.open = source.open();
+    return result;
+}
+
+wire::DartSelectTargetStatusSync toWire(const domain::DartSelectTargetStatusSync &source)
+{
+    wire::DartSelectTargetStatusSync result;
+    if (source.target_id) result.set_target_id(*source.target_id);
+    if (source.open) result.set_open(*source.open);
+    return result;
+}
+
 domain::SentryCtrlResult fromWire(const wire::SentryCtrlResult &source)
 {
     domain::SentryCtrlResult result;
@@ -637,6 +654,10 @@ DecodeResult parse(const QByteArray &payload)
         const auto error = validateWireFields(payload, *Wire::descriptor(),
             Wire::kPostureIdFieldNumber, Wire::kIsPoweredFieldNumber);
         if (!error.isEmpty()) return {std::nullopt, error};
+    } else if constexpr (std::is_same_v<Wire, wire::DartSelectTargetStatusSync>) {
+        const auto error = validateWireFields(payload, *Wire::descriptor(),
+            Wire::kTargetIdFieldNumber, Wire::kOpenFieldNumber);
+        if (!error.isEmpty()) return {std::nullopt, error};
     } else if constexpr (std::is_same_v<Wire, wire::SentryCtrlResult>) {
         const auto error = validateWireFields(payload, *Wire::descriptor(),
             Wire::kCommandIdFieldNumber, Wire::kResultCodeFieldNumber);
@@ -815,6 +836,36 @@ PerformanceCommandDecodeResult decodePerformanceCommand(const QByteArray &payloa
     return {performanceFields<domain::RobotPerformanceSelectionCommand>(request), {}};
 }
 
+EncodeResult encodeDartCommand(const domain::DartCommand &command)
+{
+    wire::DartCommand request;
+    if (command.target_id) request.set_target_id(*command.target_id);
+    if (command.open) request.set_open(*command.open);
+    if (command.launch_confirm) request.set_launch_confirm(*command.launch_confirm);
+    std::string bytes;
+    if (!request.SerializeToString(&bytes))
+        return {{}, {}, QStringLiteral("DartCommand Protobuf 编码失败。")};
+    return {QString::fromLatin1(dartCommandContract.name), QByteArray::fromStdString(bytes), {}};
+}
+
+DartCommandDecodeResult decodeDartCommand(const QByteArray &payload)
+{
+    if (payload.size() > maxLocalPayloadBytes)
+        return {std::nullopt, QStringLiteral("负载超过本地 1 MiB 防护上限。")};
+    using Request = wire::DartCommand;
+    const auto error = validateWireFields(payload, *Request::descriptor(),
+        Request::kTargetIdFieldNumber, Request::kLaunchConfirmFieldNumber);
+    if (!error.isEmpty()) return {std::nullopt, error};
+    Request request;
+    if (!request.ParseFromArray(payload.constData(), static_cast<int>(payload.size())))
+        return {std::nullopt, QStringLiteral("DartCommand Protobuf 负载不完整或格式错误。")};
+    domain::DartCommand command;
+    if (request.has_target_id()) command.target_id = request.target_id();
+    if (request.has_open()) command.open = request.open();
+    if (request.has_launch_confirm()) command.launch_confirm = request.launch_confirm();
+    return {command, {}};
+}
+
 EncodeResult encodeSentryCtrlCommand(std::int64_t commandId)
 {
     if (commandId != 1 && (commandId < 3 || commandId > 12))
@@ -867,6 +918,7 @@ DecodeResult decode(const QString &topic, const QByteArray &payload)
     if (topic == QLatin1String("RobotRespawnStatus")) return parse<wire::RobotRespawnStatus>(payload);
     if (topic == QLatin1String("RobotPerformanceSelectionSync")) return parse<wire::RobotPerformanceSelectionSync>(payload);
     if (topic == QLatin1String("SentryStatusSync")) return parse<wire::SentryStatusSync>(payload);
+    if (topic == QLatin1String("DartSelectTargetStatusSync")) return parse<wire::DartSelectTargetStatusSync>(payload);
     if (topic == QLatin1String("SentryCtrlResult")) return parse<wire::SentryCtrlResult>(payload);
     if (topic == QLatin1String("RuneStatusSync")) return parse<wire::RuneStatusSync>(payload);
     return {std::nullopt, QStringLiteral("未找到解析器。")};
@@ -894,6 +946,7 @@ EncodeResult encode(const domain::BasicMessage &message)
         if constexpr (std::is_same_v<T, domain::RobotInjuryData>) topic = QStringLiteral("RobotInjuryStat");
         if constexpr (std::is_same_v<T, domain::RobotRespawnData>) topic = QStringLiteral("RobotRespawnStatus");
         if constexpr (std::is_same_v<T, domain::SentryStatusSync>) topic = QStringLiteral("SentryStatusSync");
+        if constexpr (std::is_same_v<T, domain::DartSelectTargetStatusSync>) topic = QStringLiteral("DartSelectTargetStatusSync");
         if constexpr (std::is_same_v<T, domain::SentryCtrlResult>) topic = QStringLiteral("SentryCtrlResult");
         if constexpr (std::is_same_v<T, domain::RobotPerformanceSelectionSync>)
             topic = QStringLiteral("RobotPerformanceSelectionSync");
