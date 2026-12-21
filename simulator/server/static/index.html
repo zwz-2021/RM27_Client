@@ -5,13 +5,15 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>RoboMaster Simulation Server</title>
-    <link rel="stylesheet" href="style.css?v=20261221_fire_rate">
+    <link rel="stylesheet" href="style.css?v=20261221_sentry">
     <script src="/vendor/socket.io.min.js" defer></script>
     <script src="/vendor/vue.min.js" defer></script>
     <script src="/map_geometry.js?v=20260809_01" defer></script>
     <script src="/rune_scenario.js?v=20261220_rune" defer></script>
-    <script src="/performance_sample.js?v=20261221_performance" defer></script>
-    <script src="/app.js?v=20261221_fire_rate" defer></script>
+    <script src="/seat_sample.js?v=20261221_sentry" defer></script>
+    <script src="/performance_sample.js?v=20261221_sentry" defer></script>
+    <script src="/sentry_status_sample.js?v=20261221_sentry" defer></script>
+    <script src="/app.js?v=20261221_sentry" defer></script>
 </head>
 
 <body>
@@ -79,7 +81,7 @@
                 <div class="score-control-grid robot-status-grid">
                     <div class="score-control-card robot-status-card">
                         <h4>RobotStaticStatus</h4>
-                        <p class="hint">静态性能与<a href="#performance-sample">步兵性能同步样本</a>分开保存。</p>
+                        <p class="hint">静态性能与<a href="#performance-sample">步兵性能同步样本</a>分开保存。指挥席可编辑<a href="#sentry-sample">哨兵姿态同步样本</a>。</p>
                         <div class="control-line"><label>连接状态</label><input type="number" v-model.number="robotStaticStatusForm.connection_state" min="0"></div>
                         <div class="control-line"><label>上场状态</label><input type="number" v-model.number="robotStaticStatusForm.field_state" min="0"></div>
                         <div class="control-line"><label>存活状态</label><input type="number" v-model.number="robotStaticStatusForm.alive_state" min="0"></div>
@@ -1067,57 +1069,71 @@
             <section class="panel score-economy">
                 <h3>MQTT 下行补充控制</h3>
                 <div class="score-control-grid">
-                    <div id="performance-sample" class="score-control-card performance-sample">
-                        <div class="performance-heading">
-                            <h4>步兵性能同步样本</h4>
-                            <strong id="performance-owner">{{ performanceOwner }}</strong>
-                            <span id="performance-link" :class="{ offline: performanceMqtt === false }">
-                                {{ performanceLink }}
+                    <div v-for="editor in [performanceEditor, sentryEditor]" :key="editor.id"
+                        :id="editor.id + '-sample'" class="score-control-card seat-sample">
+                        <div class="seat-sample-heading">
+                            <h4>{{ editor.title }}</h4>
+                            <strong :id="editor.id + '-owner'" class="seat-sample-owner">{{ editor.owner }}</strong>
+                            <span :id="editor.id + '-link'" class="seat-sample-link" :class="{ offline: editor.mqtt === false }">
+                                {{ editor.link }}
                             </span>
                         </div>
-                        <div id="performance-saved" aria-live="polite">
-                            <span v-for="line in performanceSaved" :key="line">{{ line }}</span>
+                        <div :id="editor.id + '-saved'" class="seat-sample-saved" aria-live="polite">
+                            <span v-for="line in editor.saved" :key="line">{{ line }}</span>
                         </div>
-                        <div v-if="performanceInfantry" :key="performanceContext.generation">
-                            <div class="performance-fields">
-                                <div v-for="field in performanceFields" :key="field.key" class="performance-field"
+                        <div v-if="editor.supported" :key="editor.context.generation">
+                            <div class="seat-sample-fields">
+                                <div v-for="field in editor.fields" :key="field.key" class="seat-sample-field"
                                     role="group" :aria-label="field.label">
-                                    <label :for="'performance-' + field.key">{{ field.label }}</label>
-                                    <span :class="{ invalid: performanceHint(field) === '输入无效' }">
-                                        {{ performanceHint(field) }}
-                                    </span>
-                                    <input type="text" inputmode="numeric" autocomplete="off" placeholder="留空省略"
-                                        :id="'performance-' + field.key" :value="performanceDraft[field.key]"
-                                        :disabled="!performanceEditable" :aria-invalid="performanceHint(field) === '输入无效'"
-                                        aria-describedby="performance-help performance-feedback"
-                                        @input="editPerformanceField(field.key, $event.target.value)">
-                                    <div class="performance-choices">
-                                        <button v-for="(label, code) in field.choices" :key="code" type="button"
-                                            :aria-pressed="performanceDraft[field.key] === code"
-                                            :disabled="!performanceEditable"
-                                            @click="editPerformanceField(field.key, code)">{{ code }} {{ label }}</button>
-                                        <button type="button" :aria-label="'省略' + field.label"
-                                            :disabled="!performanceEditable || !performanceDraft[field.key]"
-                                            @click="editPerformanceField(field.key, '')">省略</button>
-                                    </div>
+                                    <label :for="editor.id + '-' + field.key">{{ field.label }}</label>
+                                    <select v-if="field.boolean" :id="editor.id + '-' + field.key"
+                                        :value="editor.draft[field.key]" :disabled="!editor.editable"
+                                        :aria-describedby="editor.id + '-help'"
+                                        @change="editor.edit(field.key, $event.target.value)">
+                                        <option value="">省略</option>
+                                        <option value="false">否</option>
+                                        <option value="true">是</option>
+                                    </select>
+                                    <template v-else>
+                                        <span :class="{ invalid: editor.hint(field) === '输入无效' }">{{ editor.hint(field) }}</span>
+                                        <input type="text" inputmode="numeric" autocomplete="off" placeholder="留空省略"
+                                            :id="editor.id + '-' + field.key" :value="editor.draft[field.key]"
+                                            :disabled="!editor.editable" :aria-invalid="editor.hint(field) === '输入无效'"
+                                            :aria-describedby="editor.id + '-help ' + editor.id + '-feedback'"
+                                            @input="editor.edit(field.key, $event.target.value)">
+                                        <div class="seat-sample-choices">
+                                            <button v-for="(label, code) in field.choices" :key="code" type="button"
+                                                :aria-pressed="editor.draft[field.key] === code" :disabled="!editor.editable"
+                                                @click="editor.edit(field.key, code)">{{ code }} {{ label }}</button>
+                                            <button type="button" :aria-label="'省略' + field.label"
+                                                :disabled="!editor.editable || !editor.draft[field.key]"
+                                                @click="editor.edit(field.key, '')">省略</button>
+                                        </div>
+                                    </template>
                                 </div>
                             </div>
-                            <p id="performance-help">留空省略该项，保存时替换整包。MQTT 连通并确认席位与局次后，样本每秒下发一次，空包也会下发。清除后停发。</p>
-                            <div class="performance-actions">
-                                <button id="performance-save" type="button" class="primary" :disabled="!performanceCanSave"
-                                    @click="savePerformanceSample(false)">{{ performanceEmpty ? '保存空包' : '保存样本' }}</button>
-                                <button id="performance-revert" type="button" :disabled="!performanceEditable || !performanceDirty"
-                                    @click="revertPerformanceDraft">还原草稿</button>
-                                <button id="performance-clear" type="button" :disabled="!performanceEditable || performanceContext.sample === null"
-                                    @click="savePerformanceSample(true)">清除样本</button>
-                                <span id="performance-feedback" role="status"
-                                    :class="{ invalid: performanceValues === null }">{{ performanceNotice }}</span>
+                            <p :id="editor.id + '-help'" class="seat-sample-help">
+                                <span v-if="editor.id === 'sentry'">姿态可留空。弱化、强化分别选择，“否”会发送 false，“省略”不发该项。</span>
+                                <span v-else>留空省略该项。</span>
+                                保存时替换整包。MQTT 连通并确认席位和局次后，每秒下发一次。空包照发，清除停发。
+                            </p>
+                            <div class="seat-sample-actions">
+                                <button :id="editor.id + '-save'" type="button" class="primary" :disabled="!editor.canSave"
+                                    @click="editor.save(false)">{{ editor.empty ? '保存空包' : '保存样本' }}</button>
+                                <button :id="editor.id + '-revert'" type="button" class="seat-sample-revert"
+                                    :disabled="!editor.editable || !editor.dirty" @click="editor.revert()">还原草稿</button>
+                                <button :id="editor.id + '-clear'" type="button" class="seat-sample-clear"
+                                    :disabled="!editor.editable || editor.context.sample === null"
+                                    @click="editor.save(true)">{{ editor.id === 'sentry' ? '清除并停发' : '清除样本' }}</button>
+                                <span :id="editor.id + '-feedback'" role="status" class="seat-sample-feedback"
+                                    :class="{ invalid: editor.values === null }">{{ editor.notice }}</span>
                             </div>
                         </div>
                     </div>
 
-                    <div class="score-control-card">
-                        <h4>哨兵姿态与控制指令</h4>
+                    <div class="score-control-card" id="sentry-demo">
+                        <h4>哨兵姿态与控制指令（旧演示）</h4>
+                        <p class="hint">演示姿态只更新本卡片。每秒下发的姿态由上方指挥席样本单独设置。</p>
                         <div class="control-line">
                             <label>姿态</label>
                             <select v-model.number="sentryStatusForm.posture_id" @focus="isEditingSentryStatusForm=true" @blur="isEditingSentryStatusForm=false">
@@ -1153,7 +1169,7 @@
                             <strong>{{ getSentryCommandName(lastSentryCtrlResult.command_id) }}, 结果={{ lastSentryCtrlResult.result_code }}</strong>
                         </div>
                         <div class="actions">
-                            <button @click="sendSentryStatusSync()">发送哨兵状态</button>
+                            <button @click="sendSentryStatusSync()">更新演示姿态</button>
                             <button @click="sendSentryCtrlResult()">发送控制结果</button>
                         </div>
                     </div>

@@ -1,18 +1,21 @@
 const hasSocketIo = typeof window.io === "function";
 const hasVue = typeof window.Vue === "function";
 
-if (!hasSocketIo || !hasVue || !window.runeScenarioEditor || !window.performanceSampleEditor) {
+if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
+    !window.seatSampleEditor || !window.performanceSampleEditor || !window.sentryStatusSampleEditor) {
     window.addEventListener("DOMContentLoaded", () => {
         const appRoot = document.getElementById("app");
         if (appRoot) {
-            appRoot.innerHTML = "<section class='panel'><h3>前端依赖加载失败</h3><p>请检查 <code>/vendor/socket.io.min.js</code>、<code>/vendor/vue.min.js</code>、<code>/rune_scenario.js</code> 和 <code>/performance_sample.js</code> 是否可访问。</p></section>";
+            appRoot.innerHTML = "<section class='panel'><h3>前端依赖加载失败</h3><p>请检查 <code>/vendor/socket.io.min.js</code>、<code>/vendor/vue.min.js</code>、<code>/rune_scenario.js</code>、<code>/seat_sample.js</code>、<code>/performance_sample.js</code> 和 <code>/sentry_status_sample.js</code> 是否可访问。</p></section>";
         }
     });
     console.error("Missing frontend dependencies", {
         hasSocketIo,
         hasVue,
         hasRuneScenario: Boolean(window.runeScenarioEditor),
-        hasPerformanceEditor: Boolean(window.performanceSampleEditor)
+        hasSeatSampleEditor: Boolean(window.seatSampleEditor),
+        hasPerformanceEditor: Boolean(window.performanceSampleEditor),
+        hasSentryEditor: Boolean(window.sentryStatusSampleEditor)
     });
 } else {
     const socket = window.io();
@@ -31,7 +34,8 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor || !window.performance
     };
 
     new window.Vue({
-    mixins: [window.runeScenarioEditor(socket), window.performanceSampleEditor(socket)],
+    mixins: [window.runeScenarioEditor(socket),
+        window.performanceSampleEditor(socket), window.sentryStatusSampleEditor(socket)],
     el: '#app',
     data: {
         connected: false,
@@ -556,7 +560,8 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor || !window.performance
         });
 
         socket.on('disconnect', () => {
-            this.resetPerformanceEditor();
+            this.performanceEditor.reset();
+            this.sentryEditor.reset();
             this.gameStatusReady = false;
             this.baseGameEdits = {};
             this.syncRuneScenario(null);
@@ -705,7 +710,8 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor || !window.performance
                 this.robotInjuryForm = Object.fromEntries(this.robotInjuryFields.map(field =>
                     [field.key, fixture[field.key] == null ? '' : String(fixture[field.key])]));
             }
-            this.syncPerformanceSample(data);
+            this.performanceEditor.sync(data);
+            this.sentryEditor.sync(data);
             this.robotStaticStatus = data.robotStaticStatus || this.robotStaticStatus;
             if (this.robotStaticStatusDirty) {
                 if (this.isRobotStaticStatusFormEqual(this.robotStaticStatus)) {
@@ -820,7 +826,8 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor || !window.performance
         // 当前机器人改变时触发
         onCurrentRobotChanged() {
             if (!this.connected || !socket.connected || this.simulationIsActive) return;
-            this.resetPerformanceEditor();
+            this.performanceEditor.reset();
+            this.sentryEditor.reset();
             this.resetStaticDraft();
             this.resetDynamicEdits();
             // 保存到 localStorage
