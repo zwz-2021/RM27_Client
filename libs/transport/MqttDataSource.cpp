@@ -30,7 +30,7 @@ constexpr auto dynamicTopic = "RobotDynamicStatus";
 // Preserve ordered game and static packets so an intervening round, identity
 // or life transition cannot disappear. Keep events and the following reports ordered:
 // an invalid report immediately after a valid one must leave that value usable.
-constexpr std::array<ReceiveTopic, 13> topics{{
+constexpr std::array<ReceiveTopic, 14> topics{{
     {"GameStatus", 32, "比赛状态"}, {"GlobalUnitStatus"}, {"GlobalLogisticsStatus"},
     {"RobotStaticStatus", 8, "静态身份"}, {dynamicTopic}, {"RobotModuleStatus"},
     {"RobotInjuryStat", 8, "受伤统计"}, {"RobotRespawnStatus", 8, "复活状态"},
@@ -38,6 +38,7 @@ constexpr std::array<ReceiveTopic, 13> topics{{
     {"RuneStatusSync", 8, "能量机关", domain::receivesRuneStatus},
     {"RobotPerformanceSelectionSync", 8, "性能选择", domain::receivesPerformanceSelection},
     {"SentryStatusSync", 8, "哨兵姿态", domain::receivesSentryStatus},
+    {"SentryCtrlResult", 32, "哨兵干预结果", domain::receivesSentryCtrlResult},
 }};
 constexpr int maximumPayload = 1024 * 1024;
 // Local retry policy, measured from the end of each failed attempt.

@@ -1146,6 +1146,8 @@ QVariantList ClientViewModel::topicStates() const
         entries.append(topicEntry(QStringLiteral("RobotPerformanceSelectionSync"), state.performanceSelection));
     if (session_.receivesSentryStatus())
         entries.append(topicEntry(QStringLiteral("SentryStatusSync"), state.sentryStatus));
+    if (session_.receivesSentryCtrlResult())
+        entries.append(topicEntry(QStringLiteral("SentryCtrlResult"), state.sentryResults.latest));
     return entries;
 }
 

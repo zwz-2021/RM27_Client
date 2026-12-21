@@ -58,7 +58,7 @@ function Write-WindowSnapshot {
     $view = @{}
     $controls = Get-Controls
     foreach ($id in @('connectionValue', 'seatLabel', 'sourceDescription', 'heavyControlLabel', 'actionFeedbackLabel', 'identityValue', 'runeFreshness', 'runeStatus', 'runeArms', 'runeAverage', 'RuneStatusSyncStatus', 'RobotPerformanceSelectionSyncStatus',
-                       'SentryStatusSyncStatus', 'sentryFreshness', 'sentryPosture', 'sentryWeakened', 'sentryPowered',
+                       'SentryStatusSyncStatus', 'SentryCtrlResultStatus', 'sentryFreshness', 'sentryPosture', 'sentryWeakened', 'sentryPowered',
                        'performanceFreshness', 'performanceChassis', 'performanceShooter', 'healthValue', 'dynamicSummary', 'staticSummary', 'unitsSummary', 'gameSummary',
                        'udpBindingLabel', 'udpCountersLabel', 'udpHeaderLabel', 'udpPacketAgeLabel', 'udpPacketRateLabel',
                        'udpFrameRateLabel', 'udpAssemblyLabel', 'udpLastFrameLabel', 'videoDecodeLabel', 'videoDecodeRateLabel',

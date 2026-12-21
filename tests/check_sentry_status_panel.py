@@ -8,7 +8,7 @@ import uuid
 
 from amqtt.broker import Broker
 
-from check_mqtt_receive import TOPICS, require
+from check_mqtt_receive import COMMANDER_TOPICS, require
 from check_rune_receive import dump
 from check_sentry_status_receive import FULL, STATIC, TOPIC, SentryLog, check_packets
 from check_udp_receive import exclusive_udp, open_window
@@ -41,7 +41,7 @@ async def feed(folder, robot, name, port=0):
     finally:
         await broker.shutdown()
         dump(folder / f"{name}-packets.json", rows)
-    checks = check_packets(rows, robot, TOPICS | {TOPIC}, [sent])
+    checks = check_packets(rows, robot, COMMANDER_TOPICS, [sent])
     if name == "initial":
         require(sent.count((BAD, 0)) >= 2, "malformed reports did not continue through expiry")
     dump(folder / f"{name}-checks.json", checks)

@@ -9,7 +9,7 @@ import traceback
 from amqtt.broker import Broker
 
 from check_heavy_seat import check_connection
-from check_mqtt_receive import INFANTRY_TOPICS, ROOT, TOPICS, QtProbe, RecoveryPacketLog, require
+from check_mqtt_receive import COMMANDER_TOPICS, INFANTRY_TOPICS, ROOT, TOPICS, QtProbe, RecoveryPacketLog, require
 from check_rune_receive import dump, executable_for
 from sentry_status_pending import check_pending
 from static_limits import check_closed
@@ -28,7 +28,7 @@ class SentryLog(RecoveryPacketLog):
         super()._record(row, session, packet)
 
 
-def check_packets(rows, robot, wanted, sent):
+def check_packets(rows, robot, wanted, sent, *, topic=TOPIC):
     starts = [i for i, r in enumerate(rows) if r["kind"] == "connect"]
     require(starts and starts[0] == 0 and len(starts) == len(sent), "unexpected connection count")
     reports = []
@@ -36,12 +36,12 @@ def check_packets(rows, robot, wanted, sent):
         connection = rows[start:end]
         check_connection(connection, str(robot), wanted)
         published = [r for r in connection if r["kind"] == "broker-publish"]
-        delivered = [r for r in published if r["topic"] == TOPIC]
+        delivered = [r for r in published if r["topic"] == topic]
         reports.extend(delivered)
-        require([(r["hex"], r["qos"]) for r in delivered] == (expected if TOPIC in wanted else [])
+        require([(r["hex"], r["qos"]) for r in delivered] == (expected if topic in wanted else [])
                 and all(r["qos"] in (0, 1) and not r["retain"] for r in delivered),
-                "wrong posture delivery, QoS or retain flag")
-        # Match actual wire QoS, including any non-posture packets on this connection.
+                f"wrong {topic} delivery, QoS or retain flag")
+        # Match actual wire QoS, including other topics on this connection.
         require(Counter(r["id"] for r in published if r["qos"] == 1)
                 == Counter(r["id"] for r in connection if r["kind"] == "client-puback"), "wrong PUBACKs")
     require(not any(r["kind"] == "client-publish" for r in rows), "read-only receiver published data")
@@ -198,7 +198,7 @@ async def check_seat(executable, folder, tag, robot, seat, wanted):
 
 async def verify(executable, folder, result):
     require(TOPIC not in TOPICS | INFANTRY_TOPICS, "posture leaked into another seat's inventory")
-    for seat, robots, wanted in (("commander", (6, 106), TOPICS | {TOPIC}), ("infantry", (3, 103), INFANTRY_TOPICS),
+    for seat, robots, wanted in (("commander", (6, 106), COMMANDER_TOPICS), ("infantry", (3, 103), INFANTRY_TOPICS),
                                 ("heavy", (1, 101), TOPICS), (None, (6, 106), TOPICS)):
         for robot in robots:
             tag = f"{seat or 'unspecified'}-{robot}"

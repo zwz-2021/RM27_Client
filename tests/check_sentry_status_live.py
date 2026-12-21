@@ -10,9 +10,8 @@ import uuid
 
 from amqtt.broker import Broker
 
-from check_commander_seat import COMMANDER_TOPICS
 from check_heavy_seat import check_connection
-from check_mqtt_receive import require
+from check_mqtt_receive import COMMANDER_TOPICS, require
 from check_outpost_stopped import simulator_page
 from check_robot_module_status import console_service
 from check_rune_live import publications

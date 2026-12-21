@@ -47,6 +47,24 @@ void observeSelection(QJsonObject &row, const domain::BasicSample<domain::RobotP
     row.insert("performanceAt", sample.value ? QJsonValue(qint64(sample.receivedAtMs)) : absent);
 }
 
+void observeResults(QJsonObject &row, const domain::SentryResultReadings &results)
+{
+    const auto fields = [](const domain::SentryCtrlResult &raw) {
+        QJsonObject entry;
+        if (raw.command_id) entry.insert("command_id", qint64(*raw.command_id));
+        if (raw.result_code) entry.insert("result_code", qint64(*raw.result_code));
+        return entry;
+    };
+    const QJsonValue absent(QJsonValue::Null);
+    const auto &latest = results.latest;
+    QJsonArray history;
+    for (const auto &entry : results.history) history.append(fields(entry));
+    row.insert("sentryResult", latest.value ? QJsonValue(fields(*latest.value)) : absent);
+    row.insert("sentryResultAt", latest.value ? QJsonValue(qint64(latest.receivedAtMs)) : absent);
+    row.insert("sentryResultCount", qint64(results.count));
+    row.insert("sentryResultHistory", history);
+}
+
 void observeSentry(QJsonObject &row, const domain::BasicSample<domain::SentryStatusSync> &sample)
 {
     const QJsonValue absent(QJsonValue::Null);
@@ -199,6 +217,7 @@ int main(int argc, char **argv)
         topic("RuneStatusSync", s.rune);
         topic("RobotPerformanceSelectionSync", s.performanceSelection);
         topic("SentryStatusSync", s.sentryStatus);
+        topic("SentryCtrlResult", s.sentryResults.latest);
         QJsonObject row{{"commandSeq", commandSeq}, {"running", session.active()},
             {"connected", session.connectionState() == domain::ConnectionState::Connected
                 || session.connectionState() == domain::ConnectionState::Subscribing},
@@ -230,6 +249,7 @@ int main(int argc, char **argv)
         observeRune(row, s.rune);
         observeSelection(row, s.performanceSelection);
         observeSentry(row, s.sentryStatus);
+        observeResults(row, s.sentryResults);
         const auto *panel = window->findChild<QQuickItem *>("performancePanel");
         row.insert("performanceVisible", panel && panel->isVisible());
         const auto *sentry = window->findChild<QQuickItem *>("sentryPanel");

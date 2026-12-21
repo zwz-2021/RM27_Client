@@ -1,11 +1,11 @@
-"""AT-029/048/049. A local MQTT 3.1.1 peer that can hold one periodic subscription."""
+"""AT-029/048/049/050. A local MQTT 3.1.1 peer that can hold one subscription."""
 import asyncio
 from contextlib import suppress
 
 from check_mqtt_receive import INFANTRY_TOPICS, QtProbe, mqtt_packet, require
 
 
-CAPACITY = 8  # Per-topic local limit. Independent of the 1 Hz publication rate.
+CAPACITY = 8  # Default for ordered periodic reports. Triggered results have their own limit.
 
 
 async def hold_subscription(reader, writer, pending, *, robot_id=3, topics=INFANTRY_TOPICS):
@@ -48,7 +48,7 @@ async def confirm(reader, writer, number):
     require(await mqtt_packet(reader) == (0x40, number.to_bytes(2, "big")), f"expected PUBACK #{number}")
 
 
-async def release_batch(qt, reader, writer, mode, result, *, topic, label, cleared):
+async def release_batch(qt, reader, writer, mode, result, *, topic, label, cleared, capacity=CAPACITY):
     """Use PUBACK #1 to prove the pending batch has reached Paho before the last SUBACK."""
     await confirm(reader, writer, 1)
     if "heldSeconds" in result:
@@ -66,7 +66,7 @@ async def release_batch(qt, reader, writer, mode, result, *, topic, label, clear
         reason = ("QoS 超过 1", topic, "返回 2")
     elif mode == "overflow":
         publish(writer, topic, "0803")
-        result["overflowAt"] = CAPACITY + 1
+        result["overflowAt"] = capacity + 1
         reason = (label, "积压")
     elif mode == "timeout":
         reason = ("订阅确认超时",)

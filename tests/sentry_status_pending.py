@@ -1,7 +1,7 @@
 """AT-010/011/013/014/049. Hold the commander's SentryStatusSync SUBACK."""
 import asyncio
 
-from check_mqtt_receive import TOPICS, require
+from check_mqtt_receive import COMMANDER_TOPICS, require
 from periodic_pending import CAPACITY, check_attempts, confirm, hold_subscription, publish, release_batch
 
 
@@ -75,7 +75,7 @@ async def barrier(qt, reader, writer, number):
 
 
 async def exercise(qt, reader, writer, mode):
-    subscriptions = await hold_subscription(reader, writer, TOPIC, robot_id=6, topics=TOPICS | {TOPIC})
+    subscriptions = await hold_subscription(reader, writer, TOPIC, robot_id=6, topics=COMMANDER_TOPICS)
     result = {"subscriptions": subscriptions}
     if mode in ("full", "overflow"):
         fill(writer)
