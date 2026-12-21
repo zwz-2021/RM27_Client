@@ -46,6 +46,7 @@ from ..protocol import rm27_base_pb2 as base_pb
 from .custom_control import decode_custom_control
 from .map_click_cmd import decode_map_click_cmd
 from .performance_sync import INFANTRY_IDS, encode_performance_sample
+from .sentry_status_sample import COMMANDER_IDS, encode_sentry_status_sample
 from .rune_activate_command import encode_rune_activate_command
 from .rune_result import rune_sync_fields, validate_rune_result
 
@@ -425,9 +426,7 @@ class MQTTPublisher:
                     command_id=command.command_id,
                     result_code=result_code,
                 )
-                self.publish_sentry_status_sync(
-                    self.state_manager.get_sentry_status_sync()
-                )
+                # The RM27 status topic belongs exclusively to the 1 Hz sample.
                 command_name = {
                     1: "supply_hp_ammo",
                     3: "remote_ammo",
@@ -741,7 +740,7 @@ class MQTTPublisher:
                         identity_receipt = self._static_identity_receipt
                         ready = same_round and self._last_game_status_ok and identity_receipt is not None
                     if ready:
-                        self._publish_infantry_sync(state, round_receipt, identity_receipt)
+                        self._publish_seat_sync(state, round_receipt, identity_receipt)
             except Exception as e:
                 print(f"MQTTPublisher: 1Hz 发布错误 - {e}")
             self._stop_event.wait(1.0)
@@ -871,7 +870,7 @@ class MQTTPublisher:
 
     @classmethod
     def _message_to_log_dict(cls, message: Message) -> dict:
-        if isinstance(message, base_pb.RobotPerformanceSelectionSync):
+        if isinstance(message, (base_pb.RobotPerformanceSelectionSync, base_pb.SentryStatusSync)):
             return cls._sample_fields(message)
         log_dict = {}
         for field in message.DESCRIPTOR.fields:
@@ -1031,10 +1030,10 @@ class MQTTPublisher:
             msg = base_pb.RobotRespawnStatus(**fixture)
             self._publish("RobotRespawnStatus", msg.SerializeToString())
 
-    def _infantry_snapshot_id(self, state: dict):
+    def _seat_snapshot_id(self, state: dict, allowed_ids):
         """Use a single seat, snapshot and static identity for the whole 1 Hz tick."""
         robot_id = state.get("currentRobotId")
-        if type(robot_id) is not int or robot_id not in INFANTRY_IDS:
+        if type(robot_id) is not int or robot_id not in allowed_ids:
             return
         static = state.get("robotStaticStatus")
         owner = static.get("robot_id") if isinstance(static, dict) else None
@@ -1489,13 +1488,17 @@ class MQTTPublisher:
             print(f"MQTTPublisher: publish DeployModeStatusSync failed - {e}")
             return False
 
-    def _publish_infantry_sync(self, state: dict, round_receipt, identity_receipt) -> None:
-        """Both anonymous QoS 0 reports need the same confirmed round and static identity."""
+    def _publish_seat_sync(self, state: dict, round_receipt, identity_receipt) -> None:
+        """All identity-free QoS 0 readings need the same confirmed round and static identity."""
         if round_receipt is None or identity_receipt is None:
             return
         try:
             current_round = state["gameStatus"]["current_round"]
-            if type(current_round) is not int or self._infantry_snapshot_id(state) is None:
+            allowed_ids = INFANTRY_IDS + COMMANDER_IDS
+            robot_id = self._seat_snapshot_id(state, allowed_ids)
+            if type(current_round) is not int or robot_id is None:
+                return
+            if robot_id in COMMANDER_IDS and state.get("sentryStatusSample") is None:
                 return
             # Paho may return success for a QoS 1 packet still waiting for an in-flight
             # slot. Wait outside all locks so a seat switch or shutdown can proceed.
@@ -1512,7 +1515,10 @@ class MQTTPublisher:
                         or not self._last_game_status_ok or self._published_round != current_round
                         or self._round_status_receipt is not round_receipt
                         or self._static_identity_receipt is not identity_receipt
-                        or self._infantry_snapshot_id(state) is None):
+                        or self._seat_snapshot_id(state, allowed_ids) != robot_id):
+                    return
+                if robot_id in COMMANDER_IDS:
+                    self._publish_sentry_status_sample(state)
                     return
                 try:
                     self.state_manager.submit_rune_sample(state, lambda: self._publish_rune_status_sync(state))
@@ -1520,7 +1526,15 @@ class MQTTPublisher:
                     print(f"MQTTPublisher: 跳过 RuneStatusSync - {error}")
                 self._publish_performance_sync(state)
         except Exception as error:
-            print(f"MQTTPublisher: 跳过本次步兵同步 - {error}")
+            print(f"MQTTPublisher: 跳过本次席位同步 - {error}")
+
+    def _publish_sentry_status_sample(self, state: dict):
+        """The seat, round and connection have been confirmed by the 1 Hz loop."""
+        payload = encode_sentry_status_sample(state["sentryStatusSample"])
+        receipt = self.state_manager.submit_sentry_status_sample(
+            state, lambda: self._publish("SentryStatusSync", payload, qos=0))
+        if not self._publish_accepted(receipt):
+            print(f"MQTTPublisher: SentryStatusSync 提交失败 rc={getattr(receipt, 'rc', None)}")
 
     def _publish_performance_sync(self, state: dict) -> bool:
         """The caller has checked the connection and holds the status and connection locks."""
@@ -1541,7 +1555,7 @@ class MQTTPublisher:
 
     def _publish_rune_status_sync(self, state: dict) -> bool:
         """Submit this tick's own-team reading. The caller holds the status lock."""
-        robot_id = self._infantry_snapshot_id(state)
+        robot_id = self._seat_snapshot_id(state, INFANTRY_IDS)
         if robot_id is None:
             return False
         team = "blue" if robot_id >= 100 else "red"
@@ -1578,21 +1592,6 @@ class MQTTPublisher:
                 rune_type, team, expected_round=current_round, arms=arms, rings=rings,
                 expected_generation=expected_generation, publish=publish)
         return submitted_events
-
-    def publish_sentry_status_sync(self, state: dict):
-        if pb is None:
-            return False
-
-        try:
-            msg = pb.SentryStatusSync()
-            msg.posture_id = max(0, int(state.get("posture_id", 0)))
-            msg.is_weakened = bool(state.get("is_weakened", False))
-            msg.is_powered = bool(state.get("is_powered", False))
-            self._publish("SentryStatusSync", msg.SerializeToString())
-            return True
-        except Exception as e:
-            print(f"MQTTPublisher: publish SentryStatusSync failed - {e}")
-            return False
 
     def publish_dart_select_target_status(
         self,

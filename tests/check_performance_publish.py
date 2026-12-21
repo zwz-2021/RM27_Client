@@ -206,6 +206,11 @@ async def verify(executable, directory):
         await silent("same-round reset", 3)
         await save(RED)
         await expect("before disconnect", RED, 3, 2)
+        # Broker ingress can precede subscriber delivery. Finish checking the
+        # pre-disconnect report before deliberately dropping the source socket.
+        await wait_for(lambda: len(received) >= len(expected))
+        require([row["hex"] for row in received] == [wire for _, wire in expected],
+                "observer missed or reordered a report before disconnect")
 
         generation = publisher.connection_generation
         publisher.client.socket().shutdown(socket.SHUT_RDWR)

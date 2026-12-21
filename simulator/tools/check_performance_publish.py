@@ -83,7 +83,7 @@ class PerformancePublishTest(unittest.TestCase):
 
     def attempt(self, snapshot):
         before = len(self.sent)
-        self.pub._publish_infantry_sync(
+        self.pub._publish_seat_sync(
             snapshot, self.pub._round_status_receipt, self.pub._static_identity_receipt)
         return any(row[0] == TOPIC for row in self.sent[before:])
 
@@ -234,8 +234,8 @@ class PerformancePublishTest(unittest.TestCase):
         self.tick("1002")
         self.sent.clear()
         view = self.state.get_state()
-        self.pub._publish_infantry_sync(view, old_game, self.pub._static_identity_receipt)
-        self.pub._publish_infantry_sync(view, self.pub._round_status_receipt, old_identity)
+        self.pub._publish_seat_sync(view, old_game, self.pub._static_identity_receipt)
+        self.pub._publish_seat_sync(view, self.pub._round_status_receipt, old_identity)
         self.assertEqual(self.sent, [])
 
     def test_context_changes_while_waiting_for_ack_cannot_release_old_reading(self):

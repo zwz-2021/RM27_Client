@@ -1336,6 +1336,17 @@ class StateManager:
             self._sentry_status_generation = uuid4().hex
             return self._sentry_status_generation
 
+    def submit_sentry_status_sample(self, snapshot, enqueue):
+        """Keep the final check and nonblocking queue submission together."""
+        with self.lock:
+            current = self._sentry_status_samples.get(self.current_robot_id)
+            if (current is None or snapshot.get("sentryStatusGeneration") != self._sentry_status_generation
+                    or snapshot["currentRobotId"] != self.current_robot_id
+                    or snapshot["gameStatus"]["current_round"] != self.game_status["current_round"]
+                    or snapshot["sentryStatusSample"] != current):
+                raise ValueError("哨兵姿态样本已变更，等待下一周期")
+            return enqueue()
+
     def _reset_performance_samples_locked(self):
         self._performance_samples = {}
         self._performance_generation = uuid4().hex
