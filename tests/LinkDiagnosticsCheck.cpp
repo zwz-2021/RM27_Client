@@ -174,7 +174,7 @@ void checkCapture()
     auto requireBaseTopics = [](const QJsonObject &value) {
         const auto base = child(child(value, "mqtt"), "topics");
         require(base.size() == 10 && !base.contains("RuneStatusSync")
-            && !base.contains("RobotPerformanceSelectionSync"),
+            && !base.contains("RobotPerformanceSelectionSync") && !base.contains("SentryStatusSync"),
                 "rune diagnostics shown for an ineligible source or seat");
     };
     // Active official reception has no local simulation assembly/decoding contract.
@@ -238,11 +238,36 @@ void checkCapture()
     for (int robotId : {6, 106}) {
         session.configureIdentity(robotId, "private", domain::OperatorSeat::Commander);
         const auto commander = capture();
-        requireBaseTopics(commander);
+        const auto status = [&] {
+            return child(child(child(capture(), "mqtt"), "topics"), "SentryStatusSync");
+        };
+        auto topics = child(child(commander, "mqtt"), "topics");
+        topics.remove("SentryStatusSync");
+        const auto preview = client::captureLinkDiagnostics(session, domain::RunMode::Preview, udp, {});
+        requireBaseTopics(preview);
+        require(topics == child(child(preview, "mqtt"), "topics"), "unexpected commander topics");
+        const QJsonObject absent{{"received", false}, {"stale", QJsonValue::Null}};
+        require(status() == absent, "missing sentry topic or false receipt before connection");
         require(child(commander, "session").value("seat") == "commander"
                 && child(commander, "udp").value("state") == "not_available", "commander diagnostics");
         require(!session.requestBusinessAction() && session.actionFeedback().contains(QStringLiteral("指挥席")),
                 "stopped commander seat must reject business actions");
+        session.start();
+        source.connectionChanged(domain::ConnectionState::Connected, "connected");
+        identity.robot_id = robotId;
+        source.basicMessageReceived(identity);
+        require(status() == absent, "identity implied a sentry report");
+        source.basicMessageReceived(domain::SentryStatusSync{3987641201U, false, true});
+        const auto populated = capture();
+        require(status() == QJsonObject{{"received", true}, {"stale", false}},
+                "sentry receipt lost or business fields exported");
+        const auto encoded = QJsonDocument(populated).toJson();
+        for (const auto field : {"3987641201", "posture_id", "is_weakened", "is_powered"})
+            require(!encoded.contains(field), "sentry business data escaped whitelist");
+        source.basicMessageReceived(domain::SentryStatusSync{}, 3000);
+        require(status() == QJsonObject{{"received", true}, {"stale", true}}, "empty stale sentry report lost");
+        session.stop();
+        require(status() == absent, "stop retained sentry report");
         session.configureIdentity(robotId, "private", domain::OperatorSeat::Unspecified);
         const auto unspecified = capture();
         requireBaseTopics(unspecified);

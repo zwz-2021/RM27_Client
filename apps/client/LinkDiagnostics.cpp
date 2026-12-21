@@ -130,6 +130,8 @@ QJsonObject captureLinkDiagnostics(const application::ClientSession &session,
         topics.insert(QStringLiteral("RuneStatusSync"), sampleState(samples.rune));
     if (mqttAvailable && session.receivesPerformanceSelection())
         topics.insert(QStringLiteral("RobotPerformanceSelectionSync"), sampleState(samples.performanceSelection));
+    if (mqttAvailable && session.receivesSentryStatus())
+        topics.insert(QStringLiteral("SentryStatusSync"), sampleState(samples.sentryStatus));
     const QJsonObject header = udp.lastHeader ? QJsonObject{
         {"frame_id", udp.lastHeader->frameId}, {"fragment_index", udp.lastHeader->fragmentIndex},
         {"frame_bytes", static_cast<qint64>(udp.lastHeader->frameBytes)}} : QJsonObject{};

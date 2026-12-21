@@ -37,6 +37,8 @@ INFANTRY_TOPICS = TOPICS | {"RuneStatusSync", PERFORMANCE_TOPIC}
 
 
 def receive_topics(robot_id, seat):
+    if seat == "commander" and robot_id in (6, 106):
+        return TOPICS | {"SentryStatusSync"}
     return INFANTRY_TOPICS if seat == "infantry" and robot_id in (3, 4, 5, 103, 104, 105) else TOPICS
 
 

@@ -59,7 +59,7 @@ def assert_snapshot(snapshot, raw, title):
                 f"{group}.{field} must preserve an integer count or explicit null")
 
 
-async def save_snapshot(window, evidence, title, name):
+async def save_snapshot(window, evidence, title, name, *, validate=assert_snapshot):
     target = evidence / "link-snapshot.json"
     previous = target.stat() if target.exists() else None
     before = target.read_bytes() if previous else None
@@ -85,7 +85,7 @@ async def save_snapshot(window, evidence, title, name):
     raw = target.read_bytes()
     require(raw != before, f"{name}: committed snapshot did not change")
     snapshot = json.loads(raw)
-    assert_snapshot(snapshot, raw, title)
+    validate(snapshot, raw, title)
     (evidence / (name + ".json")).write_bytes(raw)
     return snapshot
 

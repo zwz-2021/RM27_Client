@@ -18,13 +18,13 @@ IDENTITY = {1: "20012801", 101: "20652801"}
 EMPTY = {"identityValue": "^—$", "healthValue": "^—$", "dynamicSummary": "尚未收到本会话的数据"}
 
 
-def check_connection(rows, client_id):
+def check_connection(rows, client_id, topics=TOPICS):
     require(rows and rows[0]["kind"] == "connect" and rows[0]["cleanSession"],
             f"{client_id}: expected a clean CONNECT")
     require(all(r["clientId"] == client_id for r in rows), f"{client_id}: unexpected MQTT identity")
     requests = [r for r in rows if r["kind"] == "subscribe"]
     actual = [tuple(pair) for r in requests for pair in r["topics"]]
-    require(sorted(actual) == sorted((topic, 1) for topic in TOPICS), f"{client_id}: subscriptions {actual}")
+    require(sorted(actual) == sorted((topic, 1) for topic in topics), f"{client_id}: subscriptions {actual}")
     acks = [r for r in rows if r["kind"] == "suback"]
     require(len(acks) == len(requests), f"{client_id}: unexpected SUBACK count")
     for request in requests:
@@ -105,7 +105,7 @@ async def check_seat(directory, configuration, robot, broker, port, packets):
     check_connection(rows[starts[1]:], client_id)
 
 
-async def verify(directory, *, configuration, exercise=check_seat, seats=IDENTITY):
+async def verify(directory, *, configuration, exercise=check_seat, seats=IDENTITY, topics=TOPICS):
     broker = Broker({"listeners": {"default": {"type": "tcp", "bind": "127.0.0.1:0"}},
                      "plugins": {"amqtt.plugins.authentication.AnonymousAuthPlugin": {"allow_anonymous": True},
                                  f"{RecoveryPacketLog.__module__}.RecoveryPacketLog": {}}})
@@ -120,7 +120,7 @@ async def verify(directory, *, configuration, exercise=check_seat, seats=IDENTIT
     check_closed(port)
     require(not any(r["kind"] == "client-publish" for r in packets), "read-only client published business data")
     return dict(passed=True, configuration=configuration, seats=list(seats), qtConnections=2 * len(seats),
-                subscriptionsPerConnection=len(TOPICS), clientBusinessPublishes=0, closedPorts=[port])
+                subscriptionsPerConnection=len(topics), clientBusinessPublishes=0, closedPorts=[port])
 
 
 if __name__ == "__main__":

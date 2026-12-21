@@ -1,10 +1,12 @@
 """AT-002/008/009/012. Read-only commander windows use the red and blue aerial IDs."""
 import argparse
+import asyncio
 from functools import partial
 
 from check_heavy_seat import EMPTY, check_connection, verify
 from check_hevc_decode import json_file
-from check_mqtt_receive import require
+from check_link_snapshot import save_snapshot
+from check_mqtt_receive import TOPICS, require
 from check_robot_injury import until_packets
 from check_udp_receive import exclusive_udp, open_window
 from simulator_publications import run_publication_check
@@ -13,6 +15,44 @@ from static_limits import DYNAMIC, STATIC
 
 # RobotStaticStatus fields 4 and 5. The commander seat follows the aerial ID.
 IDENTITY = {6: "20062806", 106: "206a2806"}
+SENTRY = "SentryStatusSync"
+COMMANDER_TOPICS = TOPICS | {SENTRY}
+
+
+async def check_sentry_snapshots(window, directory, title, robot, inject):
+    sending = True
+
+    async def feed():
+        # Keep the identity fresh while the sentry topic alone falls silent.
+        while True:
+            await inject(STATIC, IDENTITY[robot])
+            if sending:
+                await inject(SENTRY, "08ffffffff0f10001801")
+            await asyncio.sleep(1)
+
+    def validate(snapshot, raw, window_title):
+        require(set(snapshot["mqtt"]["topics"]) == COMMANDER_TOPICS, "unexpected commander diagnostic topics")
+        require(snapshot["session"]["seat"] == "commander" and len(raw) <= 32 * 1024,
+                "unexpected snapshot seat or size")
+        for key in ("posture_id", "is_weakened", "is_powered", "4294967295", "127.0.0.1", window_title):
+            require(key.encode() not in raw, f"private field {key} in commander diagnostics")
+
+    async def save(label, received, stale):
+        await window.action("overviewTab")
+        await window.observe(label, SentryStatusSyncStatus=f"^{label}$")
+        await window.action("diagnosticsTab")
+        name = "sentry-" + ("stale" if stale else "fresh" if received else "missing")
+        saved = await save_snapshot(window, directory, title, name, validate=validate)
+        require(saved["mqtt"]["topics"][SENTRY] == {"received": received, "stale": stale},
+                f"{label}: sentry flags disagree with the window")
+
+    await save("未收到", False, None)
+    async with asyncio.TaskGroup() as group:
+        task = group.create_task(feed())
+        await save("已收到", True, False)
+        sending = False
+        await save("已过期", True, True)
+        task.cancel()
 
 
 async def check_seat(directory, configuration, robot, broker, port, packets):
@@ -58,7 +98,7 @@ async def check_seat(directory, configuration, robot, broker, port, packets):
         await window.action("captureCommander")
         require((directory / "commander.png").stat().st_size > 0, "missing commander capture")
 
-        await window.action("diagnosticsTab")
+        await check_sentry_snapshots(window, directory, title, robot, inject)
         info = await window.observe("commander source guidance", sourceDescription="指挥席只读.*红方编号 6，蓝方编号 106")
         require("步兵" not in info["sourceDescription"], "diagnostics suggested an infantry profile")
         await window.action("overviewTab")
@@ -79,7 +119,7 @@ async def check_seat(directory, configuration, robot, broker, port, packets):
             await bind(f"recovery after {received}", wire, hp)
 
         await broker._sessions[client_id][1].writer.close()
-        fresh = await observe("reconnected without stale samples", **EMPTY)
+        fresh = await observe("reconnected without stale samples", SentryStatusSyncStatus="^未收到$", **EMPTY)
         require(not fresh.get("actionFeedbackLabel"), "old action feedback survived reconnect")
         with exclusive_udp(udp):
             await bind("new session", "08c602", 326)
@@ -94,12 +134,13 @@ async def check_seat(directory, configuration, robot, broker, port, packets):
     rows = packets[start:]
     starts = [i for i, row in enumerate(rows) if row["kind"] == "connect"]
     require(len(starts) == 2 and starts[0] == 0, f"{client_id}: expected one reconnect")
-    check_connection(rows[:starts[1]], client_id)
-    check_connection(rows[starts[1]:], client_id)
+    check_connection(rows[:starts[1]], client_id, COMMANDER_TOPICS)
+    check_connection(rows[starts[1]:], client_id, COMMANDER_TOPICS)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--configuration", choices=("Debug", "Release"), default="Release")
     run_publication_check("AT-002/008/009/012", "commander-seat",
-                          partial(verify, exercise=check_seat, seats=IDENTITY, **vars(parser.parse_args())))
+                          partial(verify, exercise=check_seat, seats=IDENTITY, topics=COMMANDER_TOPICS,
+                                  **vars(parser.parse_args())))

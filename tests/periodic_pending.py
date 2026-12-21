@@ -1,4 +1,4 @@
-"""AT-029/048. A local MQTT 3.1.1 peer that can hold one periodic subscription."""
+"""AT-029/048/049. A local MQTT 3.1.1 peer that can hold one periodic subscription."""
 import asyncio
 from contextlib import suppress
 
@@ -8,21 +8,23 @@ from check_mqtt_receive import INFANTRY_TOPICS, QtProbe, mqtt_packet, require
 CAPACITY = 8  # Per-topic local limit. Independent of the 1 Hz publication rate.
 
 
-async def hold_subscription(reader, writer, pending):
+async def hold_subscription(reader, writer, pending, *, robot_id=3, topics=INFANTRY_TOPICS):
     """Confirm all exact, single-topic QoS 1 subscriptions except the selected report."""
     header, body = await mqtt_packet(reader)
+    client_id = str(robot_id).encode("ascii")
     require(header == 0x10 and body[:7] == b"\x00\x04MQTT\x04" and body[7] & 2
-            and body[10:] == b"\x00\x013", "expected clean MQTT 3.1.1 connection for red 3")
+            and body[10:] == len(client_id).to_bytes(2, "big") + client_id,
+            f"expected clean MQTT 3.1.1 connection for {robot_id}")
     writer.write(b"\x20\x02\x00\x00")
     await writer.drain()
     subscriptions = {}
-    for _ in INFANTRY_TOPICS:
+    for _ in topics:
         header, body = await mqtt_packet(reader)
         require(header == 0x82 and len(body) == 5 + int.from_bytes(body[2:4], "big") and body[-1] == 1,
                 "expected a single QoS 1 subscription")
         topic = body[4:-1].decode("ascii")
         number = int.from_bytes(body[:2], "big")
-        require(topic in INFANTRY_TOPICS and topic not in subscriptions and number > 0
+        require(topic in topics and topic not in subscriptions and number > 0
                 and number != subscriptions.get(pending), f"unexpected SUBSCRIBE {topic} #{number}")
         subscriptions[topic] = number
         if topic != pending:
@@ -82,7 +84,7 @@ async def release_batch(qt, reader, writer, mode, result, *, topic, label, clear
     return False
 
 
-async def check_attempts(executable, evidence, name, pairs, exercise):
+async def check_attempts(executable, evidence, name, pairs, exercise, *, robot_id=3, seat="infantry"):
     """Each failed subscription is followed by a new attempt in the same Qt process."""
     results = {}
     for failure, recovery in pairs:
@@ -94,7 +96,7 @@ async def check_attempts(executable, evidence, name, pairs, exercise):
         async with asyncio.timeout(35), await asyncio.start_server(accept, "127.0.0.1", 0) as server:
             port = server.sockets[0].getsockname()[1]
             try:
-                with QtProbe(executable, evidence, f"qt-{name}-{failure}", port, seat="infantry",
+                with QtProbe(executable, evidence, f"qt-{name}-{failure}", port, robot_id=robot_id, seat=seat,
                              timeout_ms=3000 if failure == "timeout" else 8000) as qt:
                     for mode in (failure, recovery):
                         reader, writer = await connections.get()

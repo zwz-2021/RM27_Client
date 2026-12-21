@@ -47,6 +47,20 @@ void observeSelection(QJsonObject &row, const domain::BasicSample<domain::RobotP
     row.insert("performanceAt", sample.value ? QJsonValue(qint64(sample.receivedAtMs)) : absent);
 }
 
+void observeSentry(QJsonObject &row, const domain::BasicSample<domain::SentryStatusSync> &sample)
+{
+    const QJsonValue absent(QJsonValue::Null);
+    QJsonObject fields;
+    if (sample.value) {
+        const auto &raw = *sample.value;
+        if (raw.posture_id) fields.insert("posture_id", qint64(*raw.posture_id));
+        if (raw.is_weakened) fields.insert("is_weakened", *raw.is_weakened);
+        if (raw.is_powered) fields.insert("is_powered", *raw.is_powered);
+    }
+    row.insert("sentryStatus", sample.value ? QJsonValue(fields) : absent);
+    row.insert("sentryAt", sample.value ? QJsonValue(qint64(sample.receivedAtMs)) : absent);
+}
+
 void observeRune(QJsonObject &row, const domain::BasicSample<domain::RuneReading> &sample)
 {
     const QJsonValue absent(QJsonValue::Null);
@@ -184,6 +198,7 @@ int main(int argc, char **argv)
         topic("Event", s.event);
         topic("RuneStatusSync", s.rune);
         topic("RobotPerformanceSelectionSync", s.performanceSelection);
+        topic("SentryStatusSync", s.sentryStatus);
         QJsonObject row{{"commandSeq", commandSeq}, {"running", session.active()},
             {"connected", session.connectionState() == domain::ConnectionState::Connected
                 || session.connectionState() == domain::ConnectionState::Subscribing},
@@ -214,6 +229,7 @@ int main(int argc, char **argv)
             {"source", session.sourceDescription()}, {"ui", QJsonObject::fromVariantMap(model.basicEvidence())}};
         observeRune(row, s.rune);
         observeSelection(row, s.performanceSelection);
+        observeSentry(row, s.sentryStatus);
         const auto *panel = window->findChild<QQuickItem *>("performancePanel");
         row.insert("performanceVisible", panel && panel->isVisible());
         if (auto *health = window->findChild<QObject *>("healthValue"))
