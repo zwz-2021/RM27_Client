@@ -166,9 +166,10 @@ async def verify(directory, executable):
 
     for port in ports:
         check_closed(port)
-    for topic, sender in ((COMMAND, OBSERVER), (RESULT, source)):
+    for topic, sender, wire, qos in ((COMMAND, OBSERVER, "0807", 1), (RESULT, source, "08071000", 0)):
         rows = other[topic]
-        require(len(rows) == 2 and all(r["clientId"] == sender and r["hex"] == "0807" for r in rows),
+        require(len(rows) == 2 and all(r["clientId"] == sender and r["hex"] == wire
+                                       and r["qos"] == qos and not r["retain"] for r in rows),
                 f"unexpected legacy {topic}: {rows}")
     for index, (entry, delivered, raw) in enumerate(zip(packets, deliveries, expected, strict=True)):
         require(entry["clientId"] == source and entry["topic"] == TOPIC and entry["qos"] == 0

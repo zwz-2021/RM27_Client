@@ -153,8 +153,8 @@ async def exercise(directory):
                 target["result"] = dict(command_id=expected, result_code=0)
                 if expected >= 7:
                     target["demo"] = dict(posture_id=1 + (expected - 7) % 3, is_weakened=False, is_powered=False)
-                # The legacy demo omits field 2. This wire result does not establish success.
-                replies.append(f"08{expected:02x}")
+                # §2.2.32 requires an explicit field 2 to express a successful demo.
+                replies.append(f"08{expected:02x}1000")
                 await wait_for(lambda: len(observed) >= len(replies))
             after = snapshot(await state())
             states.append(dict(wire=wire, expected=expected, before=before, after=after, received=len(observed)))
@@ -212,7 +212,7 @@ async def exercise(directory):
     interval = min(b - a for a, b in zip(times, times[1:]))
     require(interval >= .1, f"Test source sent too quickly: {interval}")
     results = [r for r in rows if r["kind"] == "client-publish" and r["topic"] == RESULT]
-    require(all(r["clientId"] == source and not r["retain"] and r["qos"] <= 1 for r in results)
+    require(all(r["clientId"] == source and not r["retain"] and r["qos"] == 0 for r in results)
             and [r["wire"] for r in results] == replies, f"Wrong simulator results: {results}")
     require(observed == [dict(topic=RESULT, wire=w, qos=0, retain=False) for w in replies],
             f"Wrong result deliveries: {observed}")

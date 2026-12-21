@@ -109,7 +109,7 @@ class SentryStatusPublishTest(unittest.TestCase):
             self.sent.clear()
             command = SimpleNamespace(topic="SentryCtrlCommand", payload=bytes.fromhex("0807"), retain=False)
             self.client.on_message(self.client, None, command)
-            self.assertEqual([row[0] for row in self.sent], ["SentryCtrlResult"])
+            self.assertEqual(self.sent, [("SentryCtrlResult", bytes.fromhex("08071000"), 0, False)])
             after = self.state.get_state()
             self.assertEqual(after["lastSentryCtrlResult"], dict(command_id=7, result_code=0))
             self.assertEqual(after["sentryStatusSync"], dict(posture_id=1, is_weakened=False, is_powered=False))

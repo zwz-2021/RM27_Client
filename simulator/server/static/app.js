@@ -319,16 +319,16 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
             is_weakened: 0,
             is_powered: 0
         },
-        isEditingSentryStatusForm: false,
-        lastSentryCtrlResult: {
-            command_id: 0,
-            result_code: 0
-        },
-        sentryCtrlResultForm: {
-            command_id: 0,
-            result_code: 0
-        },
-        isEditingSentryCtrlResultForm: false,
+        sentryStatusDirty: false,
+        lastSentryCtrlResult: {},
+        sentryCtrlCommand: '',
+        sentryCtrlCode: '',
+        sentryCtrlGeneration: null,
+        sentryCtrlMqttGeneration: null,
+        sentryCtrlReady: false,
+        sentryCtrlBusy: false,
+        sentryCtrlRequest: 0,
+        sentryCtrlFeedback: '',
         robotPathPlanInfo: {
             intention: 1,
             start_pos_x: 0,
@@ -384,10 +384,6 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
             offset_y: [0, 24, 58],
             sender_id: 7
         },
-        sentryCtrlResultForm: {
-            command_id: 0,
-            result_code: 0
-        },
         customByteBlockForm: {
             encoding: 'hex',
             hex_data: '01 02 03 04',
@@ -428,21 +424,17 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
             { value: 3, label: '3: 移动姿态' }
         ],
         sentryCommandOptions: [
-            { value: 1, label: '1: 补血点补弹' },
-            { value: 3, label: '3: 远程补弹' },
-            { value: 4, label: '4: 远程回血' },
-            { value: 5, label: '5: 确认复活' },
-            { value: 6, label: '6: 确认花费金币复活' },
-            { value: 7, label: '7: 切换为进攻姿态' },
-            { value: 8, label: '8: 切换为防御姿态' },
-            { value: 9, label: '9: 切换为移动姿态' },
-            { value: 10, label: '10: 切换为强化进攻姿态' },
-            { value: 11, label: '11: 切换为强化防御姿态' },
-            { value: 12, label: '12: 切换为强化移动姿态' }
-        ],
-        sentryResultCodeOptions: [
-            { value: 0, label: '0: 成功' },
-            { value: 1, label: '1: 失败' }
+            { value: 1, label: '1 · 补血点补弹' },
+            { value: 3, label: '3 · 远程补弹' },
+            { value: 4, label: '4 · 远程回血' },
+            { value: 5, label: '5 · 确认复活' },
+            { value: 6, label: '6 · 确认花费金币复活' },
+            { value: 7, label: '7 · 进攻姿态' },
+            { value: 8, label: '8 · 防御姿态' },
+            { value: 9, label: '9 · 移动姿态' },
+            { value: 10, label: '10 · 强化进攻姿态' },
+            { value: 11, label: '11 · 强化防御姿态' },
+            { value: 12, label: '12 · 强化移动姿态' }
         ],
         isEditingBuffCommand: false,
         positions: Array.from({length: 12}, (_, index) => ({
@@ -562,6 +554,8 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
         socket.on('disconnect', () => {
             this.performanceEditor.reset();
             this.sentryEditor.reset();
+            this.sentryStatusDirty = false;
+            this.resetSentryResult();
             this.gameStatusReady = false;
             this.baseGameEdits = {};
             this.syncRuneScenario(null);
@@ -735,17 +729,23 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
                 this.syncRobotModuleStatusFormFromState(this.robotModuleStatus);
             }
             this.sentryStatusSync = data.sentryStatusSync || this.sentryStatusSync;
-            if (!this.isEditingSentryStatusForm) {
+            if (!this.sentryStatusDirty || this.sentryCtrlGeneration !== data.sentryCtrlGeneration) {
+                this.sentryStatusDirty = false;
                 this.sentryStatusForm.posture_id = Number(this.sentryStatusSync.posture_id ?? this.sentryStatusForm.posture_id);
                 const sentryMode = this.sentryStatusSync.is_powered ? 2 : (this.sentryStatusSync.is_weakened ? 1 : 0);
                 this.sentryStatusForm.is_weakened = Number(sentryMode);
                 this.sentryStatusForm.is_powered = sentryMode === 2 ? 1 : 0;
             }
-            this.lastSentryCtrlResult = data.lastSentryCtrlResult || this.lastSentryCtrlResult;
-            if (!this.isEditingSentryCtrlResultForm) {
-                this.sentryCtrlResultForm.command_id = Number(this.lastSentryCtrlResult.command_id ?? this.sentryCtrlResultForm.command_id);
-                this.sentryCtrlResultForm.result_code = Number(this.lastSentryCtrlResult.result_code ?? this.sentryCtrlResultForm.result_code);
+            // Keep the local draft separate from automatic results and other editors.
+            if (this.sentryCtrlGeneration !== data.sentryCtrlGeneration ||
+                    this.sentryCtrlMqttGeneration !== data.mqttGeneration ||
+                    this.sentryCtrlReady !== data.mqttConnected) {
+                this.resetSentryResult();
+                this.sentryCtrlGeneration = data.sentryCtrlGeneration;
+                this.sentryCtrlMqttGeneration = data.mqttGeneration;
+                this.sentryCtrlReady = data.mqttConnected === true;
             }
+            this.lastSentryCtrlResult = data.lastSentryCtrlResult || {};
             this.robotPathPlanInfo = data.robotPathPlanInfo || this.robotPathPlanInfo;
             if (this.robotPathPlanDirty) {
                 if (this.isRobotPathPlanStateEqual(this.robotPathPlanInfo)) {
@@ -828,6 +828,8 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
             if (!this.connected || !socket.connected || this.simulationIsActive) return;
             this.performanceEditor.reset();
             this.sentryEditor.reset();
+            this.sentryStatusDirty = false;
+            this.resetSentryResult();
             this.resetStaticDraft();
             this.resetDynamicEdits();
             // 保存到 localStorage
@@ -2015,6 +2017,8 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
             });
         },
         sendSentryStatusSync() {
+            if (!this.connected || !socket.connected) return;
+            this.sentryStatusDirty = false;
             const sentryMode = Number(this.sentryStatusForm.is_weakened);
             this.sendCommand('set_sentry_status_sync', {
                 posture_id: Number(this.sentryStatusForm.posture_id),
@@ -2022,10 +2026,39 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
                 is_powered: sentryMode === 2
             });
         },
+        resetSentryResult() {
+            ++this.sentryCtrlRequest;
+            this.sentryCtrlBusy = false;
+            this.sentryCtrlReady = false;
+            this.sentryCtrlGeneration = null;
+            this.sentryCtrlMqttGeneration = null;
+            this.sentryCtrlCommand = '';
+            this.sentryCtrlCode = '';
+            this.sentryCtrlFeedback = '';
+            this.lastSentryCtrlResult = {};
+        },
         sendSentryCtrlResult() {
-            this.sendCommand('send_sentry_ctrl_result', {
-                command_id: Number(this.sentryCtrlResultForm.command_id),
-                result_code: Number(this.sentryCtrlResultForm.result_code)
+            if (!this.canSubmitSentryResult || !socket.connected) return;
+            const connection = socket.id;
+            const request = ++this.sentryCtrlRequest;
+            this.sentryCtrlBusy = true;
+            this.sentryCtrlFeedback = '';
+            socket.volatile.timeout(5000).emit('referee_command', {
+                command: 'send_sentry_ctrl_result',
+                command_id: this.sentryCtrlCommand,
+                result_code: Number(this.sentryCtrlCode),
+                expected_generation: this.sentryCtrlGeneration,
+                expected_mqtt_generation: this.sentryCtrlMqttGeneration
+            }, (error, reply) => {
+                if (request !== this.sentryCtrlRequest || connection !== socket.id) return;
+                this.sentryCtrlBusy = false;
+                if (error) {
+                    this.sentryCtrlFeedback = '提交超时，请核对收件记录。不会自动重发。';
+                } else if (reply?.ok === true && reply.outcome === 'submitted') {
+                    this.sentryCtrlFeedback = '已提交给本机 MQTT。请在订阅端核对收件。';
+                } else {
+                    this.sentryCtrlFeedback = reply?.error || '未确认提交，请核对收件记录。';
+                }
             });
         },
         sendCustomByteBlock() {
@@ -2923,6 +2956,21 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
         }
     },
     computed: {
+        sentryCtrlCodeValid() {
+            return /^[0-9]+$/.test(this.sentryCtrlCode) && Number(this.sentryCtrlCode) <= 4294967295;
+        },
+        canSubmitSentryResult() {
+            return this.connected && this.sentryCtrlReady && !this.sentryCtrlBusy &&
+                this.statusRobotId === this.currentRobotId && this.sentryCtrlGeneration != null &&
+                Number.isInteger(this.sentryCtrlMqttGeneration) && this.sentryCtrlCodeValid &&
+                this.sentryCommandOptions.some(option => option.value === this.sentryCtrlCommand);
+        },
+        sentryCtrlHint() {
+            if (!this.connected || !this.sentryCtrlReady) return '未连接到控制台或 MQTT，不能提交演示结果。';
+            if (this.sentryCtrlBusy) return '正在提交演示结果…';
+            if (this.sentryCtrlCode && !this.sentryCtrlCodeValid) return '请输入 0 到 4294967295 的十进制整数。';
+            return this.sentryCtrlFeedback || '0 表示成功，其他值表示失败。仅供本地演示。';
+        },
         dynamicContextReady() {
             return this.connected && this.robotDynamicGeneration != null && this.statusRobotId === this.currentRobotId;
         },

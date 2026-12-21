@@ -112,8 +112,7 @@ def create_app(args):
 
     def _build_console_state():
         """构造 Web 控制台统一状态，确保视频与工业相机状态总是一起返回。"""
-        state = state_manager.get_state()
-        state["mqttConnected"] = bool(mqtt_publisher and mqtt_publisher.connected)
+        state = mqtt_publisher.console_state()
         state["eliminationRobotIds"] = ELIMINATION_ROBOT_IDS
         state["videos"] = video_streamer.get_available_videos()
         state["videoStatus"] = video_streamer.get_status()
@@ -545,20 +544,9 @@ def create_app(args):
             )
 
         elif cmd == "send_sentry_ctrl_result":
-            command_id = int(data.get("command_id", 0))
-            result_code = int(data.get("result_code", 0))
-            if result_code == 0:
-                sentry_effect = state_manager.apply_sentry_command(command_id)
-                result_code = int(sentry_effect.get("result_code", 0))
-            state_manager.push_sentry_ctrl_result(
-                command_id=command_id,
-                result_code=result_code,
-            )
-            if mqtt_publisher:
-                mqtt_publisher.publish_sentry_ctrl_result(
-                    command_id=command_id,
-                    result_code=result_code,
-                )
+            if not mqtt_publisher:
+                raise ValueError("MQTT 未启动，未提交哨兵演示结果")
+            details["outcome"] = mqtt_publisher.submit_sentry_ctrl_result(data)
 
         elif cmd == "send_custom_byte_block":
             try:

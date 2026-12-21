@@ -2459,6 +2459,29 @@ button.primary:disabled,
 .base-input-table input { width: 90px; min-width: 65px; }
 .legacy-notice { grid-column: 1 / -1; border-color: #bc9352; }
 
+#sentry-ctrl-demo {
+    border-top: 1px solid rgba(107, 169, 200, 0.25);
+    margin-top: 1rem;
+    padding-top: 0.85rem;
+}
+#sentry-ctrl-demo .control-line {
+    display: grid;
+    grid-template-columns: 4rem minmax(0, 1fr);
+    gap: 0.6rem;
+    align-items: baseline;
+}
+#sentry-ctrl-demo label { min-width: 0; }
+#sentry-ctrl-demo :is(input, select) { width: 100%; font-size: 0.94rem; }
+#sentry-ctrl-last { font-size: 0.92rem; line-height: 1.55; overflow-wrap: anywhere; }
+#sentry-ctrl-last span { display: block; }
+#sentry-ctrl-feedback { color: #adbec7; font-size: 0.88rem; line-height: 1.5; }
+#sentry-ctrl-feedback.invalid { color: var(--warning-color); }
+#sentry-ctrl-code[aria-invalid="true"] { border-color: var(--warning-color); }
+
+@media (max-width: 760px) {
+    #sentry-ctrl-demo .control-line { grid-template-columns: 1fr; gap: 0.25rem; }
+}
+
 /* Per-seat sample editor in the referee deck. */
 a[href="#performance-sample"], a[href="#sentry-sample"] { color: var(--accent-strong); }
 

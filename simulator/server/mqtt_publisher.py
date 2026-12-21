@@ -219,6 +219,13 @@ class MQTTPublisher:
             self.connected = False
         print(f"MQTTPublisher: 连接断开, rc={rc}")
 
+    def console_state(self):
+        """Read the demo context and MQTT connection in one console snapshot."""
+        with self._connection_lock:
+            state = self.state_manager.get_state()
+            state.update(mqttConnected=self.connected, mqttGeneration=self.connection_generation)
+            return state
+
     def _receive_sentry_request(self, client, msg):
         # No sender, round or request sequence is present on the wire. Only
         # fence changes after local receipt, without inferring an authorized seat.
@@ -235,9 +242,9 @@ class MQTTPublisher:
             if (self._stopping or not self.connected or client is not self.client or not client.is_connected()
                     or connection != self.connection_generation or seat != self._seat_generation):
                 raise ValueError("连接或选席已变化，旧请求已丢弃")
-            effect = self.state_manager.submit_sentry_request(
-                command_id, robot_id=self.current_robot_id, expected_context=context,
-                reply=self.publish_sentry_ctrl_result)
+            effect = self.state_manager.submit_sentry_result(
+                command_id, 0, robot_id=self.current_robot_id, expected_context=context,
+                enqueue=self._enqueue_sentry_result)
         print(f"MQTTPublisher: SentryCtrlCommand command_id={command_id} name={effect['command_name']}")
 
     def _receive_rune_request(self, client, msg):
@@ -901,7 +908,8 @@ class MQTTPublisher:
         try:
             message = message_cls()
             message.ParseFromString(bytes(payload))
-            payload_dict = cls._sample_fields(message) if topic == "RuneStatusSync" else cls._message_to_log_dict(message)
+            payload_dict = (cls._sample_fields(message) if topic in ("RuneStatusSync", "SentryCtrlResult")
+                            else cls._message_to_log_dict(message))
             if topic == "Event" and not message.HasField("param"):
                 payload_dict.pop("param", None)
             return cls._truncate_log_text(
@@ -1620,29 +1628,33 @@ class MQTTPublisher:
             )
             return False
 
-    def publish_sentry_ctrl_result(self, command_id: int, result_code: int):
-        if pb is None:
-            return False
-
+    def _enqueue_sentry_result(self, payload: bytes):
+        # One-shot, not retained. QoS 0 avoids Paho replaying an old result on reconnect.
         try:
-            msg = pb.SentryCtrlResult()
-            msg.command_id = max(0, int(command_id))
-            msg.result_code = max(0, int(result_code))
-            self._publish("SentryCtrlResult", msg.SerializeToString())
-            return True
-        except Exception as e:
-            print(f"MQTTPublisher: publish SentryCtrlResult failed - {e}")
-            return False
+            receipt = self._publish("SentryCtrlResult", payload, qos=0)
+        except Exception as exc:
+            raise ValueError("哨兵演示结果提交异常，请核对收件记录，不会自动重发") from exc
+        if not self._publish_accepted(receipt):
+            raise ValueError("本机 MQTT 未接受哨兵演示结果，不会自动重发")
 
-    def _publish_pending_sentry_ctrl_results(self):
-        if pb is None or not hasattr(self.state_manager, "get_sentry_ctrl_results"):
-            return
-
-        for result in self.state_manager.get_sentry_ctrl_results():
-            self.publish_sentry_ctrl_result(
-                result.get("command_id", 0),
-                result.get("result_code", 0),
-            )
+    def submit_sentry_ctrl_result(self, form: dict):
+        """Submit one explicit manual result against the console's current seat and connection."""
+        if set(form) != {"command", "command_id", "result_code", "expected_generation",
+                         "expected_mqtt_generation"}:
+            raise ValueError("哨兵演示结果字段不完整或含多余字段，请刷新页面后重试")
+        context = self.state_manager.sentry_request_context()
+        if type(form["expected_generation"]) is not str or form["expected_generation"] != context[0]:
+            raise ValueError("席位或局次已变化，请重新填写哨兵演示结果")
+        with self._status_publish_lock, self._connection_lock:
+            if self._stopping or not self.connected or not self.client or not self.client.is_connected():
+                raise ValueError("MQTT 未连接，未提交哨兵演示结果")
+            if (type(form["expected_mqtt_generation"]) is not int
+                    or form["expected_mqtt_generation"] != self.connection_generation):
+                raise ValueError("MQTT 已重连，请重新填写哨兵演示结果")
+            self.state_manager.submit_sentry_result(
+                form["command_id"], form["result_code"], robot_id=self.current_robot_id,
+                expected_context=context, enqueue=self._enqueue_sentry_result)
+        return "submitted"
 
     def _publish_air_support_status_sync(
         self, state: dict, team: Optional[str] = None

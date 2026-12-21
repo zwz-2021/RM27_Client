@@ -283,7 +283,12 @@ async function run() {
         await fill(a, ZERO);
         const before = (await state()).sentryStatusGeneration;
         const demo = ui(a, "demo");
-        await demo.locator("select").first().selectOption("2");
+        const demoPosture = demo.locator("select").first();
+        await demoPosture.selectOption("2");
+        await demoPosture.blur();
+        const edited = wire.updates.length;
+        await until(() => wire.updates.length >= edited + 3, "No updates after editing demo posture");
+        assert.equal(await demoPosture.inputValue(), "2", "Periodic broadcast overwrote the demo draft");
         await demo.getByRole("button", { name: "更新演示姿态" }).click();
         await until(async () => (await state()).sentryStatusSync.posture_id === 2, "Legacy status did not update");
         const seen = wire.updates.length;

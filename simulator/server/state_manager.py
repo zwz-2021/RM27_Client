@@ -24,7 +24,7 @@ import struct
 from datetime import datetime
 from uuid import uuid4
 from .performance_sync import INFANTRY_IDS, checked_performance_sample
-from ..protocol.sentry_ctrl import checked_sentry_ctrl_command_id
+from ..protocol.sentry_ctrl import checked_sentry_ctrl_command_id, encode_sentry_ctrl_result
 from .sentry_status_sample import COMMANDER_IDS, checked_sentry_status_sample
 from .rune_scenario import RuneScenario
 from .rune_result import rune_metrics
@@ -160,11 +160,6 @@ class StateManager:
             "offset_y": [],
             "sender_id": 7,
         }
-        self.last_sentry_ctrl_result = {
-            "command_id": 0,
-            "result_code": 0,
-        }
-        self.sentry_ctrl_result_queue = []
         self.last_game_result = {
             "winner": 0,
             "winner_label": "未结算",
@@ -1046,9 +1041,6 @@ class StateManager:
         self.robot_path_plan_info["offset_x"] = []
         self.robot_path_plan_info["offset_y"] = []
         self.robot_path_plan_info["sender_id"] = 7
-        self.last_sentry_ctrl_result["command_id"] = 0
-        self.last_sentry_ctrl_result["result_code"] = 0
-        self.sentry_ctrl_result_queue.clear()
         self._reset_life_fixtures_locked()
         self.dart_status_by_team = {
             team_name: self._create_dart_status() for team_name in self.TEAM_NAMES
@@ -1316,8 +1308,12 @@ class StateManager:
                 "sender_id": int(self.robot_path_plan_info["sender_id"]),
             }
 
+    def _reset_sentry_ctrl_locked(self):
+        self._sentry_request_epoch = uuid4().hex
+        self.last_sentry_ctrl_result = {}
+
     def _reset_sentry_status_samples_locked(self):
-        self._sentry_request_epoch = object()
+        self._reset_sentry_ctrl_locked()
         self._sentry_status_samples = {}
         self._sentry_status_generation = uuid4().hex
 
@@ -1430,7 +1426,7 @@ class StateManager:
             if self.current_robot_id != rid:
                 self._performance_generation = uuid4().hex
                 self._sentry_status_generation = uuid4().hex
-                self._sentry_request_epoch = object()
+                self._reset_sentry_ctrl_locked()
                 self.life_form_generation += 1
                 self.pending_outpost_stops.clear()
             if (self.current_robot_id >= 100) != (rid >= 100):
@@ -1673,21 +1669,25 @@ class StateManager:
         # replaces the token. Editing the independent periodic sample does not.
         return self._sentry_request_epoch, self.current_robot_id, self.game_status["current_round"]
 
-    def submit_sentry_request(self, command_id, *, robot_id, expected_context, reply):
-        """Commit the legacy demo and submit its one nonblocking reply in the same context."""
+    def submit_sentry_result(self, command_id, result_code, *, robot_id, expected_context, enqueue):
+        """One demo update per accepted local submission. No delivery or permission is implied."""
         command_id = checked_sentry_ctrl_command_id(command_id)
+        if result_code is None:
+            raise ValueError("哨兵演示须明确填写结果码")
+        payload = encode_sentry_ctrl_result(command_id, result_code)
         with self.lock:
             if robot_id != self.current_robot_id or expected_context != self.sentry_request_context():
                 raise ValueError("席位或局次已变化，旧请求已丢弃")
-            effect = self._apply_sentry_command_locked(command_id)
-            # An immediate MQTT reply must not also enter the pending demo queue.
-            self.last_sentry_ctrl_result = {"command_id": command_id, "result_code": effect["result_code"]}
-            reply(command_id=command_id, result_code=effect["result_code"])
-            return effect
+            # Nonblocking submission only. Never wait for a receipt on the Paho callback thread.
+            enqueue(payload)
+            self.last_sentry_ctrl_result = {"command_id": command_id, "result_code": result_code}
+            self.log("Referee", f"已提交哨兵演示结果 command_id={command_id} result_code={result_code}")
+            if result_code == 0:
+                return self._apply_sentry_command_locked(command_id)
 
     def apply_sentry_command(self, command_id):
         with self.lock:
-            return self._apply_sentry_command_locked(command_id)
+            return self._apply_sentry_command_locked(checked_sentry_ctrl_command_id(command_id))
 
     def _apply_sentry_command_locked(self, command_id):
         effect = self._resolve_sentry_command_effect(command_id)
@@ -1721,24 +1721,6 @@ class StateManager:
             "posture_id": posture_id,
         }
 
-    def push_sentry_ctrl_result(self, command_id=0, result_code=0):
-        with self.lock:
-            payload = {
-                "command_id": max(0, int(command_id or 0)),
-                "result_code": max(0, int(result_code or 0)),
-            }
-            self.last_sentry_ctrl_result = dict(payload)
-            self.sentry_ctrl_result_queue.append(dict(payload))
-            self.log(
-                "Referee",
-                f"Queue SentryCtrlResult: command_id={payload['command_id']}, result_code={payload['result_code']}",
-            )
-
-    def get_sentry_ctrl_results(self):
-        with self.lock:
-            results = list(self.sentry_ctrl_result_queue)
-            self.sentry_ctrl_result_queue.clear()
-            return results
 
     def set_buff_status(
         self,
@@ -3454,6 +3436,7 @@ class StateManager:
                 "robotModuleStatus": dict(self.robot_module_status),
                 "robotModulePublishing": self.robot_module_publishing,
                 "sentryStatusSync": dict(self.sentry_status_sync),
+                "sentryCtrlGeneration": self._sentry_request_epoch,
                 "lastSentryCtrlResult": dict(self.last_sentry_ctrl_result),
                 "robotPathPlanInfo": {
                     "intention": int(self.robot_path_plan_info["intention"]),

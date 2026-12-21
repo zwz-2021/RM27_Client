@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>RoboMaster Simulation Server</title>
-    <link rel="stylesheet" href="style.css?v=20261221_sentry">
+    <link rel="stylesheet" href="style.css?v=20261221_sentry_result">
     <script src="/vendor/socket.io.min.js" defer></script>
     <script src="/vendor/vue.min.js" defer></script>
     <script src="/map_geometry.js?v=20260809_01" defer></script>
@@ -13,7 +13,7 @@
     <script src="/seat_sample.js?v=20261221_sentry" defer></script>
     <script src="/performance_sample.js?v=20261221_sentry" defer></script>
     <script src="/sentry_status_sample.js?v=20261221_sentry" defer></script>
-    <script src="/app.js?v=20261221_sentry" defer></script>
+    <script src="/app.js?v=20261221_sentry_result" defer></script>
 </head>
 
 <body>
@@ -1136,41 +1136,58 @@
                         <p class="hint">演示姿态只更新本卡片。每秒下发的姿态由上方指挥席样本单独设置。</p>
                         <div class="control-line">
                             <label>姿态</label>
-                            <select v-model.number="sentryStatusForm.posture_id" @focus="isEditingSentryStatusForm=true" @blur="isEditingSentryStatusForm=false">
+                            <select v-model.number="sentryStatusForm.posture_id" @change="sentryStatusDirty = true">
                                 <option v-for="option in sentryPostureOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
                             </select>
                         </div>
                         <div class="control-line">
                             <label>状态</label>
-                            <select v-model.number="sentryStatusForm.is_weakened" @focus="isEditingSentryStatusForm=true" @blur="isEditingSentryStatusForm=false">
+                            <select v-model.number="sentryStatusForm.is_weakened" @change="sentryStatusDirty = true">
                                 <option :value="0">无 </option>
                                 <option :value="1">弱化</option>
                                 <option :value="2">强化</option>
                             </select>
                         </div>
                         <div class="control-line">
-                            <label>控制指令</label>
-                            <select v-model.number="sentryCtrlResultForm.command_id" @focus="isEditingSentryCtrlResultForm=true" @blur="isEditingSentryCtrlResultForm=false">
-                                <option v-for="option in sentryCommandOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-                            </select>
-                        </div>
-                        <div class="control-line">
-                            <label>结果码</label>
-                            <select v-model.number="sentryCtrlResultForm.result_code" @focus="isEditingSentryCtrlResultForm=true" @blur="isEditingSentryCtrlResultForm=false">
-                                <option v-for="option in sentryResultCodeOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-                            </select>
-                        </div>
-                        <div class="control-line">
                             <label>当前姿态</label>
                             <strong>{{ getSentryPostureName(sentryStatusSync.posture_id) }}, 弱化={{ sentryStatusSync.is_weakened ? 1 : 0 }}</strong>
                         </div>
-                        <div class="control-line">
-                            <label>最近结果</label>
-                            <strong>{{ getSentryCommandName(lastSentryCtrlResult.command_id) }}, 结果={{ lastSentryCtrlResult.result_code }}</strong>
-                        </div>
                         <div class="actions">
                             <button @click="sendSentryStatusSync()">更新演示姿态</button>
-                            <button @click="sendSentryCtrlResult()">发送控制结果</button>
+                        </div>
+                        <div id="sentry-ctrl-demo">
+                            <h4>哨兵干预结果演示</h4>
+                            <div class="control-line">
+                                <label for="sentry-ctrl-command">指令</label>
+                                <select id="sentry-ctrl-command" v-model="sentryCtrlCommand"
+                                        :disabled="!sentryCtrlReady || sentryCtrlBusy" @change="sentryCtrlFeedback = ''">
+                                    <option value="">请选择指令</option>
+                                    <option v-for="item in sentryCommandOptions" :key="item.value" :value="item.value">{{ item.label }}</option>
+                                </select>
+                            </div>
+                            <div class="control-line">
+                                <label for="sentry-ctrl-code">结果码</label>
+                                <input id="sentry-ctrl-code" v-model="sentryCtrlCode" type="text" inputmode="numeric"
+                                       :disabled="!sentryCtrlReady || sentryCtrlBusy" @input="sentryCtrlFeedback = ''"
+                                       :aria-invalid="sentryCtrlCode !== '' && !sentryCtrlCodeValid ? 'true' : 'false'"
+                                       aria-describedby="sentry-ctrl-feedback" placeholder="0 到 4294967295">
+                            </div>
+                            <div class="control-line">
+                                <label>最近提交</label>
+                                <strong id="sentry-ctrl-last">
+                                    <template v-if="lastSentryCtrlResult.command_id != null">
+                                        <span>{{ getSentryCommandName(lastSentryCtrlResult.command_id) }}</span>
+                                        <span>结果={{ lastSentryCtrlResult.result_code }}（{{ lastSentryCtrlResult.result_code === 0 ? '成功' : '失败' }}）</span>
+                                    </template>
+                                    <template v-else>暂无</template>
+                                </strong>
+                            </div>
+                            <p id="sentry-ctrl-feedback" role="status"
+                               :class="{ invalid: sentryCtrlCode !== '' && !sentryCtrlCodeValid }">{{ sentryCtrlHint }}</p>
+                            <div class="actions">
+                                <button id="sentry-ctrl-send" :disabled="!canSubmitSentryResult"
+                                        @click="sendSentryCtrlResult()">发送演示结果</button>
+                            </div>
                         </div>
                     </div>
 

@@ -134,7 +134,43 @@ class SentryCtrlReceiveTest(unittest.TestCase):
         self.assertEqual(after["sentryStatusSample"], dict(posture_id=3))
         self.assertEqual(after["sentryStatusSync"]["posture_id"], 1)
         self.assertEqual(after["lastSentryCtrlResult"], dict(command_id=7, result_code=0))
-        self.assertEqual(self.state.get_sentry_ctrl_results(), [])
+        self.client.publish.assert_called_once_with(RESULT, bytes.fromhex("08071000"), qos=0)
+
+    def test_submit_error_does_not_apply_success_or_leave_a_reply_for_later(self):
+        self.state.set_sentry_status_sync(2, True, True)
+        view = self.pub.console_state()
+        form = dict(command="send_sentry_ctrl_result", command_id=7, result_code=0,
+                    expected_generation=view["sentryCtrlGeneration"],
+                    expected_mqtt_generation=view["mqttGeneration"])
+        before = self.snapshot()
+        for error in (None, SimpleNamespace(), SimpleNamespace(rc=1), SimpleNamespace(rc=False),
+                      SimpleNamespace(rc="0"), OSError("unavailable"), RuntimeError("queue error")):
+            with self.subTest(error=error), patch.object(self.client, "publish") as submit:
+                if isinstance(error, Exception):
+                    submit.side_effect = error
+                else:
+                    submit.return_value = error
+                self.receive(bytes.fromhex("0807"))
+                self.assertEqual(self.snapshot(), before)
+                with self.assertRaisesRegex(ValueError, "哨兵演示结果"):
+                    self.pub.submit_sentry_ctrl_result(form)
+                self.assertEqual(self.snapshot(), before)
+                self.assertEqual(submit.call_count, 2)
+                for call in submit.call_args_list:
+                    self.assertEqual(call.args, (RESULT, bytes.fromhex("08071000")))
+                    self.assertEqual(call.kwargs, {"qos": 0})
+
+        self.client.publish.reset_mock()
+        self.client.on_disconnect(self.client, None, 1)
+        self.connect()
+        with self.assertRaisesRegex(ValueError, "重连"):
+            self.pub.submit_sentry_ctrl_result(form)
+        self.client.publish.assert_not_called()
+        form.update(result_code=4294967295, expected_mqtt_generation=self.pub.connection_generation)
+        self.assertEqual(self.pub.submit_sentry_ctrl_result(form), "submitted")
+        self.client.publish.assert_called_once_with(RESULT, bytes.fromhex("080710ffffffff0f"), qos=0)
+        self.assertEqual(self.snapshot()["sentryStatusSync"], before["sentryStatusSync"])
+        self.accept(bytes.fromhex("0807"), 7, 1)
 
     def test_old_request_does_not_survive_context_changes_during_decode(self):
         def change_context(change):
