@@ -27,6 +27,19 @@ ZERO = (dict(posture_id=0, is_weakened=False), "08001000")
 EMPTY = ({}, "")
 
 
+async def wait_ctrl_ready(state):
+    """Wait for the console's current round and identity receipts before a valid demo."""
+    async with asyncio.timeout(8):
+        while True:
+            view = await state()
+            reason = view["sentryCtrlWait"]
+            require(isinstance(reason, str), f"Invalid sentry wait reason: {reason!r}")
+            if reason == "":
+                require(view["mqttConnected"], "Console allowed a demo while disconnected")
+                return view
+            await asyncio.sleep(.05)
+
+
 def check_cpp(executable, packets):
     values = {RED[1]: "3,0,1", BLUE[1]: "4294967295,1,1", ZERO[1]: "0,0,-", EMPTY[1]: "-,-,-"}
     args = [row["hex"] or "-" for row in packets]
@@ -103,7 +116,7 @@ async def verify(directory, executable):
         async def legacy_command():
             # Trigger the old demo on the isolated broker. It must still reply, without a status echo.
             await command("set_sentry_status_sync", posture_id=2, is_powered=True, is_weakened=False)
-            before = await state()
+            before = await wait_ctrl_ready(state)
             offset = len(other[RESULT])
             sent = peer.publish(COMMAND, bytes.fromhex("0807"), qos=1)
             await asyncio.to_thread(sent.wait_for_publish, timeout=4)

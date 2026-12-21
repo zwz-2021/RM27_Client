@@ -9,8 +9,8 @@ import paho.mqtt.client as mqtt
 from check_hevc_decode import json_file
 from check_mqtt_receive import require
 from check_robot_module_status import console_service
-from check_sentry_ctrl_receive import check_status, confirmed, snapshot
-from check_sentry_status_publish import BLUE, COMMAND, RED, RESULT, TOPIC as STATUS
+from check_sentry_ctrl_receive import check_result_order, check_status, confirmed, snapshot
+from check_sentry_status_publish import BLUE, COMMAND, RED, RESULT, TOPIC as STATUS, wait_ctrl_ready
 from simulator.tools.smoke_test import check_stopped
 from simulator_publications import run_publication_check, wait_for
 from static_limits import check_closed
@@ -119,7 +119,7 @@ async def exercise(directory):
         await sample(RED)
         await command("set_sentry_status_sync", posture_id=2, is_weakened=True, is_powered=True)
         # §2.2.32. Hand-written bytes independent of the simulator's serializer.
-        await submit("success", draft(await state(), 7, 0), "08071000", 1)
+        await submit("success", draft(await wait_ctrl_ready(state), 7, 0), "08071000", 1)
         for form in invalid_forms(draft(await state())):
             await submit("malformed", form)
         await submit("failure", draft(await state(), 8, 1), "08081001")
@@ -129,11 +129,13 @@ async def exercise(directory):
         old = draft(await state())
         await select(106)
         await select(6)
+        # Keep the rapid round trip. Reject stale forms even after the new context is eligible.
+        await wait_ctrl_ready(state)
         await submit("seat changed and back", old)
         await submit("recovery", draft(await state()), "08081000", 2)
         await select(106)
         await sample(BLUE)
-        await submit("blue", draft(await state(), 12, 0), "080c1000", 3)
+        await submit("blue", draft(await wait_ctrl_ready(state), 12, 0), "080c1000", 3)
         old = draft(await state())
         start = len(rows)
         publisher.client.reconnect_delay_set(min_delay=3, max_delay=3)
@@ -141,7 +143,8 @@ async def exercise(directory):
         await wait_for(lambda: not publisher.connected)
         await submit("disconnected", old)
         await wait_for(lambda: publisher.connected and confirmed(rows[start:], source))
-        require((await state())["mqttGeneration"] != old["expected_mqtt_generation"], "MQTT epoch unchanged")
+        view = await wait_ctrl_ready(state)
+        require(view["mqttGeneration"] != old["expected_mqtt_generation"], "MQTT epoch unchanged")
         await submit("old connection", old)
         await submit("new connection", draft(await state(), 7, 128), "0807108001")
         await two_ticks()
@@ -152,11 +155,13 @@ async def exercise(directory):
             view = await state()
             require(view["gameStatus"]["current_round"] == number and view["lastSentryCtrlResult"] == {},
                     f"Old result visible in round {number}")
+        await wait_ctrl_ready(state)
         await submit("round changed and back", old)
         await submit("non-posture", draft(await state(), 1, 0), "08011000")
         old = draft(await state())
         await command("reset_all")
         require((await state())["lastSentryCtrlResult"] == {}, "Old result visible after reset")
+        await wait_ctrl_ready(state)
         await submit("before reset", old)
         await submit("after reset", draft(await state(), 7, 0), "08071000", 1)
         await asyncio.to_thread(publisher.stop)
@@ -172,6 +177,7 @@ async def exercise(directory):
             "Unexpected MQTT connections")
     require(not any(r.get("topic") == COMMAND for r in rows), "Demo fabricated an upstream request")
     validate_results()
+    check_result_order(rows, source, (c["before"] for c in checks if c["wire"] is not None))
     return dict(passed=True, checks=len(checks), submitted=len(expected), received=len(observed),
                 malformed=sum(c["name"] == "malformed" for c in checks), rejected=len(checks) - len(expected),
                 periodicSamples=check_status(rows, source), connections=2, stopped=True, closedPorts=ports)

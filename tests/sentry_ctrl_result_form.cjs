@@ -1,4 +1,4 @@
-// AT-006/050/062/063. Use only with the loopback launcher check_sentry_ctrl_result_ui.py.
+// AT-006/008/011/014/050/062/063. Use only with the loopback launcher check_sentry_ctrl_result_ui.py.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -55,7 +55,7 @@ async function run() {
     const online = mode === "online";
     const browser = await chromium.launch({ channel: "msedge" });
     const errors = [], invalid = ["", "-1", "1.5", "0x1", "1e2", "NaN", "4294967296"];
-    let page, trace;
+    let page, trace, identityWait;
     try {
         page = await browser.newPage({ baseURL: url, locale: "zh-CN", viewport: { width: 1366, height: 900 },
             extraHTTPHeaders: { Connection: "close" } });
@@ -137,6 +137,7 @@ async function run() {
         const choices = await command.locator("option").evaluateAll(options => options.map(o => o.value).filter(Boolean));
         assert.deepEqual(choices, ["1", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"]);
         if (online) {
+            await until(async () => (await state()).sentryCtrlWait === "", "Initial prerequisites not confirmed");
             await code.fill("0");
             assert.equal(await send.isEnabled(), false, "No command selected");
             await command.selectOption("7");
@@ -162,9 +163,26 @@ async function run() {
             assert.equal(previous.reply.outcome, "submitted");
             await page.locator(".robot-selector select").selectOption("6");
             await until(async () => (await state()).currentRobotId === 6, "Seat change failed");
-            await updates();
+            await until(() => fs.existsSync(path.join(directory, "held-identity")), "No held identity receipt");
+            await ui("feedback").filter({ hasText: "身份" }).waitFor();
+            identityWait = (await state()).sentryCtrlWait;
+            assert.match(identityWait, /身份/);
             assert.deepEqual(await draft(), ["", ""]);
             assert.deepEqual((await state()).lastSentryCtrlResult, {});
+            await command.selectOption("12");
+            await code.fill("3");
+            assert.equal(await send.isEnabled(), false, "Submission enabled before identity confirmation");
+            await updates();
+            assert.deepEqual(await draft(), ["12", "3"]);
+            assert.ok((await ui("feedback").innerText()).includes(identityWait));
+            assert.equal(await send.isEnabled(), false);
+            assert.equal(trace.writes.length, 4);
+            await capture("waiting-identity");
+            fs.writeFileSync(path.join(directory, "release-identity"), identityWait);
+            await ui("send:enabled").waitFor();
+            assert.equal((await state()).sentryCtrlWait, "");
+            assert.deepEqual(await draft(), ["12", "3"], "Identity confirmation erased the draft");
+            assert.equal(trace.writes.length, 4, "Confirmation submitted the draft automatically");
             const current = await hold(12, 3, 4);
             assert.equal(current.reply.outcome, "submitted");
             // The previous seat's acknowledgement must not finish the new submission.
@@ -194,7 +212,7 @@ async function run() {
         assert.deepEqual(errors, []);
         fs.writeFileSync(path.join(directory, "browser.json"), JSON.stringify({
             mqttConnected: online, invalid: online ? invalid.length : 0, writes: trace.writes,
-            updates: trace.updates, pageErrors: errors.length
+            identityWait, updates: trace.updates, pageErrors: errors.length
         }, null, 2));
     } catch (error) {
         console.error(errors, trace?.writes);

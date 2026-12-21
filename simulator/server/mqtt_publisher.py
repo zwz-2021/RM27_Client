@@ -69,6 +69,34 @@ ELIMINATION_ROBOT_IDS = tuple(str(team + role) for team in (0, 100)
                               for role in (1, 3, 4, 5, 6, 7, 8, 9, 10, 11))
 
 
+class _SentryPrerequisite:
+    """One ordinary QoS 1 receipt for this seat/round epoch, including changes away and back."""
+
+    def __init__(self):
+        self.entry = None
+
+    @staticmethod
+    def _confirmed(receipt):
+        try:
+            value = receipt.is_published()
+            return value if type(value) is bool else None
+        except (AttributeError, TypeError, RuntimeError, ValueError):
+            return None
+
+    def remember(self, generation, value, receipt):
+        # Keep the first ticket across ordinary ticks. Replacing it while pending
+        # would make the button flicker and race the next acknowledgement.
+        previous = self.entry
+        if (previous is None or previous[:2] != (generation, value)
+                or self._confirmed(previous[2]) is None):
+            self.entry = generation, value, receipt
+
+    def ready(self, generation, value):
+        entry = self.entry
+        return (entry is not None and entry[:2] == (generation, value)
+                and self._confirmed(entry[2]) is True)
+
+
 class MQTTPublisher:
     """
     MQTT 数据发布器
@@ -147,6 +175,8 @@ class MQTTPublisher:
         self._round_status_receipt = None
         self._static_identity_receipt = None
         self._last_game_status_ok = False
+        self._sentry_round = _SentryPrerequisite()
+        self._sentry_identity = _SentryPrerequisite()
         self._awaiting_replay = False
         self._publish_log_context = threading.local()
 
@@ -175,6 +205,8 @@ class MQTTPublisher:
         if rc == 0:
             with self._status_publish_lock:
                 self._last_game_status_ok = False
+                self._sentry_round.entry = None
+                self._sentry_identity.entry = None
                 self._published_round = None
                 self._round_status_receipt = None
                 self._static_identity_receipt = None
@@ -223,8 +255,22 @@ class MQTTPublisher:
         """Read the demo context and MQTT connection in one console snapshot."""
         with self._connection_lock:
             state = self.state_manager.get_state()
+            state["sentryCtrlWait"] = self._sentry_ctrl_wait(
+                (state["sentryCtrlGeneration"], state["currentRobotId"], state["gameStatus"]["current_round"]))
             state.update(mqttConnected=self.connected, mqttGeneration=self.connection_generation)
             return state
+
+    def _sentry_ctrl_wait(self, context):
+        # Non-blocking both on entry and under the publication locks. In
+        # particular a callback cannot wait for its own Paho network loop.
+        generation, robot_id, current_round = context
+        if self._stopping or not self.connected or not self.client or not self.client.is_connected():
+            return "MQTT 未连接，不能提交哨兵演示结果。"
+        if self._awaiting_replay or not self._sentry_round.ready(generation, current_round):
+            return "等待当前局次的 MQTT 确认，确认后请重新提交。"
+        if robot_id != self.current_robot_id or not self._sentry_identity.ready(generation, robot_id):
+            return "等待当前机器人静态身份的 MQTT 确认，确认后请重新提交。"
+        return ""
 
     def _receive_sentry_request(self, client, msg):
         # No sender, round or request sequence is present on the wire. Only
@@ -237,11 +283,15 @@ class MQTTPublisher:
             return
         if getattr(msg, "qos", 0) not in (0, 1):
             raise ValueError("QoS 超过协议范围")
+        if reason := self._sentry_ctrl_wait(context):
+            raise ValueError(reason)
         command_id = decode_sentry_ctrl_command(msg.payload)
         with self._status_publish_lock, self._connection_lock:
             if (self._stopping or not self.connected or client is not self.client or not client.is_connected()
                     or connection != self.connection_generation or seat != self._seat_generation):
                 raise ValueError("连接或选席已变化，旧请求已丢弃")
+            if reason := self._sentry_ctrl_wait(context):
+                raise ValueError(reason)
             effect = self.state_manager.submit_sentry_result(
                 command_id, 0, robot_id=self.current_robot_id, expected_context=context,
                 enqueue=self._enqueue_sentry_result)
@@ -957,8 +1007,15 @@ class MQTTPublisher:
             if end_reason != 255:
                 msg.end_reason = end_reason
 
-        result = self._publish("GameStatus", msg.SerializeToString())
-        self._last_game_status_ok = self._publish_accepted(result)
+        result = None
+        try:
+            result = self._publish("GameStatus", msg.SerializeToString())
+        finally:
+            self._last_game_status_ok = self._publish_accepted(result)
+            if self._last_game_status_ok and status.get("current_round") == msg.current_round:
+                self._sentry_round.remember(state.get("sentryCtrlGeneration"), msg.current_round, result)
+            else:
+                self._sentry_round.entry = None
         if self._published_round != msg.current_round:
             self._published_round = None
             self._round_status_receipt = None
@@ -1208,7 +1265,15 @@ class MQTTPublisher:
             msg.max_buffer_energy = static_status["max_buffer_energy"]
         if "max_chassis_energy" in static_status:
             msg.max_chassis_energy = static_status["max_chassis_energy"]
-        receipt = self._publish("RobotStaticStatus", msg.SerializeToString())
+        receipt = None
+        try:
+            receipt = self._publish("RobotStaticStatus", msg.SerializeToString())
+        finally:
+            if (msg.HasField("robot_id") and static_status.get("robot_id") == msg.robot_id == self.current_robot_id
+                    and self._publish_accepted(receipt)):
+                self._sentry_identity.remember(state.get("sentryCtrlGeneration"), msg.robot_id, receipt)
+            else:
+                self._sentry_identity.entry = None
         if (not msg.HasField("robot_id") or msg.robot_id != self.current_robot_id
                 or not self._publish_accepted(receipt)):
             self._static_identity_receipt = None
@@ -1645,12 +1710,15 @@ class MQTTPublisher:
         context = self.state_manager.sentry_request_context()
         if type(form["expected_generation"]) is not str or form["expected_generation"] != context[0]:
             raise ValueError("席位或局次已变化，请重新填写哨兵演示结果")
+        waiting_on_entry = self._sentry_ctrl_wait(context)
         with self._status_publish_lock, self._connection_lock:
             if self._stopping or not self.connected or not self.client or not self.client.is_connected():
                 raise ValueError("MQTT 未连接，未提交哨兵演示结果")
             if (type(form["expected_mqtt_generation"]) is not int
                     or form["expected_mqtt_generation"] != self.connection_generation):
                 raise ValueError("MQTT 已重连，请重新填写哨兵演示结果")
+            if reason := waiting_on_entry or self._sentry_ctrl_wait(context):
+                raise ValueError(reason)
             self.state_manager.submit_sentry_result(
                 form["command_id"], form["result_code"], robot_id=self.current_robot_id,
                 expected_context=context, enqueue=self._enqueue_sentry_result)

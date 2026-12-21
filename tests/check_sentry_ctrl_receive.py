@@ -11,7 +11,8 @@ import paho.mqtt.client as mqtt
 from check_hevc_decode import json_file
 from check_mqtt_receive import RecoveryPacketLog, require
 from check_robot_module_status import console_service
-from check_sentry_status_publish import BLUE, COMMAND, RED, RESULT, TOPIC as STATUS
+from check_sentry_status_publish import BLUE, COMMAND, RED, RESULT, TOPIC as STATUS, wait_ctrl_ready
+from simulator.protocol.rm27_base_pb2 import GameStatus
 from simulator.tools.smoke_test import check_stopped
 from simulator_publications import run_publication_check, wait_for
 from static_limits import check_closed, static_fields
@@ -47,7 +48,7 @@ def fingerprint(payload):
 class Trace(RecoveryPacketLog):
     def _record(self, row, session, packet):
         if row["kind"] in ("client-publish", "broker-publish"):
-            if row["topic"] not in (COMMAND, RESULT, STATUS, "RobotStaticStatus", *OTHER):
+            if row["topic"] not in (COMMAND, RESULT, STATUS, "GameStatus", "RobotStaticStatus", *OTHER):
                 return
             row.update(wire=fingerprint(packet.payload.data), qos=packet.qos, retain=bool(packet.retain_flag))
             row.pop("hex", None)
@@ -74,6 +75,27 @@ def snapshot(view):
     return dict(robot=view["currentRobotId"], round=view["gameStatus"]["current_round"],
                 sample=view["sentryStatusSample"], generation=view["sentryStatusGeneration"],
                 demo=view["sentryStatusSync"], result=view["lastSentryCtrlResult"])
+
+
+def check_result_order(rows, source, inputs):
+    """Compare each result's preceding wire context to the seat that submitted it."""
+    identity = round_id = None
+    actual = []
+    for row in rows:
+        if row["clientId"] != source:
+            continue
+        if row["kind"] == "connect":
+            identity = round_id = None
+        elif row["kind"] == "client-publish":
+            if row["topic"] == "RobotStaticStatus":
+                identity = static_fields(row["wire"]).get("robot_id")
+            elif row["topic"] == "GameStatus":
+                game = GameStatus.FromString(bytes.fromhex(row["wire"]))
+                round_id = game.current_round if game.HasField("current_round") else None
+            elif row["topic"] == RESULT:
+                actual.append((identity, round_id))
+    expected = [(view["robot"], view["round"]) for view in inputs]
+    require(actual == expected, f"Wrong context before results: {actual}, expected {expected}")
 
 
 def check_status(rows, source):
@@ -177,7 +199,7 @@ async def exercise(directory):
             await command("set_sentry_status_sample", sample=sample[0], expected_robot_id=robot,
                           expected_round=view["gameStatus"]["current_round"],
                           expected_generation=view["sentryStatusGeneration"])
-            before = snapshot(await state())
+            before = snapshot(await wait_ctrl_ready(state))
             require(before["robot"] == robot and before["sample"] == sample[0], "Wrong fixture seat or sample")
             for topic in OTHER:
                 await publish(topic, "0808")
@@ -216,6 +238,7 @@ async def exercise(directory):
             and [r["wire"] for r in results] == replies, f"Wrong simulator results: {results}")
     require(observed == [dict(topic=RESULT, wire=w, qos=0, retain=False) for w in replies],
             f"Wrong result deliveries: {observed}")
+    check_result_order(rows, source, (s["before"] for s in states if isinstance(s["expected"], int)))
     rx = [r for r in rows if r["kind"] == "broker-publish" and r["clientId"] == source]
     sys.stdout.flush()
     messages = [line for line in (directory / "service.log").read_text(encoding="utf-8").splitlines()

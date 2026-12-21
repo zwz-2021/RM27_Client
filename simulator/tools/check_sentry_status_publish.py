@@ -102,6 +102,7 @@ class SentryStatusPublishTest(unittest.TestCase):
 
     def test_legacy_command_keeps_demo_and_result_without_an_extra_report(self):
         self.game()
+        self.tick()
         for sample, raw in ((None, None), ({}, ""), SAMPLES[6]):
             self.save(sample)
             self.state.set_sentry_status_sync(2, True, True)

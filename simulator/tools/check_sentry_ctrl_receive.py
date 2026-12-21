@@ -5,7 +5,7 @@ from io import StringIO
 from threading import Event
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from simulator.protocol.sentry_ctrl import decode_sentry_ctrl_command
 from simulator.server.mqtt_publisher import MQTTPublisher
@@ -31,6 +31,14 @@ class SentryCtrlReceiveTest(unittest.TestCase):
         self.client.publish.return_value = SimpleNamespace(rc=0, is_published=lambda: True)
         self.connect()
         self.pub.select_robot(6)
+        self.prerequisites()
+
+    def prerequisites(self):
+        view = self.state.get_state()
+        self.pub._publish_game_status(view)
+        self.pub._publish_robot_static_status(view)
+        self.client.publish.reset_mock()
+        self.assertEqual(self.pub.console_state()["sentryCtrlWait"], "")
 
     def connect(self):
         self.client.on_connect(self.client, None, {}, 0)
@@ -115,6 +123,7 @@ class SentryCtrlReceiveTest(unittest.TestCase):
         self.client.on_disconnect(self.client, None, 1)
         self.reject(wire)
         self.connect()
+        self.prerequisites()
         self.accept(wire, 7, 1)
 
     def test_periodic_sample_edit_does_not_discard_or_duplicate_a_request(self):
@@ -166,11 +175,145 @@ class SentryCtrlReceiveTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "重连"):
             self.pub.submit_sentry_ctrl_result(form)
         self.client.publish.assert_not_called()
+        self.prerequisites()
         form.update(result_code=4294967295, expected_mqtt_generation=self.pub.connection_generation)
         self.assertEqual(self.pub.submit_sentry_ctrl_result(form), "submitted")
         self.client.publish.assert_called_once_with(RESULT, bytes.fromhex("080710ffffffff0f"), qos=0)
         self.assertEqual(self.snapshot()["sentryStatusSync"], before["sentryStatusSync"])
         self.accept(bytes.fromhex("0807"), 7, 1)
+
+    def blocked(self, reason):
+        view = self.pub.console_state()
+        self.assertIn(reason, view["sentryCtrlWait"])
+        form = dict(command="send_sentry_ctrl_result", command_id=7, result_code=0,
+                    expected_generation=view["sentryCtrlGeneration"],
+                    expected_mqtt_generation=view["mqttGeneration"])
+        self.reject(bytes.fromhex("0807"))
+        before = self.snapshot()
+        with self.assertRaisesRegex(ValueError, reason):
+            self.pub.submit_sentry_ctrl_result(form)
+        self.assertEqual(self.snapshot(), before)
+        self.client.publish.assert_not_called()
+
+    def test_first_receipts_are_polled_without_waiting_or_replaying(self):
+        self.state.set_round_config(current_round=2)
+        self.state.set_round_config(current_round=1)
+        view = self.state.get_state()
+        self.blocked("局次")
+        game, identity = (Mock(rc=0) for _ in range(2))
+        game.is_published.return_value = identity.is_published.return_value = False
+        with patch.object(self.client, "publish", side_effect=[game, identity]):
+            self.pub._publish_game_status(view)
+            self.pub._publish_robot_static_status(view)
+        self.blocked("局次")
+        game.is_published.return_value = True
+        self.blocked("身份")
+        identity.is_published.return_value = True
+        # A new ordinary tick in the same epoch cannot hide the confirmed prerequisites.
+        pending = Mock(rc=0)
+        pending.is_published.return_value = False
+        with patch.object(self.client, "publish", return_value=pending) as publish:
+            self.pub._publish_game_status(view)
+            self.pub._publish_robot_static_status(view)
+            self.assertEqual([call.args[0] for call in publish.call_args_list], ["GameStatus", "RobotStaticStatus"])
+        self.client.publish.assert_not_called()
+        self.accept(bytes.fromhex("0807"), 7, 1)
+        for receipt in (game, identity, pending):
+            receipt.wait_for_publish.assert_not_called()
+
+    def test_late_confirmation_does_not_rescue_input_waiting_for_the_publish_lock(self):
+        self.state.reset_all()
+        view = self.pub.console_state()
+        form = dict(command="send_sentry_ctrl_result", command_id=7, result_code=0,
+                    expected_generation=view["sentryCtrlGeneration"],
+                    expected_mqtt_generation=view["mqttGeneration"])
+        self.pub._publish_game_status(view)
+        polled, confirmed = Event(), Event()
+
+        def check_ack():
+            value = confirmed.is_set()
+            polled.set()
+            return value
+
+        with patch.object(self.client, "publish", return_value=SimpleNamespace(rc=0, is_published=check_ack)):
+            self.pub._publish_robot_static_status(view)
+        self.client.publish.reset_mock()
+        before = self.snapshot()
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            with self.pub._status_publish_lock:
+                early = worker.submit(self.pub.submit_sentry_ctrl_result, form)
+                try:
+                    self.assertTrue(polled.wait(3), "did not check readiness on entry")
+                finally:
+                    confirmed.set()
+            with self.assertRaisesRegex(ValueError, "身份"):
+                early.result(timeout=3)
+        self.client.publish.assert_not_called()
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.pub.submit_sentry_ctrl_result(form), "submitted")
+        self.client.publish.assert_called_once_with(RESULT, bytes.fromhex("08071000"), qos=0)
+
+    def test_bad_or_wrong_prerequisites_invalidate_only_the_affected_receipt(self):
+        view = self.state.get_state()
+        for name, send, wrong in (
+                ("局次", self.pub._publish_game_status, dict(view, gameStatus={"current_round": 2})),
+                ("身份", self.pub._publish_robot_static_status, dict(view, robotStaticStatus={"robot_id": 106}))):
+            for invalid in (wrong, dict(view, sentryCtrlGeneration="old"), {}):
+                with self.subTest(name=name, invalid=list(invalid)):
+                    send(invalid)
+                    self.blocked(name)
+                    send(view)
+                    self.assertEqual(self.pub.console_state()["sentryCtrlWait"], "")
+            for error in (None, SimpleNamespace(rc=4), OSError("failed")):
+                with self.subTest(name=name, error=error), patch.object(self.client, "publish") as submit:
+                    if isinstance(error, Exception):
+                        submit.side_effect = error
+                        with self.assertRaises(OSError):
+                            send(view)
+                    else:
+                        submit.return_value = error
+                        send(view)
+                self.blocked(name)
+                send(view)
+                self.assertEqual(self.pub.console_state()["sentryCtrlWait"], "")
+            for invalid_ack in (1, None, ValueError(), RuntimeError()):
+                with self.subTest(name=name, ack=invalid_ack):
+                    send(wrong)
+                    with patch.object(self.client, "publish", return_value=Mock(rc=0)) as submit:
+                        submit.return_value.is_published.side_effect = [invalid_ack] * 10
+                        send(view)
+                    self.blocked(name)
+                    send(view)
+                    self.assertEqual(self.pub.console_state()["sentryCtrlWait"], "")
+        self.accept(bytes.fromhex("0807"), 7, 1)
+
+    def test_ack_from_an_old_epoch_cannot_open_the_new_one(self):
+        for change in ("seat", "reset", "reconnect"):
+            with self.subTest(change=change):
+                self.state.reset_all()
+                stale = Mock(rc=0)
+                stale.is_published.return_value = False
+                view = self.state.get_state()
+                with patch.object(self.client, "publish", return_value=stale):
+                    self.pub._publish_game_status(view)
+                    self.pub._publish_robot_static_status(view)
+                if change == "seat":
+                    self.pub.select_robot(106)
+                    self.pub.select_robot(6)
+                elif change == "reset":
+                    self.state.reset_all()
+                else:
+                    self.client.on_disconnect(self.client, None, 1)
+                    self.client.on_connect(self.client, None, {}, 0)
+                    self.pub._publish_game_status(view)
+                    self.pub._publish_robot_static_status(view)
+                    self.client.on_subscribe(self.client, None, 1, (0,))
+                stale.is_published.return_value = True
+                self.blocked("局次")
+                self.pub._publish_game_status(self.state.get_state())
+                self.blocked("身份")
+                self.prerequisites()
+                self.accept(bytes.fromhex("0808"), 8, 2)
 
     def test_old_request_does_not_survive_context_changes_during_decode(self):
         def change_context(change):
@@ -215,6 +358,8 @@ class SentryCtrlReceiveTest(unittest.TestCase):
                 if change == "stop":
                     self.reject(bytes.fromhex("0807"))
                     self.open_publisher()
+                else:
+                    self.prerequisites()
                 self.save_sample()
                 self.accept(bytes.fromhex("0809"), 9, 3)
 

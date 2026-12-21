@@ -326,6 +326,7 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
         sentryCtrlGeneration: null,
         sentryCtrlMqttGeneration: null,
         sentryCtrlReady: false,
+        sentryCtrlWait: '',
         sentryCtrlBusy: false,
         sentryCtrlRequest: 0,
         sentryCtrlFeedback: '',
@@ -745,6 +746,8 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
                 this.sentryCtrlMqttGeneration = data.mqttGeneration;
                 this.sentryCtrlReady = data.mqttConnected === true;
             }
+            this.sentryCtrlWait = typeof data.sentryCtrlWait === 'string'
+                ? data.sentryCtrlWait : '等待局次和身份确认。';
             this.lastSentryCtrlResult = data.lastSentryCtrlResult || {};
             this.robotPathPlanInfo = data.robotPathPlanInfo || this.robotPathPlanInfo;
             if (this.robotPathPlanDirty) {
@@ -2030,6 +2033,7 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
             ++this.sentryCtrlRequest;
             this.sentryCtrlBusy = false;
             this.sentryCtrlReady = false;
+            this.sentryCtrlWait = '';
             this.sentryCtrlGeneration = null;
             this.sentryCtrlMqttGeneration = null;
             this.sentryCtrlCommand = '';
@@ -2960,7 +2964,7 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
             return /^[0-9]+$/.test(this.sentryCtrlCode) && Number(this.sentryCtrlCode) <= 4294967295;
         },
         canSubmitSentryResult() {
-            return this.connected && this.sentryCtrlReady && !this.sentryCtrlBusy &&
+            return this.connected && this.sentryCtrlReady && !this.sentryCtrlWait && !this.sentryCtrlBusy &&
                 this.statusRobotId === this.currentRobotId && this.sentryCtrlGeneration != null &&
                 Number.isInteger(this.sentryCtrlMqttGeneration) && this.sentryCtrlCodeValid &&
                 this.sentryCommandOptions.some(option => option.value === this.sentryCtrlCommand);
@@ -2968,6 +2972,7 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
         sentryCtrlHint() {
             if (!this.connected || !this.sentryCtrlReady) return '未连接到控制台或 MQTT，不能提交演示结果。';
             if (this.sentryCtrlBusy) return '正在提交演示结果…';
+            if (this.sentryCtrlWait) return this.sentryCtrlWait;
             if (this.sentryCtrlCode && !this.sentryCtrlCodeValid) return '请输入 0 到 4294967295 的十进制整数。';
             return this.sentryCtrlFeedback || '0 表示成功，其他值表示失败。仅供本地演示。';
         },
