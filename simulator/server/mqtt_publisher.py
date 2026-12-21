@@ -46,6 +46,7 @@ from ..protocol import rm27_base_pb2 as base_pb
 from .custom_control import decode_custom_control
 from .map_click_cmd import decode_map_click_cmd
 from .performance_sync import INFANTRY_IDS, encode_performance_sample
+from ..protocol.sentry_ctrl import decode_sentry_ctrl_command
 from .sentry_status_sample import COMMANDER_IDS, encode_sentry_status_sample
 from .rune_activate_command import encode_rune_activate_command
 from .rune_result import rune_sync_fields, validate_rune_result
@@ -218,6 +219,27 @@ class MQTTPublisher:
             self.connected = False
         print(f"MQTTPublisher: 连接断开, rc={rc}")
 
+    def _receive_sentry_request(self, client, msg):
+        # No sender, round or request sequence is present on the wire. Only
+        # fence changes after local receipt, without inferring an authorized seat.
+        connection = self.connection_generation
+        seat = self._seat_generation
+        context = self.state_manager.sentry_request_context()
+        if getattr(msg, "retain", False):
+            print("MQTTPublisher: 忽略 SentryCtrlCommand 留存报文")
+            return
+        if getattr(msg, "qos", 0) not in (0, 1):
+            raise ValueError("QoS 超过协议范围")
+        command_id = decode_sentry_ctrl_command(msg.payload)
+        with self._status_publish_lock, self._connection_lock:
+            if (self._stopping or not self.connected or client is not self.client or not client.is_connected()
+                    or connection != self.connection_generation or seat != self._seat_generation):
+                raise ValueError("连接或选席已变化，旧请求已丢弃")
+            effect = self.state_manager.submit_sentry_request(
+                command_id, robot_id=self.current_robot_id, expected_context=context,
+                reply=self.publish_sentry_ctrl_result)
+        print(f"MQTTPublisher: SentryCtrlCommand command_id={command_id} name={effect['command_name']}")
+
     def _receive_rune_request(self, client, msg):
         # The legacy fixture has no seat, round or request ID. Fence changes
         # after local receipt, including switching away and back while queued.
@@ -272,6 +294,14 @@ class MQTTPublisher:
                 detail = "未提供 data" if data is None else f"data 为 {len(data)} 字节"
                 print(f"MQTTPublisher: CustomControl 格式通过，{detail}")
             return
+        if msg.topic == "SentryCtrlCommand":
+            try:
+                self._receive_sentry_request(client, msg)
+            except ValueError as exc:
+                print(f"MQTTPublisher: 拒绝 SentryCtrlCommand，{exc}")
+            except Exception as exc:
+                print(f"MQTTPublisher: 处理哨兵干预请求失败，{exc}")
+            return
         if msg.topic == "RuneActivateCommand":
             try:
                 self._receive_rune_request(client, msg)
@@ -291,7 +321,6 @@ class MQTTPublisher:
             "CommonCommand",
             "HeroDeployModeEventCommand",
             "DartCommand",
-            "SentryCtrlCommand",
             "AirSupportCommand",
         }:
             return
@@ -410,42 +439,6 @@ class MQTTPublisher:
                 )
             except Exception as e:
                 print(f"MQTTPublisher: DartCommand parse error - {e}")
-            return
-
-        if topic == "SentryCtrlCommand":
-            try:
-                command = pb.SentryCtrlCommand()
-                command.ParseFromString(payload)
-                effect = self.state_manager.apply_sentry_command(command.command_id)
-                result_code = int(effect.get("result_code", 1))
-                self.state_manager.push_sentry_ctrl_result(
-                    command_id=command.command_id,
-                    result_code=result_code,
-                )
-                self.publish_sentry_ctrl_result(
-                    command_id=command.command_id,
-                    result_code=result_code,
-                )
-                # The RM27 status topic belongs exclusively to the 1 Hz sample.
-                command_name = {
-                    1: "supply_hp_ammo",
-                    3: "remote_ammo",
-                    4: "remote_heal",
-                    5: "confirm_respawn",
-                    6: "pay_respawn",
-                    7: "attack_posture",
-                    8: "defense_posture",
-                    9: "move_posture",
-                    10: "enhanced_attack_posture",
-                    11: "enhanced_defense_posture",
-                    12: "enhanced_move_posture",
-                }.get(int(command.command_id), "unknown")
-                print(
-                    "MQTTPublisher: SentryCtrlCommand "
-                    f"command_id={command.command_id} name={command_name}"
-                )
-            except Exception as e:
-                print(f"MQTTPublisher: SentryCtrlCommand parse error - {e}")
             return
 
         if topic == "AirSupportCommand":

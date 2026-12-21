@@ -4,10 +4,18 @@ from .optional_uint32 import decode_optional_uint32
 from .rm27_base_pb2 import SentryCtrlCommand, SentryCtrlResult
 
 
-def encode_sentry_ctrl_command(command_id: int) -> bytes:
-    """Only defined operations can be requested. No implied permission to send."""
+def checked_sentry_ctrl_command_id(command_id: int | None) -> int:
+    """Check the operation before constructing a request or applying a decoded one."""
+    if command_id is None:
+        raise ValueError("SentryCtrlCommand 未提供指令编号")
     if type(command_id) is not int or not (command_id == 1 or 3 <= command_id <= 12):
         raise ValueError("SentryCtrlCommand 指令编号应为 1 或 3 到 12")
+    return command_id
+
+
+def encode_sentry_ctrl_command(command_id: int) -> bytes:
+    """Only defined operations can be requested. No implied permission to send."""
+    command_id = checked_sentry_ctrl_command_id(command_id)
     return SentryCtrlCommand(command_id=command_id).SerializeToString()
 
 

@@ -24,6 +24,7 @@ import struct
 from datetime import datetime
 from uuid import uuid4
 from .performance_sync import INFANTRY_IDS, checked_performance_sample
+from ..protocol.sentry_ctrl import checked_sentry_ctrl_command_id
 from .sentry_status_sample import COMMANDER_IDS, checked_sentry_status_sample
 from .rune_scenario import RuneScenario
 from .rune_result import rune_metrics
@@ -1316,6 +1317,7 @@ class StateManager:
             }
 
     def _reset_sentry_status_samples_locked(self):
+        self._sentry_request_epoch = object()
         self._sentry_status_samples = {}
         self._sentry_status_generation = uuid4().hex
 
@@ -1428,6 +1430,7 @@ class StateManager:
             if self.current_robot_id != rid:
                 self._performance_generation = uuid4().hex
                 self._sentry_status_generation = uuid4().hex
+                self._sentry_request_epoch = object()
                 self.life_form_generation += 1
                 self.pending_outpost_stops.clear()
             if (self.current_robot_id >= 100) != (rid >= 100):
@@ -1665,38 +1668,58 @@ class StateManager:
         with self.lock:
             return dict(self.sentry_status_sync)
 
+    def sentry_request_context(self):
+        # Snapshot before parsing or waiting. A seat/round change and back
+        # replaces the token. Editing the independent periodic sample does not.
+        return self._sentry_request_epoch, self.current_robot_id, self.game_status["current_round"]
+
+    def submit_sentry_request(self, command_id, *, robot_id, expected_context, reply):
+        """Commit the legacy demo and submit its one nonblocking reply in the same context."""
+        command_id = checked_sentry_ctrl_command_id(command_id)
+        with self.lock:
+            if robot_id != self.current_robot_id or expected_context != self.sentry_request_context():
+                raise ValueError("席位或局次已变化，旧请求已丢弃")
+            effect = self._apply_sentry_command_locked(command_id)
+            # An immediate MQTT reply must not also enter the pending demo queue.
+            self.last_sentry_ctrl_result = {"command_id": command_id, "result_code": effect["result_code"]}
+            reply(command_id=command_id, result_code=effect["result_code"])
+            return effect
+
     def apply_sentry_command(self, command_id):
         with self.lock:
-            effect = self._resolve_sentry_command_effect(command_id)
-            result_code = 0 if effect["is_valid"] else 1
-            posture_id = effect.get("posture_id")
-            if posture_id is not None and result_code == 0:
-                self.sentry_status_sync = {
-                    "posture_id": int(posture_id),
-                    # 协议同步状态仅包含 posture_id/is_weakened/is_powered，强化姿态先映射到同姿态常态。
-                    "is_weakened": False,
-                    "is_powered": False,
-                }
-                self.log(
-                    "Referee",
-                    "Apply SentryCtrlCommand: "
-                    f"command_id={effect['command_id']} name={effect['name']} "
-                    f"-> posture_id={posture_id}, is_weakened={self.sentry_status_sync['is_weakened']}, "
-                    f"is_powered={self.sentry_status_sync['is_powered']}",
-                )
-            else:
-                self.log(
-                    "Referee",
-                    "Apply SentryCtrlCommand: "
-                    f"command_id={effect['command_id']} name={effect['name']} "
-                    f"result_code={result_code}",
-                )
-            return {
-                "command_id": int(effect["command_id"]),
-                "command_name": str(effect["name"]),
-                "result_code": int(result_code),
-                "posture_id": posture_id,
+            return self._apply_sentry_command_locked(command_id)
+
+    def _apply_sentry_command_locked(self, command_id):
+        effect = self._resolve_sentry_command_effect(command_id)
+        result_code = 0 if effect["is_valid"] else 1
+        posture_id = effect.get("posture_id")
+        if posture_id is not None and result_code == 0:
+            self.sentry_status_sync = {
+                "posture_id": int(posture_id),
+                # 协议同步状态仅包含 posture_id/is_weakened/is_powered，强化姿态先映射到同姿态常态。
+                "is_weakened": False,
+                "is_powered": False,
             }
+            self.log(
+                "Referee",
+                "Apply SentryCtrlCommand: "
+                f"command_id={effect['command_id']} name={effect['name']} "
+                f"-> posture_id={posture_id}, is_weakened={self.sentry_status_sync['is_weakened']}, "
+                f"is_powered={self.sentry_status_sync['is_powered']}",
+            )
+        else:
+            self.log(
+                "Referee",
+                "Apply SentryCtrlCommand: "
+                f"command_id={effect['command_id']} name={effect['name']} "
+                f"result_code={result_code}",
+            )
+        return {
+            "command_id": int(effect["command_id"]),
+            "command_name": str(effect["name"]),
+            "result_code": int(result_code),
+            "posture_id": posture_id,
+        }
 
     def push_sentry_ctrl_result(self, command_id=0, result_code=0):
         with self.lock:
