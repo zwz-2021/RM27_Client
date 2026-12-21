@@ -69,4 +69,10 @@ if(BUILD_TESTING)
     set_target_properties(RM27_SentryCtrlCheck PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME protocol_sentry_ctrl COMMAND RM27_SentryCtrlCheck)
+
+    add_executable(RM27_PerformanceCommandCheck tests/PerformanceCommandCheck.cpp)
+    target_link_libraries(RM27_PerformanceCommandCheck PRIVATE rm27_protocol)
+    set_target_properties(RM27_PerformanceCommandCheck PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_test(NAME protocol_performance_command COMMAND RM27_PerformanceCommandCheck)
 endif()

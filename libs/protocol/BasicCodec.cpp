@@ -328,22 +328,35 @@ wire::RobotRespawnStatus toWire(const domain::RobotRespawnData &source)
     return result;
 }
 
-domain::RobotPerformanceSelectionSync fromWire(const wire::RobotPerformanceSelectionSync &source)
+// §§2.2.23–24 share fields. The topic and message type determine the direction.
+template<class Target, class Source>
+Target performanceFields(const Source &source)
 {
-    domain::RobotPerformanceSelectionSync result;
+    Target result;
     if (source.has_shooter()) result.shooter = source.shooter();
     if (source.has_chassis()) result.chassis = source.chassis();
     if (source.has_sentry_control()) result.sentry_control = source.sentry_control();
     return result;
 }
 
-wire::RobotPerformanceSelectionSync toWire(const domain::RobotPerformanceSelectionSync &source)
+template<class Target, class Source>
+Target performanceWire(const Source &source)
 {
-    wire::RobotPerformanceSelectionSync result;
+    Target result;
     if (source.shooter) result.set_shooter(*source.shooter);
     if (source.chassis) result.set_chassis(*source.chassis);
     if (source.sentry_control) result.set_sentry_control(*source.sentry_control);
     return result;
+}
+
+domain::RobotPerformanceSelectionSync fromWire(const wire::RobotPerformanceSelectionSync &source)
+{
+    return performanceFields<domain::RobotPerformanceSelectionSync>(source);
+}
+
+wire::RobotPerformanceSelectionSync toWire(const domain::RobotPerformanceSelectionSync &source)
+{
+    return performanceWire<wire::RobotPerformanceSelectionSync>(source);
 }
 
 domain::SentryStatusSync fromWire(const wire::SentryStatusSync &source)
@@ -777,6 +790,29 @@ RuneActivateDecodeResult decodeRuneActivateCommand(const QByteArray &payload)
         return {std::nullopt, QStringLiteral("RuneActivateCommand Protobuf 负载不完整或格式错误。")};
     if (!request.has_activate()) return {std::nullopt, {}};
     return {request.activate(), {}};
+}
+
+EncodeResult encodePerformanceCommand(const domain::RobotPerformanceSelectionCommand &command)
+{
+    const auto request = performanceWire<wire::RobotPerformanceSelectionCommand>(command);
+    std::string bytes;
+    if (!request.SerializeToString(&bytes))
+        return {{}, {}, QStringLiteral("RobotPerformanceSelectionCommand Protobuf 编码失败。")};
+    return {QString::fromLatin1(performanceCommandContract.name), QByteArray::fromStdString(bytes), {}};
+}
+
+PerformanceCommandDecodeResult decodePerformanceCommand(const QByteArray &payload)
+{
+    if (payload.size() > maxLocalPayloadBytes)
+        return {std::nullopt, QStringLiteral("负载超过本地 1 MiB 防护上限。")};
+    using Request = wire::RobotPerformanceSelectionCommand;
+    const auto error = validateWireFields(payload, *Request::descriptor(),
+        Request::kShooterFieldNumber, Request::kSentryControlFieldNumber);
+    if (!error.isEmpty()) return {std::nullopt, error};
+    Request request;
+    if (!request.ParseFromArray(payload.constData(), static_cast<int>(payload.size())))
+        return {std::nullopt, QStringLiteral("RobotPerformanceSelectionCommand Protobuf 负载不完整或格式错误。")};
+    return {performanceFields<domain::RobotPerformanceSelectionCommand>(request), {}};
 }
 
 EncodeResult encodeSentryCtrlCommand(std::int64_t commandId)

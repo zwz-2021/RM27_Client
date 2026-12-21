@@ -3,6 +3,7 @@
 #include "domain/BasicData.h"
 #include "domain/CustomControl.h"
 #include "domain/MapClickCmd.h"
+#include "domain/PerformanceSelectionCommand.h"
 
 #include <QByteArray>
 #include <QString>
@@ -69,6 +70,18 @@ struct RuneActivateDecodeResult {
 // Offline only. There is just one defined request and no implied permission or outcome.
 EncodeResult encodeRuneActivateCommand();
 RuneActivateDecodeResult decodeRuneActivateCommand(const QByteArray &payload);
+
+// §2.2.23. Offline samples only. Keep raw codes and presence independent
+// of seat permissions, valid selections and the separate 1 Hz downlink.
+inline constexpr TopicContract performanceCommandContract{"RobotPerformanceSelectionCommand", 10, 1};
+
+struct PerformanceCommandDecodeResult {
+    std::optional<domain::RobotPerformanceSelectionCommand> command;
+    QString error;
+};
+
+EncodeResult encodePerformanceCommand(const domain::RobotPerformanceSelectionCommand &command);
+PerformanceCommandDecodeResult decodePerformanceCommand(const QByteArray &payload);
 
 // §2.2.31. Only a defined operation can be constructed. A raw received
 // code (including zero or an unknown number) does not authorize an action.

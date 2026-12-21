@@ -9,6 +9,7 @@ add_library(rm27_domain STATIC
     MapClickCmd.h
     MapClickContent.h
     MapClickRecipients.h
+    PerformanceSelectionCommand.h
     ConnectionState.h
     RuneReading.cpp
     RuneReading.h
