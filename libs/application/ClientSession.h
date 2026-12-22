@@ -39,6 +39,7 @@ public:
     bool receivesSentryStatus() const { return domain::receivesSentryStatus(seat_, robotId_); }
     bool receivesSentryCtrlResult() const { return domain::receivesSentryCtrlResult(seat_, robotId_); }
     bool receivesDartStatus() const { return domain::receivesDartStatus(seat_, robotId_); }
+    std::optional<unsigned> dartOpportunitiesGenerated() const;
     bool receivesRuneStatus() const { return domain::receivesRuneStatus(seat_, robotId_); }
     const QString &actionFeedback() const { return actionFeedback_; }
     QString diagnostic() const { return diagnostic_; }

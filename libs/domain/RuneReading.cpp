@@ -1,4 +1,5 @@
 #include "RuneReading.h"
+#include "MatchClock.h"
 
 #include <cmath>
 
@@ -7,16 +8,13 @@ namespace {
 
 constexpr int largeBegins = 3 * 60;
 constexpr int activationLimit = 20;
-constexpr int matchDuration = 7 * 60;
 
 RunePhase phaseAt(const GameData *game)
 {
     if (!game || !game->current_stage || *game->current_stage > 5) return RunePhase::Unknown;
     if (*game->current_stage != 4) return RunePhase::OutsideMatch;
-    // §2.2.3: the two clocks are independent. Only the reported elapsed
-    // seconds describe the phase. A pause does not change that reading.
-    const auto elapsed = game->stage_elapsed_sec;
-    if (!elapsed || *elapsed < 0 || *elapsed >= matchDuration) return RunePhase::Unknown;
+    const auto elapsed = matchElapsedSeconds(game);
+    if (!elapsed) return RunePhase::Unknown;
     return *elapsed < largeBegins ? RunePhase::Small : RunePhase::Large;
 }
 

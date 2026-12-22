@@ -1,4 +1,5 @@
 #include "ClientSession.h"
+#include "domain/MatchClock.h"
 #include <algorithm>
 #include <cmath>
 #include <type_traits>
@@ -169,6 +170,17 @@ void ClientSession::configureIdentity(int robotId, const QString &description, d
     seat_ = seat;
     setActionFeedback({});
     emit identityChanged();
+}
+
+std::optional<unsigned> ClientSession::dartOpportunitiesGenerated() const
+{
+    if (!active_ || connectionState_ != domain::ConnectionState::Connected || !receivesDartStatus())
+        return std::nullopt;
+
+    // Recheck both timestamps when read, even between freshness timer ticks.
+    const auto now = receiveClock_.elapsed();
+    if (!freshIdentity(basicState_.robotStatic, robotId_, now)) return std::nullopt;
+    return domain::dartOpportunitiesGenerated(freshGame(basicState_, now));
 }
 
 HeavyControlState ClientSession::heavyControlState() const

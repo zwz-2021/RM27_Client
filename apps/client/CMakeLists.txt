@@ -96,6 +96,11 @@ if(BUILD_TESTING)
     set_target_properties(RM27_SentryCtrlSessionCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME sentry_ctrl_session COMMAND RM27_SentryCtrlSessionCheck)
 
+    add_executable(RM27_DartOpportunityCheck ../../tests/DartOpportunityCheck.cpp)
+    target_link_libraries(RM27_DartOpportunityCheck PRIVATE rm27_application rm27_protocol)
+    set_target_properties(RM27_DartOpportunityCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_test(NAME dart_opportunity COMMAND RM27_DartOpportunityCheck)
+
     add_executable(RM27_DartStatusSessionCheck ../../tests/DartStatusSessionCheck.cpp)
     target_link_libraries(RM27_DartStatusSessionCheck PRIVATE rm27_application rm27_protocol)
     set_target_properties(RM27_DartStatusSessionCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
