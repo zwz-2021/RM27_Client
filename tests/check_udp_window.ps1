@@ -34,7 +34,8 @@ function Write-CachedSnapshot([string]$Action) {
                 if ($key -in @('connectionValue', 'identityValue', 'gameSummary', 'diagnosticLabel',
                                'EventStatus', 'sentryFreshness', 'sentryPosture',
                                'SentryStatusSyncStatus', 'SentryCtrlResultStatus',
-                               'dartFreshness', 'dartTarget', 'dartGate', 'DartSelectTargetStatusSyncStatus')) {
+                               'dartFreshness', 'dartTarget', 'dartGate', 'dartGenerated', 'dartRemaining',
+                               'DartSelectTargetStatusSyncStatus')) {
                     $view[$key] = $element.Cached.Name
                 }
                 continue
@@ -76,7 +77,7 @@ function Write-WindowSnapshot {
     $controls = Get-Controls
     foreach ($id in @('connectionValue', 'seatLabel', 'sourceDescription', 'heavyControlLabel', 'actionFeedbackLabel', 'identityValue', 'runeFreshness', 'runeStatus', 'runeArms', 'runeAverage', 'RuneStatusSyncStatus', 'RobotPerformanceSelectionSyncStatus',
                        'SentryStatusSyncStatus', 'SentryCtrlResultStatus', 'DartSelectTargetStatusSyncStatus',
-                       'dartFreshness', 'dartTarget', 'dartGate',
+                       'dartFreshness', 'dartTarget', 'dartGate', 'dartGenerated', 'dartRemaining',
                        'sentryFreshness', 'sentryPosture', 'sentryWeakened', 'sentryPowered',
                        'performanceFreshness', 'performanceChassis', 'performanceShooter', 'healthValue', 'dynamicSummary', 'staticSummary', 'unitsSummary', 'gameSummary',
                        'udpBindingLabel', 'udpCountersLabel', 'udpHeaderLabel', 'udpPacketAgeLabel', 'udpPacketRateLabel',

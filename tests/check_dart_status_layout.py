@@ -1,4 +1,4 @@
-"""AT-011/014/051/060. Measure the target and gate labels inside the actual commander window."""
+"""AT-011/014/016/051/060. Measure dart reports and rule-based grants in the commander window."""
 import argparse
 import asyncio
 from datetime import datetime
@@ -14,10 +14,10 @@ from panel_layout import capture, verify_scales
 
 dart_feed = partial(feed, topic=TOPIC)
 CASES = (
-    ("08ffffffff0f10ffffffff0f", UNKNOWN, "未知值 4294967295", "未知值 4294967295"),
-    ("08041001", {"target_id": 4, "open": 1}, "基地随机移动目标", "开启中"),
-    ("", {}, "未提供", "未提供"),
-    ("08001000", {"target_id": 0, "open": 0}, "未知值 0", "关闭"),
+    ("08ffffffff0f10ffffffff0f", UNKNOWN, "未知值 4294967295", "未知值 4294967295", "", "累计产生未知"),
+    ("08041001", {"target_id": 4, "open": 1}, "基地随机移动目标", "开启中", "3800", "累计产生 0 次"),
+    ("", {}, "未提供", "未提供", "381e", "累计产生 1 次"),
+    ("08001000", {"target_id": 0, "open": 0}, "未知值 0", "关闭", "38f001", "累计产生 2 次"),
 )
 
 
@@ -32,13 +32,19 @@ async def exercise(exe, folder, robot, scale):
             for width, height in sizes:
                 size = (round(width * scale), round(height * scale))
                 await asyncio.to_thread(qt.perform, f"resize {width} {height}", bool, "resize")
-                for wire, expected, target, gate in CASES:
+                for wire, expected, target, gate, elapsed, grants in CASES:
                     await send(STATIC, f"20{robot:02x}2806")
                     await send(TOPIC, wire)
+                    # Distinguish each new GameStatus from the previous capture.
+                    token = len(captures) + 1
+                    await send("GameStatus", f"280430{token:02x}{elapsed}")
                     await asyncio.to_thread(qt.wait, lambda r: r["dartStatus"] == expected
-                                            and TOPIC not in r["staleTopics"], "dart report")
-                    texts = {"dartFreshness": "已收到", "dartTarget": target, "dartGate": gate}
-                    captures.append(await capture(qt, "dart", scale, size, texts, ["飞镖状态", "当前目标", "闸门状态"]))
+                                            and r["gameCountdown"] == str(token)
+                                            and TOPIC not in r["staleTopics"], "dart report and clock")
+                    texts = {"dartFreshness": "已收到", "dartTarget": target, "dartGate": gate,
+                             "dartGenerated": grants, "dartRemaining": "实际剩余未知"}
+                    captions = ["飞镖状态", "当前目标", "闸门状态", "开闸机会"]
+                    captures.append(await capture(qt, "dart", scale, size, texts, captions))
     return captures
 
 
@@ -51,4 +57,4 @@ if __name__ == "__main__":
     print(f"Dart layout evidence: {evidence}", flush=True)
     asyncio.run(verify_scales(executable_for(args.configuration), evidence, "dart", dart_feed, exercise,
                               seat="commander", robots=(6, 106)))
-    print("PASS: two commanders, three scales, six sizes and four target/gate combinations.")
+    print("PASS: two commanders, three scales, six sizes and four target/gate/clock combinations.")

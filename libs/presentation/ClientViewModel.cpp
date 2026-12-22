@@ -983,12 +983,15 @@ void ClientViewModel::refreshDartReading()
             QStringLiteral("基地随机固定目标"), QStringLiteral("基地随机移动目标"), QStringLiteral("基地末端移动目标")};
         static const QStringList gates{QStringLiteral("关闭"), QStringLiteral("开启中"), QStringLiteral("已开启")};
         const auto &sample = session_.basicState().dartStatus;
+        const auto generated = session_.dartOpportunitiesGenerated();
         const auto issue = commanderIdentityIssue();
         const auto *raw = issue.isEmpty() ? fresh(sample) : nullptr;
         next = {{QStringLiteral("freshness"), issue.isEmpty() ? status(sample) : issue},
                 {QStringLiteral("attention"), !issue.isEmpty() || sample.stale},
                 {QStringLiteral("target"), raw ? reportedName(raw->target_id, targets) : missing},
-                {QStringLiteral("gate"), raw ? reportedName(raw->open, gates) : missing}};
+                {QStringLiteral("gate"), raw ? reportedName(raw->open, gates) : missing},
+                {QStringLiteral("generated"), generated ? QStringLiteral("累计产生 %1 次").arg(*generated)
+                                                       : QStringLiteral("累计产生未知")}};
     }
     if (next == dartReading_) return;
     dartReading_ = std::move(next);

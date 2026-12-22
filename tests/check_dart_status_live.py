@@ -1,14 +1,14 @@
-"""AT-011/014/051/062/063. Trace real dart edits to both commander panels."""
+"""AT-011/014/015/016/051/062/063. Trace real dart and clock edits to both commander panels."""
 import argparse
 from functools import partial
 
-from check_dart_status_panel import panel
+from check_dart_status_panel import grants, panel
 from check_dart_status_receive import TOPIC
 from check_mqtt_receive import require
-from check_rune_live import publications
+from check_rune_live import matching_clock, publications
 from check_sentry_status_publish import RED as MOVING
 from check_sentry_status_receive import STATIC, TOPIC as POSTURE
-from commander_live import ROBOTS, check_sessions, run_commanders
+from commander_live import ROBOTS, capture_commander, check_sessions, run_commanders
 from commander_sample_live import CommanderPanel
 from seat_sample_live import check_streams, inspect_wire
 from simulator.tools.check_dart_status_sample import PACKETS
@@ -58,12 +58,36 @@ async def exercise(submit, state, windows, broker, rows, steps):
         if enabled:
             still_moving(view)
 
-    await run("red-opening")
-    await run("red-outpost", OUTPOST, count=4)
+    async def clock(step, second, count, status="已收到"):
+        # A paused referee correction changes only GameStatus, never the sample.
+        owner = step["robot"]
+        name = step["name"] + "-clock"
+        before = len(rows)
+        await submit("dart-live", dict(action="clock", step=name, robot=owner, second=second))
+        web = await state()
+        game = web["gameStatus"]
+        require((game["current_stage"], game["stage_elapsed_sec"], game["is_paused"]) == (4, second, True)
+                and web["dartStatusSample"] == step["saved"] and web["dartStatusGeneration"] == step["generation"],
+                f"{name}: clock change crossed into the dart sample")
+        for robot, window in windows.items():
+            active = robot == owner
+            values = TEXT[step["wire"]] if active and step["wire"] is not None else dart.empty
+            await panel(window, name, values, status if active else "身份不符",
+                        gameSummary=rf"(?s)^局号 {step['round']} / 3\s.*已过 {second} 秒\s+·\s+暂停 是",
+                        **grants(count if active else None))
+        for dest in (None, *ROBOTS):
+            require(any(matching_clock(r, step["round"], second)
+                        for r in publications(rows[before:], "GameStatus", dest)),
+                    f"{name}: missing expected clock for {dest}")
+        step["grant"] = dict(before=before, end=len(rows), second=second, count=count)
+        await capture_commander(windows[owner], name)
+
+    await clock(await run("red-opening"), 29, 0, "未收到")
+    await clock(await run("red-outpost", OUTPOST, count=4), 30, 1)
     await run("blue-opening", robot=106)
-    await run("blue-terminal", TERMINAL, count=4)
+    await clock(await run("blue-terminal", TERMINAL, count=4), 239, 1)
     await run("red-restored", robot=6)
-    await run("blue-restored", robot=106)
+    await clock(await run("blue-restored", robot=106), 240, 2)
     for robot, side in zip(ROBOTS, ("red", "blue")):
         selected = await run(side + "-selected", robot=robot)
         # Reading the already-saved form must not create another generation.
@@ -83,6 +107,10 @@ async def exercise(submit, state, windows, broker, rows, steps):
         shared = await run(side + "-together", RANDOM_MOVING, count=4)
         expired = await run(side + "-expired", expire=True, check_other=still_moving)
         shared["checkPosture"] = expired["checkPosture"] = True
+        if robot == 6:
+            await clock(expired, 29, 0, "已过期")
+        else:
+            await clock(expired, 240, 2, "已过期")
         web = await state()
         require(web["sentryStatusSample"] == MOVING[0]
                 and web["sentryStatusGeneration"] == both["postureEdit"]["generation"],
@@ -96,7 +124,7 @@ async def exercise(submit, state, windows, broker, rows, steps):
     await run("blue-round-two", next_round=True)
     await run("blue-round-two-new", RANDOM_FIXED)
     await run("red-round-two", robot=6)
-    await run("red-round-two-new", CLOSED)
+    await clock(await run("red-round-two-new", CLOSED), 30, 1)
     await run("blue-final", robot=106)
     await run("blue-final-expired", expire=True)
 
@@ -121,6 +149,8 @@ def check_ticks(rows, step, dest):
 
 def check(rows, steps, result, *, robots):
     check_streams(rows, steps, result, TOPIC, robots)
+    result["grantChecks"] = sum("grant" in step for step in steps)
+    require(result["grantChecks"] == 7, "missing clock steps")
     # Check the second topic independently, including the clear and disconnect boundaries.
     edits = [dict(before=0, settled=0, robot=ROBOTS[0], round=1, wire=None)]
     edits.extend(s["postureEdit"] for s in steps if "postureEdit" in s)
@@ -153,5 +183,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--configuration", choices=("Debug", "Release"), default="Release")
     args = parser.parse_args()
-    run_publication_check("AT-011/014/051/062/063", "dart-status-live",
+    run_publication_check("AT-011/014/015/016/051/062/063", "dart-status-live",
                           partial(verify, configuration=args.configuration))

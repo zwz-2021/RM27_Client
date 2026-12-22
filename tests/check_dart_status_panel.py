@@ -1,4 +1,4 @@
-"""AT-008/011/014/051/057/060. Read-only dart status in both commander windows."""
+"""AT-008/011/014/015/016/051/057/060. Read-only dart status in both commander windows."""
 import argparse
 import asyncio
 from contextlib import asynccontextmanager
@@ -20,6 +20,29 @@ HIT, GATE = "08091203312c35", "080a"
 SENTRY = dict(sentryFreshness="^已收到$", sentryPosture="^移动$",
               SentryStatusSyncStatus="^已收到$", SentryCtrlResultStatus="^已收到$")
 
+# Rules §5.7.3 and §6.6. Each fixture supplies GameStatus field 5, fields 7/8
+# and the expected cumulative count. Field 6 is an independent progress marker.
+MATCH = ("2804", "38c801", 1)  # 200 seconds
+CLOCK_CASES = (
+    ("first grant at 30", "2804", "381e", 1),
+    ("still one at 31", "2804", "381f", 1),
+    ("paused at 239", "2804", "38ef014001", 1),
+    ("corrected to 240 while paused", "2804", "38f0014001", 2),
+    ("resumed at 241", "2804", "38f1014000", 2),
+    ("referee rewinds to 29", "2804", "381d", 0),
+    ("last match second", "2804", "38a303", 2),
+    ("elapsed 420 is out of range", "2804", "38a403", None),
+    ("negative elapsed", "2804", "38ffffffffffffffffff01", None),
+    ("missing elapsed", "2804", "", None),
+    ("missing stage", "", "38f001", None),
+    ("settlement", "2805", "38f001", None),
+)
+
+
+def grants(generated=None):
+    count = "累计产生未知" if generated is None else f"累计产生 {generated} 次"
+    return dict(dartGenerated=f"^{count}$", dartRemaining="^实际剩余未知$")
+
 
 async def panel(window, label, values=EMPTY, freshness="未收到", connection="订阅就绪", **other):
     receipt = "未收到" if freshness in ("缺少编号", "身份不符", "身份已过期") else freshness
@@ -30,8 +53,8 @@ async def panel(window, label, values=EMPTY, freshness="未收到", connection="
 
 @asynccontextmanager
 async def live(window, robot, send):
-    # Keep periodic samples at 1 Hz during UI Automation. Events and control
-    # results are sent once, even when a snapshot takes longer than one tick.
+    # Keep GameStatus at 5 Hz and the other periodic samples at 1 Hz during
+    # UI Automation. Events and control results are sent once.
     changes = asyncio.Queue()
     countdown = 120
 
@@ -41,13 +64,15 @@ async def live(window, robot, send):
             periodic, once, clock, submitted = step
             for topic, wire in periodic + once:
                 await send(topic, wire)
-            await send("GameStatus", clock)
-            submitted.set()
-            await asyncio.sleep(1)
+            for _ in range(5):
+                if clock is not None:
+                    await send("GameStatus", clock)
+                submitted.set()
+                await asyncio.sleep(0.2)
             step = (periodic, (), clock, submitted) if changes.empty() else changes.get_nowait()
 
     async def observe(label, wire=None, values=EMPTY, *, owner=robot, freshness=None, current_round=1,
-                      sentry=False, once=(), **other):
+                      sentry=False, once=(), game=MATCH, **other):
         nonlocal countdown
         countdown -= 1
         periodic = []
@@ -60,13 +85,18 @@ async def live(window, robot, send):
             other.update(SENTRY)
         # A unique later countdown distinguishes rejected input from a snapshot
         # taken before the client had a chance to process it.
-        clock = f"08{current_round:02x}1003280430{countdown:02x}38c801"
+        if game is None:
+            clock, generated, summary = None, None, "^数据已过期"
+        else:
+            stage, elapsed, generated = game
+            clock = f"08{current_round:02x}1003{stage}30{countdown:02x}{elapsed}"
+            summary = rf"(?s)^局号 {current_round} / 3\s.*剩余 {countdown} 秒"
         submitted = asyncio.Event()
         changes.put_nowait((tuple(periodic), once, clock, submitted))
         await asyncio.wait_for(submitted.wait(), 5)
         return await panel(window, label, values, freshness or ("未收到" if values == EMPTY else "已收到"),
                            identityValue=f"^ID {robot} · 空中$" if owner == robot else "^—$",
-                           gameSummary=rf"(?s)^局号 {current_round} / 3\s.*剩余 {countdown} 秒", **other)
+                           gameSummary=summary, **grants(generated if owner == robot else None), **other)
 
     async with asyncio.TaskGroup() as group:
         group.create_task(transmit())
@@ -77,13 +107,17 @@ async def live(window, robot, send):
 
 
 async def exercise(window, robot, send):
-    await panel(window, "subscribed without identity", identityValue="^—$")
+    await panel(window, "subscribed without identity", identityValue="^—$", **grants())
     await send(TOPIC, "08051002")
     async with live(window, robot, send) as observe:
-        await observe("identity cannot revive an earlier report")
+        await observe("identity cannot revive an earlier report", game=("2804", "3800", 0))
         await observe("outpost and explicit closed gate", "08011000", CLOSED,
+                      game=("2804", "381d", 0),
                       SentryStatusSyncStatus="^未收到$", SentryCtrlResultStatus="^未收到$",
                       EventStatus="^未收到$")
+        # Hold target and gate constant while varying the official clock.
+        for label, stage, elapsed, expected in CLOCK_CASES:
+            await observe(label, "08011000", CLOSED, game=(stage, elapsed, expected))
         # Commanders see the topic receipt, not the infantry event history.
         # Verify each original event at the broker and follow it with a unique clock.
         await observe("hit and sentry data cannot change dart status", values=CLOSED, sentry=True,
@@ -113,6 +147,8 @@ async def exercise(window, robot, send):
         await observe("recovery after malformed reports", "08051002", OPEN, sentry=True)
         await observe("only dart status falls silent", freshness="已过期", sentry=True, EventStatus="^已收到$")
         await observe("recovery after silence", "08011000", CLOSED)
+        await observe("only game clock falls silent", "08051002", OPEN, game=None)
+        await observe("clock resumes with gate still open", "08051002", OPEN)
         await observe("aerial type without ID", "08051002", owner="missing", freshness="缺少编号")
         await observe("identity restored without dart data")
         await observe("fresh before wrong team", "08051002", OPEN)
@@ -120,8 +156,8 @@ async def exercise(window, robot, send):
         await observe("rebind before silence", "08011000", CLOSED)
         await observe("identity alone falls silent", "08051002", owner=None, freshness="身份已过期")
         await observe("identity renewal cannot revive dart data")
-        await observe("fresh before round change", "08011000", CLOSED)
-        await observe("new round clears dart data", current_round=2)
+        await observe("fresh before round change", "08011000", CLOSED, game=("2804", "38f001", 2))
+        await observe("new round clears dart data", current_round=2, game=("2804", "3800", 0))
         await observe("fresh before disconnect", "08051002", OPEN, current_round=2)
 
 
@@ -132,7 +168,8 @@ async def recovery(window, robot, resumed):
         await window.observe("feedback cleared before F6", actionFeedbackLabel="^$", dartTarget="^前哨站$")
         await window.action("actionShortcut")
         await window.observe("F6 remains read-only", seatLabel="^本地席位 · 指挥（只读）$",
-                             actionFeedbackLabel="指挥席.*尚未开放", dartTarget="^前哨站$", dartGate="^关闭$")
+                             actionFeedbackLabel="指挥席.*尚未开放", dartTarget="^前哨站$", dartGate="^关闭$",
+                             **grants(1))
 
 
 async def verify(folder, *, configuration):
@@ -140,7 +177,7 @@ async def verify(folder, *, configuration):
     for robot in (6, 106):
         seat = folder / str(robot)
         seats[str(robot)] = await check_seat(configuration, seat, robot, topic=TOPIC, exercise=exercise,
-                                             panel=panel, recovery=recovery)
+                                             panel=partial(panel, **grants()), recovery=recovery)
         packets = json.loads((seat / "initial-packets.json").read_text(encoding="utf-8"))
         delivered = [row for row in packets if row["kind"] == "broker-publish"]
         require([r["hex"] for r in delivered if r["topic"] == "Event"] == [HIT, GATE],
@@ -153,4 +190,5 @@ async def verify(folder, *, configuration):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--configuration", choices=("Debug", "Release"), default="Release")
-    run_publication_check("AT-008/011/014/051/057/060", "dart-status-panel", partial(verify, **vars(parser.parse_args())))
+    run_publication_check("AT-008/011/014/015/016/051/057/060", "dart-status-panel",
+                          partial(verify, **vars(parser.parse_args())))

@@ -17,9 +17,19 @@ function savedLines(sample) {
     })];
 }
 
-module.exports = async function operateDartLive(page, { action, step, robot, round, sample }, capture) {
+module.exports = async function operateDartLive(page, { action, step, robot, round, sample, second }, capture) {
     assert.equal(path.basename(step), step);
     assert.ok([6, 106].includes(robot));
+    if (action === "clock") {
+        const clock = page.locator(".score-control-card").filter({ has: page.locator("#baseGameStage") });
+        await clock.locator("#baseGameStage").selectOption("4");
+        await clock.locator("#baseGameElapsed").fill(String(second));
+        await clock.getByLabel("暂停倒计时，固定测试值").check();
+        await clock.getByRole("button", { name: "应用比赛基础数据", exact: true }).click();
+        await clock.locator(".base-game-current").filter({ hasText: "已过 " + second + " 秒，已暂停" }).waitFor();
+        await clock.screenshot({ path: path.join(path.dirname(capture), step + ".png") });
+        return;
+    }
     const card = page.locator("#dart-sample");
     const get = key => card.locator("#dart-" + key);
     const owner = (robot === 6 ? "红方 6" : "蓝方 106") + " 号 · 第 " + round + " 局";

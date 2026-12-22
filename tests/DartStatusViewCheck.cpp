@@ -1,4 +1,4 @@
-// AT-008/011/014/051/057. Independent §2.2.30 samples through the session and Qt property.
+// AT-008/011/014/015/016/051/057. Independent §2.2.3 and §2.2.30 samples through the session and Qt property.
 #include "application/ClientSession.h"
 #include "presentation/ClientViewModel.h"
 #include "protocol/BasicCodec.h"
@@ -37,12 +37,22 @@ public:
         send(data, age);
     }
 
-    bool report(const char *hex, qint64 age = 0)
+    bool receive(const QString &topic, const char *hex, qint64 age = 0)
     {
-        const auto result = protocol::decode(u"DartSelectTargetStatusSync"_s, QByteArray::fromHex(hex));
+        const auto result = protocol::decode(topic, QByteArray::fromHex(hex));
         if (result.message) send(*result.message, age);
         else emit diagnosticReceived(result.error);
         return result.message.has_value();
+    }
+
+    bool report(const char *hex, qint64 age = 0)
+    {
+        return receive(u"DartSelectTargetStatusSync"_s, hex, age);
+    }
+
+    void game(const char *hex, qint64 age = 0)
+    {
+        require(receive(u"GameStatus"_s, hex, age), "valid game clock rejected");
     }
 };
 
@@ -76,10 +86,10 @@ struct Station {
     }
 
     void reading(const QString &state = u"未收到"_s, const QString &target = u"—"_s,
-                 const QString &gate = u"—"_s)
+                 const QString &gate = u"—"_s, const QString &generated = u"累计产生未知"_s)
     {
         expect({{u"freshness"_s, state}, {u"attention"_s, state != u"未收到"_s && state != u"已收到"_s},
-                {u"target"_s, target}, {u"gate"_s, gate}});
+                {u"target"_s, target}, {u"gate"_s, gate}, {u"generated"_s, generated}});
     }
 
     void accept(const char *wire, const QString &target, const QString &gate, qint64 age = 0)
@@ -114,6 +124,7 @@ void visibility()
             s.session.configureIdentity(id, {}, seat);
             s.session.start();
             s.source.identity(id);
+            s.source.game("280438f001");
             s.source.report("08031001");
             s.expect({});
         }
@@ -133,6 +144,10 @@ void visibility()
         checkMode();
         s.accept("08011000", u"前哨站"_s, u"关闭"_s);
         checkMode();
+        s.source.game("280438f001");
+        s.reading(u"已收到"_s, u"前哨站"_s, u"关闭"_s, u"累计产生 2 次"_s);
+        checkMode();
+        require(!s.session.requestBusinessAction(), "generated opportunities authorized a business action");
     }
 }
 
@@ -194,6 +209,82 @@ void independentTopics()
     require(s.session.basicState().dartStatus.receivedAtMs == at, "unrelated reports renewed dart data");
 }
 
+void opportunities(int robot)
+{
+    Station s;
+    s.bind(robot);
+    const auto unknown = u"累计产生未知"_s;
+    const auto zero = u"累计产生 0 次"_s;
+    const auto one = u"累计产生 1 次"_s;
+    const auto two = u"累计产生 2 次"_s;
+    s.source.game("080128043800"); // Explicit zero before any target or gate report.
+    s.reading(u"未收到"_s, u"—"_s, u"—"_s, zero);
+    s.source.report("08011002", 500);
+    const auto dartAt = s.session.basicState().dartStatus.receivedAtMs;
+    const auto open = [&](const QString &count) {
+        s.reading(u"已收到"_s, u"前哨站"_s, u"已开启"_s, count);
+    };
+    open(zero);
+    const auto clock = [&](const char *wire, const QString &count, qint64 age = 0) {
+        s.source.game(wire, age);
+        open(count);
+        require(s.session.basicState().dartStatus.receivedAtMs == dartAt, "clock refreshed gate status");
+    };
+    // Rules §5.7.3. Renewals, countdown changes and pauses within one band are silent.
+    clock("28043000381d", zero);        // 29 s with conflicting countdown.
+    clock("2804381e", one);
+    clock("2804381f", one);
+    clock("280438ef014001", one);      // Paused at 239 s.
+    clock("280438f0014001", two, 500); // Corrected to 240 s while paused.
+    const auto first = s.session.basicState().game.receivedAtMs;
+    clock("280438f0014001", two);
+    require(s.session.basicState().game.receivedAtMs > first, "same clock did not renew freshness");
+    clock("280438f1014000", two);
+    clock("280438ef01", one);
+    clock("2804381d", zero);
+    clock("280438a303", two);          // 419 s.
+    for (const auto *wire : {"280438a403", "280438ffffffffffffffffff01", "280430b401",
+                             "38f001", "280238f001", "280538f001", "28ff0138f001"}) {
+        clock(wire, unknown);
+        clock("280438f001", two);
+    }
+    clock("280438f001", unknown, 1000);
+    clock("2804381e", one, 500);
+    const auto gameAt = s.session.basicState().game.receivedAtMs;
+    require(!s.source.receive(u"GameStatus"_s, "28043880"), "truncated clock accepted");
+    open(one);
+    s.source.report("08011000");
+    s.reading(u"已收到"_s, u"前哨站"_s, u"关闭"_s, one);
+    s.source.report("08011002", 3000);
+    s.reading(u"已过期"_s, u"—"_s, u"—"_s, one);
+    require(s.session.basicState().game.receivedAtMs == gameAt, "bad clock or gate renewed the clock");
+    s.source.game("280438f001");
+    s.reading(u"已过期"_s, u"—"_s, u"—"_s, two);
+    s.source.report("08011002");
+    open(two);
+    s.source.game("080228043800"); // New round replaces both readings in a single notification.
+    s.reading(u"未收到"_s, u"—"_s, u"—"_s, zero);
+    s.source.identity(112 - robot);
+    s.reading(u"身份不符"_s);
+    s.source.game("08022804381e");
+    s.reading(u"身份不符"_s);
+    s.source.identity(robot);
+    s.reading(u"未收到"_s, u"—"_s, u"—"_s, one);
+    s.source.identity(robot, 3000);
+    s.reading(u"身份已过期"_s);
+    s.source.identity(robot);
+    s.reading(u"未收到"_s, u"—"_s, u"—"_s, one);
+    s.source.link(ConnectionState::RetryWaiting);
+    s.reading();
+    s.source.link(ConnectionState::Connected);
+    s.source.game("280438f001");
+    s.reading();
+    s.source.identity(robot);
+    s.reading(u"未收到"_s, u"—"_s, u"—"_s, two);
+    s.session.stop();
+    s.reading();
+}
+
 void lifecycle()
 {
     Station s;
@@ -249,6 +340,7 @@ int main(int argc, char **argv)
         visibility();
         reports();
         independentTopics();
+        for (int robot : {6, 106}) opportunities(robot);
         lifecycle();
         std::cout << "Dart status view checks passed\n";
         return 0;
