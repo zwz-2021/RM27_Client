@@ -2483,7 +2483,7 @@ button.primary:disabled,
 }
 
 /* Per-seat sample editor in the referee deck. */
-a[href="#performance-sample"], a[href="#sentry-sample"] { color: var(--accent-strong); }
+a[href="#performance-sample"], a[href="#sentry-sample"], a[href="#tech-core-sample"] { color: var(--accent-strong); }
 
 .seat-sample {
     grid-column: 1 / -1;
@@ -2540,6 +2540,22 @@ a[href="#performance-sample"], a[href="#sentry-sample"] { color: var(--accent-st
 }
 
 .seat-sample-field label { font-weight: 700; }
+.seat-sample-note { grid-column: 1 / -1; }
+#tech-core-sample { container-type: inline-size; }
+#tech-core-sample .seat-sample-field { grid-template-columns: max-content minmax(0, 1fr); }
+#tech-core-sample .seat-sample-field > span:not(.seat-sample-note) { text-align: right; word-break: keep-all; }
+#tech-core-sample .seat-sample-saved { display: grid; text-wrap: balance; }
+#tech-core-sample .seat-sample-saved span:first-child { grid-column: 1 / -1; color: var(--accent-strong); }
+@container (min-width: 560px) {
+    #tech-core-sample :is(.seat-sample-fields, .seat-sample-saved) {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+@container (min-width: 1140px) {
+    #tech-core-sample :is(.seat-sample-fields, .seat-sample-saved) {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+}
 .seat-sample-field select { color-scheme: dark; }
 .seat-sample-field span, .seat-sample-help, .seat-sample-feedback {
     color: #abc3d0;

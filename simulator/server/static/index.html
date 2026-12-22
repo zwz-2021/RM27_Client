@@ -5,16 +5,17 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>RoboMaster Simulation Server</title>
-    <link rel="stylesheet" href="style.css?v=20261221_sentry_result">
+    <link rel="stylesheet" href="style.css?v=20261222_tech_core">
     <script src="/vendor/socket.io.min.js" defer></script>
     <script src="/vendor/vue.min.js" defer></script>
     <script src="/map_geometry.js?v=20260809_01" defer></script>
     <script src="/rune_scenario.js?v=20261220_rune" defer></script>
-    <script src="/seat_sample.js?v=20261221_dart" defer></script>
+    <script src="/seat_sample.js?v=20261222_tech_core" defer></script>
     <script src="/performance_sample.js?v=20261221_sentry" defer></script>
     <script src="/sentry_status_sample.js?v=20261221_sentry" defer></script>
     <script src="/dart_status_sample.js?v=20261221_dart" defer></script>
-    <script src="/app.js?v=20261221_dart" defer></script>
+    <script src="/tech_core_motion_state_sample.js?v=20261222_tech_core" defer></script>
+    <script src="/app.js?v=20261222_tech_core" defer></script>
 </head>
 
 <body>
@@ -82,7 +83,7 @@
                 <div class="score-control-grid robot-status-grid">
                     <div class="score-control-card robot-status-card">
                         <h4>RobotStaticStatus</h4>
-                        <p class="hint">静态性能与<a href="#performance-sample">步兵性能同步样本</a>分开保存。指挥席可编辑<a href="#sentry-sample">哨兵姿态同步样本</a>和<a href="#dart-sample">飞镖目标与闸门同步样本</a>。</p>
+                        <p class="hint">静态性能与<a href="#performance-sample">步兵性能同步样本</a>分开保存。指挥席可编辑<a href="#sentry-sample">哨兵姿态同步样本</a>和<a href="#dart-sample">飞镖目标与闸门同步样本</a>。重装可编辑<a href="#tech-core-sample">科技核心运动状态样本</a>。</p>
                         <div class="control-line"><label>连接状态</label><input type="number" v-model.number="robotStaticStatusForm.connection_state" min="0"></div>
                         <div class="control-line"><label>上场状态</label><input type="number" v-model.number="robotStaticStatusForm.field_state" min="0"></div>
                         <div class="control-line"><label>存活状态</label><input type="number" v-model.number="robotStaticStatusForm.alive_state" min="0"></div>
@@ -882,7 +883,8 @@
 
                 <div class="workbench-stack">
                     <section class="panel protocol-sync-panel">
-                        <h3>TechCoreMotionStateSync</h3>
+                        <h3>科技核心旧版演示</h3>
+                        <p class="hint">这里只更新本机演示值。要向重装下发数据，请编辑<a href="#tech-core-sample">科技核心运动状态样本</a>。</p>
                         <div class="score-control-card">
                             <div class="control-line">
                                 <label>最高难度</label>
@@ -921,7 +923,7 @@
                                 <input type="number" v-model.number="techCoreMotionStateDraft.remain_time_step" min="0" @input="techCoreMotionStateDirty = true">
                             </div>
                             <div class="actions">
-                                <button @click="sendTechCoreMotionState">发送 MQTT</button>
+                                <button @click="sendTechCoreMotionState">更新演示值</button>
                                 <button @click="applyTechCorePreset('idle')">初始位置</button>
                                 <button @click="applyTechCorePreset('moving')">基础状态=运动中</button>
                                 <button @click="applyTechCorePreset('arrived')">基础状态=到位</button>
@@ -1097,7 +1099,8 @@
                                         <input type="text" inputmode="numeric" autocomplete="off" placeholder="留空省略"
                                             :id="editor.id + '-' + field.key" :value="editor.draft[field.key]"
                                             :disabled="!editor.editable" :aria-invalid="editor.hint(field) === '输入无效'"
-                                            :aria-describedby="editor.id + '-help ' + editor.id + '-feedback'"
+                                            :aria-describedby="editor.id + '-help ' + editor.id + '-feedback' +
+                                                (field.note ? ' ' + editor.id + '-' + field.key + '-note' : '')"
                                             @input="editor.edit(field.key, $event.target.value)">
                                         <div class="seat-sample-choices">
                                             <button v-for="(label, code) in field.choices" :key="code" type="button"
@@ -1107,12 +1110,15 @@
                                                 :disabled="!editor.editable || !editor.draft[field.key]"
                                                 @click="editor.edit(field.key, '')">省略</button>
                                         </div>
+                                        <span v-if="field.note" class="seat-sample-note"
+                                            :id="editor.id + '-' + field.key + '-note'">{{ field.note }}</span>
                                     </template>
                                 </div>
                             </div>
                             <p :id="editor.id + '-help'" class="seat-sample-help">
                                 <span v-if="editor.id === 'sentry'">姿态可留空。弱化、强化分别选择，“否”会发送 false，“省略”不发该项。</span>
                                 <span v-else-if="editor.id === 'dart'">留空省略该项，闸门填 0 表示关闭。样本不触发开闸或发射。</span>
+                                <span v-else-if="editor.id === 'tech-core'">留空省略，填 0 下发零值。保存只确认本机样本，不代表客户端已收到或装配已完成。</span>
                                 <span v-else>留空省略该项。</span>
                                 保存时替换整包。MQTT 连通并确认席位和局次后，每秒下发一次。空包照发，清除停发。
                             </p>

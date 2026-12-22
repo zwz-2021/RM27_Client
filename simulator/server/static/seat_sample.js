@@ -14,7 +14,11 @@ window.seatSampleEditor = function (vm, socket, spec) {
         fields.every(({ key }) => a[key] === b[key]));
     const text = (sample, key) => String(sample?.[key] ?? '');
     const draft = sample => Object.fromEntries(fields.map(({ key }) => [key, text(sample, key)]));
-    const meaning = (field, value) => field.boolean ? (value ? '是' : '否') : field.choices[value] ?? '未知值';
+    function meaning(field, value) {
+        if (field.boolean) return value ? '是' : '否';
+        if (field.format) return field.format(value);
+        return field.choices[value] ?? '未知值';
+    }
     const initial = () => ({ context: null, draft: draft(null), pending: null, feedback: '', mqtt: null });
     const state = window.Vue.observable(initial());
 
@@ -84,13 +88,13 @@ window.seatSampleEditor = function (vm, socket, spec) {
             const sample = state.context.sample;
             if (sample === null) return ['未配置，暂停下发'];
             if (!Object.keys(sample).length) {
-                const count = ({ 2: '两', 3: '三' })[fields.length] || fields.length;
+                const count = ({ 2: '两', 3: '三', 8: '八' })[fields.length] || fields.length;
                 return ['已保存空包，' + count + '项均省略'];
             }
             return ['已保存', ...fields.map(field => {
                 const value = sample[field.key];
                 if (value === undefined) return field.label + ' 省略';
-                const code = field.boolean ? '' : value + ' ';
+                const code = field.boolean || field.format ? '' : value + ' ';
                 return field.label + ' ' + code + meaning(field, value);
             })];
         },

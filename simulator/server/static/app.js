@@ -3,11 +3,11 @@ const hasVue = typeof window.Vue === "function";
 
 if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
     !window.seatSampleEditor || !window.performanceSampleEditor || !window.sentryStatusSampleEditor ||
-    !window.dartStatusSampleEditor) {
+    !window.dartStatusSampleEditor || !window.techCoreMotionStateSampleEditor) {
     window.addEventListener("DOMContentLoaded", () => {
         const appRoot = document.getElementById("app");
         if (appRoot) {
-            appRoot.innerHTML = "<section class='panel'><h3>前端依赖加载失败</h3><p>请检查 <code>/vendor/socket.io.min.js</code>、<code>/vendor/vue.min.js</code>、<code>/rune_scenario.js</code>、<code>/seat_sample.js</code>、<code>/performance_sample.js</code>、<code>/sentry_status_sample.js</code> 和 <code>/dart_status_sample.js</code> 是否可访问。</p></section>";
+            appRoot.innerHTML = "<section class='panel'><h3>前端依赖加载失败</h3><p>请检查 <code>/vendor/socket.io.min.js</code>、<code>/vendor/vue.min.js</code>、<code>/rune_scenario.js</code>、<code>/seat_sample.js</code>、<code>/performance_sample.js</code>、<code>/sentry_status_sample.js</code>、<code>/dart_status_sample.js</code> 和 <code>/tech_core_motion_state_sample.js</code> 是否可访问。</p></section>";
         }
     });
     console.error("Missing frontend dependencies", {
@@ -17,7 +17,8 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
         hasSeatSampleEditor: Boolean(window.seatSampleEditor),
         hasPerformanceEditor: Boolean(window.performanceSampleEditor),
         hasSentryEditor: Boolean(window.sentryStatusSampleEditor),
-        hasDartEditor: Boolean(window.dartStatusSampleEditor)
+        hasDartEditor: Boolean(window.dartStatusSampleEditor),
+        hasTechCoreEditor: Boolean(window.techCoreMotionStateSampleEditor)
     });
 } else {
     const socket = window.io();
@@ -37,7 +38,8 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
 
     new window.Vue({
     mixins: [window.runeScenarioEditor(socket),
-        window.performanceSampleEditor(socket), window.sentryStatusSampleEditor(socket), window.dartStatusSampleEditor(socket)],
+        window.performanceSampleEditor(socket), window.sentryStatusSampleEditor(socket), window.dartStatusSampleEditor(socket),
+        window.techCoreMotionStateSampleEditor(socket)],
     el: '#app',
     data: {
         connected: false,
@@ -2953,7 +2955,7 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
     },
     computed: {
         seatEditors() {
-            return [this.performanceEditor, this.sentryEditor, this.dartEditor];
+            return [this.performanceEditor, this.sentryEditor, this.dartEditor, this.techCoreEditor];
         },
         sentryCtrlCodeValid() {
             return /^[0-9]+$/.test(this.sentryCtrlCode) && Number(this.sentryCtrlCode) <= 4294967295;

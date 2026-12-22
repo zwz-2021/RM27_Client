@@ -80,6 +80,7 @@ def check_environment():
                      "server/static/performance_sample.js",
                      "server/static/sentry_status_sample.js",
                      "server/static/dart_status_sample.js",
+                     "server/static/tech_core_motion_state_sample.js",
                      "server/static/minimap_bg.png", "server/static/map_geometry.js",
                      "server/static/vendor/vue.min.js", "server/static/vendor/socket.io.min.js"):
         if not (root / relative).is_file():
