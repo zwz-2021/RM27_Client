@@ -52,6 +52,7 @@ from ..protocol.sentry_ctrl import decode_sentry_ctrl_command
 from .commander_samples import COMMANDER_IDS
 from .dart_status_sample import encode_dart_status_sample
 from .sentry_status_sample import encode_sentry_status_sample
+from .tech_core_motion_state_sample import HEAVY_IDS, encode_tech_core_motion_state_sample
 from .rune_activate_command import encode_rune_activate_command
 from .rune_result import rune_sync_fields, validate_rune_result
 
@@ -73,7 +74,11 @@ ELIMINATION_ROBOT_IDS = tuple(str(team + role) for team in (0, 100)
                               for role in (1, 3, 4, 5, 6, 7, 8, 9, 10, 11))
 
 
-class _CommanderPrerequisite:
+# These seats need a fresh pair of receipts even when a reset reuses both numbers.
+_EPOCH_CHECKED_IDS = COMMANDER_IDS + HEAVY_IDS
+
+
+class _SeatPrerequisite:
     """One ordinary QoS 1 receipt for this seat/round epoch, including changes away and back."""
 
     def __init__(self):
@@ -88,8 +93,7 @@ class _CommanderPrerequisite:
             return None
 
     def remember(self, generation, value, receipt) -> bool:
-        # Keep the first ticket across ordinary ticks. Replacing it while pending
-        # would make the button flicker and race the next acknowledgement.
+        # Later ticks must not bypass the first pending acknowledgement in this context.
         previous = self.entry
         if (previous is None or previous[:2] != (generation, value)
                 or self._confirmed(previous[2]) is None):
@@ -181,8 +185,8 @@ class MQTTPublisher:
         self._round_status_receipt = None
         self._static_identity_receipt = None
         self._last_game_status_ok = False
-        self._commander_round = _CommanderPrerequisite()
-        self._commander_identity = _CommanderPrerequisite()
+        self._seat_round = _SeatPrerequisite()
+        self._seat_identity = _SeatPrerequisite()
         self._awaiting_replay = False
         self._publish_log_context = threading.local()
 
@@ -211,8 +215,8 @@ class MQTTPublisher:
         if rc == 0:
             with self._status_publish_lock:
                 self._last_game_status_ok = False
-                self._commander_round.entry = None
-                self._commander_identity.entry = None
+                self._seat_round.entry = None
+                self._seat_identity.entry = None
                 self._published_round = None
                 self._round_status_receipt = None
                 self._static_identity_receipt = None
@@ -272,9 +276,9 @@ class MQTTPublisher:
         generation, robot_id, current_round = context
         if self._stopping or not self.connected or not self.client or not self.client.is_connected():
             return "MQTT 未连接，不能提交哨兵演示结果。"
-        if self._awaiting_replay or not self._commander_round.ready(generation, current_round):
+        if self._awaiting_replay or not self._seat_round.ready(generation, current_round):
             return "等待当前局次的 MQTT 确认，确认后请重新提交。"
-        if robot_id != self.current_robot_id or not self._commander_identity.ready(generation, robot_id):
+        if robot_id != self.current_robot_id or not self._seat_identity.ready(generation, robot_id):
             return "等待当前机器人静态身份的 MQTT 确认，确认后请重新提交。"
         return ""
 
@@ -914,7 +918,8 @@ class MQTTPublisher:
 
     @classmethod
     def _message_to_log_dict(cls, message: Message) -> dict:
-        if isinstance(message, (base_pb.RobotPerformanceSelectionSync, base_pb.SentryStatusSync)):
+        if isinstance(message, (base_pb.RobotPerformanceSelectionSync, base_pb.SentryStatusSync,
+                                base_pb.TechCoreMotionStateSync)):
             return cls._sample_fields(message)
         log_dict = {}
         for field in message.DESCRIPTOR.fields:
@@ -1007,13 +1012,12 @@ class MQTTPublisher:
         finally:
             self._last_game_status_ok = self._publish_accepted(result)
             if self._last_game_status_ok and status.get("current_round") == msg.current_round:
-                first = self._commander_round.remember(state.get("sentryCtrlGeneration"), msg.current_round, result)
-                # Do not wait forever on an unacknowledged ticket from an earlier commander
-                # epoch when the numeric round is reused. Keep the first ticket within it.
-                if first and self.current_robot_id in COMMANDER_IDS:
+                first = self._seat_round.remember(state.get("sentryCtrlGeneration"), msg.current_round, result)
+                # A new seat/round context replaces even a pending ticket from before a reset.
+                if first and self.current_robot_id in _EPOCH_CHECKED_IDS:
                     self._round_status_receipt = result
             else:
-                self._commander_round.entry = None
+                self._seat_round.entry = None
         if self._published_round != msg.current_round:
             self._published_round = None
             self._round_status_receipt = None
@@ -1269,11 +1273,11 @@ class MQTTPublisher:
         finally:
             if (msg.HasField("robot_id") and static_status.get("robot_id") == msg.robot_id == self.current_robot_id
                     and self._publish_accepted(receipt)):
-                first = self._commander_identity.remember(state.get("sentryCtrlGeneration"), msg.robot_id, receipt)
-                if first and msg.robot_id in COMMANDER_IDS:
+                first = self._seat_identity.remember(state.get("sentryCtrlGeneration"), msg.robot_id, receipt)
+                if first and msg.robot_id in _EPOCH_CHECKED_IDS:
                     self._static_identity_receipt = receipt
             else:
-                self._commander_identity.entry = None
+                self._seat_identity.entry = None
         if (not msg.HasField("robot_id") or msg.robot_id != self.current_robot_id
                 or not self._publish_accepted(receipt)):
             self._static_identity_receipt = None
@@ -1492,36 +1496,6 @@ class MQTTPublisher:
             print(f"MQTTPublisher: publish CustomByteBlock failed - {e}")
             return False
 
-    def publish_tech_core_motion_state_sync(self, state: dict):
-        """
-        发布 TechCoreMotionStateSync
-
-        Topic: TechCoreMotionStateSync
-        """
-        if pb is None:
-            return False
-
-        try:
-            msg = pb.TechCoreMotionStateSync()
-            msg.maximum_difficulty_level = int(
-                state.get("maximum_difficulty_level", 0)
-            )
-            msg.basic_state = int(state.get("basic_state", state.get("status", 0)))
-            msg.putin_state = int(state.get("putin_state", 0))
-            msg.move_state = int(state.get("move_state", 0))
-            msg.rotate_state = int(state.get("rotate_state", 0))
-            msg.enemy_core_status = int(state.get("enemy_core_status", 0))
-            msg.remain_time_all = int(state.get("remain_time_all", 0))
-            msg.remain_time_step = int(state.get("remain_time_step", 0))
-
-            self._publish("TechCoreMotionStateSync", msg.SerializeToString())
-            return True
-        except Exception as e:
-            print(
-                f"MQTTPublisher: publish TechCoreMotionStateSync failed - {e}"
-            )
-            return False
-
     def publish_deploy_mode_status_sync(
         self,
         status: Optional[int] = None,
@@ -1560,12 +1534,14 @@ class MQTTPublisher:
             return
         try:
             current_round = state["gameStatus"]["current_round"]
-            allowed_ids = INFANTRY_IDS + COMMANDER_IDS
+            allowed_ids = INFANTRY_IDS + _EPOCH_CHECKED_IDS
             robot_id = self._seat_snapshot_id(state, allowed_ids)
             if type(current_round) is not int or robot_id is None:
                 return
             if (robot_id in COMMANDER_IDS and state.get("sentryStatusSample") is None
                     and state.get("dartStatusSample") is None):
+                return
+            if robot_id in HEAVY_IDS and state.get("techCoreMotionStateSample") is None:
                 return
             # Paho may return success for a QoS 1 packet still waiting for an in-flight
             # slot. Wait outside all locks so a seat switch or shutdown can proceed.
@@ -1584,17 +1560,25 @@ class MQTTPublisher:
                         or self._static_identity_receipt is not identity_receipt
                         or self._seat_snapshot_id(state, allowed_ids) != robot_id):
                     return
-                if robot_id in COMMANDER_IDS:
-                    self._publish_commander_sample(
-                        state, "sentryStatusSample", "SentryStatusSync",
-                        encode_sentry_status_sample, self.state_manager.submit_sentry_status_sample)
-                    # This existing token follows the seat/round epoch, even when a reset reuses
-                    # the same numbers. A new dart sample must not use pre-reset PUBACKs.
+                if robot_id in _EPOCH_CHECKED_IDS:
+                    if robot_id in COMMANDER_IDS:
+                        self._publish_seat_sample(
+                            state, "sentryStatusSample", "SentryStatusSync",
+                            encode_sentry_status_sample, self.state_manager.submit_sentry_status_sample)
+                        if state.get("dartStatusSample") is None:
+                            return
+                    # This token tracks the seat/round context for all roles, independently
+                    # of sample edits. Returning to the same seat or round changes it too.
                     epoch = state.get("sentryCtrlGeneration")
-                    if (state.get("dartStatusSample") is not None and epoch
-                            and self._commander_round.ready(epoch, current_round)
-                            and self._commander_identity.ready(epoch, robot_id)):
-                        self._publish_commander_sample(
+                    if (not epoch or not self._seat_round.ready(epoch, current_round)
+                            or not self._seat_identity.ready(epoch, robot_id)):
+                        return
+                    if robot_id in HEAVY_IDS:
+                        self._publish_seat_sample(
+                            state, "techCoreMotionStateSample", "TechCoreMotionStateSync",
+                            encode_tech_core_motion_state_sample, self.state_manager.submit_tech_core_motion_state_sample)
+                    else:
+                        self._publish_seat_sample(
                             state, "dartStatusSample", "DartSelectTargetStatusSync",
                             encode_dart_status_sample, self.state_manager.submit_dart_status_sample)
                     return
@@ -1606,7 +1590,7 @@ class MQTTPublisher:
         except Exception as error:
             print(f"MQTTPublisher: 跳过本次席位同步 - {error}")
 
-    def _publish_commander_sample(self, state, key, topic, encode, submit):
+    def _publish_seat_sample(self, state, key, topic, encode, submit):
         """A bad or replaced sample must not suppress the other reading from this tick."""
         sample = state.get(key)
         if sample is None:

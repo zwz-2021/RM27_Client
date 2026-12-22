@@ -1273,6 +1273,13 @@ class StateManager:
                 sample, self.current_robot_id, self.game_status["current_round"], expected_robot_id=expected_robot_id,
                 expected_round=expected_round, expected_generation=expected_generation)
 
+    def submit_tech_core_motion_state_sample(self, snapshot, enqueue):
+        with self.lock:
+            if type(snapshot) is not dict or snapshot.get("sentryCtrlGeneration") != self._request_epoch:
+                raise ValueError("席位或局次已变化，等待下一周期")
+            return self._tech_core_samples.submit(
+                snapshot, self.current_robot_id, self.game_status["current_round"], enqueue)
+
     def set_sentry_status_sample(self, sample, *, expected_robot_id, expected_round, expected_generation) -> str:
         with self.lock:
             return self._sentry_samples.replace(
