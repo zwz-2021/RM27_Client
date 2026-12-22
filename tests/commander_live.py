@@ -22,7 +22,8 @@ ROBOTS = (6, 106)
 
 class SentryTrace(SentryLog):
     def _record(self, row, session, packet):
-        if row["kind"] == "client-publish" and row["topic"] in (POSTURE, "SentryCtrlResult", STATIC, "GameStatus"):
+        if row["kind"] == "client-publish" and row["topic"] in (
+                POSTURE, "SentryCtrlResult", "DartSelectTargetStatusSync", STATIC, "GameStatus"):
             row["hex"] = packet.payload.data.hex()
         super()._record(row, session, packet)
 
@@ -75,7 +76,7 @@ async def run_commanders(folder, configuration, *, topic, exercise, panel, check
             seat = folder / str(robot)
             seat.mkdir()
             config = seat / "commander.json"
-            title = "RM27 live sentry " + uuid.uuid4().hex
+            title = "RM27 live commander " + uuid.uuid4().hex
             with exclusive_udp(0) as reservation:
                 ports[robot] = reservation.getsockname()[1]
             dump(config, {"mode": "simulation", "seat": "commander",
