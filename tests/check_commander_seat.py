@@ -1,4 +1,4 @@
-"""AT-002/008/009/010/011/012/013/014/050. Read-only commander windows use the red and blue aerial IDs."""
+"""AT-002/008/009/010/011/012/013/014/050/051. Read-only commander windows use the red and blue aerial IDs."""
 import argparse
 import asyncio
 from functools import partial
@@ -17,9 +17,10 @@ from static_limits import DYNAMIC, STATIC
 IDENTITY = {6: "20062806", 106: "206a2806"}
 SENTRY = "SentryStatusSync"
 RESULT = "SentryCtrlResult"
+DART = "DartSelectTargetStatusSync"
 
 
-async def check_sentry_snapshots(window, directory, title, robot, inject):
+async def check_commander_snapshots(window, directory, title, robot, inject):
     sending = True
 
     async def feed():
@@ -29,6 +30,7 @@ async def check_sentry_snapshots(window, directory, title, robot, inject):
         while True:
             if sending:
                 await inject(SENTRY, "08ffffffff0f10001801")
+                await inject(DART, "08feffffff0f10fdffffff0f")
             await asyncio.sleep(1)
             await inject(STATIC, IDENTITY[robot])
 
@@ -37,18 +39,21 @@ async def check_sentry_snapshots(window, directory, title, robot, inject):
         require(snapshot["session"]["seat"] == "commander" and len(raw) <= 32 * 1024,
                 "unexpected snapshot seat or size")
         for key in ("posture_id", "is_weakened", "is_powered", "4294967295", "command_id", "result_code",
-                    "127.0.0.1", window_title):
+                    "target_id", '"open"', "4294967294", "4294967293", "127.0.0.1", window_title):
             require(key.encode() not in raw, f"private field {key} in commander diagnostics")
 
     async def save(label, received, stale):
         await window.action("overviewTab")
         await window.observe(label, SentryStatusSyncStatus=f"^{label}$",
+                             DartSelectTargetStatusSyncStatus=f"^{label}$",
                              SentryCtrlResultStatus="^已收到$" if received else "^未收到$")
         await window.action("diagnosticsTab")
         name = "sentry-" + ("stale" if stale else "fresh" if received else "missing")
         saved = await save_snapshot(window, directory, title, name, validate=validate)
         require(saved["mqtt"]["topics"][SENTRY] == {"received": received, "stale": stale},
                 f"{label}: sentry flags disagree with the window")
+        require(saved["mqtt"]["topics"][DART] == {"received": received, "stale": stale},
+                f"{label}: dart flags disagree with the window or include private fields")
         require(saved["mqtt"]["topics"][RESULT] == {"received": received, "stale": False if received else None},
                 f"{label}: result was lost, marked stale or exported extra fields")
 
@@ -104,7 +109,7 @@ async def check_seat(directory, configuration, robot, broker, port, packets):
         await window.action("captureCommander")
         require((directory / "commander.png").stat().st_size > 0, "missing commander capture")
 
-        await check_sentry_snapshots(window, directory, title, robot, inject)
+        await check_commander_snapshots(window, directory, title, robot, inject)
         info = await window.observe("commander source guidance", sourceDescription="指挥席只读.*红方编号 6，蓝方编号 106")
         require("步兵" not in info["sourceDescription"], "diagnostics suggested an infantry profile")
         await window.action("overviewTab")
@@ -124,20 +129,28 @@ async def check_seat(directory, configuration, robot, broker, port, packets):
             await observe(f"reject {received}", **EMPTY, diagnosticLabel=f"配置机器人 {robot}，收到 {received}；")
             await bind(f"recovery after {received}", wire, hp)
 
+        await inject(STATIC, IDENTITY[robot])
         await inject(RESULT, "08071000")
-        await observe("triggered result before reconnect", SentryCtrlResultStatus="^已收到$")
+        await inject(DART, "08051002")
+        await observe("commander reports before reconnect", SentryCtrlResultStatus="^已收到$",
+                      DartSelectTargetStatusSyncStatus="^已收到$")
         await broker._sessions[client_id][1].writer.close()
         fresh = await observe("reconnected without stale samples", SentryStatusSyncStatus="^未收到$",
-                              SentryCtrlResultStatus="^未收到$", **EMPTY)
+                              SentryCtrlResultStatus="^未收到$", DartSelectTargetStatusSyncStatus="^未收到$", **EMPTY)
         require(not fresh.get("actionFeedbackLabel"), "old action feedback survived reconnect")
         with exclusive_udp(udp):
             await bind("new session", "08c602", 326)
         await window.action("actionShortcut")
         await observe("read-only F6 after reconnect", actionFeedbackLabel="指挥席.*尚未开放")
+        # Driving F6 can take most of the 3 s identity lifetime on a busy desktop.
+        await inject(STATIC, IDENTITY[robot])
         await inject(RESULT, "")
-        await observe("empty result before stop", SentryCtrlResultStatus="^已收到$")
+        await inject(DART, "")
+        await observe("empty reports before stop", SentryCtrlResultStatus="^已收到$",
+                      DartSelectTargetStatusSyncStatus="^已收到$")
         await window.action("stopButton")
-        await observe("stop clears samples", connection="已停止", SentryCtrlResultStatus="^未收到$", **EMPTY)
+        await observe("stop clears samples", connection="已停止", SentryCtrlResultStatus="^未收到$",
+                      DartSelectTargetStatusSyncStatus="^未收到$", **EMPTY)
 
     require(config.read_bytes() == original, "commander configuration changed")
     with exclusive_udp(udp):
@@ -152,6 +165,6 @@ async def check_seat(directory, configuration, robot, broker, port, packets):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--configuration", choices=("Debug", "Release"), default="Release")
-    run_publication_check("AT-002/008/009/010/011/012/013/014/050", "commander-seat",
+    run_publication_check("AT-002/008/009/010/011/012/013/014/050/051", "commander-seat",
                           partial(verify, exercise=check_seat, seats=IDENTITY, topics=COMMANDER_TOPICS,
                                   **vars(parser.parse_args())))

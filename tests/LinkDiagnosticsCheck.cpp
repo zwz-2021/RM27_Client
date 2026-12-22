@@ -175,7 +175,7 @@ void checkCapture()
         const auto base = child(child(value, "mqtt"), "topics");
         require(base.size() == 10 && !base.contains("RuneStatusSync")
             && !base.contains("RobotPerformanceSelectionSync") && !base.contains("SentryStatusSync")
-            && !base.contains("SentryCtrlResult"),
+            && !base.contains("SentryCtrlResult") && !base.contains("DartSelectTargetStatusSync"),
                 "rune diagnostics shown for an ineligible source or seat");
     };
     // Active official reception has no local simulation assembly/decoding contract.
@@ -245,14 +245,19 @@ void checkCapture()
         const auto result = [&] {
             return child(child(child(capture(), "mqtt"), "topics"), "SentryCtrlResult");
         };
+        const auto dart = [&] {
+            return child(child(child(capture(), "mqtt"), "topics"), "DartSelectTargetStatusSync");
+        };
         auto topics = child(child(commander, "mqtt"), "topics");
         topics.remove("SentryStatusSync");
         topics.remove("SentryCtrlResult");
+        topics.remove("DartSelectTargetStatusSync");
         const auto preview = client::captureLinkDiagnostics(session, domain::RunMode::Preview, udp, {});
         requireBaseTopics(preview);
         require(topics == child(child(preview, "mqtt"), "topics"), "unexpected commander topics");
         const QJsonObject absent{{"received", false}, {"stale", QJsonValue::Null}};
-        require(status() == absent && result() == absent, "missing sentry topic or false receipt before connection");
+        require(status() == absent && result() == absent && dart() == absent,
+                "missing commander topic or false receipt before connection");
         require(child(commander, "session").value("seat") == "commander"
                 && child(commander, "udp").value("state") == "not_available", "commander diagnostics");
         require(!session.requestBusinessAction() && session.actionFeedback().contains(QStringLiteral("指挥席")),
@@ -266,21 +271,26 @@ void checkCapture()
         require(result() == absent, "a sentry posture implied a result");
         source.basicMessageReceived(domain::SentryCtrlResult{3987641202U, 3987641203U});
         const QJsonObject received{{"received", true}, {"stale", false}};
-        require(result() == received, "unexpected result flags or private fields");
+        require(result() == received && dart() == absent, "unexpected result or dart flags");
+        source.basicMessageReceived(domain::DartSelectTargetStatusSync{3987641204U, 3987641205U});
+        require(dart() == received, "unexpected dart flags or private fields");
         const auto populated = capture();
         require(status() == QJsonObject{{"received", true}, {"stale", false}},
                 "sentry receipt lost or business fields exported");
         const auto encoded = QJsonDocument(populated).toJson();
         for (const auto field : {"3987641201", "posture_id", "is_weakened", "is_powered",
-                                 "3987641202", "3987641203", "command_id", "result_code"})
-            require(!encoded.contains(field), "sentry business data escaped whitelist");
+                                 "3987641202", "3987641203", "command_id", "result_code",
+                                 "3987641204", "3987641205", "target_id", "\"open\""})
+            require(!encoded.contains(field), "commander business data escaped whitelist");
         source.basicMessageReceived(domain::SentryStatusSync{}, 3000);
         require(status() == QJsonObject{{"received", true}, {"stale", true}}, "empty stale sentry report lost");
-        require(result() == received, "expired posture marked the result stale");
+        require(result() == received && dart() == received, "expired posture marked another report stale");
+        source.basicMessageReceived(domain::DartSelectTargetStatusSync{}, 3000);
+        require(dart() == QJsonObject{{"received", true}, {"stale", true}}, "empty stale dart report lost");
         source.basicMessageReceived(domain::SentryCtrlResult{});
         require(result() == received, "empty result missing from diagnostics");
         session.stop();
-        require(status() == absent && result() == absent, "stop retained sentry report");
+        require(status() == absent && result() == absent && dart() == absent, "stop retained commander report");
         session.configureIdentity(robotId, "private", domain::OperatorSeat::Unspecified);
         const auto unspecified = capture();
         requireBaseTopics(unspecified);

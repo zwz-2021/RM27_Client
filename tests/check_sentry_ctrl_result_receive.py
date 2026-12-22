@@ -6,7 +6,7 @@ import traceback
 
 from amqtt.broker import Broker
 
-from check_mqtt_receive import INFANTRY_TOPICS, ROOT, TOPICS, QtProbe, require
+from check_mqtt_receive import COMMANDER_TOPICS, INFANTRY_TOPICS, ROOT, TOPICS, QtProbe, require
 from check_rune_receive import dump, executable_for
 from check_sentry_status_receive import STATIC, TOPIC as STATUS, check_packets
 from sentry_ctrl_pending import check_pending
@@ -14,7 +14,6 @@ from static_limits import check_closed
 
 
 TOPIC = "SentryCtrlResult"
-COMMANDER = TOPICS | {STATUS, TOPIC}
 SUCCESS = {"command_id": 7, "result_code": 0}
 BAD = (("080710", "第 2 字段"), ("0a0008071000", "第 1 字段"),
        ("080710001a02ff", "负载不完整或格式错误"), ("080712001000", "第 2 字段"),
@@ -171,7 +170,7 @@ async def check_seat(executable, folder, tag, robot, seat, wanted):
 
 async def verify(executable, folder, result):
     require(TOPIC not in TOPICS | INFANTRY_TOPICS, "result topic leaked to another seat")
-    for seat, robots, wanted in (("commander", (6, 106), COMMANDER), ("infantry", (3, 103), INFANTRY_TOPICS),
+    for seat, robots, wanted in (("commander", (6, 106), COMMANDER_TOPICS), ("infantry", (3, 103), INFANTRY_TOPICS),
                                 ("heavy", (1, 101), TOPICS), (None, (6, 106), TOPICS)):
         for robot in robots:
             tag = f"{seat or 'unspecified'}-{robot}"

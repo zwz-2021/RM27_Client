@@ -134,6 +134,8 @@ QJsonObject captureLinkDiagnostics(const application::ClientSession &session,
         topics.insert(QStringLiteral("SentryStatusSync"), sampleState(samples.sentryStatus));
     if (mqttAvailable && session.receivesSentryCtrlResult())
         topics.insert(QStringLiteral("SentryCtrlResult"), sampleState(samples.sentryResults.latest));
+    if (mqttAvailable && session.receivesDartStatus())
+        topics.insert(QStringLiteral("DartSelectTargetStatusSync"), sampleState(samples.dartStatus));
     const QJsonObject header = udp.lastHeader ? QJsonObject{
         {"frame_id", udp.lastHeader->frameId}, {"fragment_index", udp.lastHeader->fragmentIndex},
         {"frame_bytes", static_cast<qint64>(udp.lastHeader->frameBytes)}} : QJsonObject{};

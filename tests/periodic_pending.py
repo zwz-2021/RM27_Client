@@ -1,4 +1,4 @@
-"""AT-029/048/049/050. A local MQTT 3.1.1 peer that can hold one subscription."""
+"""AT-029/048/049/050/051. A local MQTT 3.1.1 peer that can delay subscription acknowledgements."""
 import asyncio
 from contextlib import suppress
 
@@ -8,8 +8,8 @@ from check_mqtt_receive import INFANTRY_TOPICS, QtProbe, mqtt_packet, require
 CAPACITY = 8  # Default for ordered periodic reports. Triggered results have their own limit.
 
 
-async def hold_subscription(reader, writer, pending, *, robot_id=3, topics=INFANTRY_TOPICS):
-    """Confirm all exact, single-topic QoS 1 subscriptions except the selected report."""
+async def hold_subscription(reader, writer, pending, *, robot_id=3, topics=INFANTRY_TOPICS, defer_all=False):
+    """Check exact QoS 1 subscriptions and withhold one SUBACK or the entire batch."""
     header, body = await mqtt_packet(reader)
     client_id = str(robot_id).encode("ascii")
     require(header == 0x10 and body[:7] == b"\x00\x04MQTT\x04" and body[7] & 2
@@ -24,10 +24,11 @@ async def hold_subscription(reader, writer, pending, *, robot_id=3, topics=INFAN
                 "expected a single QoS 1 subscription")
         topic = body[4:-1].decode("ascii")
         number = int.from_bytes(body[:2], "big")
+        outstanding = subscriptions.values() if defer_all else (subscriptions.get(pending),)
         require(topic in topics and topic not in subscriptions and number > 0
-                and number != subscriptions.get(pending), f"unexpected SUBSCRIBE {topic} #{number}")
+                and number not in outstanding, f"unexpected SUBSCRIBE {topic} #{number}")
         subscriptions[topic] = number
-        if topic != pending:
+        if topic != pending and not defer_all:
             writer.write(b"\x90\x03" + body[:2] + b"\x01")
             await writer.drain()
     require(pending in subscriptions, f"missing subscription for {pending}")

@@ -65,6 +65,19 @@ void observeResults(QJsonObject &row, const domain::SentryResultReadings &result
     row.insert("sentryResultHistory", history);
 }
 
+void observeDart(QJsonObject &row, const domain::BasicSample<domain::DartSelectTargetStatusSync> &sample)
+{
+    const QJsonValue absent(QJsonValue::Null);
+    QJsonObject fields;
+    if (sample.value) {
+        const auto &raw = *sample.value;
+        if (raw.target_id) fields.insert("target_id", qint64(*raw.target_id));
+        if (raw.open) fields.insert("open", qint64(*raw.open));
+    }
+    row.insert("dartStatus", sample.value ? QJsonValue(fields) : absent);
+    row.insert("dartAt", sample.value ? QJsonValue(qint64(sample.receivedAtMs)) : absent);
+}
+
 void observeSentry(QJsonObject &row, const domain::BasicSample<domain::SentryStatusSync> &sample)
 {
     const QJsonValue absent(QJsonValue::Null);
@@ -218,6 +231,7 @@ int main(int argc, char **argv)
         topic("RobotPerformanceSelectionSync", s.performanceSelection);
         topic("SentryStatusSync", s.sentryStatus);
         topic("SentryCtrlResult", s.sentryResults.latest);
+        topic("DartSelectTargetStatusSync", s.dartStatus);
         QJsonObject row{{"commandSeq", commandSeq}, {"running", session.active()},
             {"connected", session.connectionState() == domain::ConnectionState::Connected
                 || session.connectionState() == domain::ConnectionState::Subscribing},
@@ -249,6 +263,7 @@ int main(int argc, char **argv)
         observeRune(row, s.rune);
         observeSelection(row, s.performanceSelection);
         observeSentry(row, s.sentryStatus);
+        observeDart(row, s.dartStatus);
         observeResults(row, s.sentryResults);
         const auto *panel = window->findChild<QQuickItem *>("performancePanel");
         row.insert("performanceVisible", panel && panel->isVisible());

@@ -1,14 +1,13 @@
 """AT-008/010/011/013/014/050. Delay the commander's SentryCtrlResult subscription."""
 import asyncio
 
-from check_mqtt_receive import TOPICS, require
+from check_mqtt_receive import COMMANDER_TOPICS, require
 from periodic_pending import check_attempts, hold_subscription, publish, release_batch
 from sentry_status_pending import barrier
 
 
 TOPIC = "SentryCtrlResult"
 STATIC = "RobotStaticStatus"
-COMMANDER_TOPICS = TOPICS | {"SentryStatusSync", TOPIC}
 CAPACITY = 32  # Local trigger queue. The session keeps only the last five results.
 SUCCESS = {"command_id": 7, "result_code": 0}
 FIRST = (("08071000", SUCCESS), ("08071000", SUCCESS), ("", {}), ("1000", {"result_code": 0}))

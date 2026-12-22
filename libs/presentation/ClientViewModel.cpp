@@ -1200,6 +1200,8 @@ QVariantList ClientViewModel::topicStates() const
         entries.append(topicEntry(QStringLiteral("SentryStatusSync"), state.sentryStatus));
     if (session_.receivesSentryCtrlResult())
         entries.append(topicEntry(QStringLiteral("SentryCtrlResult"), state.sentryResults.latest));
+    if (session_.receivesDartStatus())
+        entries.append(topicEntry(QStringLiteral("DartSelectTargetStatusSync"), state.dartStatus));
     return entries;
 }
 
