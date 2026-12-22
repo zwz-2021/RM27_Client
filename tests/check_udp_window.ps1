@@ -30,6 +30,15 @@ function Write-CachedSnapshot([string]$Action) {
         $id = $element.Cached.AutomationId
         if ($id) {
             $key = $id.Split('.')[-1]
+            if ($Action -eq 'dartSnapshot') {
+                if ($key -in @('connectionValue', 'identityValue', 'gameSummary', 'diagnosticLabel',
+                               'EventStatus', 'sentryFreshness', 'sentryPosture',
+                               'SentryStatusSyncStatus', 'SentryCtrlResultStatus',
+                               'dartFreshness', 'dartTarget', 'dartGate', 'DartSelectTargetStatusSyncStatus')) {
+                    $view[$key] = $element.Cached.Name
+                }
+                continue
+            }
             if ($Action -eq 'sentryResultSnapshot') {
                 if ($key -like 'sentryResult*' -or
                     $key -in @('connectionValue', 'identityValue', 'gameSummary', 'diagnosticLabel',
@@ -67,6 +76,7 @@ function Write-WindowSnapshot {
     $controls = Get-Controls
     foreach ($id in @('connectionValue', 'seatLabel', 'sourceDescription', 'heavyControlLabel', 'actionFeedbackLabel', 'identityValue', 'runeFreshness', 'runeStatus', 'runeArms', 'runeAverage', 'RuneStatusSyncStatus', 'RobotPerformanceSelectionSyncStatus',
                        'SentryStatusSyncStatus', 'SentryCtrlResultStatus', 'DartSelectTargetStatusSyncStatus',
+                       'dartFreshness', 'dartTarget', 'dartGate',
                        'sentryFreshness', 'sentryPosture', 'sentryWeakened', 'sentryPowered',
                        'performanceFreshness', 'performanceChassis', 'performanceShooter', 'healthValue', 'dynamicSummary', 'staticSummary', 'unitsSummary', 'gameSummary',
                        'udpBindingLabel', 'udpCountersLabel', 'udpHeaderLabel', 'udpPacketAgeLabel', 'udpPacketRateLabel',
@@ -139,7 +149,7 @@ namespace RM27 {
                 [void][RM27.WorkbenchKeys]::SendMessage($client.MainWindowHandle, 0x101, [IntPtr]0x75, [IntPtr]0)
                 [Console]::WriteLine('{"invoked":true}')
             }
-            { $_ -in @('snapshot', 'runeSnapshot', 'performanceSnapshot', 'sentrySnapshot', 'sentryResultSnapshot') } {
+            { $_ -in @('snapshot', 'runeSnapshot', 'performanceSnapshot', 'sentrySnapshot', 'dartSnapshot', 'sentryResultSnapshot') } {
                 $reading = [Diagnostics.Stopwatch]::StartNew()
                 while ($true) {
                     try {
@@ -154,11 +164,13 @@ namespace RM27 {
                     }
                 }
             }
-            { $_ -in @('capturePreview', 'captureDiagnostics', 'captureDecodeRate', 'captureRune', 'capturePerformance', 'captureDynamic', 'captureHeavy', 'captureCommander') } {
+            { $_ -in @('capturePreview', 'captureDiagnostics', 'captureDecodeRate', 'captureRune', 'capturePerformance', 'captureDynamic', 'captureHeavy', 'captureDart', 'captureCommander') } {
                 if (-not (Get-Command Save-PreviewCapture -ErrorAction SilentlyContinue)) {
                     . (Join-Path $PSScriptRoot 'capture_qt_preview.ps1')
                 }
-                if ($action -eq 'captureCommander') {
+                if ($action -eq 'captureDart') {
+                    $capture = Save-PreviewCapture $client.MainWindowHandle (Join-Path $directory 'dart.png') -WholeWindow -Surface 'dartTarget'
+                } elseif ($action -eq 'captureCommander') {
                     $capture = Save-PreviewCapture $client.MainWindowHandle (Join-Path $directory 'commander.png') -WholeWindow -Surface 'seatLabel'
                 } elseif ($action -eq 'captureHeavy') {
                     $capture = Save-PreviewCapture $client.MainWindowHandle (Join-Path $directory 'heavy.png') -WholeWindow -Surface 'seatLabel'

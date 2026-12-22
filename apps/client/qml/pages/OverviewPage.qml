@@ -186,6 +186,14 @@ ScrollView {
     Loader {
       Layout.fillWidth: true
       Layout.minimumWidth: 0
+      active: root.viewModel.dartReading.freshness !== undefined
+      visible: active
+      sourceComponent: DartPanel { reading: root.viewModel.dartReading }
+    }
+
+    Loader {
+      Layout.fillWidth: true
+      Layout.minimumWidth: 0
       active: root.viewModel.sentryResultReading.freshness !== undefined
       visible: active
       sourceComponent: SentryResultPanel { reading: root.viewModel.sentryResultReading }

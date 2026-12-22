@@ -25,6 +25,7 @@ BAD = (("080210", "第 2 字段"), ("0a0008041001", "第 1 字段"),
 
 
 def check_sample(row, expected, *, eligible=True, stale=False):
+    require(row["dartVisible"] == eligible, "dart panel visibility disagrees with seat")
     value, at = row["dartStatus"], row["dartAt"]
     present = expected is not None
     require(value == expected and (not present or all(type(v) is int for v in value.values()))

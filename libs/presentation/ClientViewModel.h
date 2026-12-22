@@ -87,6 +87,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString baseEventSummary READ baseEventSummary NOTIFY basicStateChanged)
     Q_PROPERTY(QVariantMap performanceReading READ performanceReading NOTIFY performanceReadingChanged)
     Q_PROPERTY(QVariantMap sentryReading READ sentryReading NOTIFY sentryReadingChanged)
+    Q_PROPERTY(QVariantMap dartReading READ dartReading NOTIFY dartReadingChanged)
     Q_PROPERTY(QVariantMap sentryResultReading READ sentryResultReading NOTIFY sentryResultReadingChanged)
     Q_PROPERTY(QVariantMap runeReading READ runeReading NOTIFY runeReadingChanged)
     Q_PROPERTY(QString runeEventStatus READ runeEventStatus NOTIFY basicStateChanged)
@@ -187,6 +188,7 @@ public:
     QString baseEventSummary() const;
     QVariantMap performanceReading() const { return performanceReading_; }
     QVariantMap sentryReading() const { return sentryReading_; }
+    QVariantMap dartReading() const { return dartReading_; }
     QVariantMap sentryResultReading() const { return sentryResultReading_; }
     QVariantMap runeReading() const { return runeReading_; }
     QString runeEventStatus() const;
@@ -221,6 +223,7 @@ signals:
     void snapshotChanged();
     void performanceReadingChanged();
     void sentryReadingChanged();
+    void dartReadingChanged();
     void sentryResultReadingChanged();
     void runeReadingChanged();
     void topicStatesChanged();
@@ -242,8 +245,9 @@ signals:
 private:
     void refreshHeavyControl();
     void refreshPerformanceReading();
-    QString sentryIdentityIssue() const;
+    QString commanderIdentityIssue() const;
     void refreshSentryReading();
+    void refreshDartReading();
     void refreshSentryResultReading();
     void refreshRuneReading();
     QVariantList buildSelfCheckRows() const;
@@ -251,6 +255,7 @@ private:
     application::ClientSession &session_;
     QVariantMap performanceReading_;
     QVariantMap sentryReading_;
+    QVariantMap dartReading_;
     QVariantMap sentryResultReading_;
     QVariantMap runeReading_;
     std::optional<domain::RunMode> mode_;

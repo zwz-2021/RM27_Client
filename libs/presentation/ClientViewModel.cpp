@@ -229,6 +229,9 @@ ClientViewModel::ClientViewModel(application::ClientSession &session,
     connect(this, &ClientViewModel::basicStateChanged, this, &ClientViewModel::refreshSentryReading);
     connect(this, &ClientViewModel::identityChanged, this, &ClientViewModel::refreshSentryReading);
     refreshSentryReading();
+    connect(this, &ClientViewModel::basicStateChanged, this, &ClientViewModel::refreshDartReading);
+    connect(this, &ClientViewModel::identityChanged, this, &ClientViewModel::refreshDartReading);
+    refreshDartReading();
     connect(this, &ClientViewModel::basicStateChanged, this, &ClientViewModel::refreshSentryResultReading);
     connect(this, &ClientViewModel::identityChanged, this, &ClientViewModel::refreshSentryResultReading);
     refreshSentryResultReading();
@@ -903,27 +906,29 @@ static QString runeAverageText(const domain::RuneReading &reading)
     Q_UNREACHABLE();
 }
 
+// In a fresh report an omitted field is different from having no current report.
+static QString reportedName(const std::optional<std::uint32_t> &value, const QStringList &names)
+{
+    return value ? enumeration(value, names) : QStringLiteral("未提供");
+}
+
 void ClientViewModel::refreshPerformanceReading()
 {
     QVariantMap next;
     if (infantrySeat() && session_.receivesPerformanceSelection()) {
         const auto &sample = session_.basicState().performanceSelection;
         const auto *choice = fresh(sample);
-        // An empty fresh selection is distinct from having no current report.
-        const auto performance = [](const std::optional<std::uint32_t> &value, const QStringList &names) {
-            return value ? enumeration(value, names) : QStringLiteral("未提供");
-        };
         next = {{QStringLiteral("freshness"), status(sample)},
                 {QStringLiteral("stale"), sample.stale},
-                {QStringLiteral("chassis"), choice ? performance(choice->chassis, chassisNames) : missing},
-                {QStringLiteral("shooter"), choice ? performance(choice->shooter, shooterNames) : missing}};
+                {QStringLiteral("chassis"), choice ? reportedName(choice->chassis, chassisNames) : missing},
+                {QStringLiteral("shooter"), choice ? reportedName(choice->shooter, shooterNames) : missing}};
     }
     if (next == performanceReading_) return;
     performanceReading_ = std::move(next);
     emit performanceReadingChanged();
 }
 
-QString ClientViewModel::sentryIdentityIssue() const
+QString ClientViewModel::commanderIdentityIssue() const
 {
     if (session_.identityRejected())
         return session_.rejectedRobotId() ? QStringLiteral("身份不符") : QStringLiteral("缺少编号");
@@ -937,7 +942,7 @@ void ClientViewModel::refreshSentryReading()
     if (commanderSeat() && session_.receivesSentryStatus()) {
         const auto &state = session_.basicState();
         const auto &sample = state.sentryStatus;
-        const auto issue = sentryIdentityIssue();
+        const auto issue = commanderIdentityIssue();
         const auto freshness = issue.isEmpty() ? status(sample) : issue;
 
         // Expired values stay in the session for diagnostics, never as current readings.
@@ -969,12 +974,33 @@ void ClientViewModel::refreshSentryReading()
     emit sentryReadingChanged();
 }
 
+void ClientViewModel::refreshDartReading()
+{
+    QVariantMap next;
+    if (commanderSeat() && session_.receivesDartStatus()) {
+        static const QStringList targets{
+            QStringLiteral("未知值 0"), QStringLiteral("前哨站"), QStringLiteral("基地固定目标"),
+            QStringLiteral("基地随机固定目标"), QStringLiteral("基地随机移动目标"), QStringLiteral("基地末端移动目标")};
+        static const QStringList gates{QStringLiteral("关闭"), QStringLiteral("开启中"), QStringLiteral("已开启")};
+        const auto &sample = session_.basicState().dartStatus;
+        const auto issue = commanderIdentityIssue();
+        const auto *raw = issue.isEmpty() ? fresh(sample) : nullptr;
+        next = {{QStringLiteral("freshness"), issue.isEmpty() ? status(sample) : issue},
+                {QStringLiteral("attention"), !issue.isEmpty() || sample.stale},
+                {QStringLiteral("target"), raw ? reportedName(raw->target_id, targets) : missing},
+                {QStringLiteral("gate"), raw ? reportedName(raw->open, gates) : missing}};
+    }
+    if (next == dartReading_) return;
+    dartReading_ = std::move(next);
+    emit dartReadingChanged();
+}
+
 void ClientViewModel::refreshSentryResultReading()
 {
     QVariantMap next;
     if (commanderSeat() && session_.receivesSentryCtrlResult()) {
         const auto &results = session_.basicState().sentryResults;
-        const auto issue = sentryIdentityIssue();
+        const auto issue = commanderIdentityIssue();
         QVariantList items;
         for (auto it = results.history.crbegin(); it != results.history.crend(); ++it)
             items.append(sentryResultItem(*it));
