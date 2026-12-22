@@ -150,6 +150,18 @@ message MapClickCmd {
   optional float map_y = 8;
 }
 
+// 2.2.22, PDF 70. Server to terminal at 1 Hz. Both durations are in seconds.
+message TechCoreMotionStateSync {
+  optional uint32 maximum_difficulty_level = 1;
+  optional uint32 basic_state = 2;
+  optional uint32 putin_state = 3;
+  optional uint32 move_state = 4;
+  optional uint32 rotate_state = 5;
+  optional uint32 enemy_core_status = 6;  // Own level 4 assembly available.
+  optional uint32 remain_time_all = 7;    // Own level 4 assembly in progress.
+  optional uint32 remain_time_step = 8;   // Also valid in the temporary activation grace period.
+}
+
 // 2.2.23, PDF 70-71. Triggered uplink, at most 10 Hz.
 message RobotPerformanceSelectionCommand {
   optional uint32 shooter = 1;

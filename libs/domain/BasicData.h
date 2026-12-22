@@ -241,6 +241,14 @@ struct RobotRespawnData {
     std::optional<bool> can_pay_for_respawn;
 };
 
+// §2.2.22. Presence alone does not establish whether fields 6–8 apply.
+// Preserve all step codes and the two independent durations in seconds.
+struct TechCoreMotionStateSync {
+    std::optional<std::uint32_t> maximum_difficulty_level, basic_state;
+    std::optional<std::uint32_t> putin_state, move_state, rotate_state;
+    std::optional<std::uint32_t> enemy_core_status, remain_time_all, remain_time_step;
+};
+
 // §2.2.24. Keep the three optional codes separate from RobotStaticStatus.
 struct RobotPerformanceSelectionSync {
     std::optional<std::uint32_t> shooter, chassis, sentry_control;
@@ -285,7 +293,8 @@ using BasicMessage = std::variant<GameData, GlobalUnitData, LogisticsData,
                                   RobotStaticData, RobotDynamicData, RobotModuleData,
                                   RobotInjuryData, RobotRespawnData, GlobalSpecialMechanismData, EventData,
                                   RuneStatusSync, RobotPerformanceSelectionSync,
-                                  SentryStatusSync, SentryCtrlResult, DartSelectTargetStatusSync>;
+                                  SentryStatusSync, SentryCtrlResult, DartSelectTargetStatusSync,
+                                  TechCoreMotionStateSync>;
 
 // Relative slots; blue IDs = red IDs + 100. Health includes both teams.
 inline constexpr std::array<int, 8> healthSlots{1, 3, 4, 7, 101, 103, 104, 107};

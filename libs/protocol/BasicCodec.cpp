@@ -20,12 +20,13 @@ namespace rm27::protocol {
 namespace {
 constexpr auto maxLocalPayloadBytes = 1024 * 1024; // Memory guard, not an official packet size.
 
-constexpr std::array<TopicContract, 15> contracts{{
+constexpr std::array<TopicContract, 16> contracts{{
     {"GameStatus", 5, 1}, {"GlobalUnitStatus", 1, 1},
     {"GlobalLogisticsStatus", 1, 1}, {"RobotStaticStatus", 1, 1},
     {"RobotDynamicStatus", 10, 1}, {"RobotModuleStatus", 1, 1}, {"RobotInjuryStat", 1, 1},
     {"RobotRespawnStatus", 1, 1}, {"GlobalSpecialMechanism", 1, 1}, {"Event", 0, 1},
     {"RuneStatusSync", 1, 1},
+    {"TechCoreMotionStateSync", 1, 1},
     {"RobotPerformanceSelectionSync", 1, 1}, {"SentryStatusSync", 1, 1}, {"SentryCtrlResult", 0, 1},
     {"DartSelectTargetStatusSync", 1, 1}
 }};
@@ -326,6 +327,34 @@ wire::RobotRespawnStatus toWire(const domain::RobotRespawnData &source)
     if (source.can_free_respawn) result.set_can_free_respawn(*source.can_free_respawn);
     if (source.gold_cost_for_respawn) result.set_gold_cost_for_respawn(*source.gold_cost_for_respawn);
     if (source.can_pay_for_respawn) result.set_can_pay_for_respawn(*source.can_pay_for_respawn);
+    return result;
+}
+
+domain::TechCoreMotionStateSync fromWire(const wire::TechCoreMotionStateSync &source)
+{
+    domain::TechCoreMotionStateSync result;
+    if (source.has_maximum_difficulty_level()) result.maximum_difficulty_level = source.maximum_difficulty_level();
+    if (source.has_basic_state()) result.basic_state = source.basic_state();
+    if (source.has_putin_state()) result.putin_state = source.putin_state();
+    if (source.has_move_state()) result.move_state = source.move_state();
+    if (source.has_rotate_state()) result.rotate_state = source.rotate_state();
+    if (source.has_enemy_core_status()) result.enemy_core_status = source.enemy_core_status();
+    if (source.has_remain_time_all()) result.remain_time_all = source.remain_time_all();
+    if (source.has_remain_time_step()) result.remain_time_step = source.remain_time_step();
+    return result;
+}
+
+wire::TechCoreMotionStateSync toWire(const domain::TechCoreMotionStateSync &source)
+{
+    wire::TechCoreMotionStateSync result;
+    if (source.maximum_difficulty_level) result.set_maximum_difficulty_level(*source.maximum_difficulty_level);
+    if (source.basic_state) result.set_basic_state(*source.basic_state);
+    if (source.putin_state) result.set_putin_state(*source.putin_state);
+    if (source.move_state) result.set_move_state(*source.move_state);
+    if (source.rotate_state) result.set_rotate_state(*source.rotate_state);
+    if (source.enemy_core_status) result.set_enemy_core_status(*source.enemy_core_status);
+    if (source.remain_time_all) result.set_remain_time_all(*source.remain_time_all);
+    if (source.remain_time_step) result.set_remain_time_step(*source.remain_time_step);
     return result;
 }
 
@@ -650,6 +679,10 @@ DecodeResult parse(const QByteArray &payload)
         const auto error = validateWireFields(payload, *Wire::descriptor(),
             Wire::kShooterFieldNumber, Wire::kSentryControlFieldNumber);
         if (!error.isEmpty()) return {std::nullopt, error};
+    } else if constexpr (std::is_same_v<Wire, wire::TechCoreMotionStateSync>) {
+        const auto error = validateWireFields(payload, *Wire::descriptor(),
+            Wire::kMaximumDifficultyLevelFieldNumber, Wire::kRemainTimeStepFieldNumber);
+        if (!error.isEmpty()) return {std::nullopt, error};
     } else if constexpr (std::is_same_v<Wire, wire::SentryStatusSync>) {
         const auto error = validateWireFields(payload, *Wire::descriptor(),
             Wire::kPostureIdFieldNumber, Wire::kIsPoweredFieldNumber);
@@ -916,6 +949,7 @@ DecodeResult decode(const QString &topic, const QByteArray &payload)
     if (topic == QLatin1String("RobotModuleStatus")) return parse<wire::RobotModuleStatus>(payload);
     if (topic == QLatin1String("RobotInjuryStat")) return parse<wire::RobotInjuryStat>(payload);
     if (topic == QLatin1String("RobotRespawnStatus")) return parse<wire::RobotRespawnStatus>(payload);
+    if (topic == QLatin1String("TechCoreMotionStateSync")) return parse<wire::TechCoreMotionStateSync>(payload);
     if (topic == QLatin1String("RobotPerformanceSelectionSync")) return parse<wire::RobotPerformanceSelectionSync>(payload);
     if (topic == QLatin1String("SentryStatusSync")) return parse<wire::SentryStatusSync>(payload);
     if (topic == QLatin1String("DartSelectTargetStatusSync")) return parse<wire::DartSelectTargetStatusSync>(payload);
@@ -948,6 +982,7 @@ EncodeResult encode(const domain::BasicMessage &message)
         if constexpr (std::is_same_v<T, domain::SentryStatusSync>) topic = QStringLiteral("SentryStatusSync");
         if constexpr (std::is_same_v<T, domain::DartSelectTargetStatusSync>) topic = QStringLiteral("DartSelectTargetStatusSync");
         if constexpr (std::is_same_v<T, domain::SentryCtrlResult>) topic = QStringLiteral("SentryCtrlResult");
+        if constexpr (std::is_same_v<T, domain::TechCoreMotionStateSync>) topic = QStringLiteral("TechCoreMotionStateSync");
         if constexpr (std::is_same_v<T, domain::RobotPerformanceSelectionSync>)
             topic = QStringLiteral("RobotPerformanceSelectionSync");
         if constexpr (std::is_same_v<T, domain::RuneStatusSync>) topic = QStringLiteral("RuneStatusSync");
