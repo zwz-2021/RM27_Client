@@ -284,6 +284,9 @@ def create_app(args):
         "set_performance_sample": ("性能同步", "performanceGeneration", state_manager.set_performance_sample),
         "set_sentry_status_sample": ("哨兵姿态", "sentryStatusGeneration", state_manager.set_sentry_status_sample),
         "set_dart_status_sample": ("飞镖状态", "dartStatusGeneration", state_manager.set_dart_status_sample),
+        "set_tech_core_motion_state_sample": (
+            "科技核心运动状态", "techCoreMotionStateGeneration", state_manager.set_tech_core_motion_state_sample,
+        ),
     }
 
     async def _apply_referee_command(sid, data):
