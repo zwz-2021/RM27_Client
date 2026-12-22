@@ -27,7 +27,9 @@ from .performance_sync import INFANTRY_IDS, checked_performance_sample
 from ..protocol.sentry_ctrl import checked_sentry_ctrl_command_id, encode_sentry_ctrl_result
 from .commander_samples import CommanderSamples
 from .dart_status_sample import checked_dart_status_sample
+from .seat_samples import SeatSamples
 from .sentry_status_sample import checked_sentry_status_sample
+from .tech_core_motion_state_sample import HEAVY_IDS, checked_tech_core_motion_state_sample
 from .rune_scenario import RuneScenario
 from .rune_result import rune_metrics
 
@@ -101,7 +103,7 @@ class StateManager:
         self._reset_rune_states()
         self._reset_request_context_locked()
         self._reset_performance_samples_locked()
-        self._reset_commander_samples_locked()
+        self._reset_seat_samples_locked()
 
         self.air_support = {
             "red_status": 0,
@@ -997,7 +999,7 @@ class StateManager:
         self._reset_rune_states()
         self._reset_request_context_locked()
         self._reset_performance_samples_locked()
-        self._reset_commander_samples_locked()
+        self._reset_seat_samples_locked()
         self.air_support["red_status"] = 0
         self.air_support["blue_status"] = 0
         self.air_support["red_left_time"] = 30
@@ -1256,9 +1258,20 @@ class StateManager:
         self._request_epoch = uuid4().hex
         self.last_sentry_ctrl_result = {}
 
-    def _reset_commander_samples_locked(self):
+    def _reset_seat_samples_locked(self):
         self._sentry_samples = CommanderSamples("sentryStatus", "哨兵姿态", checked_sentry_status_sample)
         self._dart_samples = CommanderSamples("dartStatus", "飞镖状态", checked_dart_status_sample)
+        self._tech_core_samples = SeatSamples(
+            "techCoreMotionState", "科技核心运动状态", checked_tech_core_motion_state_sample,
+            robot_ids=HEAVY_IDS, seat="重装")
+
+    def set_tech_core_motion_state_sample(self, sample, *, expected_robot_id, expected_round,
+                                          expected_generation) -> str:
+        """Replace the current heavy robot's report. None clears it, {} saves an empty report."""
+        with self.lock:
+            return self._tech_core_samples.replace(
+                sample, self.current_robot_id, self.game_status["current_round"], expected_robot_id=expected_robot_id,
+                expected_round=expected_round, expected_generation=expected_generation)
 
     def set_sentry_status_sample(self, sample, *, expected_robot_id, expected_round, expected_generation) -> str:
         with self.lock:
@@ -1379,6 +1392,7 @@ class StateManager:
                 self._performance_generation = uuid4().hex
                 self._sentry_samples.invalidate()
                 self._dart_samples.invalidate()
+                self._tech_core_samples.invalidate()
                 self._reset_request_context_locked()
                 self.life_form_generation += 1
                 self.pending_outpost_stops.clear()
@@ -1990,7 +2004,7 @@ class StateManager:
                 self._reset_rune_states()
                 self._reset_request_context_locked()
                 self._reset_performance_samples_locked()
-                self._reset_commander_samples_locked()
+                self._reset_seat_samples_locked()
             self.game_status["current_round"] = next_round
 
             self.log(
@@ -3379,6 +3393,7 @@ class StateManager:
                 "performanceGeneration": self._performance_generation,
                 **self._sentry_samples.snapshot(self.current_robot_id),
                 **self._dart_samples.snapshot(self.current_robot_id),
+                **self._tech_core_samples.snapshot(self.current_robot_id),
                 "robotPerformanceSelectionSync": dict(
                     self.robot_performance_selection_sync
                 ),
