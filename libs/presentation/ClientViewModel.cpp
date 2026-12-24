@@ -952,6 +952,7 @@ void ClientViewModel::refreshTechCoreReading()
         static const QStringList rotate{QStringLiteral("0 · 未旋转"), QStringLiteral("1 · 已旋转")};
         static const QStringList enemy{QStringLiteral("0 · 当前未在装配"), QStringLiteral("1 · 正在装配非四级"),
                                        QStringLiteral("2 · 正在装配四级")};
+        const auto timeLimit = session_.assemblyDifficultyTimeLimit();
         const auto &sample = session_.basicState().techCoreMotionState;
         const auto issue = seatIdentityIssue();
         const auto *raw = issue.isEmpty() ? fresh(sample) : nullptr;
@@ -962,6 +963,7 @@ void ClientViewModel::refreshTechCoreReading()
         };
         next = {{QStringLiteral("freshness"), issue.isEmpty() ? status(sample) : issue},
                 {QStringLiteral("attention"), !issue.isEmpty() || sample.stale},
+                {QStringLiteral("timeLimit"), timeLimit ? QStringLiteral("%1 级").arg(*timeLimit) : missing},
                 {QStringLiteral("difficulty"), raw ? reportedName(raw->maximum_difficulty_level, difficulties) : missing},
                 {QStringLiteral("position"), raw ? reportedName(raw->basic_state, positions) : missing},
                 {QStringLiteral("putin"), raw ? reportedName(raw->putin_state, putin) : missing},

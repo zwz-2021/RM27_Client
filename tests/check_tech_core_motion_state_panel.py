@@ -1,4 +1,4 @@
-"""AT-008/011/013/014/047/057/060. Core readings in the normal red and blue heavy windows."""
+"""AT-008/011/013/014/015/016/046/047/057/060. Core readings in the normal red and blue heavy windows."""
 import argparse
 import asyncio
 from contextlib import AsyncExitStack, asynccontextmanager
@@ -21,6 +21,7 @@ from tech_core_motion_state_pending import FULL_WIRE, STATIC, TOPIC
 # Communication §2.2.22 in wire order. P-004 specifies seconds for both durations.
 FIELDS = ("Difficulty", "Position", "Putin", "Move", "Rotate", "Enemy", "Total", "Step")
 CONDITIONS = {
+    "TimeRule": "升到下一级须先完成上一级。时间上限不代表可选难度或操作许可。",
     "Conditions": "以下三项的适用性待核实",
     "EnemyRule": "仅己方四级装配可用时有效",
     "TotalRule": "仅己方正在四级装配时有效",
@@ -62,10 +63,11 @@ async def feed(folder, robot, name, port=0):
     dump(folder / f"{name}-checks.json", checks)
 
 
-async def panel(window, label, values=EMPTY, freshness="未收到", *, connection="订阅就绪", **other):
+async def panel(window, label, values=EMPTY, freshness="未收到", *, connection="订阅就绪", time_limit=None, **other):
     receipt = "未收到" if freshness in ("缺少编号", "身份不符", "身份已过期") else freshness
     text = dict(zip(FIELDS, values, strict=True), Freshness=freshness, **CONDITIONS)
     expected = {"techCore" + key: "^" + re.escape(value) + "$" for key, value in text.items()}
+    expected["techCoreTimeLimit"] = r"^(?:—|[1-4] 级)$" if time_limit is None else "^" + re.escape(time_limit) + "$"
     return await window.observe(label, snapshot_action="techCoreSnapshot", connectionValue=f"^{connection}$",
                                 seatLabel="^本地席位 · 重装（只读）$", TechCoreMotionStateSyncStatus=f"^{receipt}$",
                                 **expected, **other)
@@ -84,13 +86,14 @@ async def live(window, robot, send):
             for topic, wire in periodic + once:
                 await send(topic, wire)
             for _ in range(5):
-                await send("GameStatus", clock)
+                if clock is not None:
+                    await send("GameStatus", clock)
                 submitted.set()
                 await asyncio.sleep(.2)
             step = (periodic, (), clock, submitted) if changes.empty() else changes.get_nowait()
 
     async def observe(label, wire=None, values=EMPTY, *, owner=robot, role=1, current_round=1,
-                      freshness=None, once=(), **other):
+                      freshness=None, once=(), elapsed="38c801", time_limit="4 级", paused=False, **other):
         nonlocal countdown
         countdown -= 1
         periodic = []
@@ -100,13 +103,16 @@ async def live(window, robot, send):
         if wire is not None:
             periodic.append((TOPIC, wire))
         # A new clock after the inputs excludes snapshots taken before a rejected report arrived.
-        clock = f"08{current_round:02x}1003280430{countdown:02x}38c8014000"
+        # A missing field sends a new packet. None stops the clock but preserves other periodic feeds.
+        clock = None if elapsed is None else f"08{current_round:02x}1003280430{countdown:02x}{elapsed}40{int(paused):02x}"
+        summary = (rf"(?s)^局号 {current_round} / 3\s.*剩余 {countdown} 秒.*暂停 {'是' if paused else '否'}"
+                   if clock is not None else "^数据已过期")
         submitted = asyncio.Event()
         changes.put_nowait((tuple(periodic), once, clock, submitted))
         await asyncio.wait_for(submitted.wait(), 5)
         return await panel(window, label, values, freshness or ("未收到" if values == EMPTY else "已收到"),
                            identityValue=f"^ID {robot} · 重装$" if owner == robot else "^—$",
-                           gameSummary=rf"(?s)^局号 {current_round} / 3\s.*剩余 {countdown} 秒", **other)
+                           gameSummary=summary, time_limit=time_limit if owner == robot else "—", **other)
 
     async with asyncio.TaskGroup() as group:
         group.create_task(transmit())
@@ -117,7 +123,7 @@ async def live(window, robot, send):
 
 
 async def exercise(window, robot, send):
-    await panel(window, "subscribed without identity", identityValue="^—$")
+    await panel(window, "subscribed without identity", time_limit="—", identityValue="^—$")
     await send(TOPIC, FULL_WIRE)
     async with live(window, robot, send) as observe:
         await observe("identity cannot revive an earlier report")
@@ -126,7 +132,15 @@ async def exercise(window, robot, send):
         await window.action("captureHeavy")
         require((window.evidence / "heavy.png").stat().st_size > 0, "missing heavy window capture")
         await window.action("competitionActionButton")
-        await panel(window, "read-only button", FULL, "已收到", actionFeedbackLabel="重装席.*尚未开放")
+        await panel(window, "read-only button", FULL, "已收到", time_limit="4 级", actionFeedbackLabel="重装席.*尚未开放")
+        # Table 5-11. The same core report still says 4, even as the time condition retreats.
+        await observe("pause at minute three", FULL_WIRE, FULL, elapsed="38b401", paused=True)
+        await observe("paused correction to 59 seconds", FULL_WIRE, FULL, elapsed="383b", time_limit="1 级", paused=True)
+        await observe("minute one", FULL_WIRE, FULL, elapsed="383c", time_limit="2 级")
+        await observe("missing elapsed despite countdown", FULL_WIRE, FULL, elapsed="", time_limit="—")
+        await observe("minute two", FULL_WIRE, FULL, elapsed="3878", time_limit="3 级")
+        await observe("clock alone falls silent", FULL_WIRE, FULL, elapsed=None, time_limit="—")
+        await observe("clock restored", FULL_WIRE, FULL)
         await observe("no local countdown or applicability from logistics and events", values=FULL,
                       once=(("GlobalLogisticsStatus", "1802"), *EVENTS), EventStatus="^已收到$")
         await observe("ID takes precedence over conflicting type", "08011001180020012800300138004000",
@@ -154,7 +168,7 @@ async def exercise(window, robot, send):
         await observe("identity expires despite reports", FULL_WIRE, owner=None, freshness="身份已过期")
         await observe("identity renewal cannot revive expired data")
         await observe("fresh before round change", FULL_WIRE, FULL)
-        await observe("new round clears all readings", current_round=2)
+        await observe("new round clears core and resets time", current_round=2, elapsed="3800", time_limit="1 级")
         await observe("fresh before disconnect", MAX_WIRE, MAX, current_round=2)
 
 
@@ -173,17 +187,18 @@ async def check_seat(configuration, folder, robot):
         async with open_window(config, title, configuration) as window:
             await exercise(window, robot, send)
             await initial.aclose()
-            await panel(window, "disconnect clears readings", connection="等待重连")
+            await panel(window, "disconnect clears readings", connection="等待重连", time_limit="—")
             async with feed(folder, robot, "recovery", port) as (_, resumed):
-                await panel(window, "resubscription cannot restore readings", actionFeedbackLabel="^$")
+                await panel(window, "resubscription cannot restore readings", time_limit="—", actionFeedbackLabel="^$")
                 async with live(window, robot, resumed) as observe:
                     await observe("identity after reconnect", current_round=2)
                     await observe("fresh independent replacement", FULL_WIRE, FULL, current_round=2,
                                   actionFeedbackLabel="^$")
                     await window.action("actionShortcut")
-                    await panel(window, "F6 remains read-only", FULL, "已收到", actionFeedbackLabel="重装席.*尚未开放")
+                    await panel(window, "F6 remains read-only", FULL, "已收到", time_limit="4 级",
+                                actionFeedbackLabel="重装席.*尚未开放")
                 await window.action("stopButton")
-                await panel(window, "stop clears readings", connection="已停止")
+                await panel(window, "stop clears readings", connection="已停止", time_limit="—")
     require(config.read_bytes() == original, "read-only heavy configuration changed")
     check_closed(port)
     packets = json.loads((folder / "initial-packets.json").read_text(encoding="utf-8"))
@@ -210,5 +225,5 @@ async def verify(folder, *, configuration):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--configuration", choices=("Debug", "Release"), default="Release")
-    run_publication_check("AT-008/011/013/014/047/057/060", "tech-core-motion-state-panel",
+    run_publication_check("AT-008/011/013/014/015/016/046/047/057/060", "tech-core-motion-state-panel",
                           partial(verify, **vars(parser.parse_args())))

@@ -1,4 +1,4 @@
-"""AT-047/057/060. Inspect actual Qt text and geometry at three effective display scales."""
+"""AT-046/047/057/060. Inspect actual Qt text and geometry at three effective display scales."""
 import argparse
 import asyncio
 from datetime import datetime
@@ -11,9 +11,18 @@ from check_tech_core_motion_state_panel import (
 from panel_layout import capture, verify_scales
 
 
-CASES = ((FULL_WIRE, FULL), ("08001000180020002800300038004000", ZERO), ("", OMITTED), (MAX_WIRE, MAX))
+# Independent time conditions for 59, 180 and 120 seconds, then an absent clock field.
+CASES = ((FULL_WIRE, FULL, "383b", "1 级"), ("08001000180020002800300038004000", ZERO, "38b401", "4 级"),
+         ("", OMITTED, "3878", "3 级"), (MAX_WIRE, MAX, "", "—"))
 CAPTIONS = ["科技核心运动状态", "最高可选难度", "核心位置", "能量单元放入", "能量单元平移", "能量单元旋转",
-            "对方核心状态", "装配总剩余", "步骤间隔剩余"]
+            "装配难度上限（仅按比赛用时）", "对方核心状态", "装配总剩余", "步骤间隔剩余"]
+
+
+async def publish_clock(send, wire):
+    # Resizing a native window may delay a sample for longer than its one-second lifetime.
+    while True:
+        await send("GameStatus", wire)
+        await asyncio.sleep(.2)
 
 
 async def exercise(exe, folder, robot, scale):
@@ -27,17 +36,22 @@ async def exercise(exe, folder, robot, scale):
             for width, height in sizes:
                 await asyncio.to_thread(qt.perform, f"resize {width} {height}", bool, "resize")
                 size = (round(width * scale), round(height * scale))
-                for wire, values in CASES:
+                for wire, values, elapsed, limit in CASES:
                     await send(STATIC, f"20{robot:02x}2801")
                     await send(TOPIC, wire)
                     token = len(captures) + 1
-                    await send("GameStatus", f"280430{token:02x}")
-                    await asyncio.to_thread(qt.wait, lambda r: r["gameCountdown"] == str(token)
-                                            and r["techCoreMotionState"] is not None
-                                            and TOPIC not in r["staleTopics"], "fresh core sample")
-                    fields = dict(zip(FIELDS, values, strict=True), Freshness="已收到", **CONDITIONS)
+                    fields = dict(zip(FIELDS, values, strict=True), Freshness="已收到", TimeLimit=limit, **CONDITIONS)
                     expected = {"techCore" + key: value for key, value in fields.items()}
-                    captures.append(await capture(qt, "techCore", scale, size, expected, CAPTIONS))
+                    async with asyncio.TaskGroup() as group:
+                        clock = group.create_task(publish_clock(send, f"280430{token:02x}{elapsed}"))
+                        try:
+                            await asyncio.to_thread(qt.wait, lambda r: r["gameCountdown"] == str(token)
+                                                    and r["techCoreMotionState"] is not None
+                                                    and not {STATIC, TOPIC, "GameStatus"}.intersection(r["staleTopics"]),
+                                                    "fresh identity, core and clock")
+                            captures.append(await capture(qt, "techCore", scale, size, expected, CAPTIONS))
+                        finally:
+                            clock.cancel()
     return captures
 
 

@@ -44,7 +44,7 @@ Frame {
 
   ColumnLayout {
     anchors.fill: parent
-    spacing: 14
+    spacing: 10
 
     RowLayout {
       Layout.fillWidth: true
@@ -108,6 +108,53 @@ Frame {
         caption: "能量单元旋转"
         key: "techCoreRotate"
         value: root.reading.rotate ?? ""
+      }
+    }
+
+    Frame {
+      id: timeCondition
+      Layout.fillWidth: true
+      Layout.minimumWidth: 0
+      horizontalPadding: 12
+      verticalPadding: 5
+
+      background: Rectangle {
+        color: "#edf4fc"
+        radius: 6
+      }
+
+      GridLayout {
+        anchors.fill: parent
+        columns: timeCondition.availableWidth >= 700 ? 2 : 1
+        columnSpacing: 20
+        rowSpacing: 4
+
+        RowLayout {
+          spacing: 10
+          Label {
+            text: "装配难度上限（仅按比赛用时）"
+            color: "#304d70"
+            font.pixelSize: 14
+          }
+          Label {
+            objectName: "techCoreTimeLimit"
+            Accessible.id: objectName
+            text: root.reading.timeLimit ?? ""
+            font.pixelSize: 17
+            font.bold: true
+            color: "#153f6b"
+          }
+        }
+        Label {
+          Layout.fillWidth: true
+          Layout.minimumWidth: 0
+          objectName: "techCoreTimeRule"
+          Accessible.id: objectName
+          text: "升到下一级须先完成上一级。时间上限不代表可选难度或操作许可。"
+          color: "#304d70"
+          font.pixelSize: 13
+          wrapMode: Text.Wrap
+        }
       }
     }
 

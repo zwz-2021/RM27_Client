@@ -1,4 +1,4 @@
-// AT-008/011/013/014/047/057. Independent §2.2.22 reports through the read-only Qt property.
+// AT-008/011/013/014/015/016/046/047/057. Rules table 5-11 and independent §2.2.22 reports.
 #include "application/ClientSession.h"
 #include "presentation/ClientViewModel.h"
 #include "protocol/BasicCodec.h"
@@ -84,11 +84,12 @@ struct Station {
         changes = 0;
     }
 
-    void reading(const QString &state = u"未收到"_s, const Values &values = {})
+    void reading(const QString &state = u"未收到"_s, const Values &values = {}, const QString &timeLimit = u"—"_s)
     {
         static const Values keys{u"difficulty"_s, u"position"_s, u"putin"_s, u"move"_s,
                                   u"rotate"_s, u"enemy"_s, u"total"_s, u"step"_s};
-        QVariantMap expected{{u"freshness"_s, state}, {u"attention"_s, state != u"未收到"_s && state != u"已收到"_s}};
+        QVariantMap expected{{u"freshness"_s, state}, {u"attention"_s, state != u"未收到"_s && state != u"已收到"_s},
+                             {u"timeLimit"_s, timeLimit}};
         for (std::size_t i = 0; i < keys.size(); ++i)
             expected.insert(keys[i], state == u"已收到"_s ? values[i] : u"—"_s);
         expect(expected);
@@ -126,6 +127,10 @@ void visibility()
             s.session.configureIdentity(id, {}, seat);
             s.session.start();
             s.source.identity(id);
+            GameData game;
+            game.current_stage = 4;
+            game.stage_elapsed_sec = 180;
+            s.source.send(game);
             require(s.source.core(full), "invalid exclusion fixture");
             s.expect({});
         }
@@ -202,6 +207,81 @@ void independentTopics()
             "core changed buffer, assembly result or highest achieved level");
 }
 
+void assemblyTime(int id)
+{
+    Station s;
+    s.bind(id);
+    GameData game;
+    game.current_round = 1;
+    game.current_stage = 4;
+    game.stage_countdown_sec = 1; // Never infer the limit from time remaining.
+    game.stage_elapsed_sec = 0;
+    s.source.send(game);
+    s.reading(u"未收到"_s, {}, u"1 级"_s);
+    require(s.source.core({}), "empty independent core fixture rejected");
+    Values omitted;
+    omitted.fill(u"未提供"_s);
+    s.reading(u"已收到"_s, omitted, u"1 级"_s);
+    require(s.source.core(full), "invalid independent core fixture");
+    s.reading(u"已收到"_s, reported, u"1 级"_s);
+    ClientViewModel official(s.session, RunMode::Official, {}, {});
+    ClientViewModel preview(s.session, RunMode::Preview, {}, {});
+    const auto check = [&](std::optional<int> elapsed, const QString &limit, qint64 age = 0) {
+        game.stage_elapsed_sec = elapsed;
+        s.source.send(game, age);
+        s.reading(u"已收到"_s, reported, limit);
+        require(official.techCoreReading() == s.view.techCoreReading() && preview.techCoreReading().isEmpty(),
+                "incorrect time limit display mode");
+    };
+    check(59, u"1 级"_s);
+    check(60, u"2 级"_s);
+    check(119, u"2 级"_s);
+    check(120, u"3 级"_s);
+    check(179, u"3 级"_s);
+    check(180, u"4 级"_s);
+    check(419, u"4 级"_s);
+    require(!s.session.requestBusinessAction(), "time limit authorized an assembly");
+    check(420, u"—"_s);
+    check(-1, u"—"_s);
+    game.is_paused = true;
+    check(180, u"4 级"_s);
+    check(59, u"1 级"_s);
+    check(std::nullopt, u"—"_s);
+    game.current_stage = 5;
+    check(120, u"—"_s);
+    game.current_stage = 4;
+    check(120, u"3 级"_s);
+    check(120, u"—"_s, 1000);
+    check(120, u"3 级"_s);
+    require(s.source.core(full, 3000), "expired independent core fixture rejected");
+    s.reading(u"已过期"_s, {}, u"3 级"_s);
+    game.current_round = 2;
+    game.is_paused = false;
+    game.stage_elapsed_sec = 0;
+    s.source.send(game);
+    s.reading(u"未收到"_s, {}, u"1 级"_s);
+    s.source.identity(std::nullopt);
+    s.reading(u"缺少编号"_s);
+    s.source.identity(102 - id);
+    s.reading(u"身份不符"_s);
+    s.source.identity(id);
+    s.reading(u"未收到"_s, {}, u"1 级"_s);
+    s.source.identity(id, 3000);
+    s.reading(u"身份已过期"_s);
+    s.source.identity(id);
+    s.reading(u"未收到"_s, {}, u"1 级"_s);
+    s.source.link(ConnectionState::RetryWaiting);
+    s.reading();
+    s.source.link(ConnectionState::Connected);
+    game.stage_elapsed_sec = 60;
+    s.source.send(game);
+    s.reading();
+    s.source.identity(id);
+    s.reading(u"未收到"_s, {}, u"2 级"_s);
+    s.session.stop();
+    s.reading();
+}
+
 void lifecycle(int id)
 {
     Station s;
@@ -267,7 +347,10 @@ int main(int argc, char **argv)
         visibility();
         reports();
         independentTopics();
-        for (int id : {1, 101}) lifecycle(id);
+        for (int id : {1, 101}) {
+            assemblyTime(id);
+            lifecycle(id);
+        }
         std::cout << "Tech core motion state view checks passed\n";
         return 0;
     } catch (const std::exception &error) {
