@@ -112,7 +112,6 @@ Frame {
     }
 
     Frame {
-      id: assemblyConditions
       Layout.fillWidth: true
       Layout.minimumWidth: 0
       horizontalPadding: 12
@@ -123,12 +122,9 @@ Frame {
         radius: 6
       }
 
-      GridLayout {
+      ColumnLayout {
         anchors.fill: parent
-        id: conditionsGrid
-        columns: assemblyConditions.availableWidth >= 700 ? 2 : 1
-        columnSpacing: 20
-        rowSpacing: 4
+        spacing: 4
 
         RowLayout {
           spacing: 10
@@ -145,19 +141,22 @@ Frame {
             font.bold: true
             color: "#153f6b"
           }
-        }
-        Label {
-          Layout.fillWidth: true
-          Layout.minimumWidth: 0
-          objectName: "techCoreTimeRule"
-          Accessible.id: objectName
-          text: "升到下一级须先完成上一级。时间上限不代表可选难度或操作许可。"
-          color: "#304d70"
-          font.pixelSize: 13
-          wrapMode: Text.Wrap
+          Label {
+            leftPadding: 18
+            text: "本局四级装配（仅限完成一次）"
+            color: "#304d70"
+            font.pixelSize: 14
+          }
+          Label {
+            objectName: "techCoreLevelFourCompletion"
+            Accessible.id: objectName
+            text: root.reading.levelFourCompletion ?? "—"
+            font.pixelSize: 17
+            font.bold: true
+            color: "#153f6b"
+          }
         }
         RowLayout {
-          Layout.columnSpan: conditionsGrid.columns
           Layout.fillWidth: true
           Layout.maximumWidth: 740
           spacing: 12
@@ -182,6 +181,16 @@ Frame {
               color: "#153f6b"
             }
           }
+        }
+        Label {
+          Layout.fillWidth: true
+          Layout.minimumWidth: 0
+          objectName: "techCoreTimeRule"
+          Accessible.id: objectName
+          text: "升到下一级须先完成上一级。时间上限和完成记录不代表可选难度或操作许可。"
+          color: "#304d70"
+          font.pixelSize: 13
+          wrapMode: Text.Wrap
         }
       }
     }

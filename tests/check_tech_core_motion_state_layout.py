@@ -14,13 +14,15 @@ from panel_layout import capture, verify_scales
 
 # Combine independent core, clock and highest successful level reports.
 CASES = (
-    (FULL_WIRE, FULL, "383b", "1 级", "1802", PRIOR_TWO),
-    ("08001000180020002800300038004000", ZERO, "38b401", "4 级", "1801", PRIOR_ONE),
-    ("", OMITTED, "3878", "3 级", "1803", PRIOR_ALL),
-    (MAX_WIRE, MAX, "", "—", "1800", PRIOR_UNKNOWN),
+    (FULL_WIRE, FULL, "383b", "1 级", "1802", PRIOR_TWO, "未完成"),
+    ("08001000180020002800300038004000", ZERO, "38b401", "4 级", "1801", PRIOR_ONE, "未完成"),
+    ("", OMITTED, "3878", "3 级", "1803", PRIOR_ALL, "未完成"),
+    ("", OMITTED, "3878", "3 级", "1804", PRIOR_ALL, "已完成"),
+    (MAX_WIRE, MAX, "", "—", "1800", PRIOR_UNKNOWN, "未知"),
 )
 CAPTIONS = ["科技核心运动状态", "最高可选难度", "核心位置", "能量单元放入", "能量单元平移", "能量单元旋转",
-            "装配难度上限（仅按比赛用时）", "上一级成功条件", "对方核心状态", "装配总剩余", "步骤间隔剩余"]
+            "装配难度上限（仅按比赛用时）", "本局四级装配（仅限完成一次）", "上一级成功条件",
+            "对方核心状态", "装配总剩余", "步骤间隔剩余"]
 
 
 async def publish_clock(send, wire):
@@ -41,12 +43,13 @@ async def exercise(exe, folder, robot, scale):
             for width, height in sizes:
                 await asyncio.to_thread(qt.perform, f"resize {width} {height}", bool, "resize")
                 size = (round(width * scale), round(height * scale))
-                for wire, values, elapsed, limit, logistics, prerequisites in CASES:
+                for wire, values, elapsed, limit, logistics, prerequisites, completion in CASES:
                     await send(STATIC, f"20{robot:02x}2801")
                     await send(TOPIC, wire)
                     await send(LOGISTICS, logistics)
                     token = len(captures) + 1
-                    fields = dict(zip(FIELDS, values, strict=True), Freshness="已收到", TimeLimit=limit, **CONDITIONS)
+                    fields = dict(zip(FIELDS, values, strict=True), Freshness="已收到", TimeLimit=limit,
+                                  LevelFourCompletion=completion, **CONDITIONS)
                     expected = {"techCore" + key: value for key, value in fields.items()}
                     for level, state in enumerate(prerequisites, 1):
                         expected[f"techCorePrerequisite{level}"] = f"{level} 级 · {state}"
@@ -73,4 +76,4 @@ if __name__ == "__main__":
     print(f"Tech core layout evidence: {directory}", flush=True)
     asyncio.run(verify_scales(executable_for(args.configuration), directory, "techCore", feed, exercise,
                               seat="heavy", robots=(1, 101)))
-    print("PASS: both heavy seats, three scales, six sizes and four sets of conditional readings.")
+    print("PASS: both heavy seats, three scales, six sizes and five sets of conditional readings.")

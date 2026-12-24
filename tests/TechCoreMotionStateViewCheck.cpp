@@ -22,12 +22,18 @@ using Values = std::array<QString, 8>;
 constexpr auto full = "080410031801200028013002382d400f";
 const Values reported{u"4 级"_s, u"3 · 已到达对应位姿"_s, u"1 · 已放入"_s, u"0 · 未平移"_s,
                       u"1 · 已旋转"_s, u"2 · 正在装配四级"_s, u"45 秒"_s, u"15 秒"_s};
-// Target levels 1–4. No identity and no known success are different panel states.
-const QStringList unavailable{u"—"_s, u"—"_s, u"—"_s, u"—"_s};
-const QStringList unknown{u"无前置"_s, u"未知"_s, u"未知"_s, u"未知"_s};
-const QStringList afterOne{u"无前置"_s, u"已满足"_s, u"未达到"_s, u"未达到"_s};
-const QStringList afterTwo{u"无前置"_s, u"已满足"_s, u"已满足"_s, u"未达到"_s};
+// Rules §5.4.3, table 5-12. Check the entire progress display in the same notification.
+struct ProgressText {
+    QStringList prerequisites;
+    QString levelFourCompletion;
+};
+const ProgressText unavailable{{u"—"_s, u"—"_s, u"—"_s, u"—"_s}, u"—"_s};
+const ProgressText unknown{{u"无前置"_s, u"未知"_s, u"未知"_s, u"未知"_s}, u"未知"_s};
+const ProgressText afterOne{{u"无前置"_s, u"已满足"_s, u"未达到"_s, u"未达到"_s}, u"未完成"_s};
+const ProgressText afterTwo{{u"无前置"_s, u"已满足"_s, u"已满足"_s, u"未达到"_s}, u"未完成"_s};
 const QStringList allMet{u"无前置"_s, u"已满足"_s, u"已满足"_s, u"已满足"_s};
+const ProgressText afterThree{allMet, u"未完成"_s};
+const ProgressText afterFour{allMet, u"已完成"_s};
 
 void require(bool ok, const char *reason)
 {
@@ -101,12 +107,13 @@ struct Station {
     }
 
     void reading(const QString &state = u"未收到"_s, const Values &values = {}, const QString &timeLimit = u"—"_s,
-                 const QStringList &prerequisites = unknown)
+                 const ProgressText &progress = unknown)
     {
         static const Values keys{u"difficulty"_s, u"position"_s, u"putin"_s, u"move"_s,
                                   u"rotate"_s, u"enemy"_s, u"total"_s, u"step"_s};
         QVariantMap expected{{u"freshness"_s, state}, {u"attention"_s, state != u"未收到"_s && state != u"已收到"_s},
-                             {u"timeLimit"_s, timeLimit}, {u"prerequisites"_s, prerequisites}};
+                             {u"timeLimit"_s, timeLimit}, {u"prerequisites"_s, progress.prerequisites},
+                             {u"levelFourCompletion"_s, progress.levelFourCompletion}};
         for (std::size_t i = 0; i < keys.size(); ++i)
             expected.insert(keys[i], state == u"已收到"_s ? values[i] : u"—"_s);
         expect(expected);
@@ -229,7 +236,7 @@ void independentTopics()
             "core changed buffer, assembly result or highest achieved level");
 }
 
-void assemblyPrerequisites(int id)
+void assemblyProgress(int id)
 {
     Station s;
     s.bind(id);
@@ -237,39 +244,56 @@ void assemblyPrerequisites(int id)
     ClientViewModel preview(s.session, RunMode::Preview, {}, {});
     const auto topic = u"GlobalLogisticsStatus"_s;
     const auto &sample = s.session.basicState().logistics;
-    const auto report = [&](const char *hex, const QStringList &expected, qint64 age = 0) {
+    const auto report = [&](const char *hex, const ProgressText &expected, qint64 age = 0) {
         require(s.source.packet(topic, hex, age), "invalid logistics fixture");
         s.reading(u"未收到"_s, {}, u"—"_s, expected);
         require(official.techCoreReading() == s.view.techCoreReading() && preview.techCoreReading().isEmpty(),
-                "incorrect prerequisite display mode");
+                "incorrect assembly progress display mode");
     };
 
-    // No clock or core. A level 4 success changes the raw value but not the four prerequisites.
+    // No clock or core. Only the completion text changes from 3 to 4 and back.
     report("1801", afterOne);
     report("1802", afterTwo);
-    report("1803", allMet);
-    report("1804", allMet);
+    report("1803", afterThree);
+    require(!s.session.requestBusinessAction(), "incomplete fourth level granted permission");
+    report("1804", afterFour);
     require(sample.value && sample.value->tech_level == 4 && !s.session.requestBusinessAction(),
             "fourth success was lost or granted permission");
+    report("1803", afterThree);
+    report("1804", afterFour);
+    report("08011804", afterFour, 500); // Different coins, identical panel. No extra notification.
+    const auto rejectBad = [&](unsigned level, const ProgressText &expected) {
+        const auto at = sample.receivedAtMs;
+        for (auto bad : {"1a001804", "188080808010", "18031880"}) {
+            emit s.source.diagnosticReceived({});
+            require(!s.source.packet(topic, bad) && !s.session.diagnostic().isEmpty()
+                    && sample.value && sample.value->tech_level == level && sample.receivedAtMs == at,
+                    "bad logistics changed the previous success or lost its diagnostic");
+            s.reading(u"未收到"_s, {}, u"—"_s, expected);
+        }
+    };
+    rejectBad(4, afterFour);
     report("1801", afterOne, 500);
-    const auto at = sample.receivedAtMs;
-    for (auto bad : {"1a001804", "188080808010", "18031880"}) {
-        emit s.source.diagnosticReceived({});
-        require(!s.source.packet(topic, bad) && !s.session.diagnostic().isEmpty()
-                && sample.value && sample.value->tech_level == 1 && sample.receivedAtMs == at,
-                "bad logistics changed the previous success or lost its diagnostic");
-        s.reading(u"未收到"_s, {}, u"—"_s, afterOne);
-    }
-    for (auto invalid : {"", "0801", "1800", "1805", "18ffffffff0f"}) {
+    rejectBad(1, afterOne);
+    for (auto invalid : {"", "0801", "1800", "1805", "188402", "18848004", "18ffffffff0f"}) {
         report(invalid, unknown);
-        report("1802", afterTwo);
+        report("1804", afterFour);
     }
     s.source.identity(id, 3000);
     s.unbound(u"身份已过期"_s);
+    require(s.source.packet(topic, "1801"), "invalid stale-identity fixture");
+    s.unbound(u"身份已过期"_s);
     s.source.identity(id);
-    s.reading(u"未收到"_s, {}, u"—"_s, afterTwo);
+    s.reading(u"未收到"_s, {}, u"—"_s, afterFour);
     s.source.identity(102 - id);
     s.unbound(u"身份不符"_s);
+    require(s.source.packet(topic, "1804"), "invalid wrong-identity fixture");
+    s.unbound(u"身份不符"_s);
+    s.source.identity(id);
+    s.reading();
+    report("1804", afterFour);
+    s.source.identity(std::nullopt);
+    s.unbound(u"缺少编号"_s);
     s.source.identity(id);
     s.reading();
 
@@ -283,28 +307,38 @@ void assemblyPrerequisites(int id)
     s.reading(u"已收到"_s, reported, u"1 级"_s);
     require(s.source.packet(topic, "1802"), "invalid success fixture");
     s.reading(u"已收到"_s, reported, u"1 级"_s, afterTwo);
-    require(s.source.packet(topic, "1802", 3000), "invalid expired fixture");
+    require(s.source.packet(topic, "1804"), "invalid completion fixture");
+    s.reading(u"已收到"_s, reported, u"1 级"_s, afterFour);
+    require(s.source.packet(topic, "1804", 3000), "invalid expired fixture");
     s.reading(u"已收到"_s, reported, u"1 级"_s);
     require(s.source.packet(topic, "1803"), "invalid restored success");
-    s.reading(u"已收到"_s, reported, u"1 级"_s, allMet);
+    s.reading(u"已收到"_s, reported, u"1 级"_s, afterThree);
+    require(s.source.packet(topic, "1804"), "invalid restored completion");
+    s.reading(u"已收到"_s, reported, u"1 级"_s, afterFour);
+    require(s.source.packet(topic, "1803"), "invalid downward correction");
+    s.reading(u"已收到"_s, reported, u"1 级"_s, afterThree);
+    require(s.source.packet(topic, "1804"), "invalid second completion report");
+    s.reading(u"已收到"_s, reported, u"1 级"_s, afterFour);
     s.source.send(game, 1000);
-    s.reading(u"已收到"_s, reported, u"—"_s, allMet);
+    s.reading(u"已收到"_s, reported, u"—"_s, afterFour);
     require(s.source.core(full, 3000), "invalid expired core fixture");
-    s.reading(u"已过期"_s, {}, u"—"_s, allMet);
+    s.reading(u"已过期"_s, {}, u"—"_s, afterFour);
 
     for (int round : {2, 1}) {
         GameData next;
         next.current_round = round;
         s.source.send(next);
         s.reading();
-        report("1801", afterOne);
+        report("1804", afterFour);
     }
     s.source.link(ConnectionState::RetryWaiting);
     s.unbound();
     s.source.link(ConnectionState::Connected);
+    require(s.source.packet(topic, "1804"), "invalid reconnect fixture");
+    s.unbound();
     s.source.identity(id);
     s.reading();
-    report("1803", allMet);
+    report("1804", afterFour);
     s.session.stop();
     s.unbound();
     s.session.start();
@@ -453,7 +487,7 @@ int main(int argc, char **argv)
         reports();
         independentTopics();
         for (int id : {1, 101}) {
-            assemblyPrerequisites(id);
+            assemblyProgress(id);
             assemblyTime(id);
             lifecycle(id);
         }

@@ -39,15 +39,15 @@ const QString missing = QStringLiteral("—");
 const QStringList shooterNames{QStringLiteral("未知值 0"), QStringLiteral("冷却优先"), QStringLiteral("爆发优先")};
 const QStringList chassisNames{QStringLiteral("未知值 0"), QStringLiteral("血量优先"), QStringLiteral("功率优先")};
 
-QStringList prerequisiteLabels(const application::ClientSession &session)
+using AssemblyProgress = application::ClientSession::AssemblyProgress;
+
+QStringList prerequisiteLabels(const std::optional<AssemblyProgress> &progress)
 {
-    // Read all four targets together so an expiry cannot split the row.
-    const auto levels = session.assemblyPrerequisites();
-    if (!levels) return {missing, missing, missing, missing};
+    if (!progress) return {missing, missing, missing, missing};
 
     using State = domain::AssemblyPrerequisite;
     QStringList labels;
-    for (const auto state : *levels) {
+    for (const auto state : progress->prerequisites) {
         switch (state) {
         case State::NotRequired: labels << QStringLiteral("无前置"); break;
         case State::Met: labels << QStringLiteral("已满足"); break;
@@ -56,6 +56,18 @@ QStringList prerequisiteLabels(const application::ClientSession &session)
         }
     }
     return labels;
+}
+
+QString levelFourCompletionLabel(const std::optional<AssemblyProgress> &progress)
+{
+    if (!progress) return missing;
+    using State = domain::AssemblyLevelFourCompletion;
+    switch (progress->levelFourCompletion) {
+    case State::Completed: return QStringLiteral("已完成");
+    case State::NotCompleted: return QStringLiteral("未完成");
+    case State::Unknown: return QStringLiteral("未知");
+    }
+    Q_UNREACHABLE();
 }
 
 template<class T> QString number(const std::optional<T> &value)
@@ -972,6 +984,8 @@ void ClientViewModel::refreshTechCoreReading()
         static const QStringList enemy{QStringLiteral("0 · 当前未在装配"), QStringLiteral("1 · 正在装配非四级"),
                                        QStringLiteral("2 · 正在装配四级")};
         const auto timeLimit = session_.assemblyDifficultyTimeLimit();
+        // A logistics expiry must affect the prerequisites and completion record together.
+        const auto progress = session_.assemblyProgress();
         const auto &sample = session_.basicState().techCoreMotionState;
         const auto issue = seatIdentityIssue();
         const auto *raw = issue.isEmpty() ? fresh(sample) : nullptr;
@@ -983,7 +997,8 @@ void ClientViewModel::refreshTechCoreReading()
         next = {{QStringLiteral("freshness"), issue.isEmpty() ? status(sample) : issue},
                 {QStringLiteral("attention"), !issue.isEmpty() || sample.stale},
                 {QStringLiteral("timeLimit"), timeLimit ? QStringLiteral("%1 级").arg(*timeLimit) : missing},
-                {QStringLiteral("prerequisites"), prerequisiteLabels(session_)},
+                {QStringLiteral("prerequisites"), prerequisiteLabels(progress)},
+                {QStringLiteral("levelFourCompletion"), levelFourCompletionLabel(progress)},
                 {QStringLiteral("difficulty"), raw ? reportedName(raw->maximum_difficulty_level, difficulties) : missing},
                 {QStringLiteral("position"), raw ? reportedName(raw->basic_state, positions) : missing},
                 {QStringLiteral("putin"), raw ? reportedName(raw->putin_state, putin) : missing},

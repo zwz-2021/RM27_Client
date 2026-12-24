@@ -21,7 +21,7 @@ from tech_core_motion_state_pending import FULL_WIRE, STATIC, TOPIC
 # Communication §2.2.22 in wire order. P-004 specifies seconds for both durations.
 FIELDS = ("Difficulty", "Position", "Putin", "Move", "Rotate", "Enemy", "Total", "Step")
 CONDITIONS = {
-    "TimeRule": "升到下一级须先完成上一级。时间上限不代表可选难度或操作许可。",
+    "TimeRule": "升到下一级须先完成上一级。时间上限和完成记录不代表可选难度或操作许可。",
     "Conditions": "以下三项的适用性待核实",
     "EnemyRule": "仅己方四级装配可用时有效",
     "TotalRule": "仅己方正在四级装配时有效",
@@ -74,9 +74,11 @@ async def feed(folder, robot, name, port=0):
 
 
 async def panel(window, label, values=EMPTY, freshness="未收到", *, connection="订阅就绪", time_limit=None,
-                prerequisites=None, **other):
+                prerequisites=None, completion=None, **other):
     receipt = "未收到" if freshness in ("缺少编号", "身份不符", "身份已过期") else freshness
     text = dict(zip(FIELDS, values, strict=True), Freshness=freshness, **CONDITIONS)
+    if completion is not None:
+        text["LevelFourCompletion"] = completion
     if prerequisites is not None:
         for level, state in zip(range(1, 5), prerequisites, strict=True):
             text[f"Prerequisite{level}"] = f"{level} 级 · {state}"
@@ -113,7 +115,7 @@ async def live(window, robot, send):
 
     async def observe(label, wire=None, values=EMPTY, *, owner=robot, role=1, current_round=1,
                       freshness=None, once=(), elapsed="38c801", time_limit="4 级", paused=False,
-                      logistics=None, prerequisites=PRIOR_UNKNOWN, before_expiry=False, **other):
+                      logistics=None, prerequisites=PRIOR_UNKNOWN, completion="未知", before_expiry=False, **other):
         nonlocal countdown
         countdown -= 1
         periodic = []
@@ -135,6 +137,7 @@ async def live(window, robot, send):
         view = await panel(window, label, values, freshness or ("未收到" if values == EMPTY else "已收到"),
                            identityValue=f"^ID {robot} · 重装$" if owner == robot else "^—$",
                            prerequisites=prerequisites if owner == robot else PRIOR_HIDDEN,
+                           completion=completion if owner == robot else "—",
                            gameSummary=summary, time_limit=time_limit if owner == robot else "—", **other)
         if before_expiry:
             # A slow UI poll must not mistake natural expiry for a round reset.
@@ -151,7 +154,8 @@ async def live(window, robot, send):
 
 
 async def exercise(window, robot, send):
-    await panel(window, "subscribed without identity", time_limit="—", prerequisites=PRIOR_HIDDEN, identityValue="^—$")
+    await panel(window, "subscribed without identity", time_limit="—", prerequisites=PRIOR_HIDDEN, completion="—",
+                identityValue="^—$")
     await send(TOPIC, FULL_WIRE)
     await send(LOGISTICS, "1803")
     async with live(window, robot, send) as observe:
@@ -162,65 +166,78 @@ async def exercise(window, robot, send):
         require((window.evidence / "heavy.png").stat().st_size > 0, "missing heavy window capture")
         await window.action("competitionActionButton")
         await panel(window, "read-only button", FULL, "已收到", time_limit="4 级",
-                    prerequisites=PRIOR_UNKNOWN, actionFeedbackLabel="重装席.*尚未开放")
+                    prerequisites=PRIOR_UNKNOWN, completion="未知", actionFeedbackLabel="重装席.*尚未开放")
         # Table 5-11. The same core report still says 4, even as the time condition retreats.
         await observe("pause at minute three", FULL_WIRE, FULL, elapsed="38b401", paused=True)
         await observe("paused correction to 59 seconds", FULL_WIRE, FULL, elapsed="383b", time_limit="1 级", paused=True)
         await observe("minute one", FULL_WIRE, FULL, elapsed="383c", time_limit="2 级")
         await observe("missing elapsed despite countdown", FULL_WIRE, FULL, elapsed="", time_limit="—")
         await observe("minute two", FULL_WIRE, FULL, elapsed="3878", time_limit="3 级",
-                      logistics="1801", prerequisites=PRIOR_ONE)
+                      logistics="1801", prerequisites=PRIOR_ONE, completion="未完成")
         await observe("clock alone falls silent", FULL_WIRE, FULL, elapsed=None, time_limit="—",
-                      logistics="1801", prerequisites=PRIOR_ONE)
-        await observe("clock restored", FULL_WIRE, FULL, logistics="1801", prerequisites=PRIOR_ONE)
+                      logistics="1801", prerequisites=PRIOR_ONE, completion="未完成")
+        await observe("clock restored", FULL_WIRE, FULL,
+                      logistics="1801", prerequisites=PRIOR_ONE, completion="未完成")
         await observe("no local countdown or applicability from logistics and events", values=FULL,
-                      logistics="1802", prerequisites=PRIOR_TWO, once=EVENTS, EventStatus="^已收到$")
+                      logistics="1802", prerequisites=PRIOR_TWO, completion="未完成", once=EVENTS, EventStatus="^已收到$")
         await observe("ID takes precedence over conflicting type", "08011001180020012800300138004000",
                       ("1 级", "1 · 初始位置", "0 · 未放入", "1 · 已平移", "0 · 未旋转",
-                       "1 · 正在装配非四级", "0 秒", "0 秒"), role=3, logistics="1803", prerequisites=PRIOR_ALL)
-        await observe("motion replaces earlier fields", "08021002", ("2 级", "2 · 运动中") + OMITTED[2:],
-                      logistics="1804", prerequisites=PRIOR_ALL)
+                       "1 · 正在装配非四级", "0 秒", "0 秒"), role=3,
+                      logistics="1803", prerequisites=PRIOR_ALL, completion="未完成")
+        # Table 5-12. Change only the completion record. The clock stays at level 4, the core at 2.
+        partial_core = ("2 级", "2 · 运动中") + OMITTED[2:]
+        for label, packet, record in (("motion replaces earlier fields", "1803", "未完成"),
+                                      ("level four completed", "1804", "已完成"),
+                                      ("level four corrected to three", "1803", "未完成")):
+            await observe(label, "08021002", partial_core, logistics=packet, prerequisites=PRIOR_ALL,
+                          completion=record)
         await observe("only total time", "3800", OMITTED[:6] + ("0 秒", "未提供"),
-                      logistics="1801", prerequisites=PRIOR_ONE)
+                      logistics="1801", prerequisites=PRIOR_ONE, completion="未完成")
         await observe("only step time", "4000", OMITTED[:7] + ("0 秒",), logistics="1800")
         await observe("zero in every field", "08001000180020002800300038004000", ZERO,
-                      logistics="1802", prerequisites=PRIOR_TWO)
+                      logistics="1802", prerequisites=PRIOR_TWO, completion="未完成")
         await observe("maximum unsigned readings", MAX_WIRE, MAX, logistics="18ffffffff0f")
-        await observe("empty report", "", OMITTED, logistics="1803", prerequisites=PRIOR_ALL)
+        await observe("level 260 is not level four", FULL_WIRE, FULL, logistics="188402")
+        await observe("empty report", "", OMITTED, logistics="1804", prerequisites=PRIOR_ALL, completion="已完成")
         await observe("repeated difficulty and unknown field", "080408034801", ("3 级",) + OMITTED[1:],
                       logistics="0801")  # Current coins, no tech level.
         await observe("level two before malformed logistics", FULL_WIRE, FULL,
-                      logistics="1802", prerequisites=PRIOR_TWO)
+                      logistics="1802", prerequisites=PRIOR_TWO, completion="未完成")
         await observe("reject entire malformed logistics", FULL_WIRE, FULL, logistics=BAD_LOGISTICS,
-                      prerequisites=PRIOR_TWO, diagnosticLabel=LOGISTICS + ".*坏包")
+                      prerequisites=PRIOR_TWO, completion="未完成", diagnosticLabel=LOGISTICS + ".*坏包")
         await observe("malformed logistics cannot renew prior success", FULL_WIRE, FULL, logistics=BAD_LOGISTICS)
         await observe("new success after malformed logistics", FULL_WIRE, FULL,
-                      logistics="1803", prerequisites=PRIOR_ALL)
+                      logistics="1804", prerequisites=PRIOR_ALL, completion="已完成")
         await observe("logistics alone falls silent", FULL_WIRE, FULL)
         await observe("fresh before malformed reports", FULL_WIRE, FULL)
         await observe("reject entire malformed report", BAD, FULL, diagnosticLabel=TOPIC + ".*坏包")
         await observe("bad reports cannot renew readings", BAD, freshness="已过期")
-        await observe("recovery after malformed reports", FULL_WIRE, FULL, logistics="1802", prerequisites=PRIOR_TWO)
+        await observe("recovery after malformed reports", FULL_WIRE, FULL,
+                      logistics="1804", prerequisites=PRIOR_ALL, completion="已完成")
         await observe("core alone falls silent", freshness="已过期", EventStatus="^已收到$",
-                      logistics="1802", prerequisites=PRIOR_TWO)
+                      logistics="1804", prerequisites=PRIOR_ALL, completion="已完成")
         await observe("recovery after silence", "3800", OMITTED[:6] + ("0 秒", "未提供"),
-                      logistics="1802", prerequisites=PRIOR_TWO)
+                      logistics="1802", prerequisites=PRIOR_TWO, completion="未完成")
         await observe("type without ID", FULL_WIRE, owner="missing", freshness="缺少编号", logistics="1803")
         await observe("fresh identity alone cannot restore readings")
-        await observe("fresh before wrong team", FULL_WIRE, FULL, logistics="1803", prerequisites=PRIOR_ALL)
+        await observe("fresh before wrong team", FULL_WIRE, FULL,
+                      logistics="1804", prerequisites=PRIOR_ALL, completion="已完成")
         await observe("other team's ID", MAX_WIRE, owner=102 - robot, freshness="身份不符", logistics="1801")
         await observe("matching identity after wrong team")
-        await observe("rebind before identity loss", FULL_WIRE, FULL, logistics="1801", prerequisites=PRIOR_ONE)
+        await observe("rebind before identity loss", FULL_WIRE, FULL,
+                      logistics="1804", prerequisites=PRIOR_ALL, completion="已完成")
         await observe("identity expires despite reports", FULL_WIRE, owner=None, freshness="身份已过期")
         await observe("identity renewal cannot revive expired data")
-        await observe("fresh before round change", FULL_WIRE, FULL, logistics="1804", prerequisites=PRIOR_ALL)
+        await observe("fresh before round change", FULL_WIRE, FULL,
+                      logistics="1804", prerequisites=PRIOR_ALL, completion="已完成")
         await observe("new round clears core and resets time", current_round=2, elapsed="3800",
                       time_limit="1 级", before_expiry=True)
-        await observe("logistics without core in new round", current_round=2, logistics="1802", prerequisites=PRIOR_TWO)
+        await observe("logistics without core in new round", current_round=2,
+                      logistics="1804", prerequisites=PRIOR_ALL, completion="已完成")
         await observe("rollback clears logistics", before_expiry=True)
         await observe("return to next round", current_round=2)
         await observe("fresh before disconnect", MAX_WIRE, MAX, current_round=2,
-                      logistics="1804", prerequisites=PRIOR_ALL)
+                      logistics="1804", prerequisites=PRIOR_ALL, completion="已完成")
 
 
 async def check_seat(configuration, folder, robot):
@@ -239,20 +256,20 @@ async def check_seat(configuration, folder, robot):
             await exercise(window, robot, send)
             await initial.aclose()
             await panel(window, "disconnect clears readings", connection="等待重连", time_limit="—",
-                        prerequisites=PRIOR_HIDDEN)
+                        prerequisites=PRIOR_HIDDEN, completion="—")
             async with feed(folder, robot, "recovery", port) as (_, resumed):
                 await panel(window, "resubscription cannot restore readings", time_limit="—",
-                            prerequisites=PRIOR_HIDDEN, actionFeedbackLabel="^$")
+                            prerequisites=PRIOR_HIDDEN, completion="—", actionFeedbackLabel="^$")
                 async with live(window, robot, resumed) as observe:
                     await observe("identity after reconnect", current_round=2)
                     await observe("fresh independent replacement", FULL_WIRE, FULL, current_round=2,
-                                  logistics="1804", prerequisites=PRIOR_ALL, actionFeedbackLabel="^$")
+                                  logistics="1804", prerequisites=PRIOR_ALL, completion="已完成", actionFeedbackLabel="^$")
                     await window.action("actionShortcut")
                     await panel(window, "F6 remains read-only", FULL, "已收到", time_limit="4 级",
-                                prerequisites=PRIOR_ALL, actionFeedbackLabel="重装席.*尚未开放")
+                                prerequisites=PRIOR_ALL, completion="已完成", actionFeedbackLabel="重装席.*尚未开放")
                 await window.action("stopButton")
                 await panel(window, "stop clears readings", connection="已停止", time_limit="—",
-                            prerequisites=PRIOR_HIDDEN)
+                            prerequisites=PRIOR_HIDDEN, completion="—")
     require(config.read_bytes() == original, "read-only heavy configuration changed")
     check_closed(port)
     packets = json.loads((folder / "initial-packets.json").read_text(encoding="utf-8"))
