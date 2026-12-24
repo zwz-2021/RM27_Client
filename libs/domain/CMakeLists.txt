@@ -5,6 +5,7 @@ add_library(rm27_domain STATIC
     BasicData.cpp
     BasicData.h
     AssemblyCommand.h
+    AssemblyPrerequisite.h
     CustomControl.h
     DartCommand.h
     MatchClock.h

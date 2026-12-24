@@ -111,6 +111,11 @@ if(BUILD_TESTING)
     set_target_properties(RM27_AssemblyTimeCheck PROPERTIES AUTOMOC OFF RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME assembly_time COMMAND RM27_AssemblyTimeCheck)
 
+    add_executable(RM27_AssemblyPrerequisiteCheck ../../tests/AssemblyPrerequisiteCheck.cpp)
+    target_link_libraries(RM27_AssemblyPrerequisiteCheck PRIVATE rm27_protocol)
+    set_target_properties(RM27_AssemblyPrerequisiteCheck PROPERTIES AUTOMOC OFF RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_test(NAME assembly_prerequisite COMMAND RM27_AssemblyPrerequisiteCheck)
+
     add_executable(RM27_AssemblyTimeSessionCheck ../../tests/AssemblyTimeSessionCheck.cpp)
     target_link_libraries(RM27_AssemblyTimeSessionCheck PRIVATE rm27_application rm27_protocol)
     set_target_properties(RM27_AssemblyTimeSessionCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
