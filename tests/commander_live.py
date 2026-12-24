@@ -41,7 +41,7 @@ class SentryTrace(SentryLog):
     def _record(self, row, session, packet):
         if row["kind"] == "client-publish" and row["topic"] in (
                 POSTURE, "SentryCtrlResult", "DartSelectTargetStatusSync", "TechCoreMotionStateSync",
-                STATIC, "GameStatus"):
+                STATIC, "GameStatus", "GlobalLogisticsStatus"):
             row["hex"] = packet.payload.data.hex()
         super()._record(row, session, packet)
 

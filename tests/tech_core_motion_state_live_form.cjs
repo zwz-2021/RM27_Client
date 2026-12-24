@@ -1,4 +1,4 @@
-// AT-047/061–065. Operate the real heavy-seat editor in the shared browser session.
+// AT-018/046/047/061–065. Operate the real heavy-seat editor in the shared browser session.
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { captureCard } = require("./seat_sample_form.cjs");
@@ -32,6 +32,40 @@ function savedLines(sample) {
     })];
 }
 
+async function editLogistics(page, { team, level }) {
+    assert.ok(["red", "blue"].includes(team));
+    assert.ok(Number.isInteger(level) && level >= 0 && level <= 4294967295);
+    const card = page.locator(`.score-control-card.${team}-card`);
+    const input = card.locator(".control-line").filter({
+        has: page.getByText("科技等级", { exact: true })
+    }).getByRole("spinbutton");
+    const submit = card.getByRole("button", { name: "同步协议字段", exact: true });
+    await input.fill(String(level));
+    assert.equal(await input.inputValue(), String(level));
+    await submit.click();
+    const feedback = card.locator(`#logistics-${team}-feedback`);
+    if (await feedback.count()) {
+        await feedback.filter({ hasText: /^已保存，按 1 Hz 周期发布$/ }).waitFor();
+        assert.ok(await submit.isDisabled());
+    }
+    // The original form edits the displayed value directly. Wait for a new
+    // server snapshot to reach the form before reading the input back.
+    await page.locator("#app").evaluate((root, { team, level }) => new Promise((resolve, reject) => {
+        const unwatch = root.__vue__.$watch("globalLogisticsStatus", status => {
+            if (status[team + "_tech_level"] !== level) return;
+            clearTimeout(timeout);
+            unwatch();
+            root.__vue__.$nextTick(resolve);
+        });
+        const timeout = setTimeout(() => {
+            unwatch();
+            reject(new Error(`No logistics snapshot for ${team} tech level ${level}`));
+        }, 5000);
+    }), { team, level });
+    assert.equal(await input.inputValue(), String(level));
+    return card;
+}
+
 module.exports = async function operateCoreLive(page, options, capture) {
     const { action, step, robot, round, sample } = options;
     assert.equal(path.basename(step), step);
@@ -46,14 +80,14 @@ module.exports = async function operateCoreLive(page, options, capture) {
     await get("link").filter({ hasText: "MQTT 已连接" }).waitFor();
     await get("basic_state:enabled").waitFor();
 
-    let clock;
+    let editedCard;
     if (action === "clock") {
         const { stage, second, remaining } = options;
         assert.ok([1, 4].includes(stage));
         assert.ok(Number.isInteger(second) && second >= -2147483648 && second <= 2147483647);
         assert.ok(Number.isInteger(remaining) && remaining > 0 && remaining <= 2147483647);
         assert.deepEqual(await saved.locator("span").allTextContents(), expected);
-        clock = page.locator(".score-control-card").filter({ has: page.locator("#baseGameStage") });
+        const clock = page.locator(".score-control-card").filter({ has: page.locator("#baseGameStage") });
         await clock.locator("#baseGameStage").selectOption(String(stage));
         await clock.locator("#baseGameRemaining").fill(String(remaining));
         await clock.locator("#baseGameElapsed").fill(String(second));
@@ -61,6 +95,10 @@ module.exports = async function operateCoreLive(page, options, capture) {
         await clock.getByRole("button", { name: "应用比赛基础数据", exact: true }).click();
         const current = `当前：${stage === 4 ? "比赛中" : "准备阶段"}，剩余 ${remaining} 秒，已过 ${second} 秒，已暂停。`;
         await clock.getByText(current, { exact: true }).waitFor();
+        editedCard = clock;
+    } else if (action === "logistics") {
+        assert.deepEqual(await saved.locator("span").allTextContents(), expected);
+        editedCard = await editLogistics(page, options);
     } else if (action === "save") {
         assert.notEqual(sample, null);
         for (const [key, label, names] of fields) {
@@ -122,8 +160,8 @@ module.exports = async function operateCoreLive(page, options, capture) {
     assert.equal(await revert.isEnabled(), false);
     assert.equal(await get("clear").isEnabled(), sample !== null);
     assert.equal(await card.locator('input[aria-invalid="true"]').count(), 0);
-    if (clock) {
-        await clock.screenshot({ path: path.join(path.dirname(capture), step + ".png") });
+    if (editedCard) {
+        await editedCard.screenshot({ path: path.join(path.dirname(capture), step + ".png") });
     } else {
         await screenshot(step);
     }
