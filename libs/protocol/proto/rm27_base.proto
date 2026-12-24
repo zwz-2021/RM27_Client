@@ -150,6 +150,12 @@ message MapClickCmd {
   optional float map_y = 8;
 }
 
+// 2.2.21, PDF 69. Triggered uplink, at most 10 Hz.
+message AssemblyCommand {
+  optional uint32 operation = 1;
+  optional uint32 difficulty = 2;
+}
+
 // 2.2.22, PDF 70. Server to terminal at 1 Hz. Both durations are in seconds.
 message TechCoreMotionStateSync {
   optional uint32 maximum_difficulty_level = 1;

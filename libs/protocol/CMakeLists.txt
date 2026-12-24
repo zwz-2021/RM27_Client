@@ -52,6 +52,12 @@ if(BUILD_TESTING)
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME protocol_rune_activate COMMAND RM27_RuneActivateCommandCheck)
 
+    add_executable(RM27_AssemblyCommandCheck tests/AssemblyCommandCheck.cpp)
+    target_link_libraries(RM27_AssemblyCommandCheck PRIVATE rm27_protocol)
+    set_target_properties(RM27_AssemblyCommandCheck PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_test(NAME protocol_assembly_command COMMAND RM27_AssemblyCommandCheck)
+
     add_executable(RM27_TechCoreMotionStateSyncCheck tests/TechCoreMotionStateSyncCheck.cpp)
     target_link_libraries(RM27_TechCoreMotionStateSyncCheck PRIVATE rm27_protocol)
     set_target_properties(RM27_TechCoreMotionStateSyncCheck PROPERTIES

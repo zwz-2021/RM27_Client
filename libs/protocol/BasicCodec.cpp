@@ -846,6 +846,36 @@ RuneActivateDecodeResult decodeRuneActivateCommand(const QByteArray &payload)
     return {request.activate(), {}};
 }
 
+EncodeResult encodeAssemblyCommand(const domain::AssemblyCommand &command)
+{
+    wire::AssemblyCommand request;
+    if (command.operation) request.set_operation(*command.operation);
+    if (command.difficulty) request.set_difficulty(*command.difficulty);
+    std::string bytes;
+    if (!request.SerializeToString(&bytes))
+        return {{}, {}, QStringLiteral("AssemblyCommand Protobuf 编码失败。")};
+    return {QString::fromLatin1(assemblyCommandContract.name), QByteArray::fromStdString(bytes), {}};
+}
+
+AssemblyCommandDecodeResult decodeAssemblyCommand(const QString &topic, const QByteArray &payload)
+{
+    if (topic != QLatin1String(assemblyCommandContract.name))
+        return {std::nullopt, QStringLiteral("装配请求主题应为 AssemblyCommand。")};
+    if (payload.size() > maxLocalPayloadBytes)
+        return {std::nullopt, QStringLiteral("负载超过本地 1 MiB 防护上限。")};
+    using Request = wire::AssemblyCommand;
+    const auto error = validateWireFields(payload, *Request::descriptor(),
+        Request::kOperationFieldNumber, Request::kDifficultyFieldNumber);
+    if (!error.isEmpty()) return {std::nullopt, error};
+    Request request;
+    if (!request.ParseFromArray(payload.constData(), static_cast<int>(payload.size())))
+        return {std::nullopt, QStringLiteral("AssemblyCommand Protobuf 负载不完整或格式错误。")};
+    domain::AssemblyCommand command;
+    if (request.has_operation()) command.operation = request.operation();
+    if (request.has_difficulty()) command.difficulty = request.difficulty();
+    return {command, {}};
+}
+
 EncodeResult encodePerformanceCommand(const domain::RobotPerformanceSelectionCommand &command)
 {
     const auto request = performanceWire<wire::RobotPerformanceSelectionCommand>(command);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "domain/AssemblyCommand.h"
 #include "domain/BasicData.h"
 #include "domain/CustomControl.h"
 #include "domain/DartCommand.h"
@@ -71,6 +72,17 @@ struct RuneActivateDecodeResult {
 // Offline only. There is just one defined request and no implied permission or outcome.
 EncodeResult encodeRuneActivateCommand();
 RuneActivateDecodeResult decodeRuneActivateCommand(const QByteArray &payload);
+
+// §2.2.21. Triggered uplink, at most 10 Hz. No default operation or difficulty.
+inline constexpr TopicContract assemblyCommandContract{"AssemblyCommand", 10, 1};
+
+struct AssemblyCommandDecodeResult {
+    std::optional<domain::AssemblyCommand> command;
+    QString error;
+};
+
+EncodeResult encodeAssemblyCommand(const domain::AssemblyCommand &command);
+AssemblyCommandDecodeResult decodeAssemblyCommand(const QString &topic, const QByteArray &payload);
 
 // §2.2.23. Offline samples only. Keep raw codes and presence independent
 // of seat permissions, valid selections and the separate 1 Hz downlink.
