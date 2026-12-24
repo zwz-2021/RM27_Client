@@ -1,4 +1,4 @@
-"""AT-046/047/057/060. Inspect actual Qt text and geometry at three effective display scales."""
+"""AT-018/046/047/057/060. Inspect actual Qt text and geometry at three effective display scales."""
 import argparse
 import asyncio
 from datetime import datetime
@@ -6,16 +6,21 @@ from datetime import datetime
 from check_mqtt_receive import ROOT, QtProbe
 from check_rune_receive import executable_for
 from check_tech_core_motion_state_panel import (
-    CONDITIONS, FIELDS, FULL, FULL_WIRE, MAX, MAX_WIRE, OMITTED, STATIC, TOPIC, ZERO, feed,
+    CONDITIONS, FIELDS, FULL, FULL_WIRE, LOGISTICS, MAX, MAX_WIRE, OMITTED, PRIOR_ALL, PRIOR_ONE,
+    PRIOR_TWO, PRIOR_UNKNOWN, STATIC, TOPIC, ZERO, feed,
 )
 from panel_layout import capture, verify_scales
 
 
-# Independent time conditions for 59, 180 and 120 seconds, then an absent clock field.
-CASES = ((FULL_WIRE, FULL, "383b", "1 级"), ("08001000180020002800300038004000", ZERO, "38b401", "4 级"),
-         ("", OMITTED, "3878", "3 级"), (MAX_WIRE, MAX, "", "—"))
+# Combine independent core, clock and highest successful level reports.
+CASES = (
+    (FULL_WIRE, FULL, "383b", "1 级", "1802", PRIOR_TWO),
+    ("08001000180020002800300038004000", ZERO, "38b401", "4 级", "1801", PRIOR_ONE),
+    ("", OMITTED, "3878", "3 级", "1803", PRIOR_ALL),
+    (MAX_WIRE, MAX, "", "—", "1800", PRIOR_UNKNOWN),
+)
 CAPTIONS = ["科技核心运动状态", "最高可选难度", "核心位置", "能量单元放入", "能量单元平移", "能量单元旋转",
-            "装配难度上限（仅按比赛用时）", "对方核心状态", "装配总剩余", "步骤间隔剩余"]
+            "装配难度上限（仅按比赛用时）", "上一级成功条件", "对方核心状态", "装配总剩余", "步骤间隔剩余"]
 
 
 async def publish_clock(send, wire):
@@ -36,19 +41,23 @@ async def exercise(exe, folder, robot, scale):
             for width, height in sizes:
                 await asyncio.to_thread(qt.perform, f"resize {width} {height}", bool, "resize")
                 size = (round(width * scale), round(height * scale))
-                for wire, values, elapsed, limit in CASES:
+                for wire, values, elapsed, limit, logistics, prerequisites in CASES:
                     await send(STATIC, f"20{robot:02x}2801")
                     await send(TOPIC, wire)
+                    await send(LOGISTICS, logistics)
                     token = len(captures) + 1
                     fields = dict(zip(FIELDS, values, strict=True), Freshness="已收到", TimeLimit=limit, **CONDITIONS)
                     expected = {"techCore" + key: value for key, value in fields.items()}
+                    for level, state in enumerate(prerequisites, 1):
+                        expected[f"techCorePrerequisite{level}"] = f"{level} 级 · {state}"
                     async with asyncio.TaskGroup() as group:
                         clock = group.create_task(publish_clock(send, f"280430{token:02x}{elapsed}"))
                         try:
                             await asyncio.to_thread(qt.wait, lambda r: r["gameCountdown"] == str(token)
                                                     and r["techCoreMotionState"] is not None
-                                                    and not {STATIC, TOPIC, "GameStatus"}.intersection(r["staleTopics"]),
-                                                    "fresh identity, core and clock")
+                                                    and LOGISTICS in r["topics"]
+                                                    and not {STATIC, TOPIC, LOGISTICS, "GameStatus"}.intersection(r["staleTopics"]),
+                                                    "fresh identity, core, logistics and clock")
                             captures.append(await capture(qt, "techCore", scale, size, expected, CAPTIONS))
                         finally:
                             clock.cancel()

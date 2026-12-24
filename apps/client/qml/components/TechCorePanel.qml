@@ -44,7 +44,7 @@ Frame {
 
   ColumnLayout {
     anchors.fill: parent
-    spacing: 10
+    spacing: 8
 
     RowLayout {
       Layout.fillWidth: true
@@ -112,7 +112,7 @@ Frame {
     }
 
     Frame {
-      id: timeCondition
+      id: assemblyConditions
       Layout.fillWidth: true
       Layout.minimumWidth: 0
       horizontalPadding: 12
@@ -125,7 +125,8 @@ Frame {
 
       GridLayout {
         anchors.fill: parent
-        columns: timeCondition.availableWidth >= 700 ? 2 : 1
+        id: conditionsGrid
+        columns: assemblyConditions.availableWidth >= 700 ? 2 : 1
         columnSpacing: 20
         rowSpacing: 4
 
@@ -155,6 +156,33 @@ Frame {
           font.pixelSize: 13
           wrapMode: Text.Wrap
         }
+        RowLayout {
+          Layout.columnSpan: conditionsGrid.columns
+          Layout.fillWidth: true
+          Layout.maximumWidth: 740
+          spacing: 12
+
+          Label {
+            text: "上一级成功条件"
+            color: "#304d70"
+            font.pixelSize: 14
+          }
+          Repeater {
+            model: 4
+            Label {
+              required property int index
+              Layout.fillWidth: true
+              Layout.preferredWidth: 1
+              horizontalAlignment: Text.AlignHCenter
+              objectName: "techCorePrerequisite" + (index + 1)
+              Accessible.id: objectName
+              text: (index + 1) + " 级 · " + (root.reading.prerequisites?.[index] ?? "—")
+              font.pixelSize: 14
+              font.bold: true
+              color: "#153f6b"
+            }
+          }
+        }
       }
     }
 
@@ -172,7 +200,7 @@ Frame {
       GridLayout {
         id: details
         anchors.fill: parent
-        columns: conditional.availableWidth >= 904 ? 3 : conditional.availableWidth >= 448 ? 2 : 1
+        columns: conditional.availableWidth >= 792 ? 3 : conditional.availableWidth >= 448 ? 2 : 1
         columnSpacing: 16
         rowSpacing: 10
 

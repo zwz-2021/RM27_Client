@@ -1,9 +1,10 @@
-// AT-008/011/013/014/015/016/046/047/057. Rules table 5-11 and independent §2.2.22 reports.
+// AT-008/011/013/014/015/016/018/046/047/057. Rule §5.4.3 and independent §2.2.5 / §2.2.22 reports.
 #include "application/ClientSession.h"
 #include "presentation/ClientViewModel.h"
 #include "protocol/BasicCodec.h"
 #include <QCoreApplication>
 #include <QMetaProperty>
+#include <QStringList>
 #include <QVariantMap>
 #include <array>
 #include <cstdint>
@@ -21,6 +22,12 @@ using Values = std::array<QString, 8>;
 constexpr auto full = "080410031801200028013002382d400f";
 const Values reported{u"4 级"_s, u"3 · 已到达对应位姿"_s, u"1 · 已放入"_s, u"0 · 未平移"_s,
                       u"1 · 已旋转"_s, u"2 · 正在装配四级"_s, u"45 秒"_s, u"15 秒"_s};
+// Target levels 1–4. No identity and no known success are different panel states.
+const QStringList unavailable{u"—"_s, u"—"_s, u"—"_s, u"—"_s};
+const QStringList unknown{u"无前置"_s, u"未知"_s, u"未知"_s, u"未知"_s};
+const QStringList afterOne{u"无前置"_s, u"已满足"_s, u"未达到"_s, u"未达到"_s};
+const QStringList afterTwo{u"无前置"_s, u"已满足"_s, u"已满足"_s, u"未达到"_s};
+const QStringList allMet{u"无前置"_s, u"已满足"_s, u"已满足"_s, u"已满足"_s};
 
 void require(bool ok, const char *reason)
 {
@@ -42,12 +49,17 @@ public:
         send(data, age);
     }
 
-    bool core(const QByteArray &hex, qint64 age = 0)
+    bool packet(const QString &topic, const QByteArray &hex, qint64 age = 0)
     {
-        const auto result = protocol::decode(u"TechCoreMotionStateSync"_s, QByteArray::fromHex(hex));
+        const auto result = protocol::decode(topic, QByteArray::fromHex(hex));
         if (result.message) send(*result.message, age);
         else emit diagnosticReceived(result.error);
         return result.message.has_value();
+    }
+
+    bool core(const QByteArray &hex, qint64 age = 0)
+    {
+        return packet(u"TechCoreMotionStateSync"_s, hex, age);
     }
 };
 
@@ -74,9 +86,13 @@ struct Station {
         require(actual.size() == expected.size(), "wrong core panel visibility or unexpected fields");
         for (auto it = expected.cbegin(); it != expected.cend(); ++it) {
             const auto value = actual.value(it.key());
-            if (value.metaType() != it.value().metaType() || value != it.value())
+            if (value.metaType() != it.value().metaType() || value != it.value()) {
+                const auto describe = [](const QVariant &v) {
+                    return v.typeId() == QMetaType::QStringList ? v.toStringList().join(u", "_s) : v.toString();
+                };
                 throw std::runtime_error(u"wrong %1, expected %2, got %3"_s
-                                         .arg(it.key(), it.value().toString(), value.toString()).toStdString());
+                                         .arg(it.key(), describe(it.value()), describe(value)).toStdString());
+            }
         }
         require(changes == int(previous != expected) && (!changes || notified == expected),
                 "missing, premature or redundant core notification");
@@ -84,16 +100,19 @@ struct Station {
         changes = 0;
     }
 
-    void reading(const QString &state = u"未收到"_s, const Values &values = {}, const QString &timeLimit = u"—"_s)
+    void reading(const QString &state = u"未收到"_s, const Values &values = {}, const QString &timeLimit = u"—"_s,
+                 const QStringList &prerequisites = unknown)
     {
         static const Values keys{u"difficulty"_s, u"position"_s, u"putin"_s, u"move"_s,
                                   u"rotate"_s, u"enemy"_s, u"total"_s, u"step"_s};
         QVariantMap expected{{u"freshness"_s, state}, {u"attention"_s, state != u"未收到"_s && state != u"已收到"_s},
-                             {u"timeLimit"_s, timeLimit}};
+                             {u"timeLimit"_s, timeLimit}, {u"prerequisites"_s, prerequisites}};
         for (std::size_t i = 0; i < keys.size(); ++i)
             expected.insert(keys[i], state == u"已收到"_s ? values[i] : u"—"_s);
         expect(expected);
     }
+
+    void unbound(const QString &state = u"未收到"_s) { reading(state, {}, u"—"_s, unavailable); }
 
     void accept(const QByteArray &hex = full, const Values &values = reported, qint64 age = 0)
     {
@@ -104,10 +123,10 @@ struct Station {
     void bind(int robot)
     {
         session.configureIdentity(robot, {}, OperatorSeat::Heavy);
-        reading();
+        unbound();
         session.start();
         require(source.core(full), "invalid unbound fixture");
-        reading();
+        unbound();
         source.identity(robot);
         reading();
     }
@@ -132,6 +151,7 @@ void visibility()
             game.stage_elapsed_sec = 180;
             s.source.send(game);
             require(s.source.core(full), "invalid exclusion fixture");
+            require(s.source.packet(u"GlobalLogisticsStatus"_s, "1804"), "invalid logistics exclusion fixture");
             s.expect({});
         }
     }
@@ -194,17 +214,102 @@ void independentTopics()
     LogisticsData logistics;
     logistics.tech_level = 2;
     s.source.send(logistics);
+    s.reading(u"已收到"_s, reported, u"—"_s, afterTwo);
     s.source.send(EventData{14, {}});
     s.source.send(EventData{15, "8"});
-    s.reading(u"已收到"_s, reported);
+    s.reading(u"已收到"_s, reported, u"—"_s, afterTwo);
     require(state.techCoreMotionState.receivedAtMs == at, "unrelated topic renewed core data");
     const auto events = s.view.eventHistorySummary();
     const auto level = s.view.logisticsSummary();
-    s.accept();
+    require(s.source.core(full), "invalid repeat report");
+    s.reading(u"已收到"_s, reported, u"—"_s, afterTwo);
     require(state.receivedHeavyBufferEntry && state.lastAssemblyResult == AssemblyResult::BufferExpired
             && state.logistics.value && state.logistics.value->tech_level == 2
             && s.view.eventHistorySummary() == events && s.view.logisticsSummary() == level,
             "core changed buffer, assembly result or highest achieved level");
+}
+
+void assemblyPrerequisites(int id)
+{
+    Station s;
+    s.bind(id);
+    ClientViewModel official(s.session, RunMode::Official, {}, {});
+    ClientViewModel preview(s.session, RunMode::Preview, {}, {});
+    const auto topic = u"GlobalLogisticsStatus"_s;
+    const auto &sample = s.session.basicState().logistics;
+    const auto report = [&](const char *hex, const QStringList &expected, qint64 age = 0) {
+        require(s.source.packet(topic, hex, age), "invalid logistics fixture");
+        s.reading(u"未收到"_s, {}, u"—"_s, expected);
+        require(official.techCoreReading() == s.view.techCoreReading() && preview.techCoreReading().isEmpty(),
+                "incorrect prerequisite display mode");
+    };
+
+    // No clock or core. A level 4 success changes the raw value but not the four prerequisites.
+    report("1801", afterOne);
+    report("1802", afterTwo);
+    report("1803", allMet);
+    report("1804", allMet);
+    require(sample.value && sample.value->tech_level == 4 && !s.session.requestBusinessAction(),
+            "fourth success was lost or granted permission");
+    report("1801", afterOne, 500);
+    const auto at = sample.receivedAtMs;
+    for (auto bad : {"1a001804", "188080808010", "18031880"}) {
+        emit s.source.diagnosticReceived({});
+        require(!s.source.packet(topic, bad) && !s.session.diagnostic().isEmpty()
+                && sample.value && sample.value->tech_level == 1 && sample.receivedAtMs == at,
+                "bad logistics changed the previous success or lost its diagnostic");
+        s.reading(u"未收到"_s, {}, u"—"_s, afterOne);
+    }
+    for (auto invalid : {"", "0801", "1800", "1805", "18ffffffff0f"}) {
+        report(invalid, unknown);
+        report("1802", afterTwo);
+    }
+    s.source.identity(id, 3000);
+    s.unbound(u"身份已过期"_s);
+    s.source.identity(id);
+    s.reading(u"未收到"_s, {}, u"—"_s, afterTwo);
+    s.source.identity(102 - id);
+    s.unbound(u"身份不符"_s);
+    s.source.identity(id);
+    s.reading();
+
+    GameData game;
+    game.current_round = 1;
+    game.current_stage = 4;
+    game.stage_elapsed_sec = 59;
+    s.source.send(game);
+    s.reading(u"未收到"_s, {}, u"1 级"_s);
+    require(s.source.core(full), "invalid core fixture");
+    s.reading(u"已收到"_s, reported, u"1 级"_s);
+    require(s.source.packet(topic, "1802"), "invalid success fixture");
+    s.reading(u"已收到"_s, reported, u"1 级"_s, afterTwo);
+    require(s.source.packet(topic, "1802", 3000), "invalid expired fixture");
+    s.reading(u"已收到"_s, reported, u"1 级"_s);
+    require(s.source.packet(topic, "1803"), "invalid restored success");
+    s.reading(u"已收到"_s, reported, u"1 级"_s, allMet);
+    s.source.send(game, 1000);
+    s.reading(u"已收到"_s, reported, u"—"_s, allMet);
+    require(s.source.core(full, 3000), "invalid expired core fixture");
+    s.reading(u"已过期"_s, {}, u"—"_s, allMet);
+
+    for (int round : {2, 1}) {
+        GameData next;
+        next.current_round = round;
+        s.source.send(next);
+        s.reading();
+        report("1801", afterOne);
+    }
+    s.source.link(ConnectionState::RetryWaiting);
+    s.unbound();
+    s.source.link(ConnectionState::Connected);
+    s.source.identity(id);
+    s.reading();
+    report("1803", allMet);
+    s.session.stop();
+    s.unbound();
+    s.session.start();
+    s.source.identity(id);
+    s.reading();
 }
 
 void assemblyTime(int id)
@@ -261,25 +366,25 @@ void assemblyTime(int id)
     s.source.send(game);
     s.reading(u"未收到"_s, {}, u"1 级"_s);
     s.source.identity(std::nullopt);
-    s.reading(u"缺少编号"_s);
+    s.unbound(u"缺少编号"_s);
     s.source.identity(102 - id);
-    s.reading(u"身份不符"_s);
+    s.unbound(u"身份不符"_s);
     s.source.identity(id);
     s.reading(u"未收到"_s, {}, u"1 级"_s);
     s.source.identity(id, 3000);
-    s.reading(u"身份已过期"_s);
+    s.unbound(u"身份已过期"_s);
     s.source.identity(id);
     s.reading(u"未收到"_s, {}, u"1 级"_s);
     s.source.link(ConnectionState::RetryWaiting);
-    s.reading();
+    s.unbound();
     s.source.link(ConnectionState::Connected);
     game.stage_elapsed_sec = 60;
     s.source.send(game);
-    s.reading();
+    s.unbound();
     s.source.identity(id);
     s.reading(u"未收到"_s, {}, u"2 级"_s);
     s.session.stop();
-    s.reading();
+    s.unbound();
 }
 
 void lifecycle(int id)
@@ -310,27 +415,27 @@ void lifecycle(int id)
     }
     s.accept();
     s.source.identity(std::nullopt);
-    s.reading(u"缺少编号"_s);
+    s.unbound(u"缺少编号"_s);
     s.source.identity(102 - id);
     require(s.source.core(full), "invalid mismatched fixture");
-    s.reading(u"身份不符"_s);
+    s.unbound(u"身份不符"_s);
     s.source.identity(id);
     s.reading();
     s.accept();
     s.source.identity(id, 3000);
-    s.reading(u"身份已过期"_s);
+    s.unbound(u"身份已过期"_s);
     s.source.identity(id);
     s.reading();
     s.accept();
     s.source.link(ConnectionState::RetryWaiting);
-    s.reading();
+    s.unbound();
     s.source.link(ConnectionState::Connected);
     require(s.source.core(full), "invalid reconnect fixture");
     s.source.identity(id);
     s.reading();
     s.accept();
     s.session.stop();
-    s.reading();
+    s.unbound();
     s.session.configureIdentity(id, {}, OperatorSeat::Unspecified);
     s.expect({});
     modes();
@@ -348,6 +453,7 @@ int main(int argc, char **argv)
         reports();
         independentTopics();
         for (int id : {1, 101}) {
+            assemblyPrerequisites(id);
             assemblyTime(id);
             lifecycle(id);
         }

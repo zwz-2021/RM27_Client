@@ -203,7 +203,7 @@ std::optional<unsigned> ClientSession::assemblyDifficultyTimeLimit() const
     return domain::assemblyDifficultyTimeLimit(freshGameForIdentity());
 }
 
-std::optional<domain::AssemblyPrerequisite> ClientSession::assemblyPrerequisite(std::uint32_t targetDifficulty) const
+std::optional<ClientSession::AssemblyPrerequisites> ClientSession::assemblyPrerequisites() const
 {
     if (!active_ || connectionState_ != domain::ConnectionState::Connected
         || !domain::isHeavySeat(seat_, robotId_)) return std::nullopt;
@@ -211,7 +211,19 @@ std::optional<domain::AssemblyPrerequisite> ClientSession::assemblyPrerequisite(
     // Use the same instant for identity and logistics, even before the next timer tick.
     const auto now = receiveClock_.elapsed();
     if (!freshIdentity(basicState_.robotStatic, robotId_, now)) return std::nullopt;
-    return domain::assemblyPrerequisite(targetDifficulty, freshSample(basicState_.logistics, now, slowSampleMs));
+    const auto *logistics = freshSample(basicState_.logistics, now, slowSampleMs);
+    AssemblyPrerequisites levels;
+    for (std::uint32_t i = 0; i < levels.size(); ++i)
+        levels[i] = domain::assemblyPrerequisite(i + 1, logistics);
+    return levels;
+}
+
+std::optional<domain::AssemblyPrerequisite> ClientSession::assemblyPrerequisite(std::uint32_t targetDifficulty) const
+{
+    const auto levels = assemblyPrerequisites();
+    if (!levels) return std::nullopt;
+    if (targetDifficulty < 1 || targetDifficulty > levels->size()) return domain::AssemblyPrerequisite::Unknown;
+    return (*levels)[targetDifficulty - 1];
 }
 
 std::optional<unsigned> ClientSession::dartOpportunitiesGenerated() const

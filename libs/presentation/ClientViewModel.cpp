@@ -39,6 +39,25 @@ const QString missing = QStringLiteral("—");
 const QStringList shooterNames{QStringLiteral("未知值 0"), QStringLiteral("冷却优先"), QStringLiteral("爆发优先")};
 const QStringList chassisNames{QStringLiteral("未知值 0"), QStringLiteral("血量优先"), QStringLiteral("功率优先")};
 
+QStringList prerequisiteLabels(const application::ClientSession &session)
+{
+    // Read all four targets together so an expiry cannot split the row.
+    const auto levels = session.assemblyPrerequisites();
+    if (!levels) return {missing, missing, missing, missing};
+
+    using State = domain::AssemblyPrerequisite;
+    QStringList labels;
+    for (const auto state : *levels) {
+        switch (state) {
+        case State::NotRequired: labels << QStringLiteral("无前置"); break;
+        case State::Met: labels << QStringLiteral("已满足"); break;
+        case State::NotMet: labels << QStringLiteral("未达到"); break;
+        case State::Unknown: labels << QStringLiteral("未知"); break;
+        }
+    }
+    return labels;
+}
+
 template<class T> QString number(const std::optional<T> &value)
 {
     if (!value) return missing;
@@ -964,6 +983,7 @@ void ClientViewModel::refreshTechCoreReading()
         next = {{QStringLiteral("freshness"), issue.isEmpty() ? status(sample) : issue},
                 {QStringLiteral("attention"), !issue.isEmpty() || sample.stale},
                 {QStringLiteral("timeLimit"), timeLimit ? QStringLiteral("%1 级").arg(*timeLimit) : missing},
+                {QStringLiteral("prerequisites"), prerequisiteLabels(session_)},
                 {QStringLiteral("difficulty"), raw ? reportedName(raw->maximum_difficulty_level, difficulties) : missing},
                 {QStringLiteral("position"), raw ? reportedName(raw->basic_state, positions) : missing},
                 {QStringLiteral("putin"), raw ? reportedName(raw->putin_state, putin) : missing},
