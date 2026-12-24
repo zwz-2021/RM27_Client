@@ -203,7 +203,7 @@ std::optional<unsigned> ClientSession::assemblyDifficultyTimeLimit() const
     return domain::assemblyDifficultyTimeLimit(freshGameForIdentity());
 }
 
-std::optional<ClientSession::AssemblyPrerequisites> ClientSession::assemblyPrerequisites() const
+std::optional<ClientSession::AssemblyProgress> ClientSession::assemblyProgress() const
 {
     if (!active_ || connectionState_ != domain::ConnectionState::Connected
         || !domain::isHeavySeat(seat_, robotId_)) return std::nullopt;
@@ -212,10 +212,18 @@ std::optional<ClientSession::AssemblyPrerequisites> ClientSession::assemblyPrere
     const auto now = receiveClock_.elapsed();
     if (!freshIdentity(basicState_.robotStatic, robotId_, now)) return std::nullopt;
     const auto *logistics = freshSample(basicState_.logistics, now, slowSampleMs);
-    AssemblyPrerequisites levels;
-    for (std::uint32_t i = 0; i < levels.size(); ++i)
-        levels[i] = domain::assemblyPrerequisite(i + 1, logistics);
-    return levels;
+    AssemblyProgress progress{};
+    for (std::uint32_t i = 0; i < progress.prerequisites.size(); ++i)
+        progress.prerequisites[i] = domain::assemblyPrerequisite(i + 1, logistics);
+    progress.levelFourCompletion = domain::assemblyLevelFourCompletion(logistics);
+    return progress;
+}
+
+std::optional<ClientSession::AssemblyPrerequisites> ClientSession::assemblyPrerequisites() const
+{
+    const auto progress = assemblyProgress();
+    if (!progress) return std::nullopt;
+    return progress->prerequisites;
 }
 
 std::optional<domain::AssemblyPrerequisite> ClientSession::assemblyPrerequisite(std::uint32_t targetDifficulty) const

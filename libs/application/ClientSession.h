@@ -44,8 +44,13 @@ public:
     bool receivesDartStatus() const { return domain::receivesDartStatus(seat_, robotId_); }
     // Rules table 5-11 only. Never use this limit to authorize an assembly.
     std::optional<unsigned> assemblyDifficultyTimeLimit() const;
-    // No reading outside a live heavy identity. Missing success data is Unknown for levels 2-4.
+    // A live heavy identity can have unknown success data. No other seat gets a reading.
     using AssemblyPrerequisites = std::array<domain::AssemblyPrerequisite, 4>;
+    struct AssemblyProgress {
+        AssemblyPrerequisites prerequisites;
+        domain::AssemblyLevelFourCompletion levelFourCompletion;
+    };
+    std::optional<AssemblyProgress> assemblyProgress() const;
     std::optional<AssemblyPrerequisites> assemblyPrerequisites() const;
     std::optional<domain::AssemblyPrerequisite> assemblyPrerequisite(std::uint32_t targetDifficulty) const;
     std::optional<unsigned> dartOpportunitiesGenerated() const;
