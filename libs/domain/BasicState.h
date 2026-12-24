@@ -55,6 +55,7 @@ struct BasicState {
     BasicSample<RobotInjuryData> robotInjury;
     BasicSample<RobotRespawnData> robotRespawn;
     BasicSample<GlobalSpecialMechanismData> globalSpecialMechanism;
+    BasicSample<TechCoreMotionStateSync> techCoreMotionState;
     BasicSample<RobotPerformanceSelectionSync> performanceSelection;
     BasicSample<SentryStatusSync> sentryStatus;
     SentryResultReadings sentryResults;
@@ -74,9 +75,13 @@ struct BasicState {
     std::optional<RuneSize> lastActivatedRune;
     std::optional<LargeRuneResult> lastLargeRuneResult;
 
-    bool clearCommanderReadings()
+    // These seat-specific reports have neither a robot ID nor a round number.
+    bool clearSeatReadings()
     {
-        bool changed = sentryStatus.clear();
+        bool changed = techCoreMotionState.clear();
+        changed |= performanceSelection.clear();
+        changed |= rune.clear();
+        changed |= sentryStatus.clear();
         changed |= sentryResults.clear();
         changed |= dartStatus.clear();
         return changed;

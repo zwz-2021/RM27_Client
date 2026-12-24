@@ -17,6 +17,18 @@ inline bool receivesPerformanceSelection(OperatorSeat seat, int robotId)
     return isInfantryFieldSeat(seat, robotId);
 }
 
+// Heavy-seat eligibility says nothing about assembly permission or phase.
+inline bool isHeavySeat(OperatorSeat seat, int robotId)
+{
+    const auto identity = identifyRobot(static_cast<std::uint32_t>(robotId));
+    return seat == OperatorSeat::Heavy && identity && identity->role == RobotRole::Heavy;
+}
+
+inline bool receivesTechCoreMotionState(OperatorSeat seat, int robotId)
+{
+    return isHeavySeat(seat, robotId);
+}
+
 // P-007: the local commander connects as the aerial seat even if it is not fielded.
 inline bool isCommanderSeat(OperatorSeat seat, int robotId)
 {

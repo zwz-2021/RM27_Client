@@ -47,6 +47,16 @@ bool refreshRune(domain::BasicState &state, qint64 elapsed)
     return changed || sample.value->phase() != phase;
 }
 
+bool refreshSeatReadings(domain::BasicState &state, qint64 elapsed)
+{
+    bool changed = refreshRune(state, elapsed);
+    changed |= refreshAge(state.techCoreMotionState, elapsed, slowSampleMs);
+    changed |= refreshAge(state.performanceSelection, elapsed, slowSampleMs);
+    changed |= refreshAge(state.sentryStatus, elapsed, slowSampleMs);
+    changed |= refreshAge(state.dartStatus, elapsed, slowSampleMs);
+    return changed;
+}
+
 }
 
 ClientSession::ClientSession(IDataSource &source, QObject *parent)
@@ -186,9 +196,7 @@ std::optional<unsigned> ClientSession::dartOpportunitiesGenerated() const
 HeavyControlState ClientSession::heavyControlState() const
 {
     using State = HeavyControlState;
-    const auto configured = domain::identifyRobot(static_cast<std::uint32_t>(robotId_));
-    if (seat_ != domain::OperatorSeat::Heavy || !configured || configured->role != domain::RobotRole::Heavy)
-        return State::SeatDenied;
+    if (!domain::isHeavySeat(seat_, robotId_)) return State::SeatDenied;
     if (!active_) return State::Stopped;
     if (connectionState_ != domain::ConnectionState::Connected) return State::WaitingForConnection;
 
@@ -258,22 +266,13 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
     const auto now = elapsed - ageMs;
     const auto &identity = basicState_.robotStatic;
     const bool identityReady = freshIdentity(identity, robotId_, elapsed);
-    auto &selection = basicState_.performanceSelection;
-    auto &sentry = basicState_.sentryStatus;
     auto &results = basicState_.sentryResults;
-    auto &dart = basicState_.dartStatus;
     auto &rune = basicState_.rune;
-    bool readingsChanged = identityReady ? refreshRune(basicState_, elapsed) : rune.clear();
-    readingsChanged |= identityReady ? refreshAge(selection, elapsed, slowSampleMs) : selection.clear();
-    if (identityReady) {
-        readingsChanged |= refreshAge(sentry, elapsed, slowSampleMs);
-        readingsChanged |= refreshAge(dart, elapsed, slowSampleMs);
-    } else {
-        readingsChanged |= basicState_.clearCommanderReadings();
-    }
-    // A queued message can detect the expired commander identity before the
-    // timer. Report that reason in the same update that drops the readings.
-    if (!identityReady && domain::isCommanderSeat(seat_, robotId_))
+    bool readingsChanged = identityReady ? refreshSeatReadings(basicState_, elapsed)
+                                         : basicState_.clearSeatReadings();
+    // A queued message can detect the expired identity before the timer.
+    // Report that reason in the same update that drops the readings.
+    if (!identityReady && (domain::isCommanderSeat(seat_, robotId_) || domain::isHeavySeat(seat_, robotId_)))
         readingsChanged |= refreshAge(basicState_.robotStatic, elapsed, slowSampleMs);
 
     // These 1 Hz reports carry no owner. Replace the entire reading, even for
@@ -283,12 +282,14 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
         if (accepted) reading = {report, ageMs >= slowSampleMs, now};
         if ((accepted || readingsChanged) && generation == dataGeneration_) emit basicStateChanged();
     };
+    if (const auto *sample = std::get_if<domain::TechCoreMotionStateSync>(&message))
+        return acceptSeatSample(basicState_.techCoreMotionState, *sample, receivesTechCoreMotionState());
     if (const auto *sample = std::get_if<domain::RobotPerformanceSelectionSync>(&message))
-        return acceptSeatSample(selection, *sample, receivesPerformanceSelection());
+        return acceptSeatSample(basicState_.performanceSelection, *sample, receivesPerformanceSelection());
     if (const auto *sample = std::get_if<domain::SentryStatusSync>(&message))
-        return acceptSeatSample(sentry, *sample, receivesSentryStatus());
+        return acceptSeatSample(basicState_.sentryStatus, *sample, receivesSentryStatus());
     if (const auto *sample = std::get_if<domain::DartSelectTargetStatusSync>(&message))
-        return acceptSeatSample(dart, *sample, receivesDartStatus());
+        return acceptSeatSample(basicState_.dartStatus, *sample, receivesDartStatus());
     if (const auto *result = std::get_if<domain::SentryCtrlResult>(&message)) {
         const bool accepted = identityReady && receivesSentryCtrlResult();
         // Silence is normal after a trigger. Do not refresh the posture or
@@ -342,9 +343,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
                 if (lastKnownRound_ && lastKnownRound_ != data.current_round) {
                     roundChanged = true;
                     heavyControlInput_.clear();
-                    selection = {};
-                    basicState_.clearCommanderReadings();
-                    rune = {};
+                    basicState_.clearSeatReadings();
                     basicState_.globalSpecialMechanism = {};
                     basicState_.clearEvents();
                     basicState_.robotInjury = {};
@@ -363,9 +362,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
             // matching static identity in this session, never infer identity from HP.
             if (data.robot_id != static_cast<std::uint32_t>(robotId_)) {
                 heavyControlInput_.clear();
-                selection = {};
-                basicState_.clearCommanderReadings();
-                rune = {};
+                basicState_.clearSeatReadings();
                 identityRejected_ = true;
                 rejectedRobotId_ = data.robot_id;
                 basicState_.units = {};
@@ -393,9 +390,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
                 heavyControlInput_.revalidate();
                 if (generation != dataGeneration_) return;
                 if (identity.stale) {
-                    selection = {};
-                    basicState_.clearCommanderReadings();
-                    rune = {};
+                    basicState_.clearSeatReadings();
                 }
                 if (diagnostic_.startsWith(QStringLiteral("静态身份"))) setDiagnostic({});
             }
@@ -494,14 +489,9 @@ void ClientSession::refreshFreshness()
     refresh(basicState_.robotInjury, slowSampleMs);
     refresh(basicState_.robotRespawn, slowSampleMs);
     if (basicState_.robotStatic.stale) {
-        changed |= basicState_.performanceSelection.clear();
-        changed |= basicState_.clearCommanderReadings();
-        changed |= basicState_.rune.clear();
+        changed |= basicState_.clearSeatReadings();
     } else {
-        changed |= refreshRune(basicState_, now);
-        refresh(basicState_.performanceSelection, slowSampleMs);
-        refresh(basicState_.sentryStatus, slowSampleMs);
-        refresh(basicState_.dartStatus, slowSampleMs);
+        changed |= refreshSeatReadings(basicState_, now);
     }
     if (changed) emit basicStateChanged();
 }

@@ -35,6 +35,7 @@ public:
     std::optional<std::uint32_t> rejectedRobotId() const { return rejectedRobotId_; }
     int robotId() const { return robotId_; }
     domain::OperatorSeat seat() const { return seat_; }
+    bool receivesTechCoreMotionState() const { return domain::receivesTechCoreMotionState(seat_, robotId_); }
     bool receivesPerformanceSelection() const { return domain::receivesPerformanceSelection(seat_, robotId_); }
     bool receivesSentryStatus() const { return domain::receivesSentryStatus(seat_, robotId_); }
     bool receivesSentryCtrlResult() const { return domain::receivesSentryCtrlResult(seat_, robotId_); }
