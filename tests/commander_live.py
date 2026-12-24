@@ -1,5 +1,7 @@
-"""Shared Edge, simulator and two-commander fixture for periodic and triggered messages."""
+"""Edge, the simulator, and a pair of read-only Qt seats on an isolated broker."""
 from contextlib import AsyncExitStack
+from dataclasses import dataclass
+from functools import partial
 import json
 from urllib.parse import urlsplit
 import uuid
@@ -17,25 +19,41 @@ from check_udp_receive import exclusive_udp, open_window
 from static_limits import check_closed
 
 
+@dataclass(frozen=True)
+class ReadOnlyPair:
+    robots: tuple[int, int]
+    seat: str
+    label: str
+    identity: str
+    topics: set[str]
+
+    async def capture(self, window, name):
+        await window.action("capture" + self.seat.capitalize())
+        (window.evidence / (self.seat + ".png")).rename(window.evidence / (name + ".png"))
+
+
 ROBOTS = (6, 106)
+COMMANDERS = ReadOnlyPair(ROBOTS, "commander", "指挥", "空中", COMMANDER_TOPICS)
+capture_commander = COMMANDERS.capture
 
 
 class SentryTrace(SentryLog):
     def _record(self, row, session, packet):
         if row["kind"] == "client-publish" and row["topic"] in (
-                POSTURE, "SentryCtrlResult", "DartSelectTargetStatusSync", STATIC, "GameStatus"):
+                POSTURE, "SentryCtrlResult", "DartSelectTargetStatusSync", "TechCoreMotionStateSync",
+                STATIC, "GameStatus"):
             row["hex"] = packet.payload.data.hex()
         super()._record(row, session, packet)
 
 
-def check_sessions(rows, robot, topic):
+def check_sessions(rows, robot, topic, topics=COMMANDER_TOPICS):
     packets = [r for r in rows if r["clientId"] == str(robot)]
     starts = [i for i, r in enumerate(packets) if r["kind"] == "connect"]
     require(len(starts) == 2 and starts[0] == 0, f"{robot}: unexpected connections {starts}")
     confirmed = 0
     for first, last in zip(starts, [starts[1], len(packets)]):
         connection = packets[first:last]
-        check_connection(connection, str(robot), COMMANDER_TOPICS)
+        check_connection(connection, str(robot), topics)
         # AMQTT can forward a QoS 0 submission at QoS 1. Attribute the ACK
         # to this connection only, even when the packet ID is reused.
         pending = {}
@@ -53,12 +71,8 @@ def check_sessions(rows, robot, topic):
     return confirmed
 
 
-async def capture_commander(window, name):
-    await window.action("captureCommander")
-    (window.evidence / "commander.png").rename(window.evidence / (name + ".png"))
-
-
-async def run_commanders(folder, configuration, *, topic, exercise, panel, check):
+async def run_readonly(folder, configuration, *, pair, topic, exercise, panel, check):
+    robots = pair.robots
     broker = Broker({"listeners": {"default": {"type": "tcp", "bind": "127.0.0.1:0"}},
                      "plugins": {"amqtt.plugins.authentication.AnonymousAuthPlugin": {"allow_anonymous": True},
                                  f"{__name__}.SentryTrace": {}}})
@@ -71,21 +85,21 @@ async def run_commanders(folder, configuration, *, topic, exercise, panel, check
         services.push_async_callback(broker.shutdown)
         port = broker._servers["default"].instance.sockets[0].getsockname()[1]
         url, _, state = await services.enter_async_context(console_service(port))
-        submit = await services.enter_async_context(simulator_page(url, folder, ROBOTS[0], True))
-        for robot in ROBOTS:
+        submit = await services.enter_async_context(simulator_page(url, folder, robots[0], True))
+        for robot in robots:
             seat = folder / str(robot)
             seat.mkdir()
-            config = seat / "commander.json"
-            title = "RM27 live commander " + uuid.uuid4().hex
+            config = seat / (pair.seat + ".json")
+            title = f"RM27 live {pair.seat} " + uuid.uuid4().hex
             with exclusive_udp(0) as reservation:
                 ports[robot] = reservation.getsockname()[1]
-            dump(config, {"mode": "simulation", "seat": "commander",
+            dump(config, {"mode": "simulation", "seat": pair.seat,
                           "window": {"title": title, "width": 1440, "height": 1440},
                           "mqtt": {"host": "127.0.0.1", "port": port, "robotId": robot},
                           "video": {"bindAddress": "127.0.0.1", "port": ports[robot]}})
             originals[config] = config.read_bytes()
             window = windows[robot] = await services.enter_async_context(open_window(config, title, configuration))
-            await window.observe("ready", connectionValue="^订阅就绪$", seatLabel="^本地席位 · 指挥（只读）$")
+            await window.observe("ready", connectionValue="^订阅就绪$", seatLabel=f"^本地席位 · {pair.label}（只读）$")
         await exercise(submit, state, windows, broker, rows, steps)
         for window in windows.values():
             await window.action("stopButton")
@@ -100,10 +114,13 @@ async def run_commanders(folder, configuration, *, topic, exercise, panel, check
     result = dict(configuration=configuration, closedTcp=[port, urlsplit(url).port], closedUdp=ports,
                   closedQt=[json.loads((w.evidence / "closed.json").read_text(encoding="utf-8"))["productPid"]
                             for w in windows.values()])
-    check(rows, steps, result, robots=ROBOTS)
+    check(rows, steps, result, robots=robots)
     senders = {r["clientId"] for r in rows if r["kind"] == "client-publish"}
     require(senders == {r["clientId"] for r in publications(rows, topic)}, f"unexpected publishers {senders}")
-    result["confirmed"] = {str(robot): check_sessions(rows, robot, topic) for robot in ROBOTS}
+    result["confirmed"] = {str(robot): check_sessions(rows, robot, topic, pair.topics) for robot in robots}
     result["switchObservations"] = sum(len(views) for s in steps for views in s.get("transition", {}).values())
-    return dict(result, passed=True, steps=len(steps), subscriptions=len(COMMANDER_TOPICS),
+    return dict(result, passed=True, steps=len(steps), subscriptions=len(pair.topics),
                 qtConnections=4, clientBusinessPublishes=0)
+
+
+run_commanders = partial(run_readonly, pair=COMMANDERS)

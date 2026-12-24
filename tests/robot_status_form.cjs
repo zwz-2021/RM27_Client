@@ -114,6 +114,7 @@ async function operateRune(page, values, capture) {
 async function operateForm(page, form, capture, values, mode) {
     if (form === "rune-live") return require("./rune_live_form.cjs")(page, values, capture);
     if (form === "performance-live") return require("./performance_live_form.cjs")(page, values, capture);
+    if (form === "techCore-live") return require("./tech_core_motion_state_live_form.cjs")(page, values, capture);
     if (form === "dart-live") return require("./dart_status_live_form.cjs")(page, values, capture);
     if (form === "sentry-live") return require("./sentry_status_live_form.cjs")(page, values, capture);
     if (form === "sentry-ctrl-live") return require("./sentry_ctrl_result_live_form.cjs")(page, values, capture);

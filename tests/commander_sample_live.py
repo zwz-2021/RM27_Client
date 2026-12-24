@@ -1,25 +1,28 @@
-"""Shared browser actions, hand-written bytes and real commander readouts at 1 Hz."""
+"""Shared browser actions, hand-written bytes and real seat readouts at 1 Hz."""
 import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from functools import partial
 from time import monotonic
 
 from check_mqtt_receive import require
 from check_rune_live import publications
-from commander_live import ROBOTS, capture_commander
+from commander_live import COMMANDERS, ReadOnlyPair
 from seat_sample_live import inspect_wire
 from simulator_publications import wait_for
 from static_limits import STATIC, static_fields
 
 
 @dataclass(frozen=True)
-class CommanderPanel:
+class PeriodicPanel:
+    pair: ReadOnlyPair
     name: str
     topic: str
     fields: tuple[str, ...]
     text: dict[str, tuple[str, ...]]
     observe: Callable[..., Awaitable[dict]]
+    state_key: str = ""
 
     @property
     def empty(self):
@@ -33,7 +36,7 @@ class CommanderPanel:
     async def expiry(self, window, rows, step, previous, check_other):
         # Observe the change while the 5 Hz game and 1 Hz identity continue.
         # The window read has nonzero latency. Record both ends, relative to
-        # the last broker delivery to this specific commander.
+        # the last broker delivery to this specific seat.
         last = publications(rows, self.topic, step["robot"])[-1]
         samples = step["expiry"] = []
         async with asyncio.timeout(7):
@@ -77,7 +80,7 @@ class CommanderPanel:
             status = "已过期"
         values = self.text[step["wire"]] if status == "已收到" else self.empty
         await self.observe(window, step["name"], values, status,
-                           identityValue=f"^ID {robot} · 空中$" if active else "^—$",
+                           identityValue=f"^ID {robot} · {self.pair.identity}$" if active else "^—$",
                            gameSummary=rf"^局号 {step['round']} / 3\s")
 
     def first_delivery(self, rows, step):
@@ -113,7 +116,7 @@ class CommanderPanel:
                 if status == "已收到":
                     allowed = [self.text[s["wire"]] for s in (previous, step)
                                if s["robot"] == robot and s["wire"] is not None and game == f"局号 {s['round']} / 3"]
-                    require(identity == f"ID {robot} · 空中" and values in allowed, f"{robot}: wrong seat or round {view}")
+                    require(identity == f"ID {robot} · {self.pair.identity}" and values in allowed, f"{robot}: wrong seat or round {view}")
                 else:
                     require(values == self.empty, f"{robot}: unbound values {view}")
                 await asyncio.sleep(.05)
@@ -135,20 +138,22 @@ class CommanderPanel:
         require(all(readings.values()), f"missing transition observations at {step['name']}")
 
     def steps(self, submit, state, windows, broker, rows, steps):
-        selected, current = ROBOTS[0], 1
-        samples = dict.fromkeys(ROBOTS)
+        robots = self.pair.robots
+        key = self.state_key or self.name + "Status"
+        selected, current = robots[0], 1
+        samples = dict.fromkeys(robots)
 
         async def run(name, report=None, *, robot=None, next_round=False, expire=False, reconnect=False, count=1,
-                      check_other=None):
+                      check_other=None, inspect_action="inspect"):
             nonlocal selected, current
             before = len(rows)
             print(f"Checking {name}", flush=True)
-            action = "inspect"
+            action = inspect_action
             if robot is not None:
                 selected = robot
             if next_round:
                 current += 1
-                samples.update(dict.fromkeys(ROBOTS))
+                samples.update(dict.fromkeys(robots))
             if report is not None or expire or reconnect:
                 action = "save" if report is not None else "clear"
                 samples[selected] = report
@@ -163,23 +168,26 @@ class CommanderPanel:
                 form = dict(action=action, step=name, robot=selected, round=current, sample=sample)
                 await submit(self.name + "-live", form)
                 web = await state()
-                saved = web[self.name + "StatusSample"]
+                saved = web[key + "Sample"]
                 require((web["currentRobotId"], web["gameStatus"]["current_round"], saved, web["mqttConnected"])
                         == (selected, current, sample, True)
                         and all(type(saved[k]) is type(v) for k, v in (sample or {}).items()),
                         f"wrong HTTP state at {name}")
-                step.update(settled=len(rows), saved=saved, generation=web[self.name + "StatusGeneration"])
+                step.update(settled=len(rows), saved=saved, generation=web[key + "Generation"])
                 window = windows[selected]
                 if reconnect:
                     await self.disconnect(window, broker, rows, step, steps[-2]["wire"])
                 async with asyncio.TaskGroup() as group:
-                    group.create_task(inspect_wire(rows, step, count, self.topic, ROBOTS))
+                    group.create_task(inspect_wire(rows, step, count, self.topic, robots))
                     if expire:
                         group.create_task(self.expiry(window, rows, step, steps[-2]["wire"], check_other))
             async with asyncio.TaskGroup() as group:
                 for seat, client in windows.items():
                     group.create_task(self.read_window(client, seat, step, expire))
-            await capture_commander(window, name)
+            await self.pair.capture(window, name)
             return step
 
         return run
+
+
+CommanderPanel = partial(PeriodicPanel, COMMANDERS)
