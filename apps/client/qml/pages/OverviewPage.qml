@@ -162,6 +162,14 @@ ScrollView {
     Loader {
       Layout.fillWidth: true
       Layout.minimumWidth: 0
+      active: root.viewModel.techCoreReading.freshness !== undefined
+      visible: active
+      sourceComponent: TechCorePanel { reading: root.viewModel.techCoreReading }
+    }
+
+    Loader {
+      Layout.fillWidth: true
+      Layout.minimumWidth: 0
       active: root.viewModel.runeReading.freshness !== undefined
       visible: active
       sourceComponent: RunePanel { reading: root.viewModel.runeReading }

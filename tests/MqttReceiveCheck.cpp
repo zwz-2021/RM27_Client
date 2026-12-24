@@ -290,6 +290,8 @@ int main(int argc, char **argv)
         row.insert("performanceVisible", panel && panel->isVisible());
         const auto *sentry = window->findChild<QQuickItem *>("sentryPanel");
         row.insert("sentryVisible", sentry && sentry->isVisible());
+        const auto *core = window->findChild<QQuickItem *>("techCorePanel");
+        row.insert("techCoreVisible", core && core->isVisible());
         const auto *dart = window->findChild<QQuickItem *>("dartPanel");
         row.insert("dartVisible", dart && dart->isVisible());
         const auto *results = window->findChild<QQuickItem *>("sentryResultPanel");
@@ -351,6 +353,7 @@ int main(int argc, char **argv)
                 } else if (parts[1] == "show-rune" || parts[1] == "grab-rune"
                            || parts[1] == "show-performance" || parts[1] == "grab-performance"
                            || parts[1] == "show-sentry" || parts[1] == "grab-sentry"
+                           || parts[1] == "show-techCore" || parts[1] == "grab-techCore"
                            || parts[1] == "show-dart" || parts[1] == "grab-dart"
                            || parts[1] == "show-sentryResult" || parts[1] == "grab-sentryResult"
                            || parts[1] == "show-dynamic" || parts[1] == "grab-dynamic") {

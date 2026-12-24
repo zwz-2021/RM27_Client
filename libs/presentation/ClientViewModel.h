@@ -86,6 +86,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString baseEventStatus READ baseEventStatus NOTIFY basicStateChanged)
     Q_PROPERTY(QString baseEventSummary READ baseEventSummary NOTIFY basicStateChanged)
     Q_PROPERTY(QVariantMap performanceReading READ performanceReading NOTIFY performanceReadingChanged)
+    Q_PROPERTY(QVariantMap techCoreReading READ techCoreReading NOTIFY techCoreReadingChanged)
     Q_PROPERTY(QVariantMap sentryReading READ sentryReading NOTIFY sentryReadingChanged)
     Q_PROPERTY(QVariantMap dartReading READ dartReading NOTIFY dartReadingChanged)
     Q_PROPERTY(QVariantMap sentryResultReading READ sentryResultReading NOTIFY sentryResultReadingChanged)
@@ -187,6 +188,7 @@ public:
     QString baseEventStatus() const;
     QString baseEventSummary() const;
     QVariantMap performanceReading() const { return performanceReading_; }
+    QVariantMap techCoreReading() const { return techCoreReading_; }
     QVariantMap sentryReading() const { return sentryReading_; }
     QVariantMap dartReading() const { return dartReading_; }
     QVariantMap sentryResultReading() const { return sentryResultReading_; }
@@ -222,6 +224,7 @@ signals:
     void stateChanged();
     void snapshotChanged();
     void performanceReadingChanged();
+    void techCoreReadingChanged();
     void sentryReadingChanged();
     void dartReadingChanged();
     void sentryResultReadingChanged();
@@ -245,7 +248,8 @@ signals:
 private:
     void refreshHeavyControl();
     void refreshPerformanceReading();
-    QString commanderIdentityIssue() const;
+    QString seatIdentityIssue() const;
+    void refreshTechCoreReading();
     void refreshSentryReading();
     void refreshDartReading();
     void refreshSentryResultReading();
@@ -254,6 +258,7 @@ private:
     void refreshSelfCheck();
     application::ClientSession &session_;
     QVariantMap performanceReading_;
+    QVariantMap techCoreReading_;
     QVariantMap sentryReading_;
     QVariantMap dartReading_;
     QVariantMap sentryResultReading_;

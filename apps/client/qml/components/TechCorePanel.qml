@@ -1,0 +1,168 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+Frame {
+  id: root
+  objectName: "techCorePanel"
+  required property var reading
+  padding: 16
+
+  background: Rectangle {
+    color: "#ffffff"
+    radius: 8
+    border.color: "#dde3ec"
+  }
+
+  component ConditionalReading: ColumnLayout {
+    id: item
+    required property string caption
+    required property string key
+    required property string value
+    required property string rule
+    Layout.fillWidth: true
+    Layout.minimumWidth: 0
+    Layout.alignment: Qt.AlignTop
+    spacing: 4
+
+    ReadingValue {
+      caption: item.caption
+      key: item.key
+      value: item.value
+    }
+    Label {
+      Layout.fillWidth: true
+      Layout.minimumWidth: 0
+      objectName: item.key + "Rule"
+      Accessible.id: objectName
+      text: item.rule
+      font.pixelSize: 13
+      color: "#655543"
+      wrapMode: Text.Wrap
+    }
+  }
+
+  ColumnLayout {
+    anchors.fill: parent
+    spacing: 14
+
+    RowLayout {
+      Layout.fillWidth: true
+      Label {
+        Layout.fillWidth: true
+        text: "科技核心运动状态"
+        color: "#17243b"
+        font.pixelSize: 17
+        font.bold: true
+      }
+      Label {
+        objectName: "techCoreFreshness"
+        Accessible.id: objectName
+        text: root.reading.freshness ?? ""
+        color: root.reading.attention ? "#944400" : "#304d70"
+        font.pixelSize: 14
+        leftPadding: 10
+        rightPadding: 10
+        topPadding: 4
+        bottomPadding: 4
+        background: Rectangle {
+          radius: 5
+          color: root.reading.attention ? "#ffedd5" : "#ecf3fc"
+        }
+      }
+    }
+
+    GridLayout {
+      Layout.fillWidth: true
+      columns: root.availableWidth >= 918 ? 5 : root.availableWidth >= 560 ? 3
+               : root.availableWidth >= 368 ? 2 : 1
+      columnSpacing: 16
+      rowSpacing: 10
+
+      ReadingValue {
+        Layout.preferredWidth: 1
+        caption: "最高可选难度"
+        key: "techCoreDifficulty"
+        value: root.reading.difficulty ?? ""
+      }
+      ReadingValue {
+        Layout.preferredWidth: 1
+        caption: "核心位置"
+        key: "techCorePosition"
+        value: root.reading.position ?? ""
+      }
+      ReadingValue {
+        Layout.preferredWidth: 1
+        caption: "能量单元放入"
+        key: "techCorePutin"
+        value: root.reading.putin ?? ""
+      }
+      ReadingValue {
+        Layout.preferredWidth: 1
+        caption: "能量单元平移"
+        key: "techCoreMove"
+        value: root.reading.move ?? ""
+      }
+      ReadingValue {
+        Layout.preferredWidth: 1
+        caption: "能量单元旋转"
+        key: "techCoreRotate"
+        value: root.reading.rotate ?? ""
+      }
+    }
+
+    Frame {
+      id: conditional
+      Layout.fillWidth: true
+      Layout.minimumWidth: 0
+      padding: 12
+
+      background: Rectangle {
+        radius: 6
+        color: "#fff8ee"
+      }
+
+      GridLayout {
+        id: details
+        anchors.fill: parent
+        columns: conditional.availableWidth >= 904 ? 3 : conditional.availableWidth >= 448 ? 2 : 1
+        columnSpacing: 16
+        rowSpacing: 10
+
+        Label {
+          Layout.columnSpan: details.columns
+          Layout.fillWidth: true
+          objectName: "techCoreConditions"
+          Accessible.id: objectName
+          text: "以下三项的适用性待核实"
+          font.pixelSize: 14
+          font.bold: true
+          color: "#884003"
+          wrapMode: Text.Wrap
+        }
+        ConditionalReading {
+          Layout.preferredWidth: 2
+          caption: "对方核心状态"
+          key: "techCoreEnemy"
+          value: root.reading.enemy ?? ""
+          rule: "仅己方四级装配可用时有效"
+        }
+        ConditionalReading {
+          Layout.preferredWidth: 2
+          caption: "装配总剩余"
+          key: "techCoreTotal"
+          value: root.reading.total ?? ""
+          rule: "仅己方正在四级装配时有效"
+        }
+        ConditionalReading {
+          Layout.columnSpan: details.columns === 2 ? 2 : 1
+          Layout.preferredWidth: 3
+          caption: "步骤间隔剩余"
+          key: "techCoreStep"
+          value: root.reading.step ?? ""
+          rule: "仅己方正在四级装配或处于战亡临时激活缓冲期时有效"
+        }
+      }
+    }
+  }
+}

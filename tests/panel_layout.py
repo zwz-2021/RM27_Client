@@ -18,6 +18,7 @@ def check_layout(layout, scale, size, expected, captions):
             f"wrong scale or capture size: {layout}")
     panel = layout["panel"]
     require(inside(panel, layout["viewport"]), f"panel clipped: {layout}")
+    require(inside(panel, (0, 0, size[0] / scale, size[1] / scale)), f"panel outside window: {layout}")
     labels = layout["labels"]
     texts = {label["id"]: label["text"] for label in labels if label["id"]}
     require(texts == expected and len(labels) == len(expected) + len(captions), f"unexpected readouts: {labels}")

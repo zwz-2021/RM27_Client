@@ -1,0 +1,214 @@
+"""AT-008/011/013/014/047/057/060. Core readings in the normal red and blue heavy windows."""
+import argparse
+import asyncio
+from contextlib import AsyncExitStack, asynccontextmanager
+from functools import partial
+import json
+import re
+import uuid
+
+from amqtt.broker import Broker
+
+from check_mqtt_receive import HEAVY_TOPICS, require
+from check_rune_receive import dump
+from check_sentry_status_receive import SentryLog, check_packets
+from check_udp_receive import exclusive_udp, open_window
+from simulator_publications import run_publication_check
+from static_limits import check_closed
+from tech_core_motion_state_pending import FULL_WIRE, STATIC, TOPIC
+
+
+# Communication §2.2.22 in wire order. P-004 specifies seconds for both durations.
+FIELDS = ("Difficulty", "Position", "Putin", "Move", "Rotate", "Enemy", "Total", "Step")
+CONDITIONS = {
+    "Conditions": "以下三项的适用性待核实",
+    "EnemyRule": "仅己方四级装配可用时有效",
+    "TotalRule": "仅己方正在四级装配时有效",
+    "StepRule": "仅己方正在四级装配或处于战亡临时激活缓冲期时有效",
+}
+EMPTY = ("—",) * 8
+OMITTED = ("未提供",) * 8
+FULL = ("4 级", "3 · 已到达对应位姿", "1 · 已放入", "0 · 未平移", "1 · 已旋转",
+        "2 · 正在装配四级", "45 秒", "15 秒")
+ZERO = ("未知值 0", "未知值 0", "0 · 未放入", "0 · 未平移", "0 · 未旋转", "0 · 当前未在装配", "0 秒", "0 秒")
+MAX = ("未知值 4294967295",) * 6 + ("4294967295 秒",) * 2
+MAX_WIRE = ("08ffffffff0f10ffffffff0f18ffffffff0f20ffffffff0f"
+            "28ffffffff0f30ffffffff0f38ffffffff0f40ffffffff0f")
+BAD = "0801100138004080808080104000"  # Overflow in field 8 followed by a legal zero.
+EVENTS = (("Event", "080e"), ("Event", "080f120138"))  # Buffer entry, then assembly result 8.
+
+
+@asynccontextmanager
+async def feed(folder, robot, name, port=0):
+    broker = Broker({"listeners": {"default": {"type": "tcp", "bind": f"127.0.0.1:{port}"}},
+                     "plugins": {"amqtt.plugins.authentication.AnonymousAuthPlugin": {"allow_anonymous": True},
+                                 f"{SentryLog.__module__}.SentryLog": {}}})
+    rows = broker.plugins_manager.get_plugin("SentryLog").packets
+    sent = []
+
+    async def send(topic, wire):
+        payload = bytes.fromhex(wire)
+        await broker.internal_message_broadcast(topic, payload, qos=0)
+        if topic == TOPIC:
+            sent.append((payload.hex(), 0))
+
+    await broker.start()
+    try:
+        yield broker._servers["default"].instance.sockets[0].getsockname()[1], send
+    finally:
+        await broker.shutdown()
+        dump(folder / f"{name}-packets.json", rows)
+    checks = check_packets(rows, robot, HEAVY_TOPICS, [sent], topic=TOPIC)
+    dump(folder / f"{name}-checks.json", checks)
+
+
+async def panel(window, label, values=EMPTY, freshness="未收到", *, connection="订阅就绪", **other):
+    receipt = "未收到" if freshness in ("缺少编号", "身份不符", "身份已过期") else freshness
+    text = dict(zip(FIELDS, values, strict=True), Freshness=freshness, **CONDITIONS)
+    expected = {"techCore" + key: "^" + re.escape(value) + "$" for key, value in text.items()}
+    return await window.observe(label, snapshot_action="techCoreSnapshot", connectionValue=f"^{connection}$",
+                                seatLabel="^本地席位 · 重装（只读）$", TechCoreMotionStateSyncStatus=f"^{receipt}$",
+                                **expected, **other)
+
+
+@asynccontextmanager
+async def live(window, robot, send):
+    # Refresh identity and report independently at 1 Hz while UI Automation reads the window.
+    changes = asyncio.Queue()
+    countdown = 120
+
+    async def transmit():
+        step = await changes.get()
+        while step is not None:
+            periodic, once, clock, submitted = step
+            for topic, wire in periodic + once:
+                await send(topic, wire)
+            for _ in range(5):
+                await send("GameStatus", clock)
+                submitted.set()
+                await asyncio.sleep(.2)
+            step = (periodic, (), clock, submitted) if changes.empty() else changes.get_nowait()
+
+    async def observe(label, wire=None, values=EMPTY, *, owner=robot, role=1, current_round=1,
+                      freshness=None, once=(), **other):
+        nonlocal countdown
+        countdown -= 1
+        periodic = []
+        if owner is not None:
+            identity = "" if owner == "missing" else f"20{owner:02x}"
+            periodic.append((STATIC, identity + f"28{role:02x}"))
+        if wire is not None:
+            periodic.append((TOPIC, wire))
+        # A new clock after the inputs excludes snapshots taken before a rejected report arrived.
+        clock = f"08{current_round:02x}1003280430{countdown:02x}38c8014000"
+        submitted = asyncio.Event()
+        changes.put_nowait((tuple(periodic), once, clock, submitted))
+        await asyncio.wait_for(submitted.wait(), 5)
+        return await panel(window, label, values, freshness or ("未收到" if values == EMPTY else "已收到"),
+                           identityValue=f"^ID {robot} · 重装$" if owner == robot else "^—$",
+                           gameSummary=rf"(?s)^局号 {current_round} / 3\s.*剩余 {countdown} 秒", **other)
+
+    async with asyncio.TaskGroup() as group:
+        group.create_task(transmit())
+        try:
+            yield observe
+        finally:
+            changes.put_nowait(None)
+
+
+async def exercise(window, robot, send):
+    await panel(window, "subscribed without identity", identityValue="^—$")
+    await send(TOPIC, FULL_WIRE)
+    async with live(window, robot, send) as observe:
+        await observe("identity cannot revive an earlier report")
+        await observe("all eight fields", FULL_WIRE, FULL, EventStatus="^未收到$",
+                      heavyControlLabel="第 1 局比赛中.*发送未开放", actionFeedbackLabel="^$")
+        await window.action("captureHeavy")
+        require((window.evidence / "heavy.png").stat().st_size > 0, "missing heavy window capture")
+        await window.action("competitionActionButton")
+        await panel(window, "read-only button", FULL, "已收到", actionFeedbackLabel="重装席.*尚未开放")
+        await observe("no local countdown or applicability from logistics and events", values=FULL,
+                      once=(("GlobalLogisticsStatus", "1802"), *EVENTS), EventStatus="^已收到$")
+        await observe("ID takes precedence over conflicting type", "08011001180020012800300138004000",
+                      ("1 级", "1 · 初始位置", "0 · 未放入", "1 · 已平移", "0 · 未旋转",
+                       "1 · 正在装配非四级", "0 秒", "0 秒"), role=3)
+        await observe("motion replaces earlier fields", "08021002", ("2 级", "2 · 运动中") + OMITTED[2:])
+        await observe("only total time", "3800", OMITTED[:6] + ("0 秒", "未提供"))
+        await observe("only step time", "4000", OMITTED[:7] + ("0 秒",))
+        await observe("zero in every field", "08001000180020002800300038004000", ZERO)
+        await observe("maximum unsigned readings", MAX_WIRE, MAX)
+        await observe("empty report", "", OMITTED)
+        await observe("repeated difficulty and unknown field", "080408034801", ("3 级",) + OMITTED[1:])
+        await observe("fresh before malformed reports", FULL_WIRE, FULL)
+        await observe("reject entire malformed report", BAD, FULL, diagnosticLabel=TOPIC + ".*坏包")
+        await observe("bad reports cannot renew readings", BAD, freshness="已过期")
+        await observe("recovery after malformed reports", FULL_WIRE, FULL)
+        await observe("core alone falls silent", freshness="已过期", EventStatus="^已收到$")
+        await observe("recovery after silence", "3800", OMITTED[:6] + ("0 秒", "未提供"))
+        await observe("type without ID", FULL_WIRE, owner="missing", freshness="缺少编号")
+        await observe("fresh identity alone cannot restore readings")
+        await observe("fresh before wrong team", FULL_WIRE, FULL)
+        await observe("other team's ID", MAX_WIRE, owner=102 - robot, freshness="身份不符")
+        await observe("matching identity after wrong team")
+        await observe("rebind before identity loss", FULL_WIRE, FULL)
+        await observe("identity expires despite reports", FULL_WIRE, owner=None, freshness="身份已过期")
+        await observe("identity renewal cannot revive expired data")
+        await observe("fresh before round change", FULL_WIRE, FULL)
+        await observe("new round clears all readings", current_round=2)
+        await observe("fresh before disconnect", MAX_WIRE, MAX, current_round=2)
+
+
+async def check_seat(configuration, folder, robot):
+    folder.mkdir()
+    config = folder / "heavy.json"
+    title = "RM27 tech core " + uuid.uuid4().hex
+    async with AsyncExitStack() as initial:
+        reservation = initial.enter_context(exclusive_udp(0))
+        udp = reservation.getsockname()[1]
+        port, send = await initial.enter_async_context(feed(folder, robot, "initial"))
+        dump(config, {"mode": "simulation", "seat": "heavy", "window": {"title": title},
+                      "mqtt": {"host": "127.0.0.1", "port": port, "robotId": robot},
+                      "video": {"bindAddress": "127.0.0.1", "port": udp}})
+        original = config.read_bytes()
+        async with open_window(config, title, configuration) as window:
+            await exercise(window, robot, send)
+            await initial.aclose()
+            await panel(window, "disconnect clears readings", connection="等待重连")
+            async with feed(folder, robot, "recovery", port) as (_, resumed):
+                await panel(window, "resubscription cannot restore readings", actionFeedbackLabel="^$")
+                async with live(window, robot, resumed) as observe:
+                    await observe("identity after reconnect", current_round=2)
+                    await observe("fresh independent replacement", FULL_WIRE, FULL, current_round=2,
+                                  actionFeedbackLabel="^$")
+                    await window.action("actionShortcut")
+                    await panel(window, "F6 remains read-only", FULL, "已收到", actionFeedbackLabel="重装席.*尚未开放")
+                await window.action("stopButton")
+                await panel(window, "stop clears readings", connection="已停止")
+    require(config.read_bytes() == original, "read-only heavy configuration changed")
+    check_closed(port)
+    packets = json.loads((folder / "initial-packets.json").read_text(encoding="utf-8"))
+    delivered = [r for r in packets if r["kind"] == "broker-publish"]
+    require([r["hex"] for r in delivered if r["topic"] == "Event"] == [wire for _, wire in EVENTS],
+            "missing or duplicated heavy events")
+    require(sum(r["topic"] == TOPIC and r["hex"] == BAD for r in delivered) >= 2,
+            "malformed reports did not continue through expiry")
+    closed = json.loads((folder / "closed.json").read_text(encoding="utf-8"))
+    checks = [json.loads((folder / f"{name}-checks.json").read_text(encoding="utf-8"))
+              for name in ("initial", "recovery")]
+    return {"closedProductPid": closed["productPid"], "releasedMqttPort": port,
+            "observations": len((folder / "window.jsonl").read_text(encoding="utf-8").splitlines()),
+            "delivered": sum(item["delivered"] for item in checks), "clientBusinessPublishes": 0}
+
+
+async def verify(folder, *, configuration):
+    seats = {}
+    for robot in (1, 101):
+        seats[str(robot)] = await check_seat(configuration, folder / str(robot), robot)
+    return {"passed": True, "configuration": configuration, "seats": seats, "clientBusinessPublishes": 0}
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--configuration", choices=("Debug", "Release"), default="Release")
+    run_publication_check("AT-008/011/013/014/047/057/060", "tech-core-motion-state-panel",
+                          partial(verify, **vars(parser.parse_args())))

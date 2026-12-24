@@ -23,7 +23,7 @@ window.techCoreMotionStateSampleEditor = function (socket) {
             { key: 'rotate_state', label: '能量单元旋转', choices: { 0: '未旋转', 1: '已旋转' } },
             {
                 key: 'enemy_core_status', label: '对方核心状态',
-                choices: { 0: '未装配', 1: '正在装配非四级', 2: '正在装配四级' },
+                choices: { 0: '当前未在装配', 1: '正在装配非四级', 2: '正在装配四级' },
                 note: '仅己方四级装配可用时有效。'
             },
             {

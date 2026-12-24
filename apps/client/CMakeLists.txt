@@ -76,6 +76,11 @@ if(BUILD_TESTING)
     set_target_properties(RM27_SentryStatusViewCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME sentry_status_view COMMAND RM27_SentryStatusViewCheck)
 
+    add_executable(RM27_TechCoreMotionStateViewCheck ../../tests/TechCoreMotionStateViewCheck.cpp)
+    target_link_libraries(RM27_TechCoreMotionStateViewCheck PRIVATE rm27_presentation rm27_protocol)
+    set_target_properties(RM27_TechCoreMotionStateViewCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_test(NAME tech_core_motion_state_view COMMAND RM27_TechCoreMotionStateViewCheck)
+
     add_executable(RM27_DartStatusViewCheck ../../tests/DartStatusViewCheck.cpp)
     target_link_libraries(RM27_DartStatusViewCheck PRIVATE rm27_presentation rm27_protocol)
     set_target_properties(RM27_DartStatusViewCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

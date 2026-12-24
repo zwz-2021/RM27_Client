@@ -1,0 +1,277 @@
+// AT-008/011/013/014/047/057. Independent §2.2.22 reports through the read-only Qt property.
+#include "application/ClientSession.h"
+#include "presentation/ClientViewModel.h"
+#include "protocol/BasicCodec.h"
+#include <QCoreApplication>
+#include <QMetaProperty>
+#include <QVariantMap>
+#include <array>
+#include <cstdint>
+#include <iostream>
+#include <optional>
+#include <stdexcept>
+
+namespace {
+using namespace rm27;
+using namespace rm27::domain;
+using namespace Qt::StringLiterals;
+using presentation::ClientViewModel;
+using Values = std::array<QString, 8>;
+
+constexpr auto full = "080410031801200028013002382d400f";
+const Values reported{u"4 级"_s, u"3 · 已到达对应位姿"_s, u"1 · 已放入"_s, u"0 · 未平移"_s,
+                      u"1 · 已旋转"_s, u"2 · 正在装配四级"_s, u"45 秒"_s, u"15 秒"_s};
+
+void require(bool ok, const char *reason)
+{
+    if (!ok) throw std::runtime_error(reason);
+}
+
+class Source final : public application::IDataSource {
+public:
+    void start() override { link(ConnectionState::Connected); }
+    void stop() override {}
+    void link(ConnectionState state) { emit connectionChanged(state, u"test"_s); }
+    void send(const BasicMessage &message, qint64 age = 0) { emit basicMessageReceived(message, age); }
+
+    void identity(std::optional<std::uint32_t> robot, qint64 age = 0)
+    {
+        RobotStaticData data;
+        data.robot_id = robot;
+        data.robot_type = robot ? 3 : 1; // P-003. A conflicting type cannot replace a valid ID.
+        send(data, age);
+    }
+
+    bool core(const QByteArray &hex, qint64 age = 0)
+    {
+        const auto result = protocol::decode(u"TechCoreMotionStateSync"_s, QByteArray::fromHex(hex));
+        if (result.message) send(*result.message, age);
+        else emit diagnosticReceived(result.error);
+        return result.message.has_value();
+    }
+};
+
+struct Station {
+    Source source;
+    application::ClientSession session{source};
+    ClientViewModel view{session, RunMode::Simulation, {}, {}};
+    QVariantMap previous, notified;
+    int changes = 0;
+    QObject observer;
+
+    Station()
+    {
+        require(view.techCoreReading().isEmpty(), "core visible before seat selection");
+        QObject::connect(&view, &ClientViewModel::techCoreReadingChanged, &observer, [this] {
+            ++changes;
+            notified = view.techCoreReading();
+        });
+    }
+
+    void expect(const QVariantMap &expected)
+    {
+        const auto actual = view.techCoreReading();
+        require(actual.size() == expected.size(), "wrong core panel visibility or unexpected fields");
+        for (auto it = expected.cbegin(); it != expected.cend(); ++it) {
+            const auto value = actual.value(it.key());
+            if (value.metaType() != it.value().metaType() || value != it.value())
+                throw std::runtime_error(u"wrong %1, expected %2, got %3"_s
+                                         .arg(it.key(), it.value().toString(), value.toString()).toStdString());
+        }
+        require(changes == int(previous != expected) && (!changes || notified == expected),
+                "missing, premature or redundant core notification");
+        previous = actual;
+        changes = 0;
+    }
+
+    void reading(const QString &state = u"未收到"_s, const Values &values = {})
+    {
+        static const Values keys{u"difficulty"_s, u"position"_s, u"putin"_s, u"move"_s,
+                                  u"rotate"_s, u"enemy"_s, u"total"_s, u"step"_s};
+        QVariantMap expected{{u"freshness"_s, state}, {u"attention"_s, state != u"未收到"_s && state != u"已收到"_s}};
+        for (std::size_t i = 0; i < keys.size(); ++i)
+            expected.insert(keys[i], state == u"已收到"_s ? values[i] : u"—"_s);
+        expect(expected);
+    }
+
+    void accept(const QByteArray &hex = full, const Values &values = reported, qint64 age = 0)
+    {
+        require(source.core(hex, age), "valid core bytes rejected");
+        reading(u"已收到"_s, values);
+    }
+
+    void bind(int robot)
+    {
+        session.configureIdentity(robot, {}, OperatorSeat::Heavy);
+        reading();
+        session.start();
+        require(source.core(full), "invalid unbound fixture");
+        reading();
+        source.identity(robot);
+        reading();
+    }
+};
+
+void visibility()
+{
+    const auto &meta = ClientViewModel::staticMetaObject;
+    const auto property = meta.property(meta.indexOfProperty("techCoreReading"));
+    require(property.isReadable() && !property.isWritable() && property.metaType().id() == QMetaType::QVariantMap
+            && property.notifySignal() == QMetaMethod::fromSignal(&ClientViewModel::techCoreReadingChanged),
+            "techCoreReading must be a read-only notifying map");
+    for (auto seat : {OperatorSeat::Heavy, OperatorSeat::Infantry, OperatorSeat::Commander, OperatorSeat::Unspecified}) {
+        for (int id : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 101, 103, 106, 107, 257, 357}) {
+            if (seat == OperatorSeat::Heavy && (id == 1 || id == 101)) continue;
+            Station s;
+            s.session.configureIdentity(id, {}, seat);
+            s.session.start();
+            s.source.identity(id);
+            require(s.source.core(full), "invalid exclusion fixture");
+            s.expect({});
+        }
+    }
+}
+
+void reports()
+{
+    Station s;
+    s.bind(1);
+    constexpr std::array<const char *, 8> zeros{"0800", "1000", "1800", "2000", "2800", "3000", "3800", "4000"};
+    const Values zero{u"未知值 0"_s, u"未知值 0"_s, u"0 · 未放入"_s, u"0 · 未平移"_s,
+                      u"0 · 未旋转"_s, u"0 · 当前未在装配"_s, u"0 秒"_s, u"0 秒"_s};
+    Values omitted;
+    omitted.fill(u"未提供"_s);
+    for (unsigned mask = 0; mask < 256; ++mask) {
+        auto expected = omitted;
+        QByteArray bytes;
+        for (std::size_t i = 0; i < zeros.size(); ++i) {
+            if (!(mask & (1u << i))) continue;
+            bytes += zeros[i];
+            expected[i] = zero[i];
+        }
+        s.accept(bytes, expected);
+    }
+    s.accept("4801", omitted); // Valid extension only.
+    s.accept("08011001180020012800300138014002",
+             {u"1 级"_s, u"1 · 初始位置"_s, u"0 · 未放入"_s, u"1 · 已平移"_s,
+              u"0 · 未旋转"_s, u"1 · 正在装配非四级"_s, u"1 秒"_s, u"2 秒"_s});
+    s.accept("080308021002180220032804300338ffffffff0f408080808008",
+             {u"2 级"_s, u"2 · 运动中"_s, u"未知值 2"_s, u"未知值 3"_s,
+              u"未知值 4"_s, u"未知值 3"_s, u"4294967295 秒"_s, u"2147483648 秒"_s});
+    auto partial = omitted;
+    partial[0] = u"3 级"_s;
+    s.accept("0803", partial);
+    s.accept("0805100418ffffffff0f20feffffff0f28fdffffff0f30fcffffff0f",
+             {u"未知值 5"_s, u"未知值 4"_s, u"未知值 4294967295"_s, u"未知值 4294967294"_s,
+              u"未知值 4294967293"_s, u"未知值 4294967292"_s, u"未提供"_s, u"未提供"_s});
+    const auto &sample = s.session.basicState().techCoreMotionState;
+    s.accept(full, reported, 500);
+    const auto first = sample.receivedAtMs;
+    s.accept();
+    require(sample.receivedAtMs > first, "equal report failed to refresh receipt time");
+    const auto at = sample.receivedAtMs;
+    for (auto bad : {"080140", "08034200", "0a000801", "1080808080101003", "3800408080808010"}) {
+        emit s.source.diagnosticReceived({});
+        require(!s.source.core(bad) && !s.session.diagnostic().isEmpty() && sample.receivedAtMs == at,
+                "bad report lost its diagnostic or refreshed the sample");
+        s.reading(u"已收到"_s, reported);
+    }
+}
+
+void independentTopics()
+{
+    Station s;
+    s.bind(101);
+    s.accept(full, reported, 800);
+    const auto &state = s.session.basicState();
+    const auto at = state.techCoreMotionState.receivedAtMs;
+    require(!state.event.value && !state.logistics.value && !state.game.value, "core invented context");
+    LogisticsData logistics;
+    logistics.tech_level = 2;
+    s.source.send(logistics);
+    s.source.send(EventData{14, {}});
+    s.source.send(EventData{15, "8"});
+    s.reading(u"已收到"_s, reported);
+    require(state.techCoreMotionState.receivedAtMs == at, "unrelated topic renewed core data");
+    const auto events = s.view.eventHistorySummary();
+    const auto level = s.view.logisticsSummary();
+    s.accept();
+    require(state.receivedHeavyBufferEntry && state.lastAssemblyResult == AssemblyResult::BufferExpired
+            && state.logistics.value && state.logistics.value->tech_level == 2
+            && s.view.eventHistorySummary() == events && s.view.logisticsSummary() == level,
+            "core changed buffer, assembly result or highest achieved level");
+}
+
+void lifecycle(int id)
+{
+    Station s;
+    s.bind(id);
+    s.accept(full, reported, 2999);
+    ClientViewModel official(s.session, RunMode::Official, {}, {});
+    ClientViewModel preview(s.session, RunMode::Preview, {}, {});
+    ClientViewModel invalid(s.session, std::nullopt, {}, {});
+    const auto modes = [&] {
+        require(official.techCoreReading() == s.view.techCoreReading() && preview.techCoreReading().isEmpty()
+                && invalid.techCoreReading().isEmpty(), "incorrect core display mode");
+    };
+    modes();
+    require(!s.session.requestBusinessAction(), "core report authorized a business action");
+    require(s.source.core(full, 3000), "expired report rejected");
+    s.reading(u"已过期"_s);
+    require(s.session.basicState().techCoreMotionState.value.has_value(), "view discarded expired raw data");
+    modes();
+    s.accept();
+    GameData game;
+    for (int round : {1, 0, 1, 2}) {
+        game.current_round = round;
+        s.source.send(game);
+        if (round == 2) s.reading();
+        else s.reading(u"已收到"_s, reported);
+    }
+    s.accept();
+    s.source.identity(std::nullopt);
+    s.reading(u"缺少编号"_s);
+    s.source.identity(102 - id);
+    require(s.source.core(full), "invalid mismatched fixture");
+    s.reading(u"身份不符"_s);
+    s.source.identity(id);
+    s.reading();
+    s.accept();
+    s.source.identity(id, 3000);
+    s.reading(u"身份已过期"_s);
+    s.source.identity(id);
+    s.reading();
+    s.accept();
+    s.source.link(ConnectionState::RetryWaiting);
+    s.reading();
+    s.source.link(ConnectionState::Connected);
+    require(s.source.core(full), "invalid reconnect fixture");
+    s.source.identity(id);
+    s.reading();
+    s.accept();
+    s.session.stop();
+    s.reading();
+    s.session.configureIdentity(id, {}, OperatorSeat::Unspecified);
+    s.expect({});
+    modes();
+    s.bind(102 - id);
+    s.accept();
+    modes();
+}
+} // namespace
+
+int main(int argc, char **argv)
+{
+    QCoreApplication app(argc, argv);
+    try {
+        visibility();
+        reports();
+        independentTopics();
+        for (int id : {1, 101}) lifecycle(id);
+        std::cout << "Tech core motion state view checks passed\n";
+        return 0;
+    } catch (const std::exception &error) {
+        std::cerr << "Tech core motion state view check failed: " << error.what() << '\n';
+        return 1;
+    }
+}

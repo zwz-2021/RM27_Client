@@ -3,6 +3,7 @@
     <file alias="Main.qml">qml/Main.qml</file>
     <file alias="components/RunePanel.qml">qml/components/RunePanel.qml</file>
     <file alias="components/PerformancePanel.qml">qml/components/PerformancePanel.qml</file>
+    <file alias="components/TechCorePanel.qml">qml/components/TechCorePanel.qml</file>
     <file alias="components/SentryPanel.qml">qml/components/SentryPanel.qml</file>
     <file alias="components/DartPanel.qml">qml/components/DartPanel.qml</file>
     <file alias="components/SentryResultPanel.qml">qml/components/SentryResultPanel.qml</file>

@@ -226,6 +226,9 @@ ClientViewModel::ClientViewModel(application::ClientSession &session,
     connect(this, &ClientViewModel::basicStateChanged, this, &ClientViewModel::refreshPerformanceReading);
     connect(this, &ClientViewModel::identityChanged, this, &ClientViewModel::refreshPerformanceReading);
     refreshPerformanceReading();
+    connect(this, &ClientViewModel::basicStateChanged, this, &ClientViewModel::refreshTechCoreReading);
+    connect(this, &ClientViewModel::identityChanged, this, &ClientViewModel::refreshTechCoreReading);
+    refreshTechCoreReading();
     connect(this, &ClientViewModel::basicStateChanged, this, &ClientViewModel::refreshSentryReading);
     connect(this, &ClientViewModel::identityChanged, this, &ClientViewModel::refreshSentryReading);
     refreshSentryReading();
@@ -928,12 +931,49 @@ void ClientViewModel::refreshPerformanceReading()
     emit performanceReadingChanged();
 }
 
-QString ClientViewModel::commanderIdentityIssue() const
+QString ClientViewModel::seatIdentityIssue() const
 {
     if (session_.identityRejected())
         return session_.rejectedRobotId() ? QStringLiteral("身份不符") : QStringLiteral("缺少编号");
     if (session_.basicState().robotStatic.stale) return QStringLiteral("身份已过期");
     return {};
+}
+
+void ClientViewModel::refreshTechCoreReading()
+{
+    QVariantMap next;
+    if (heavySeat() && session_.receivesTechCoreMotionState()) {
+        static const QStringList difficulties{QStringLiteral("未知值 0"), QStringLiteral("1 级"), QStringLiteral("2 级"),
+                                              QStringLiteral("3 级"), QStringLiteral("4 级")};
+        static const QStringList positions{QStringLiteral("未知值 0"), QStringLiteral("1 · 初始位置"),
+                                           QStringLiteral("2 · 运动中"), QStringLiteral("3 · 已到达对应位姿")};
+        static const QStringList putin{QStringLiteral("0 · 未放入"), QStringLiteral("1 · 已放入")};
+        static const QStringList move{QStringLiteral("0 · 未平移"), QStringLiteral("1 · 已平移")};
+        static const QStringList rotate{QStringLiteral("0 · 未旋转"), QStringLiteral("1 · 已旋转")};
+        static const QStringList enemy{QStringLiteral("0 · 当前未在装配"), QStringLiteral("1 · 正在装配非四级"),
+                                       QStringLiteral("2 · 正在装配四级")};
+        const auto &sample = session_.basicState().techCoreMotionState;
+        const auto issue = seatIdentityIssue();
+        const auto *raw = issue.isEmpty() ? fresh(sample) : nullptr;
+        // The two durations are reported seconds. Neither a value nor the selectable
+        // difficulty establishes which assembly phase is active.
+        const auto seconds = [](const std::optional<std::uint32_t> &value) {
+            return value ? QStringLiteral("%1 秒").arg(*value) : QStringLiteral("未提供");
+        };
+        next = {{QStringLiteral("freshness"), issue.isEmpty() ? status(sample) : issue},
+                {QStringLiteral("attention"), !issue.isEmpty() || sample.stale},
+                {QStringLiteral("difficulty"), raw ? reportedName(raw->maximum_difficulty_level, difficulties) : missing},
+                {QStringLiteral("position"), raw ? reportedName(raw->basic_state, positions) : missing},
+                {QStringLiteral("putin"), raw ? reportedName(raw->putin_state, putin) : missing},
+                {QStringLiteral("move"), raw ? reportedName(raw->move_state, move) : missing},
+                {QStringLiteral("rotate"), raw ? reportedName(raw->rotate_state, rotate) : missing},
+                {QStringLiteral("enemy"), raw ? reportedName(raw->enemy_core_status, enemy) : missing},
+                {QStringLiteral("total"), raw ? seconds(raw->remain_time_all) : missing},
+                {QStringLiteral("step"), raw ? seconds(raw->remain_time_step) : missing}};
+    }
+    if (next == techCoreReading_) return;
+    techCoreReading_ = std::move(next);
+    emit techCoreReadingChanged();
 }
 
 void ClientViewModel::refreshSentryReading()
@@ -942,7 +982,7 @@ void ClientViewModel::refreshSentryReading()
     if (commanderSeat() && session_.receivesSentryStatus()) {
         const auto &state = session_.basicState();
         const auto &sample = state.sentryStatus;
-        const auto issue = commanderIdentityIssue();
+        const auto issue = seatIdentityIssue();
         const auto freshness = issue.isEmpty() ? status(sample) : issue;
 
         // Expired values stay in the session for diagnostics, never as current readings.
@@ -984,7 +1024,7 @@ void ClientViewModel::refreshDartReading()
         static const QStringList gates{QStringLiteral("关闭"), QStringLiteral("开启中"), QStringLiteral("已开启")};
         const auto &sample = session_.basicState().dartStatus;
         const auto generated = session_.dartOpportunitiesGenerated();
-        const auto issue = commanderIdentityIssue();
+        const auto issue = seatIdentityIssue();
         const auto *raw = issue.isEmpty() ? fresh(sample) : nullptr;
         next = {{QStringLiteral("freshness"), issue.isEmpty() ? status(sample) : issue},
                 {QStringLiteral("attention"), !issue.isEmpty() || sample.stale},
@@ -1003,7 +1043,7 @@ void ClientViewModel::refreshSentryResultReading()
     QVariantMap next;
     if (commanderSeat() && session_.receivesSentryCtrlResult()) {
         const auto &results = session_.basicState().sentryResults;
-        const auto issue = commanderIdentityIssue();
+        const auto issue = seatIdentityIssue();
         QVariantList items;
         for (auto it = results.history.crbegin(); it != results.history.crend(); ++it)
             items.append(sentryResultItem(*it));

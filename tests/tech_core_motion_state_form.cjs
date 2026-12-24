@@ -17,7 +17,7 @@ const CODES = {
     putin_state: { 0: "未放入", 1: "已放入" },
     move_state: { 0: "未平移", 1: "已平移" },
     rotate_state: { 0: "未旋转", 1: "已旋转" },
-    enemy_core_status: { 0: "未装配", 1: "正在装配非四级", 2: "正在装配四级" }
+    enemy_core_status: { 0: "当前未在装配", 1: "正在装配非四级", 2: "正在装配四级" }
 };
 const ZERO = Object.fromEntries(FIELDS.map(key => [key, 0]));
 const INVALID = ["-1", "1.5", "1e2", "0x12", "4294967296"];

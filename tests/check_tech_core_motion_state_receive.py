@@ -33,6 +33,7 @@ VALID = (
 
 
 def check_sample(row, expected, *, eligible=True, stale=False):
+    require(row["techCoreVisible"] == eligible, "core panel is exposed to the wrong seat or missing")
     value, at = row[VALUE], row[AT]
     present = expected is not None
     require(value == expected and (not present or all(type(v) is int for v in value.values()))

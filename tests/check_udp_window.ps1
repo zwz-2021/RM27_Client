@@ -30,6 +30,14 @@ function Write-CachedSnapshot([string]$Action) {
         $id = $element.Cached.AutomationId
         if ($id) {
             $key = $id.Split('.')[-1]
+            if ($Action -eq 'techCoreSnapshot') {
+                if ($key -like 'techCore*' -or
+                    $key -in @('connectionValue', 'identityValue', 'seatLabel', 'gameSummary', 'diagnosticLabel',
+                               'actionFeedbackLabel', 'heavyControlLabel', 'EventStatus', 'TechCoreMotionStateSyncStatus')) {
+                    $view[$key] = $element.Cached.Name
+                }
+                continue
+            }
             if ($Action -eq 'dartSnapshot') {
                 if ($key -in @('connectionValue', 'identityValue', 'gameSummary', 'diagnosticLabel',
                                'EventStatus', 'sentryFreshness', 'sentryPosture',
@@ -151,7 +159,7 @@ namespace RM27 {
                 [void][RM27.WorkbenchKeys]::SendMessage($client.MainWindowHandle, 0x101, [IntPtr]0x75, [IntPtr]0)
                 [Console]::WriteLine('{"invoked":true}')
             }
-            { $_ -in @('snapshot', 'runeSnapshot', 'performanceSnapshot', 'sentrySnapshot', 'dartSnapshot', 'sentryResultSnapshot') } {
+            { $_ -in @('snapshot', 'runeSnapshot', 'performanceSnapshot', 'sentrySnapshot', 'techCoreSnapshot', 'dartSnapshot', 'sentryResultSnapshot') } {
                 $reading = [Diagnostics.Stopwatch]::StartNew()
                 while ($true) {
                     try {
