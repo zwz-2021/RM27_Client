@@ -175,6 +175,7 @@ void checkCapture()
         const auto base = child(child(value, "mqtt"), "topics");
         require(base.size() == 10 && !base.contains("RuneStatusSync")
             && !base.contains("RobotPerformanceSelectionSync") && !base.contains("SentryStatusSync")
+            && !base.contains("TechCoreMotionStateSync")
             && !base.contains("SentryCtrlResult") && !base.contains("DartSelectTargetStatusSync"),
                 "rune diagnostics shown for an ineligible source or seat");
     };
@@ -227,14 +228,51 @@ void checkCapture()
     requireBaseTopics(capture());
     session.configureIdentity(1, "private", domain::OperatorSeat::Infantry);
     requireBaseTopics(capture());
+    session.configureIdentity(3, "private", domain::OperatorSeat::Heavy);
+    requireBaseTopics(capture());
     for (int robotId : {1, 101}) {
         session.configureIdentity(robotId, "private", domain::OperatorSeat::Heavy);
         const auto heavy = capture();
-        requireBaseTopics(heavy);
+        const auto core = [&] {
+            return child(child(child(capture(), "mqtt"), "topics"), "TechCoreMotionStateSync");
+        };
+        const auto preview = client::captureLinkDiagnostics(session, domain::RunMode::Preview, udp, {});
+        requireBaseTopics(preview);
+        auto topics = child(child(heavy, "mqtt"), "topics");
+        topics.remove("TechCoreMotionStateSync");
+        require(topics == child(child(preview, "mqtt"), "topics"), "unexpected heavy topics");
+        const QJsonObject absent{{"received", false}, {"stale", QJsonValue::Null}};
+        const QJsonObject received{{"received", true}, {"stale", false}};
+        require(core() == absent, "missing heavy topic or false receipt before connection");
         require(child(heavy, "session").value("seat") == "heavy"
                 && child(heavy, "udp").value("state") == "not_available", "heavy diagnostics");
         require(!session.requestBusinessAction() && session.actionFeedback().contains(QStringLiteral("重装席")),
                 "stopped heavy seat must reject business actions");
+        session.start();
+        source.connectionChanged(domain::ConnectionState::Connected, "connected");
+        source.basicMessageReceived(domain::TechCoreMotionStateSync{});
+        require(core() == absent, "core sample accepted before identity");
+        identity.robot_id = robotId;
+        source.basicMessageReceived(identity);
+        require(core() == absent, "identity implied a core sample");
+        source.basicMessageReceived(domain::TechCoreMotionStateSync{
+            3987641211U, 3987641212U, 3987641213U, 3987641214U,
+            3987641215U, 3987641216U, 3987641217U, 3987641218U});
+        require(core() == received, "unexpected core flags or private fields");
+        const auto encoded = QJsonDocument(capture()).toJson();
+        for (const auto field : {"398764121", "maximum_difficulty_level", "basic_state", "putin_state",
+                                 "move_state", "rotate_state", "enemy_core_status", "remain_time_all", "remain_time_step"})
+            require(!encoded.contains(field), "core data escaped diagnostics whitelist");
+        source.basicMessageReceived(domain::TechCoreMotionStateSync{}, 3000);
+        require(core() == QJsonObject{{"received", true}, {"stale", true}}, "empty stale core sample lost");
+        source.basicMessageReceived(domain::TechCoreMotionStateSync{});
+        require(core() == received, "fresh empty core sample not reported");
+        source.connectionChanged(domain::ConnectionState::RetryWaiting, "retry");
+        require(core() == absent, "retry retained a core sample");
+        session.stop();
+        require(core() == absent, "stop retained a core sample");
+        session.configureIdentity(robotId, "private", domain::OperatorSeat::Unspecified);
+        requireBaseTopics(capture());
     }
     for (int robotId : {6, 106}) {
         session.configureIdentity(robotId, "private", domain::OperatorSeat::Commander);

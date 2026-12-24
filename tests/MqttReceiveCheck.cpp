@@ -65,6 +65,25 @@ void observeResults(QJsonObject &row, const domain::SentryResultReadings &result
     row.insert("sentryResultHistory", history);
 }
 
+void observeTechCore(QJsonObject &row, const domain::BasicSample<domain::TechCoreMotionStateSync> &sample)
+{
+    const QJsonValue absent(QJsonValue::Null);
+    QJsonObject fields;
+    if (sample.value) {
+        const auto &raw = *sample.value;
+        if (raw.maximum_difficulty_level) fields.insert("maximum_difficulty_level", qint64(*raw.maximum_difficulty_level));
+        if (raw.basic_state) fields.insert("basic_state", qint64(*raw.basic_state));
+        if (raw.putin_state) fields.insert("putin_state", qint64(*raw.putin_state));
+        if (raw.move_state) fields.insert("move_state", qint64(*raw.move_state));
+        if (raw.rotate_state) fields.insert("rotate_state", qint64(*raw.rotate_state));
+        if (raw.enemy_core_status) fields.insert("enemy_core_status", qint64(*raw.enemy_core_status));
+        if (raw.remain_time_all) fields.insert("remain_time_all", qint64(*raw.remain_time_all));
+        if (raw.remain_time_step) fields.insert("remain_time_step", qint64(*raw.remain_time_step));
+    }
+    row.insert("techCoreMotionState", sample.value ? QJsonValue(fields) : absent);
+    row.insert("techCoreMotionStateAt", sample.value ? QJsonValue(qint64(sample.receivedAtMs)) : absent);
+}
+
 void observeDart(QJsonObject &row, const domain::BasicSample<domain::DartSelectTargetStatusSync> &sample)
 {
     const QJsonValue absent(QJsonValue::Null);
@@ -229,6 +248,7 @@ int main(int argc, char **argv)
         topic("Event", s.event);
         topic("RuneStatusSync", s.rune);
         topic("RobotPerformanceSelectionSync", s.performanceSelection);
+        topic("TechCoreMotionStateSync", s.techCoreMotionState);
         topic("SentryStatusSync", s.sentryStatus);
         topic("SentryCtrlResult", s.sentryResults.latest);
         topic("DartSelectTargetStatusSync", s.dartStatus);
@@ -262,6 +282,7 @@ int main(int argc, char **argv)
             {"source", session.sourceDescription()}, {"ui", QJsonObject::fromVariantMap(model.basicEvidence())}};
         observeRune(row, s.rune);
         observeSelection(row, s.performanceSelection);
+        observeTechCore(row, s.techCoreMotionState);
         observeSentry(row, s.sentryStatus);
         observeDart(row, s.dartStatus);
         observeResults(row, s.sentryResults);

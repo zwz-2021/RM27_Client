@@ -31,6 +31,7 @@ sys.path.insert(0, str(ROOT))
 PERIODIC_TOPICS = {"GameStatus", "GlobalUnitStatus", "GlobalLogisticsStatus", "GlobalSpecialMechanism",
                    "RobotStaticStatus", "RobotDynamicStatus", "RobotModuleStatus", "RobotInjuryStat", "RobotRespawnStatus"}
 TOPICS = PERIODIC_TOPICS | {"Event"}
+HEAVY_TOPICS = TOPICS | {"TechCoreMotionStateSync"}
 COMMANDER_TOPICS = TOPICS | {"SentryStatusSync", "SentryCtrlResult", "DartSelectTargetStatusSync"}
 PERFORMANCE_TOPIC = "RobotPerformanceSelectionSync"
 INFANTRY_PERIODIC_TOPICS = PERIODIC_TOPICS | {"RuneStatusSync", PERFORMANCE_TOPIC}
@@ -38,6 +39,8 @@ INFANTRY_TOPICS = TOPICS | {"RuneStatusSync", PERFORMANCE_TOPIC}
 
 
 def receive_topics(robot_id, seat):
+    if seat == "heavy" and robot_id in (1, 101):
+        return HEAVY_TOPICS
     if seat == "commander" and robot_id in (6, 106):
         return COMMANDER_TOPICS
     return INFANTRY_TOPICS if seat == "infantry" and robot_id in (3, 4, 5, 103, 104, 105) else TOPICS

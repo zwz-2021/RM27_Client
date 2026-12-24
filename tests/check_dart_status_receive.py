@@ -7,7 +7,7 @@ import traceback
 
 from amqtt.broker import Broker
 
-from check_mqtt_receive import COMMANDER_TOPICS, INFANTRY_TOPICS, ROOT, TOPICS, QtProbe, require
+from check_mqtt_receive import COMMANDER_TOPICS, HEAVY_TOPICS, INFANTRY_TOPICS, ROOT, TOPICS, QtProbe, require
 from check_rune_receive import dump, executable_for
 from check_sentry_status_receive import STATIC, TOPIC as POSTURE, check_packets
 from dart_status_pending import check_pending
@@ -207,11 +207,11 @@ async def check_seat(executable, folder, tag, robot, seat, wanted):
 
 
 async def verify(executable, folder, result):
-    require(TOPIC not in TOPICS | INFANTRY_TOPICS and COMMANDER_TOPICS == TOPICS | {POSTURE, RESULT, TOPIC},
+    require(TOPIC not in TOPICS | INFANTRY_TOPICS | HEAVY_TOPICS and COMMANDER_TOPICS == TOPICS | {POSTURE, RESULT, TOPIC},
             "unexpected commander-only topics")
     for seat, robots, wanted in (("commander", (6, 106), COMMANDER_TOPICS),
                                 ("infantry", (3, 4, 5, 103, 104, 105), INFANTRY_TOPICS),
-                                ("heavy", (1, 101), TOPICS), (None, (6, 106), TOPICS)):
+                                ("heavy", (1, 101), HEAVY_TOPICS), (None, (6, 106), TOPICS)):
         for robot in robots:
             tag = f"{seat or 'unspecified'}-{robot}"
             result[tag] = await check_seat(executable, folder, tag, robot, seat, wanted)

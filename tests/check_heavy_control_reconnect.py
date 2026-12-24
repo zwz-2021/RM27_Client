@@ -14,7 +14,7 @@ from check_heavy_control_mqtt import FixtureBroker, control_service, probe
 from check_heavy_control_state import GAME, PLAYING
 from check_heavy_seat import IDENTITY, check_connection
 from check_hevc_decode import json_file
-from check_mqtt_receive import TOPICS, require
+from check_mqtt_receive import HEAVY_TOPICS, require
 from check_robot_injury import until_packets
 from simulator_publications import run_publication_check, wait_for
 from static_limits import STATIC
@@ -141,7 +141,7 @@ async def exercise_seat(directory, configuration, link, robot, observations):
 
         # The first write after the retry has no previous sample in the
         # rate limit window. Submit it and hold Qt in the same poll callback.
-        with hold_suback(client, len(TOPICS)) as blocked:
+        with hold_suback(client, len(HEAVY_TOPICS)) as blocked:
             cut = await command("inflight", "submitted")
             require(cut["connected"] and cut["state"] == "MatchInProgress" and cut.get("afterLossError") == LOST,
                     f"{client}: stale Qt state did not fail at the transport: {cut}")

@@ -9,7 +9,7 @@ import traceback
 from amqtt.broker import Broker
 
 from check_heavy_seat import check_connection
-from check_mqtt_receive import COMMANDER_TOPICS, INFANTRY_TOPICS, ROOT, TOPICS, QtProbe, RecoveryPacketLog, require
+from check_mqtt_receive import COMMANDER_TOPICS, HEAVY_TOPICS, INFANTRY_TOPICS, ROOT, TOPICS, QtProbe, RecoveryPacketLog, require
 from check_rune_receive import dump, executable_for
 from sentry_status_pending import check_pending
 from static_limits import check_closed
@@ -197,9 +197,9 @@ async def check_seat(executable, folder, tag, robot, seat, wanted):
 
 
 async def verify(executable, folder, result):
-    require(TOPIC not in TOPICS | INFANTRY_TOPICS, "posture leaked into another seat's inventory")
+    require(TOPIC not in TOPICS | INFANTRY_TOPICS | HEAVY_TOPICS, "posture leaked into another seat's inventory")
     for seat, robots, wanted in (("commander", (6, 106), COMMANDER_TOPICS), ("infantry", (3, 103), INFANTRY_TOPICS),
-                                ("heavy", (1, 101), TOPICS), (None, (6, 106), TOPICS)):
+                                ("heavy", (1, 101), HEAVY_TOPICS), (None, (6, 106), TOPICS)):
         for robot in robots:
             tag = f"{seat or 'unspecified'}-{robot}"
             result[tag] = await check_seat(executable, folder, tag, robot, seat, wanted)
