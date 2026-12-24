@@ -1335,11 +1335,13 @@ class StateManager:
         if robot_id != self.current_robot_id or expected_context != self.request_context():
             raise ValueError("席位或局次已变化，旧请求已丢弃")
 
-    def record_dart_request(self, detail: str, *, robot_id, expected_context):
-        """§2.2.29. A received request is only an observation in the console log."""
+    def record_observed_request(self, topic: str, detail: str, *, robot_id, expected_context):
+        """§§2.2.21 and 2.2.29. The local view guards log writes, not sender identity."""
+        if topic not in ("AssemblyCommand", "DartCommand"):
+            raise ValueError("未识别的请求主题")
         with self.lock:
             self._check_request_context_locked(robot_id, expected_context)
-            self.log("MQTT", f"DartCommand 格式通过，{detail}")
+            self.log("MQTT", f"{topic} 格式通过，{detail}")
 
     def record_performance_request(self, fields: dict[str, int], *, robot_id, expected_context):
         """Replace only the legacy inspection table with an already decoded §2.2.23 request."""

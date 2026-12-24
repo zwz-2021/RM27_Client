@@ -171,14 +171,19 @@ class TechCoreMotionStateSampleTest(unittest.TestCase):
         legacy = self.view()
         with patch("simulator.server.mqtt_publisher.mqtt.Client"):
             client = MQTTPublisher(self.state).client
-        command = SimpleNamespace(topic="AssemblyCommand", payload=bytes.fromhex("08011004"))
+        client.is_connected.return_value = True
+        client.on_connect(client, None, {}, 0)
+        command = SimpleNamespace(topic="AssemblyCommand", payload=bytes.fromhex("08011004"), qos=0, retain=False)
         client.on_message(client, None, command)
-        self.assertIn("AssemblyCommand operation=1 difficulty=4", self.output.getvalue())
         client.publish.assert_not_called()
         after = self.view()
         self.assertEqual((context(after), after[SAMPLE]), (context(saved), saved[SAMPLE]))
         cleared = self.save(None)
-        for key in ("techCoreMotionState", "lastEventCommand", "logs"):
+        self.assertEqual(after["logs"][:-1], legacy["logs"])
+        self.assertEqual(after["logs"][-1]["message"], 'AssemblyCommand 格式通过，{"operation":1,"difficulty":4}')
+        self.assertEqual(cleared["logs"], after["logs"])
+        for key in ("techCoreMotionState", "lastEventCommand"):
+            self.assertEqual(after[key], legacy[key])
             self.assertEqual(cleared[key], legacy[key])
         self.assertEqual(self.state.event_queue, queued)
 

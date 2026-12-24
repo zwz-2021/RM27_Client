@@ -142,8 +142,8 @@ class DartStatusSampleTest(unittest.TestCase):
             self.assertEqual(saved[key], before[key])
         self.assertEqual(list(self.state.event_queue), queued)
         self.state.set_sentry_status_sample(dict(posture_id=3), **context(saved, "sentryStatusGeneration"))
-        self.state.record_dart_request('{"launch_confirm":true}', robot_id=6,
-                                       expected_context=self.state.request_context())
+        self.state.record_observed_request("DartCommand", '{"launch_confirm":true}', robot_id=6,
+                                           expected_context=self.state.request_context())
         self.state.set_dart_status_sync(1, 0, "red")
         after = self.view()
         self.assertEqual((context(after), after[SAMPLE]), (context(saved), saved[SAMPLE]))

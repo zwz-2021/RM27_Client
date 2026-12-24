@@ -46,6 +46,7 @@ from ..protocol import rm27_base_pb2 as base_pb
 from .custom_control import decode_custom_control
 from .map_click_cmd import decode_map_click_cmd
 from .performance_sync import INFANTRY_IDS, encode_performance_sample
+from ..protocol.assembly_command import decode_assembly_command
 from ..protocol.dart import decode_dart_command
 from ..protocol.performance_command import decode_performance_command
 from ..protocol.sentry_ctrl import decode_sentry_ctrl_command
@@ -299,20 +300,26 @@ class MQTTPublisher:
         qos = getattr(msg, "qos", 0)
         if isinstance(qos, bool) or not isinstance(qos, int) or qos not in (0, 1):
             raise ValueError("QoS 超过协议范围")
-        if topic == "DartCommand":
-            message, decode = base_pb.DartCommand, decode_dart_command
+        # Parse outside the locks. These requests carry no seat or round.
+        if topic == "AssemblyCommand":
+            message = base_pb.AssemblyCommand
+            values = decode_assembly_command(topic, msg.payload)
+        elif topic == "DartCommand":
+            message = base_pb.DartCommand
+            values = decode_dart_command(msg.payload)
+        elif topic == "RobotPerformanceSelectionCommand":
+            message = base_pb.RobotPerformanceSelectionCommand
+            values = decode_performance_command(msg.payload)
         else:
-            message, decode = base_pb.RobotPerformanceSelectionCommand, decode_performance_command
-        # Parse outside the locks. Neither request carries a seat or round.
-        values = decode(msg.payload)
+            raise ValueError("未识别的请求主题")
         fields = {f.name: values[f.name] for f in message.DESCRIPTOR.fields if f.name in values}
         detail = json.dumps(fields, separators=(",", ":"))
         with self._status_publish_lock, self._connection_lock:
             if not self._request_is_current(client, connection, seat):
                 raise ValueError("连接或选席已变化，旧请求已丢弃")
-            if topic == "DartCommand":
-                self.state_manager.record_dart_request(
-                    detail, robot_id=self.current_robot_id, expected_context=context)
+            if topic in ("AssemblyCommand", "DartCommand"):
+                self.state_manager.record_observed_request(
+                    topic, detail, robot_id=self.current_robot_id, expected_context=context)
                 return
             self.state_manager.record_performance_request(
                 fields, robot_id=self.current_robot_id, expected_context=context)
@@ -382,7 +389,7 @@ class MQTTPublisher:
 
     def _on_message(self, client, userdata, msg):
         """消息接收回调 - 处理客户端发来的控制指令"""
-        if msg.topic in ("DartCommand", "RobotPerformanceSelectionCommand"):
+        if msg.topic in ("AssemblyCommand", "DartCommand", "RobotPerformanceSelectionCommand"):
             try:
                 self._receive_observed_request(client, msg)
             except ValueError as exc:
@@ -425,7 +432,6 @@ class MQTTPublisher:
 
         if topic not in {
             "KeyboardMouseControl",
-            "AssemblyCommand",
             "CommonCommand",
             "HeroDeployModeEventCommand",
             "AirSupportCommand",
@@ -451,18 +457,6 @@ class MQTTPublisher:
                 )
             except Exception as e:
                 print(f"MQTTPublisher: KeyboardMouseControl parse error - {e}")
-            return
-
-        if topic == "AssemblyCommand":
-            try:
-                command = pb.AssemblyCommand()
-                command.ParseFromString(payload)
-                print(
-                    "MQTTPublisher: AssemblyCommand "
-                    f"operation={command.operation} difficulty={command.difficulty}"
-                )
-            except Exception as e:
-                print(f"MQTTPublisher: AssemblyCommand parse error - {e}")
             return
 
         if topic == "CommonCommand":

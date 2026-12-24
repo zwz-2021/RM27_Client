@@ -1,4 +1,4 @@
-"""AT-047/061/062/063. Heavy robot reports on an isolated broker and a separate MQTT subscriber."""
+"""AT-046/047/061/062/063. Heavy robot reports on an isolated broker and a separate MQTT subscriber."""
 import argparse
 import asyncio
 from pathlib import Path
@@ -20,6 +20,10 @@ from static_limits import check_closed, static_fields
 
 
 TOPIC = "TechCoreMotionStateSync"
+OBSERVER = "tech_core_observer"
+COMMAND = "AssemblyCommand"
+# §2.2.21 raw fields. Neither request establishes an action, outcome or new report.
+REQUESTS = {101: ("0802", '{"operation":2}'), 1: ("08001004", '{"operation":0,"difficulty":4}')}
 EDIT = "set_tech_core_motion_state_sample"
 # §2.2.22. Handwritten wire values, including the two independent seconds fields.
 RED = (dict(maximum_difficulty_level=4, basic_state=3, putin_state=1, move_state=0, rotate_state=1,
@@ -41,13 +45,13 @@ def check_cpp(executable, deliveries, expected):
 
 async def verify(directory, executable):
     checks, acks, expected, deliveries, grants = [], [], [], [], []
-    other = {name: [] for name in (GAME, STATIC, "Event", "AssemblyCommand")}
+    other = {name: [] for name in (GAME, STATIC, "Event", COMMAND)}
     async with publication_console(directory, checks, TOPIC, additional=other) as session:
         services, url, command, state, app, packets = session
         publisher = app.fastapi_app.state.simulator.mqtt_publisher
         source = publisher.client_id
         ports = [publisher.broker_port, urlsplit(url).port]
-        peer = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="tech_core_observer", reconnect_on_failure=False)
+        peer = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=OBSERVER, reconnect_on_failure=False)
         peer.on_subscribe = lambda client, data, mid, codes, props: grants.extend(code.value for code in codes)
         peer.on_message = lambda client, data, msg: deliveries.append(
             dict(topic=msg.topic, hex=msg.payload.hex(), qos=msg.qos, retain=msg.retain))
@@ -107,6 +111,32 @@ async def verify(directory, executable):
             require(all(.8 <= gap <= 1.2 for gap in gaps), f"{name}: expected 1 Hz, got {gaps}")
             checks.append(dict(name=name, robot=robot, round=round_id, offset=offset, count=count, gaps=gaps))
 
+        async def request_during_reports(robot, fixture):
+            before = await state()
+            prior = len(packets) - 1
+            previous = packets[prior]["at"]
+            # Offset the request so resetting the 1 Hz timer would miss the next tick.
+            await asyncio.sleep(max(0, previous + .4 - time.monotonic()))
+            raw, fields = REQUESTS[robot]
+            receipt = peer.publish(COMMAND, bytes.fromhex(raw), qos=1, retain=False)
+            await asyncio.to_thread(receipt.wait_for_publish, timeout=4)
+            require(receipt.is_published(), "fixture request not acknowledged")
+            async with asyncio.timeout(4):
+                while True:
+                    after = await state()
+                    if any(row["source"] == "MQTT" and row["message"] == f"{COMMAND} 格式通过，{fields}"
+                           for row in after["logs"]):
+                        break
+                    await asyncio.sleep(.02)
+            for key in (SAMPLE, VERSION, "techCoreMotionState", "lastEventCommand", "globalLogisticsStatus"):
+                require(before[key] == after[key], f"request changed {key}")
+            await expect("assembly request leaves periodic sample unchanged", fixture, robot, count=2)
+            first = packets[prior + 1]["at"]
+            sent = other[COMMAND][-1]["at"]
+            require(previous + .3 <= sent < first, "request not sufficiently offset between ticks")
+            require(.8 <= first - previous <= 1.2, "request disturbed the next tick")
+            checks[-1].update(requestOffset=sent - previous, tickInterval=first - previous)
+
         await command("set_tech_core_motion_state", status=2, remain_time_all=45)
         await silent("legacy tool without sample", 1)
         held, release = services.enter_context(delay_receipts(acks))
@@ -116,12 +146,14 @@ async def verify(directory, executable):
         await save(BLUE)
         await release(STATIC)
         await expect("latest blue sample only", BLUE, 101, count=3)
+        await request_during_reports(101, BLUE)
         await select(1)
         await silent("red still unconfigured", 1)
         await save(RED)
         await command("set_tech_core_motion_state", status=1, remain_time_step=17)
         await command(EDIT, ok=False, sample={"status": 3}, **context(await state()))
         await expect("legacy edits and rejected alias leave red unchanged", RED, 1, count=3)
+        await request_during_reports(1, RED)
         for fixture in (ZERO, ({"remain_time_all": 0}, "3800"), ({"remain_time_step": 0}, "4000"), EMPTY):
             await save(fixture)
             await expect("presence " + (fixture[1] or "empty"), fixture, 1)
@@ -184,7 +216,9 @@ async def verify(directory, executable):
 
     for port in ports:
         check_closed(port)
-    require(not other["Event"] and not other["AssemblyCommand"], "sample triggered an event or assembly request")
+    require(not other["Event"], "sample or request triggered an event")
+    require([(r["clientId"], r["hex"], r["qos"], r["retain"]) for r in other[COMMAND]]
+            == [(OBSERVER, raw, 1, False) for raw, _ in REQUESTS.values()], "unexpected assembly request")
     for index, (row, received, (_, raw)) in enumerate(zip(packets, deliveries, expected, strict=True)):
         require(row["clientId"] == source and row["topic"] == TOPIC and row["qos"] == 0
                 and not row["retain"] and row["hex"] == raw, f"wrong MQTT submission {index}: {row}")
@@ -192,11 +226,12 @@ async def verify(directory, executable):
     check_cpp(executable, deliveries, expected)
     return dict(passed=True, published=len(packets), received=len(deliveries), decoded=len(deliveries),
                 qos=0, retain=False, checks=len(checks), intervals=[c["gaps"] for c in checks if c.get("gaps")],
-                held=sum(a["held"] for a in acks), autoReconnect=True, stopped=True, closedPorts=ports)
+                held=sum(a["held"] for a in acks), fixtureCommands=len(other[COMMAND]),
+                autoReconnect=True, stopped=True, closedPorts=ports)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client-check", type=Path, required=True)
     executable = parser.parse_args().client_check.resolve(strict=True)
-    run_publication_check("AT-047/061/062/063", "tech-core-motion-state-publish", lambda folder: verify(folder, executable))
+    run_publication_check("AT-046/047/061/062/063", "tech-core-motion-state-publish", lambda folder: verify(folder, executable))
