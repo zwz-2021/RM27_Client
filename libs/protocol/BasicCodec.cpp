@@ -707,6 +707,11 @@ DecodeResult parse(const QByteArray &payload)
         const auto error = validateWireFields(payload, *Wire::descriptor(),
             Wire::kCurrentRoundFieldNumber, Wire::kEndReasonFieldNumber);
         if (!error.isEmpty()) return {std::nullopt, error};
+    } else if constexpr (std::is_same_v<Wire, wire::GlobalLogisticsStatus>) {
+        // Check all occurrences, including fields that Protobuf skips or narrows.
+        const auto error = validateWireFields(payload, *Wire::descriptor(),
+            Wire::kRemainingEconomyFieldNumber, Wire::kEncryptionLevelFieldNumber);
+        if (!error.isEmpty()) return {std::nullopt, error};
     } else if constexpr (std::is_same_v<Wire, wire::RobotStaticStatus>) {
         const auto error = validateWireFields(payload, *Wire::descriptor(),
             Wire::kConnectionStateFieldNumber, Wire::kMaxChassisEnergyFieldNumber);

@@ -1,4 +1,4 @@
-// AT-008/013/014/015/016/046. Rules table 5-11, communication §2.2.3 and P-003.
+// AT-008/013/014/015/016/018/046. Rules table 5-11, communication §§2.2.3, 2.2.5 and P-003.
 #include "application/ClientSession.h"
 #include "protocol/BasicCodec.h"
 #include <QCoreApplication>
@@ -128,6 +128,68 @@ void independentReportsAndRestart(int id)
     s.game("28043800", 1);
 }
 
+void logisticsByRound(int id)
+{
+    const bool heavy = id == 1 || id == 101;
+    Station s(id, heavy ? OperatorSeat::Heavy : OperatorSeat::Infantry);
+    s.feed.identify(id, 0, {});
+    const auto &sample = s.session.basicState().logistics;
+    const auto cleared = [&] { return !sample.value && !sample.stale && sample.receivedAtMs == -1; };
+    const auto topic = QStringLiteral("GlobalLogisticsStatus");
+    // §2.2.5 has no round number. Keep all four values until a different positive GameStatus round.
+    const auto full = protocol::decode(topic, QByteArray::fromHex("08c10210818080808080801018042002"));
+    const auto zeros = protocol::decode(topic, QByteArray::fromHex("08001800"));
+    check(full.message && zeros.message, "invalid logistics fixture");
+    s.game("0801280438b401", heavy ? Limit{4} : Limit{});
+    s.feed.send(*full.message, 100);
+    const auto received = sample.receivedAtMs;
+    const auto unchanged = [&] {
+        check(sample.value && !sample.stale && sample.receivedAtMs == received
+                  && sample.value->remaining_economy == 321
+                  && sample.value->total_economy_obtained == 9007199254740993ULL
+                  && sample.value->tech_level == 4 && sample.value->encryption_level == 2,
+              "same, absent or zero round changed logistics");
+    };
+    s.game("08012804383b4001", heavy ? Limit{1} : Limit{}); // Paused correction, same round.
+    unchanged();
+    for (const auto *game : {"4001", "0800"}) {
+        s.game(game, {});
+        unchanged();
+    }
+    s.game("0802", {});
+    check(cleared(), "round advance retained prior logistics");
+    // After the clear, no partial, mistyped or overflowing report may reintroduce level four.
+    for (const auto *wire : {"1880", "1a001804", "18041a00", "188480808010", "0880808080101804",
+                             "10808080808080808080021804", "22001804"}) {
+        check(!protocol::decode(topic, QByteArray::fromHex(wire)).message, "accepted malformed logistics");
+    }
+    s.feed.send(*zeros.message);
+    check(sample.value && !sample.stale && sample.value->remaining_economy == 0
+              && !sample.value->total_economy_obtained && sample.value->tech_level == 0
+              && !sample.value->encryption_level, "new round merged old fields or dropped explicit zero");
+    s.feed.send(*full.message, 3000);
+    check(sample.value && sample.stale, "queued logistics did not expire at three seconds");
+    s.game("0801", {});
+    check(cleared(), "round rollback retained expired logistics");
+    s.feed.send(*full.message);
+    check(sample.value && !sample.stale && sample.value->tech_level == 4, "rollback rejected new logistics");
+    s.feed.identify(id > 100 ? id - 100 : id + 100);
+    check(cleared(), "wrong identity retained logistics");
+    s.feed.send(*zeros.message);
+    check(cleared(), "wrong identity accepted logistics");
+    s.feed.identify(id);
+    s.feed.send(*full.message);
+    check(sample.value && !sample.stale, "fresh logistics not restored");
+    s.feed.link(ConnectionState::RetryWaiting);
+    check(cleared(), "disconnect retained logistics");
+    s.feed.link(ConnectionState::Connected);
+    s.feed.send(*full.message);
+    s.feed.identify(id);
+    check(cleared(), "reconnect reused logistics before identity");
+    s.feed.send(*zeros.message);
+    check(sample.value && sample.value->tech_level == 0, "reconnected seat ignored new logistics");
+}
+
 void expiry()
 {
     Station red(1), blue(101);
@@ -157,8 +219,9 @@ int main(int argc, char **argv)
     try {
         ownership();
         for (int id : {1, 101}) independentReportsAndRestart(id);
+        for (int id : {1, 101, 3, 103}) logisticsByRound(id);
         expiry();
-        std::cout << "PASS: assembly time for both heavy seats, independent reports, restart and expiry.\n";
+        std::cout << "PASS: heavy assembly clock and logistics by round on both heavy and infantry teams.\n";
         return 0;
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

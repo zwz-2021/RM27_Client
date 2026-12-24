@@ -355,6 +355,8 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
                     roundChanged = true;
                     heavyControlInput_.clear();
                     basicState_.clearSeatReadings();
+                    // Logistics carries no round number. A previous success must not carry over.
+                    basicState_.logistics.clear();
                     basicState_.globalSpecialMechanism = {};
                     basicState_.clearEvents();
                     basicState_.robotInjury = {};

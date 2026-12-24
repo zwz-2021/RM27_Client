@@ -1,4 +1,4 @@
-"""AT-008/010/011/013/014/047/060. Independent §2.2.22 packets through AMQTT and Qt."""
+"""AT-008/010/011/013/014/015/016/018/046/047/060. Independent §§2.2.5 and 2.2.22 packets through AMQTT and Qt."""
 import argparse
 import asyncio
 from datetime import datetime
@@ -107,11 +107,27 @@ async def exercise(qt, broker, robot, wanted, sent):
         require(all(last["ui"][key] == others["ui"][key] for key in ("static", "logistics", "eventHistorySummary")),
                 "core report changed identity, logistics or event history")
     for partial in (None, 0, 1):
-        require((await observe(last[VALUE], partial))[AT] == last[AT], "false round change")
+        same = await observe(last[VALUE], partial)
+        require(same[AT] == last[AT] and same["ui"]["logistics"] == others["ui"]["logistics"],
+                "missing, zero or unchanged round reset a reading")
     for number in (2, 1):
-        await observe(None, number)
+        cleared = await observe(None, number)
+        require(LOGISTICS not in cleared["topics"] and cleared["ui"]["economy"] == "—"
+                and cleared["ui"]["logistics"].startswith("尚未收到本会话的数据。"),
+                "previous success survived a round change")
+        # Alternate diagnostics so a previous failure cannot satisfy a later check.
+        for wire, reason in (("1880", "负载不完整"), ("1a001804", "第 3 字段"),
+                             ("10808080808080808080021804", "第 2 字段"),
+                             ("188480808010", "第 3 字段"), ("22001804", "第 4 字段")):
+            await send(LOGISTICS, wire, qos=1)
+            bad = await observe(None, number)
+            require(LOGISTICS in bad["error"] and reason in bad["error"] and LOGISTICS not in bad["topics"],
+                    f"malformed logistics {wire} restored a reading or lacked its diagnostic")
+        await send(LOGISTICS, "08001800", qos=1)
         await send(TOPIC, FULL_WIRE)
-        await observe(FULL, number)
+        fresh = await observe(FULL, number)
+        require(fresh["ui"]["economy"] == "0" and fresh["ui"]["logistics"]
+                == "累计经济 —\n重装成功最高装配难度 0  ·  雷达加密等级 —", "new round lost zeros or merged old fields")
     for wrong in ("2801", "20002801", f"20{102 - robot:02x}2801", "20032801", "20672801", "207f2801"):
         await send(STATIC, wrong)
         await send(TOPIC, "085c")
