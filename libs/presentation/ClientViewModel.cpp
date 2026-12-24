@@ -992,10 +992,12 @@ void ClientViewModel::refreshTechCoreReading()
         // A logistics expiry must affect the prerequisites and completion record together.
         const auto progress = session_.assemblyProgress();
         // Progress is present for a bound heavy seat even without a logistics sample.
-        // Event 15 has its own lifetime and does not identify a request or difficulty.
-        const auto &result = session_.basicState().lastAssemblyResult;
+        // The two notifications are independent. Entry is a receipt, not a running timer.
+        const auto &state = session_.basicState();
+        const auto &result = state.lastAssemblyResult;
         const auto notice = result ? assemblyResultDescription(*result) : QStringLiteral("未收到");
-        const auto &sample = session_.basicState().techCoreMotionState;
+        const auto entry = state.receivedHeavyBufferEntry ? QStringLiteral("已收到") : QStringLiteral("未收到");
+        const auto &sample = state.techCoreMotionState;
         const auto issue = seatIdentityIssue();
         const auto *raw = issue.isEmpty() ? fresh(sample) : nullptr;
         // The two durations are reported seconds. Neither a value nor the selectable
@@ -1009,6 +1011,7 @@ void ClientViewModel::refreshTechCoreReading()
                 {QStringLiteral("prerequisites"), prerequisiteLabels(progress)},
                 {QStringLiteral("levelFourCompletion"), levelFourCompletionLabel(progress)},
                 {QStringLiteral("assemblyResult"), progress ? notice : missing},
+                {QStringLiteral("bufferEntry"), progress ? entry : missing},
                 {QStringLiteral("difficulty"), raw ? reportedName(raw->maximum_difficulty_level, difficulties) : missing},
                 {QStringLiteral("position"), raw ? reportedName(raw->basic_state, positions) : missing},
                 {QStringLiteral("putin"), raw ? reportedName(raw->putin_state, putin) : missing},

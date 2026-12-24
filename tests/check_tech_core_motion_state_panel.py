@@ -21,6 +21,7 @@ from tech_core_motion_state_pending import FULL_WIRE, STATIC, TOPIC
 # Communication §2.2.22 in wire order. P-004 specifies seconds for both durations.
 FIELDS = ("Difficulty", "Position", "Putin", "Move", "Rotate", "Enemy", "Total", "Step")
 CONDITIONS = {
+    "BufferRule": "已收到不代表仍在缓冲期。",
     "TimeRule": "升到下一级须先完成上一级。时间上限和完成记录不代表可选难度或操作许可。",
     "Conditions": "以下三项的适用性待核实",
     "EnemyRule": "仅己方四级装配可用时有效",

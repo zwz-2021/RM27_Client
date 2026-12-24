@@ -107,19 +107,21 @@ struct Station {
     }
 
     void reading(const QString &state = u"未收到"_s, const Values &values = {}, const QString &timeLimit = u"—"_s,
-                 const ProgressText &progress = unknown, const QString &result = u"未收到"_s)
+                 const ProgressText &progress = unknown, const QString &result = u"未收到"_s,
+                 const QString &bufferEntry = u"未收到"_s)
     {
         static const Values keys{u"difficulty"_s, u"position"_s, u"putin"_s, u"move"_s,
                                   u"rotate"_s, u"enemy"_s, u"total"_s, u"step"_s};
         QVariantMap expected{{u"freshness"_s, state}, {u"attention"_s, state != u"未收到"_s && state != u"已收到"_s},
                              {u"timeLimit"_s, timeLimit}, {u"prerequisites"_s, progress.prerequisites},
-                             {u"levelFourCompletion"_s, progress.levelFourCompletion}, {u"assemblyResult"_s, result}};
+                             {u"levelFourCompletion"_s, progress.levelFourCompletion}, {u"assemblyResult"_s, result},
+                             {u"bufferEntry"_s, bufferEntry}};
         for (std::size_t i = 0; i < keys.size(); ++i)
             expected.insert(keys[i], state == u"已收到"_s ? values[i] : u"—"_s);
         expect(expected);
     }
 
-    void unbound(const QString &state = u"未收到"_s) { reading(state, {}, u"—"_s, unavailable, u"—"_s); }
+    void unbound(const QString &state = u"未收到"_s) { reading(state, {}, u"—"_s, unavailable, u"—"_s, u"—"_s); }
 
     void accept(const QByteArray &hex = full, const Values &values = reported, qint64 age = 0)
     {
@@ -160,6 +162,7 @@ void visibility()
             require(s.source.core(full), "invalid exclusion fixture");
             require(s.source.packet(u"GlobalLogisticsStatus"_s, "1804"), "invalid logistics exclusion fixture");
             require(s.source.packet(u"Event"_s, "080f120130"), "invalid assembly result exclusion fixture");
+            require(s.source.packet(u"Event"_s, "080e"), "invalid buffer entry exclusion fixture");
             s.expect({});
         }
     }
@@ -224,21 +227,25 @@ void independentTopics()
     s.source.send(logistics);
     s.reading(u"已收到"_s, reported, u"—"_s, afterTwo);
     s.source.send(EventData{14, {}});
-    s.reading(u"已收到"_s, reported, u"—"_s, afterTwo);
+    s.reading(u"已收到"_s, reported, u"—"_s, afterTwo, u"未收到"_s, u"已收到"_s);
     s.source.send(EventData{15, "8"});
     const auto expired = u"缓冲期到期，装配流程强制结束"_s;
-    s.reading(u"已收到"_s, reported, u"—"_s, afterTwo, expired);
+    s.reading(u"已收到"_s, reported, u"—"_s, afterTwo, expired, u"已收到"_s);
     require(state.techCoreMotionState.receivedAtMs == at, "unrelated topic renewed core data");
     const auto events = s.view.eventHistorySummary();
     const auto level = s.view.logisticsSummary();
     require(s.source.core(full), "invalid repeat report");
-    s.reading(u"已收到"_s, reported, u"—"_s, afterTwo, expired);
+    s.reading(u"已收到"_s, reported, u"—"_s, afterTwo, expired, u"已收到"_s);
     require(state.receivedHeavyBufferEntry && state.lastAssemblyResult == AssemblyResult::BufferExpired
             && state.logistics.value && state.logistics.value->tech_level == 2
             && s.view.eventHistorySummary() == events && s.view.logisticsSummary() == level,
             "core changed buffer, assembly result or highest achieved level");
     require(s.source.packet(u"GlobalLogisticsStatus"_s, "1804"), "invalid independent fourth completion");
-    s.reading(u"已收到"_s, reported, u"—"_s, afterFour, expired);
+    s.reading(u"已收到"_s, reported, u"—"_s, afterFour, expired, u"已收到"_s);
+    require(s.source.core(full, 3000), "invalid stale report fixture");
+    s.reading(u"已过期"_s, {}, u"—"_s, afterFour, expired, u"已收到"_s);
+    require(s.source.packet(u"GlobalLogisticsStatus"_s, "1804", 3000), "invalid stale logistics fixture");
+    s.reading(u"已过期"_s, {}, u"—"_s, unknown, expired, u"已收到"_s);
 }
 
 void assemblyResults(int id)
@@ -251,8 +258,8 @@ void assemblyResults(int id)
     const auto send = [&](const char *hex) {
         require(s.source.packet(u"Event"_s, hex, 5000), "valid trigger rejected");
     };
-    const auto check = [&](const QString &text) {
-        s.reading(u"未收到"_s, {}, u"—"_s, unknown, text);
+    const auto check = [&](const QString &text, const QString &entry = u"未收到"_s) {
+        s.reading(u"未收到"_s, {}, u"—"_s, unknown, text, entry);
         require(official.techCoreReading() == s.view.techCoreReading() && preview.techCoreReading().isEmpty()
                 && s.view.assemblyResultEventSummary() == u"装配结果 · "_s + text,
                 "assembly result mode or event summary changed");
@@ -278,7 +285,7 @@ void assemblyResults(int id)
             && state.eventHistory[4].param == "8", "duplicate notification lost from history");
     // A valid occurrence cannot mask the wrong wire type of the same field.
     for (auto bad : {"120130", "080f", "080f1200", "080f120139", "080f12023030", "080f120230",
-                     "080f1000", "080f1000120130", "080f1201301000", "0a00080f120130", "080f1201300a00"}) {
+                     "088f80808010120138", "080f1000", "080f1000120130", "080f1201301000", "0a00080f120130", "080f1201300a00"}) {
         emit s.source.diagnosticReceived({});
         require(!s.source.packet(u"Event"_s, bad) && !s.session.diagnostic().isEmpty(),
                 "bad result accepted or missing diagnostic");
@@ -287,13 +294,13 @@ void assemblyResults(int id)
     send("080f1201301801"); // A genuine extension (field 3) is allowed.
     check(results[0].text);
     send("080e");
-    check(results[0].text);
+    check(results[0].text, u"已收到"_s);
     s.source.identity(id, 3000);
     s.unbound(u"身份已过期"_s);
     send(results[1].hex);
     s.unbound(u"身份已过期"_s);
     s.source.identity(id);
-    check(results[0].text);
+    check(results[0].text, u"已收到"_s);
     s.source.identity(102 - id);
     s.unbound(u"身份不符"_s);
     s.source.identity(id);
@@ -323,6 +330,96 @@ void assemblyResults(int id)
     s.reading();
     send(results[5].hex);
     check(results[5].text);
+    s.session.stop();
+    s.unbound();
+    s.session.start();
+    s.source.identity(id);
+    s.reading();
+}
+
+void bufferEntries(int id)
+{
+    Station s;
+    s.bind(id);
+    ClientViewModel official(s.session, RunMode::Official, {}, {});
+    ClientViewModel preview(s.session, RunMode::Preview, {}, {});
+    const auto &state = s.session.basicState();
+    const auto send = [&](const char *hex) {
+        require(s.source.packet(u"Event"_s, hex, 16000), "valid buffer fixture rejected");
+    };
+    const auto received = [&](const QString &result = u"未收到"_s) {
+        s.reading(u"未收到"_s, {}, u"—"_s, unknown, result, u"已收到"_s);
+        require(official.techCoreReading() == s.view.techCoreReading() && preview.techCoreReading().isEmpty()
+                && state.receivedHeavyBufferEntry && !s.session.requestBusinessAction(),
+                "entry changed visibility, expired or granted permission");
+    };
+    const auto rejectBad = [&] {
+        const auto before = s.view.eventHistorySummary();
+        for (auto bad : {"080e120131", "080e1201", "080e1000", "080e10001200", "080e12001000",
+                         "0a00080e", "080e0a00", "088e80808010", "088e80808010080e", "080e088e80808010"}) {
+            emit s.source.diagnosticReceived({});
+            require(!s.source.packet(u"Event"_s, bad) && !s.session.diagnostic().isEmpty()
+                    && s.view.eventHistorySummary() == before, "bad buffer entry accepted or missing diagnostic");
+        }
+    };
+
+    rejectBad();
+    s.reading();
+    s.source.identity(id, 3000);
+    s.unbound(u"身份已过期"_s);
+    send("080e");
+    s.unbound(u"身份已过期"_s);
+    s.source.identity(id);
+    s.reading();
+
+    // A receipt outlives the 15-second exit interval and the five shared history slots.
+    send("080e");
+    received();
+    send("080e1200");
+    received();
+    send("080e1200");
+    received();
+    require(state.eventHistory.size() == 3 && !state.eventHistory[0].param
+            && state.eventHistory[1].param == "" && state.eventHistory[2].param == "",
+            "missing, empty or repeated buffer entry lost");
+    rejectBad();
+    received();
+    const auto expired = u"缓冲期到期，装配流程强制结束"_s;
+    for (int i = 0; i < 5; ++i) {
+        send("080f120138");
+        received(expired);
+    }
+    require(state.eventHistory.size() == 5 && state.eventHistory.front().event_id == 15,
+            "entry still in shared history");
+    s.source.identity(std::nullopt);
+    s.unbound(u"缺少编号"_s);
+    s.source.identity(id);
+    s.reading();
+
+    GameData game;
+    game.current_round = 1;
+    s.source.send(game);
+    s.reading();
+    for (int round : {2, 1}) {
+        send("080f120138");
+        s.reading(u"未收到"_s, {}, u"—"_s, unknown, expired);
+        send("080e12001801"); // Explicit empty param and an unrelated extension.
+        received(expired);
+        game.current_round = round;
+        s.source.send(game);
+        s.reading();
+    }
+    send("080e");
+    received();
+    s.source.link(ConnectionState::RetryWaiting);
+    s.unbound();
+    s.source.link(ConnectionState::Connected);
+    send("080e");
+    s.unbound();
+    s.source.identity(id);
+    s.reading();
+    send("080e1200");
+    received();
     s.session.stop();
     s.unbound();
     s.session.start();
@@ -582,6 +679,7 @@ int main(int argc, char **argv)
         independentTopics();
         for (int id : {1, 101}) {
             assemblyResults(id);
+            bufferEntries(id);
             assemblyProgress(id);
             assemblyTime(id);
             lifecycle(id);

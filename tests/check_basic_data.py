@@ -451,7 +451,9 @@ def main():
         for wire, expected in (("080e", {"event_id": 14}), ("080e1200", {"event_id": 14, "param": ""})):
             path.write_bytes(bytes.fromhex(wire))
             require(inspect(executable, "Event", path) == expected, "Buffer entry preserves optional presence")
-        for wire in ("080e120131", "080e120120", "080e120100", "080e1000", "080e12001000", "080e10001200", "080e1201"):
+        for wire in ("080e120131", "080e120120", "080e120100", "080e1000", "080e12001000", "080e10001200", "080e1201",
+                     "0a00080e", "080e0a00", "0d00000000080e1200", "080e1200090000000000000000",
+                     "088e80808010", "088e80808010080e", "080e088e80808010", "08ffffffffffffffffff02080e"):
             path.write_bytes(bytes.fromhex(wire))
             rejected = subprocess.run([str(executable), "--decode", "Event", str(path)], capture_output=True)
             require(rejected.returncode == 1, f"Malformed buffer-entry notification was accepted: {wire}")
@@ -466,7 +468,8 @@ def main():
         require(inspect(executable, "Event", path) == {"event_id": 15, "param": "0"},
                 "Genuine extension rejected in assembly result")
         for wire in ("080f", "080f1200", "080f120139", "080f12022d31", "080f12023030", "080f1000", "080f1201",
-                     "0a00080f120130", "080f1201300a00", "080f1000120130", "080f1201301000"):
+                     "0a00080f120130", "080f1201300a00", "080f1000120130", "080f1201301000",
+                     "088f80808010120138", "088f80808010080f120138", "080f120138088f80808010"):
             path.write_bytes(bytes.fromhex(wire))
             rejected = subprocess.run([str(executable), "--decode", "Event", str(path)], capture_output=True)
             require(rejected.returncode == 1, f"Malformed assembly result was accepted: {wire}")
@@ -561,7 +564,8 @@ def main():
           "Python -> C++ all fields/missing/zero, C++ -> Python fixtures; no MQTT.")
     print("PASS: Event descriptor and Python-to-C++ samples for both destroyed outposts, three large-rune "
           "results, two activations, eight outpost control changes and four base control changes. "
-          "Checked nine fixed assembly codes and two buffer-entry samples, each with seven malformed wire samples.")
+          "Checked nine fixed assembly codes, omitted and empty buffer-entry parameters, "
+          "mixed wire types and out-of-range event IDs.")
     print("PASS: P-003 static roles, red/blue precedence, missing/zero/unknown values; no MQTT.")
     print("PASS: actual simulator payload -> C++ roles for all 12 step-1 robots; no MQTT.")
     return 0

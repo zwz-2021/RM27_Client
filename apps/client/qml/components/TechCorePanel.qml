@@ -7,7 +7,7 @@ Frame {
   objectName: "techCorePanel"
   required property var reading
   horizontalPadding: 16
-  verticalPadding: 10
+  verticalPadding: 8
 
   background: Rectangle {
     color: "#ffffff"
@@ -24,7 +24,7 @@ Frame {
     Layout.fillWidth: true
     Layout.minimumWidth: 0
     Layout.alignment: Qt.AlignTop
-    spacing: 4
+    spacing: 2
 
     ReadingValue {
       caption: item.caption
@@ -45,7 +45,7 @@ Frame {
 
   ColumnLayout {
     anchors.fill: parent
-    spacing: 6
+    spacing: 5
 
     RowLayout {
       Layout.fillWidth: true
@@ -78,7 +78,7 @@ Frame {
       columns: root.availableWidth >= 918 ? 5 : root.availableWidth >= 560 ? 3
                : root.availableWidth >= 368 ? 2 : 1
       columnSpacing: 16
-      rowSpacing: 10
+      rowSpacing: 7
 
       ReadingValue {
         Layout.preferredWidth: 1
@@ -125,7 +125,7 @@ Frame {
 
       ColumnLayout {
         anchors.fill: parent
-        spacing: 4
+        spacing: 3
 
         RowLayout {
           spacing: 10
@@ -183,6 +183,16 @@ Frame {
             }
           }
         }
+        Label {
+          Layout.fillWidth: true
+          Layout.minimumWidth: 0
+          objectName: "techCoreTimeRule"
+          Accessible.id: objectName
+          text: "升到下一级须先完成上一级。时间上限和完成记录不代表可选难度或操作许可。"
+          color: "#304d70"
+          font.pixelSize: 13
+          wrapMode: Text.Wrap
+        }
         RowLayout {
           Layout.fillWidth: true
           spacing: 10
@@ -205,15 +215,33 @@ Frame {
             wrapMode: Text.Wrap
           }
         }
-        Label {
+        RowLayout {
           Layout.fillWidth: true
-          Layout.minimumWidth: 0
-          objectName: "techCoreTimeRule"
-          Accessible.id: objectName
-          text: "升到下一级须先完成上一级。时间上限和完成记录不代表可选难度或操作许可。"
-          color: "#304d70"
-          font.pixelSize: 13
-          wrapMode: Text.Wrap
+          spacing: 10
+
+          Label {
+            text: "本局进入强制退出缓冲期通知"
+            color: "#304d70"
+            font.pixelSize: 14
+          }
+          Label {
+            objectName: "techCoreBufferEntry"
+            Accessible.id: objectName
+            text: root.reading.bufferEntry ?? "—"
+            font.pixelSize: 16
+            font.bold: true
+            color: "#153f6b"
+          }
+          Label {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            objectName: "techCoreBufferRule"
+            Accessible.id: objectName
+            text: "已收到不代表仍在缓冲期。"
+            color: "#304d70"
+            font.pixelSize: 13
+            wrapMode: Text.Wrap
+          }
         }
       }
     }
@@ -223,7 +251,7 @@ Frame {
       Layout.fillWidth: true
       Layout.minimumWidth: 0
       horizontalPadding: 12
-      verticalPadding: 7
+      verticalPadding: 6
 
       background: Rectangle {
         radius: 6
@@ -235,7 +263,7 @@ Frame {
         anchors.fill: parent
         columns: conditional.availableWidth >= 792 ? 3 : conditional.availableWidth >= 448 ? 2 : 1
         columnSpacing: 16
-        rowSpacing: 10
+        rowSpacing: 7
 
         Label {
           Layout.columnSpan: details.columns

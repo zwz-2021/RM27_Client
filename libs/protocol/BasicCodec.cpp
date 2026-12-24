@@ -731,8 +731,12 @@ DecodeResult parse(const QByteArray &payload)
             // even if another occurrence has the expected type.
             const auto &unknown = message.GetReflection()->GetUnknownFields(message);
             for (int i = 0; i < unknown.field_count(); ++i) {
-                if (id == 15 && unknown.field(i).number() == wire::Event::kEventIdFieldNumber)
-                    return {std::nullopt, QStringLiteral("装配结果事件 event_id 类型错误，应为整数。")};
+                if ((id == 14 || id == 15) && unknown.field(i).number() == wire::Event::kEventIdFieldNumber) {
+                    const auto reason = id == 14
+                        ? QStringLiteral("重装进入强制退出缓冲期事件 event_id 类型错误，应为整数。")
+                        : QStringLiteral("装配结果事件 event_id 类型错误，应为整数。");
+                    return {std::nullopt, reason};
+                }
                 if (unknown.field(i).number() != wire::Event::kParamFieldNumber) continue;
                 const auto reason = id == 12
                     ? QStringLiteral("对方前哨站停转事件 param 类型错误，应为可省略的字符串。")
@@ -745,6 +749,13 @@ DecodeResult parse(const QByteArray &payload)
                     : QStringLiteral("重装安装 42 mm 模块事件 param 类型错误，应为可省略的字符串。");
                 return {std::nullopt, reason};
             }
+        }
+        if (id == 14 || id == 15) {
+            // A value outside int32 can narrow to a valid notification ID during parsing.
+            // Check every original ID, including one superseded by a later occurrence.
+            const auto error = validateWireFields(payload, *Wire::descriptor(),
+                Wire::kEventIdFieldNumber, Wire::kEventIdFieldNumber);
+            if (!error.isEmpty()) return {std::nullopt, error};
         }
     }
     domain::BasicMessage result = fromWire(message);

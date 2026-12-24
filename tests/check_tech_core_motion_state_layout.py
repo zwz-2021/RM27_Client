@@ -12,7 +12,7 @@ from check_tech_core_motion_state_panel import (
 from panel_layout import capture, verify_scales
 
 
-# Combine independent core, clock, logistics and Event 15 notifications (§2.2.7).
+# Combine independent core, clock, logistics and Event 14/15 notifications (§2.2.7).
 CASES = (
     (FULL_WIRE, FULL, "383b", "1 级", "1802", PRIOR_TWO, "未完成", "080f120137", "完成装配但结算时未检测到有能量单元"),
     ("08001000180020002800300038004000", ZERO, "38b401", "4 级", "1801", PRIOR_ONE, "未完成", "080f120130", "成功"),
@@ -22,7 +22,7 @@ CASES = (
 )
 CAPTIONS = ["科技核心运动状态", "最高可选难度", "核心位置", "能量单元放入", "能量单元平移", "能量单元旋转",
             "装配难度上限（仅按比赛用时）", "本局四级装配（仅限完成一次）", "上一级成功条件", "本局最近一次装配结果",
-            "对方核心状态", "装配总剩余", "步骤间隔剩余"]
+            "本局进入强制退出缓冲期通知", "对方核心状态", "装配总剩余", "步骤间隔剩余"]
 
 
 async def publish_clock(send, wire):
@@ -40,6 +40,7 @@ async def exercise(exe, folder, robot, scale):
     async with feed(folder, robot, name) as (port, send):
         with QtProbe(exe, folder, name, port, robot, seat="heavy", timeout_ms=4000) as qt:
             await asyncio.to_thread(qt.wait, lambda r: r["subscriptionsReady"] and r["techCoreVisible"], "core panel")
+            entry = "未收到"
             for width, height in sizes:
                 await asyncio.to_thread(qt.perform, f"resize {width} {height}", bool, "resize")
                 size = (round(width * scale), round(height * scale))
@@ -48,9 +49,13 @@ async def exercise(exe, folder, robot, scale):
                     await send(TOPIC, wire)
                     await send(LOGISTICS, logistics)
                     await send("Event", event)
+                    # Exercise both receipt states without using an assembly outcome as a trigger.
+                    if entry == "未收到" and len(captures) == 4:
+                        await send("Event", "080e")
+                        entry = "已收到"
                     token = len(captures) + 1
                     fields = dict(zip(FIELDS, values, strict=True), Freshness="已收到", TimeLimit=limit,
-                                  LevelFourCompletion=completion, AssemblyResult=result, **CONDITIONS)
+                                  LevelFourCompletion=completion, AssemblyResult=result, BufferEntry=entry, **CONDITIONS)
                     expected = {"techCore" + key: value for key, value in fields.items()}
                     for level, state in enumerate(prerequisites, 1):
                         expected[f"techCorePrerequisite{level}"] = f"{level} 级 · {state}"
