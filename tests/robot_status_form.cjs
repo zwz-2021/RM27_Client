@@ -306,7 +306,7 @@ async function operateForm(page, form, capture, values, mode) {
             hasText: `已提交第 ${values.round} 局事件 14`
         }).waitFor();
         await page.locator("#outpost-control-event").screenshot({
-            path: capture.replace(/\.png$/, `-buffer-${values.round}.png`)
+            path: capture.replace(/\.png$/, `-buffer-${values.step || values.round}.png`)
         });
         return;
     }
@@ -326,9 +326,9 @@ async function operateForm(page, form, capture, values, mode) {
         await page.locator("#outpost-event-feedback").filter({
             hasText: `已提交第 ${values.round} 局事件 15，参数 ${values.param}`
         }).waitFor();
-        if (values.param === "0" || values.param === "2") {
+        if (values.step || values.param === "0" || values.param === "2") {
             await page.locator("#outpost-control-event").screenshot({
-                path: capture.replace(/\.png$/, `-assembly-${values.round}-${values.param}.png`)
+                path: capture.replace(/\.png$/, `-assembly-${values.step || values.round}-${values.param}.png`)
             });
         }
         return;
