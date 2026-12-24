@@ -32,7 +32,8 @@ function savedLines(sample) {
     })];
 }
 
-module.exports = async function operateCoreLive(page, { action, step, robot, round, sample }, capture) {
+module.exports = async function operateCoreLive(page, options, capture) {
+    const { action, step, robot, round, sample } = options;
     assert.equal(path.basename(step), step);
     assert.ok([1, 101].includes(robot));
     const card = page.locator("#tech-core-sample");
@@ -45,7 +46,22 @@ module.exports = async function operateCoreLive(page, { action, step, robot, rou
     await get("link").filter({ hasText: "MQTT 已连接" }).waitFor();
     await get("basic_state:enabled").waitFor();
 
-    if (action === "save") {
+    let clock;
+    if (action === "clock") {
+        const { stage, second, remaining } = options;
+        assert.ok([1, 4].includes(stage));
+        assert.ok(Number.isInteger(second) && second >= -2147483648 && second <= 2147483647);
+        assert.ok(Number.isInteger(remaining) && remaining > 0 && remaining <= 2147483647);
+        assert.deepEqual(await saved.locator("span").allTextContents(), expected);
+        clock = page.locator(".score-control-card").filter({ has: page.locator("#baseGameStage") });
+        await clock.locator("#baseGameStage").selectOption(String(stage));
+        await clock.locator("#baseGameRemaining").fill(String(remaining));
+        await clock.locator("#baseGameElapsed").fill(String(second));
+        await clock.getByLabel("暂停倒计时，固定测试值").check();
+        await clock.getByRole("button", { name: "应用比赛基础数据", exact: true }).click();
+        const current = `当前：${stage === 4 ? "比赛中" : "准备阶段"}，剩余 ${remaining} 秒，已过 ${second} 秒，已暂停。`;
+        await clock.getByText(current, { exact: true }).waitFor();
+    } else if (action === "save") {
         assert.notEqual(sample, null);
         for (const [key, label, names] of fields) {
             const value = sample[key];
@@ -106,5 +122,9 @@ module.exports = async function operateCoreLive(page, { action, step, robot, rou
     assert.equal(await revert.isEnabled(), false);
     assert.equal(await get("clear").isEnabled(), sample !== null);
     assert.equal(await card.locator('input[aria-invalid="true"]').count(), 0);
-    await screenshot(step);
+    if (clock) {
+        await clock.screenshot({ path: path.join(path.dirname(capture), step + ".png") });
+    } else {
+        await screenshot(step);
+    }
 };

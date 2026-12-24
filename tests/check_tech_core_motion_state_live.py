@@ -35,9 +35,27 @@ READINGS = {
 }
 
 
+class CorePanel(PeriodicPanel):
+    def __init__(self, observe=panel):
+        super().__init__(HEAVY, "techCore", TOPIC, tuple("techCore" + key for key in FIELDS),
+                         READINGS, observe, state_key="techCoreMotionState")
+
+    async def snapshot(self, window):
+        # UI Automation can omit controls during a seat switch. Read the
+        # entire panel once more only for absent keys, never for wrong text.
+        keys = (*self.fields, "techCoreFreshness", "techCoreTimeLimit", "identityValue", "gameSummary")
+        view = await window.action("techCoreSnapshot")
+        missing = [key for key in keys if key not in view]
+        if missing:
+            print(f"{window.evidence.name}: rereading incomplete techCoreSnapshot once, "
+                  f"missing {missing}, found {sorted(view)}", flush=True)
+            view = await window.action("techCoreSnapshot")
+            require(all(key in view for key in keys), f"Incomplete techCoreSnapshot again: {view}")
+        return view, view["techCoreFreshness"], tuple(view[key] for key in self.fields)
+
+
 async def exercise(submit, state, windows, broker, rows, steps):
-    core = PeriodicPanel(HEAVY, "techCore", TOPIC, tuple("techCore" + key for key in FIELDS),
-                         READINGS, panel, state_key="techCoreMotionState")
+    core = CorePanel()
     run = core.steps(submit, state, windows, broker, rows, steps)
     await run("red-opening")
     await run("red-full", RED, count=4)
