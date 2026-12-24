@@ -1,4 +1,4 @@
-"""AT-008/014/015/018/046/047/057/062–065. Live logistics edits and both heavy prerequisite rows."""
+"""AT-008/014/015/018/046/047/057/062–065. Live logistics edits, prerequisites and level four completion on both heavy seats."""
 import argparse
 import asyncio
 from contextlib import contextmanager
@@ -21,11 +21,16 @@ from static_limits import STATIC, static_fields
 
 
 # Communication §2.2.5. Keep the two 550 coin readings and encryption level 1 fixed.
-# A different wire value need not change the four target labels (rules §5.4.3).
+# Rules §5.4.3, table 5-12. Levels 3 and 4 meet the same prerequisites.
+# Only level 4 records a completion this round. No known level grants permission.
 LEVELS = {
-    0: ("00", PRIOR_UNKNOWN), 1: ("01", PRIOR_ONE), 2: ("02", PRIOR_TWO),
-    3: ("03", PRIOR_ALL), 4: ("04", PRIOR_ALL), 5: ("05", PRIOR_UNKNOWN),
-    4294967295: ("ffffffff0f", PRIOR_UNKNOWN),
+    0: ("00", PRIOR_UNKNOWN, "未知"),
+    1: ("01", PRIOR_ONE, "未完成"),
+    2: ("02", PRIOR_TWO, "未完成"),
+    3: ("03", PRIOR_ALL, "未完成"),
+    4: ("04", PRIOR_ALL, "已完成"),
+    5: ("05", PRIOR_UNKNOWN, "未知"),
+    4294967295: ("ffffffff0f", PRIOR_UNKNOWN, "未知"),
 }
 TEAM = {1: "red", 101: "blue"}
 LIMIT = {None: "—", 59: "1 级", 180: "4 级"}
@@ -91,17 +96,23 @@ async def exercise(submit, state, windows, broker, rows, steps):
         robot, step = seats[window], steps[-1]
         identity = view["identityValue"]
         shown = tuple(view[f"techCorePrerequisite{i}"] for i in range(1, 5))
+        completion = view["techCoreLevelFourCompletion"]
         bound = identity == f"ID {robot} · 重装"
         require(bound or identity == "—", f"{robot}: foreign identity {identity}")
-        step.setdefault("prerequisiteSamples", []).append(dict(robot=robot, identity=identity, values=shown,
-                                                                game=view["gameSummary"], end=len(rows)))
+        step.setdefault("prerequisiteSamples", []).append(
+            dict(robot=robot, identity=identity, values=shown, completion=completion,
+                 game=view["gameSummary"], end=len(rows)))
         if not bound:
-            require(shown == readings(PRIOR_HIDDEN), f"{robot}: unbound readings {shown}")
+            require(shown == readings(PRIOR_HIDDEN) and completion == "—",
+                    f"{robot}: unbound readings {shown}, {completion}")
+            return
+        if shown == readings(PRIOR_UNKNOWN) and "expiry" not in step:
+            require(completion == "未知", f"{robot}: completion without logistics: {completion}")
             return
         level = levels[TEAM[robot]]
-        if shown == readings(PRIOR_UNKNOWN) and "expiry" not in step:
-            return
-        require(shown == readings(LEVELS[level][1]), f"{robot}: wrong prerequisites {shown}")
+        _, prior, record = LEVELS[level]
+        require(shown == readings(prior) and completion == record,
+                f"{robot}: wrong assembly progress for level {level}: {shown}, {completion}")
         if robot != step["robot"] or "expiry" in step:
             return
         # A retained number in the web editor cannot by itself restore an old reading.
@@ -116,16 +127,17 @@ async def exercise(submit, state, windows, broker, rows, steps):
             context = [r for r in publications(segment, STATIC, robot) if static_fields(r["hex"])["robot_id"] == robot]
         reports = publications(segment[segment.index(context[0]):], LOGISTICS, robot) if context else []
         require(any(r["hex"] == wire(level) for r in reports),
-                f"{step['name']}: old prerequisites visible before redelivery to {robot}")
+                f"{step['name']}: old assembly progress visible before redelivery to {robot}")
 
     async def observe(window, name, values=EMPTY, freshness="未收到", **other):
         if name.endswith("-resubscribed"):
             transition(window, await panel(window, name, values, freshness, **other))
             return
         active = freshness != "身份不符" and other.get("connection") != "等待重连"
-        prior = LEVELS[levels[TEAM[seats[window]]]][1] if active else PRIOR_HIDDEN
+        level = levels[TEAM[seats[window]]]
+        prior, record = LEVELS[level][1:] if active else (PRIOR_HIDDEN, "—")
         await panel(window, name, values, freshness, time_limit=LIMIT[second] if active else "—",
-                    prerequisites=prior, **other)
+                    prerequisites=prior, completion=record, **other)
 
     class SuccessPanel(CorePanel):
         async def snapshot(self, window):
@@ -164,13 +176,15 @@ async def exercise(submit, state, windows, broker, rows, steps):
         await HEAVY.capture(windows[robot], name)
         step["end"] = len(rows)
 
-    for robot, report, elapsed, opponent, other in ((1, RED, 59, "blue", 3), (101, ALTERNATE, 180, "red", 1)):
+    # Change the opponent across the completion boundary without changing our own record.
+    for robot, report, elapsed, opponent, other in ((1, RED, 59, "blue", 4), (101, ALTERNATE, 180, "red", 3)):
         side = TEAM[robot]
         await sample(side + "-opening", robot=robot if robot == 101 else None)
         await sample(side + "-saved", report, count=2)
         await edit(side + "-clock", elapsed=elapsed)
         await edit(side + "-opponent", team=opponent, level=other)
-        for i, value in enumerate((2, 4, 1, 0, 3, 5, 2, 4294967295, 2)):
+        # Correct 3 → 4 → 3 without changing the prerequisites. Reconnect with a completed record.
+        for i, value in enumerate((2, 4, 1, 0, 3, 4, 3, 5, 2, 4294967295, 4)):
             await edit(f"{side}-{i}-{value}", team=side, level=value)
         await sample(side + "-reconnect", reconnect=True)
         await sample(side + "-fresh", report, count=2)
@@ -189,7 +203,7 @@ async def exercise(submit, state, windows, broker, rows, steps):
     await edit("blue-correction", team="blue", level=3)
     await sample("red-round-two", robot=1)
     await sample("red-new", ALTERNATE)
-    await edit("red-correction", team="red", level=2)
+    await edit("red-correction", team="red", level=4)
     await sample("red-core-expired", expire=True)
     steps[-1]["stopping"] = len(rows)
 
@@ -271,7 +285,8 @@ def check_reset(rows, step):
     require(delay is not None and 0 <= delay <= .8, f"{robot}: no controlled round observation")
     waiting = [v for v in step["prerequisiteSamples"] if v["robot"] == robot and tick < v["end"] <= delivery
                and v["game"].startswith(f"局号 {step['round']} / 3") and v["identity"] == f"ID {robot} · 重装"]
-    require(waiting and all(tuple(v["values"]) == readings(PRIOR_UNKNOWN) for v in waiting),
+    require(step["logistics"][TEAM[robot] + "_tech_level"] == 4 and waiting
+            and all(tuple(v["values"]) == readings(PRIOR_UNKNOWN) and v["completion"] == "未知" for v in waiting),
             f"{robot}: no confirmed reset before the first new-round logistics delivery")
     return len(waiting)
 
@@ -284,7 +299,8 @@ def check(rows, steps, result, *, robots):
                                for dest in (None, *robots)}
     edits = [s for s in steps if s["action"] == "logistics"]
     for team in TEAM.values():
-        require({s["level"] for s in edits if s["team"] == team} == set(LEVELS)
+        own = [s["level"] for s in edits if s["team"] == TEAM[s["robot"]] == team]
+        require(set(own) == set(LEVELS) and any(own[i:i + 3] == [3, 4, 3] for i in range(len(own) - 2))
                 and any(s["team"] == team and TEAM[s["robot"]] != team for s in edits),
                 f"{team}: missing logistics edits")
     result["logisticsEdits"] = len(edits)
@@ -311,5 +327,5 @@ if __name__ == "__main__":
     args = parser.parse_args()
     run_publication_check("AT-008/014/015/018/046/047/057/062–065", "assembly-prerequisite-live",
                           partial(run_readonly, configuration=args.configuration, pair=HEAVY, topic=TOPIC,
-                                  exercise=exercise, panel=partial(panel, time_limit="—", prerequisites=PRIOR_HIDDEN),
-                                  check=check))
+                                  exercise=exercise, check=check,
+                                  panel=partial(panel, time_limit="—", prerequisites=PRIOR_HIDDEN, completion="—")))
