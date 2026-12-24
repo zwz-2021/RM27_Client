@@ -106,6 +106,11 @@ if(BUILD_TESTING)
     set_target_properties(RM27_DartOpportunityCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME dart_opportunity COMMAND RM27_DartOpportunityCheck)
 
+    add_executable(RM27_AssemblyTimeCheck ../../tests/AssemblyTimeCheck.cpp)
+    target_link_libraries(RM27_AssemblyTimeCheck PRIVATE rm27_domain)
+    set_target_properties(RM27_AssemblyTimeCheck PROPERTIES AUTOMOC OFF RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_test(NAME assembly_time COMMAND RM27_AssemblyTimeCheck)
+
     add_executable(RM27_TechCoreMotionStateSessionCheck ../../tests/TechCoreMotionStateSessionCheck.cpp)
     target_link_libraries(RM27_TechCoreMotionStateSessionCheck PRIVATE rm27_application rm27_protocol)
     set_target_properties(RM27_TechCoreMotionStateSessionCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

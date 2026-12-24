@@ -16,6 +16,16 @@ inline std::optional<std::int32_t> matchElapsedSeconds(const GameData *freshGame
     return elapsed;
 }
 
+// Rules table 5-11. Time alone sets this upper bound. Prior completions,
+// the reported maximum and other assembly restrictions are separate.
+inline std::optional<unsigned> assemblyDifficultyTimeLimit(const GameData *freshGame)
+{
+    const auto elapsed = matchElapsedSeconds(freshGame);
+    if (!elapsed) return std::nullopt;
+    if (*elapsed >= 3 * 60) return 4u;
+    return 1u + static_cast<unsigned>(*elapsed) / 60u;
+}
+
 // Rules §5.7.3. The match clock tells us which grants have occurred.
 // It cannot tell us how many have been spent or whether the gate may open.
 inline std::optional<unsigned> dartOpportunitiesGenerated(const GameData *freshGame)
