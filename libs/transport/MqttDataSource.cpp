@@ -27,11 +27,12 @@ struct ReceiveTopic {
     bool (*fieldAccess)(domain::OperatorSeat, int) = nullptr;
 };
 constexpr auto dynamicTopic = "RobotDynamicStatus";
+constexpr auto logisticsTopic = "GlobalLogisticsStatus";
 // Preserve ordered game and static packets so an intervening round, identity
 // or life transition cannot disappear. Keep events and the following reports ordered:
 // an invalid report immediately after a valid one must leave that value usable.
 constexpr std::array<ReceiveTopic, 16> topics{{
-    {"GameStatus", 32, "比赛状态"}, {"GlobalUnitStatus"}, {"GlobalLogisticsStatus"},
+    {"GameStatus", 32, "比赛状态"}, {"GlobalUnitStatus"}, {logisticsTopic},
     {"RobotStaticStatus", 8, "静态身份"}, {dynamicTopic}, {"RobotModuleStatus"},
     {"RobotInjuryStat", 8, "受伤统计"}, {"RobotRespawnStatus", 8, "复活状态"},
     {"GlobalSpecialMechanism", 8, "全局特殊机制"}, {"Event", 32, "比赛事件"},
@@ -165,8 +166,9 @@ struct MqttDataSource::Context {
         auto &queue = mailbox[index];
         Pending pending{{}, ++arrival, std::chrono::steady_clock::now()};
         const auto *data = static_cast<const char *>(message.payload);
-        const bool isDynamic = std::strcmp(topic.name, dynamicTopic) == 0;
-        const bool decodeBeforeQueue = topic.fieldAccess || isDynamic;
+        const bool keepLatestValid = std::strcmp(topic.name, dynamicTopic) == 0
+            || std::strcmp(topic.name, logisticsTopic) == 0;
+        const bool decodeBeforeQueue = topic.fieldAccess || keepLatestValid;
         if (decodeBeforeQueue) {
             // Store only validated fields, not unknown data in the original envelope.
             // A corrupt frame cannot displace a valid pending sample.
@@ -177,8 +179,8 @@ struct MqttDataSource::Context {
                 return;
             }
             pending.payload = std::move(*decoded.message);
-            // Dynamic status has a single slot. Only a valid replacement may take it.
-            if (isDynamic) queue.clear();
+            // Single-slot topics replace the pending sample only after successful decoding.
+            if (keepLatestValid) queue.clear();
         }
         if (topic.orderedCapacity && queue.size() >= topic.orderedCapacity) {
             failure = QStringLiteral("%1报文积压超过接收上限，已丢弃本次连接的数据。")

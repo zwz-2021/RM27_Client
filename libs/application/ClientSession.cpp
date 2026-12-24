@@ -20,17 +20,22 @@ bool refreshAge(domain::BasicSample<T> &sample, qint64 now, qint64 timeout)
     return true;
 }
 
+template<class T>
+const T *freshSample(const domain::BasicSample<T> &sample, qint64 elapsed, qint64 timeout)
+{
+    return sample.value && !sample.stale && sample.receivedAtMs > elapsed - timeout
+        ? &*sample.value : nullptr;
+}
+
 bool freshIdentity(const domain::BasicSample<domain::RobotStaticData> &identity, int robotId, qint64 elapsed)
 {
-    return identity.value && !identity.stale && identity.receivedAtMs > elapsed - slowSampleMs
-        && identity.value->robot_id == static_cast<std::uint32_t>(robotId);
+    const auto *robot = freshSample(identity, elapsed, slowSampleMs);
+    return robot && robot->robot_id == static_cast<std::uint32_t>(robotId);
 }
 
 const domain::GameData *freshGame(const domain::BasicState &state, qint64 elapsed)
 {
-    const auto &game = state.game;
-    return game.value && !game.stale && game.receivedAtMs > elapsed - fastSampleMs
-        ? &*game.value : nullptr;
+    return freshSample(state.game, elapsed, fastSampleMs);
 }
 
 // Check the old clock before replacing it. The event loop can be busy long
@@ -196,6 +201,17 @@ std::optional<unsigned> ClientSession::assemblyDifficultyTimeLimit() const
 {
     if (!domain::isHeavySeat(seat_, robotId_)) return std::nullopt;
     return domain::assemblyDifficultyTimeLimit(freshGameForIdentity());
+}
+
+std::optional<domain::AssemblyPrerequisite> ClientSession::assemblyPrerequisite(std::uint32_t targetDifficulty) const
+{
+    if (!active_ || connectionState_ != domain::ConnectionState::Connected
+        || !domain::isHeavySeat(seat_, robotId_)) return std::nullopt;
+
+    // Use the same instant for identity and logistics, even before the next timer tick.
+    const auto now = receiveClock_.elapsed();
+    if (!freshIdentity(basicState_.robotStatic, robotId_, now)) return std::nullopt;
+    return domain::assemblyPrerequisite(targetDifficulty, freshSample(basicState_.logistics, now, slowSampleMs));
 }
 
 std::optional<unsigned> ClientSession::dartOpportunitiesGenerated() const

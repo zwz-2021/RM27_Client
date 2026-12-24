@@ -1,4 +1,4 @@
-"""AT-008/010/011/013/014/047. Hold the heavy client's MQTT acknowledgements."""
+"""AT-008/010/011/013/014/018/046/047. Hold the heavy client's MQTT acknowledgements."""
 import asyncio
 
 from check_mqtt_receive import HEAVY_TOPICS, require
@@ -8,6 +8,7 @@ from sentry_status_pending import barrier
 
 TOPIC = "TechCoreMotionStateSync"
 STATIC = "RobotStaticStatus"
+LOGISTICS = "GlobalLogisticsStatus"
 VALUE = "techCoreMotionState"
 AT = "techCoreMotionStateAt"
 # §2.2.22 in field order, independent of the shared codec and simulator.
@@ -19,6 +20,16 @@ FULL = dict(maximum_difficulty_level=4, basic_state=3, putin_state=1, move_state
 def cleared(row):
     return (row[VALUE] is None and row[AT] is None
             and TOPIC not in row["topics"] and TOPIC not in row["staleTopics"])
+
+
+def logistics_at(row, *, stale=False):
+    entries = [item for item in row["ui"]["topics"] if item["topic"] == LOGISTICS]
+    summary = "数据已过期，等待新的报文。" if stale else "累计经济 123\n重装成功最高装配难度 2  ·  雷达加密等级 —"
+    require(LOGISTICS in row["topics"] and (LOGISTICS in row["staleTopics"]) == stale
+            and row["totalEconomy"] == "123" and row["ui"]["logistics"] == summary
+            and len(entries) == 1 and entries[0]["received"] and entries[0]["stale"] == stale
+            and entries[0]["receivedAtMs"] >= 0, f"wrong held logistics reading: {entries}")
+    return entries[0]["receivedAtMs"]
 
 
 async def fill(qt, reader, writer, subscriptions):
@@ -88,6 +99,12 @@ async def exercise(qt, reader, writer, mode):
         publish(writer, STATIC, "2065")
         publish(writer, TOPIC, "085c")
         publish(writer, STATIC, "2001")
+        if mode == "oldSample":
+            publish(writer, LOGISTICS, "107b1802", number=11)  # 123 earned, highest successful level 2.
+            await confirm(reader, writer, 11)
+            # Separate the arrivals so a bad packet that only refreshes the clock also fails.
+            await asyncio.sleep(.55)
+            publish(writer, LOGISTICS, "1a001804")  # Wrong wire type for field 3, then a valid level 4.
         publish(writer, TOPIC, "085d" if mode in ("reject", "timeout", "qos2") else FULL_WIRE)
     publish(writer, "GameStatus", "08022804303b38c801", number=1)
     if mode in ("oldSample", "oldIdentity"):
@@ -105,9 +122,23 @@ async def exercise(qt, reader, writer, mode):
         updated = await barrier(qt, reader, writer, 3)
         require(updated[AT] == end[AT] and updated[VALUE] == end[VALUE], "identity update revived a report")
         if mode == "oldSample":
+            # Replaying the earlier mismatched identity can replace the pending diagnostic.
+            require(any(f"{LOGISTICS} 坏包" in r["error"] and "第 3 字段" in r["error"] for r in qt.samples),
+                    "missing diagnostic for malformed pending logistics")
+            at = logistics_at(end)
+            result["logisticsAgeAtReleaseMs"] = end["elapsedMs"] - at
+            require(end[AT] - at >= 500 and logistics_at(updated) == at,
+                    "bad report, SUBACK or identity refresh renewed pending logistics")
             result["ageAtReleaseMs"] = end["elapsedMs"] - end[AT]
             require(result["ageAtReleaseMs"] >= 1200, "arrival clock started at SUBACK")
-            expired = await asyncio.to_thread(qt.wait, lambda r: TOPIC in r["staleTopics"], "core expiry", 5)
+            await asyncio.to_thread(qt.wait, lambda r: {TOPIC, LOGISTICS} <= set(r["staleTopics"]),
+                                    "core and logistics expiry", 5)
+            # Check the first expiry of each topic so an early timeout cannot hide behind the other.
+            logistics = next(r for r in qt.samples if LOGISTICS in r["staleTopics"])
+            result["logisticsAgeAtExpiryMs"] = logistics["elapsedMs"] - at
+            require(logistics_at(logistics, stale=True) == at and 2950 <= result["logisticsAgeAtExpiryMs"] <= 3500,
+                    "held logistics gained time in the queue")
+            expired = next(r for r in qt.samples if TOPIC in r["staleTopics"])
             result["ageAtExpiryMs"] = expired["elapsedMs"] - end[AT]
             require(expired[VALUE] == FULL and expired[AT] == end[AT] and STATIC not in expired["staleTopics"]
                     and 2950 <= result["ageAtExpiryMs"] <= 3500, "held report gained time in the queue")

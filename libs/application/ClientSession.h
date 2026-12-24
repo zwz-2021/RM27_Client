@@ -2,6 +2,7 @@
 
 #include "HeavyControlInput.h"
 #include "IDataSource.h"
+#include "domain/AssemblyPrerequisite.h"
 #include "domain/PositionAccess.h"
 #include <QElapsedTimer>
 #include <QTimer>
@@ -42,6 +43,8 @@ public:
     bool receivesDartStatus() const { return domain::receivesDartStatus(seat_, robotId_); }
     // Rules table 5-11 only. Never use this limit to authorize an assembly.
     std::optional<unsigned> assemblyDifficultyTimeLimit() const;
+    // No reading outside a live heavy identity. Missing success data is Unknown for levels 2-4.
+    std::optional<domain::AssemblyPrerequisite> assemblyPrerequisite(std::uint32_t targetDifficulty) const;
     std::optional<unsigned> dartOpportunitiesGenerated() const;
     bool receivesRuneStatus() const { return domain::receivesRuneStatus(seat_, robotId_); }
     const QString &actionFeedback() const { return actionFeedback_; }
