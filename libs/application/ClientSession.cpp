@@ -182,15 +182,26 @@ void ClientSession::configureIdentity(int robotId, const QString &description, d
     emit identityChanged();
 }
 
-std::optional<unsigned> ClientSession::dartOpportunitiesGenerated() const
+const domain::GameData *ClientSession::freshGameForIdentity() const
 {
-    if (!active_ || connectionState_ != domain::ConnectionState::Connected || !receivesDartStatus())
-        return std::nullopt;
+    if (!active_ || connectionState_ != domain::ConnectionState::Connected) return nullptr;
 
     // Recheck both timestamps when read, even between freshness timer ticks.
     const auto now = receiveClock_.elapsed();
-    if (!freshIdentity(basicState_.robotStatic, robotId_, now)) return std::nullopt;
-    return domain::dartOpportunitiesGenerated(freshGame(basicState_, now));
+    if (!freshIdentity(basicState_.robotStatic, robotId_, now)) return nullptr;
+    return freshGame(basicState_, now);
+}
+
+std::optional<unsigned> ClientSession::assemblyDifficultyTimeLimit() const
+{
+    if (!domain::isHeavySeat(seat_, robotId_)) return std::nullopt;
+    return domain::assemblyDifficultyTimeLimit(freshGameForIdentity());
+}
+
+std::optional<unsigned> ClientSession::dartOpportunitiesGenerated() const
+{
+    if (!receivesDartStatus()) return std::nullopt;
+    return domain::dartOpportunitiesGenerated(freshGameForIdentity());
 }
 
 HeavyControlState ClientSession::heavyControlState() const

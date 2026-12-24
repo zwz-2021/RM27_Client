@@ -40,6 +40,8 @@ public:
     bool receivesSentryStatus() const { return domain::receivesSentryStatus(seat_, robotId_); }
     bool receivesSentryCtrlResult() const { return domain::receivesSentryCtrlResult(seat_, robotId_); }
     bool receivesDartStatus() const { return domain::receivesDartStatus(seat_, robotId_); }
+    // Rules table 5-11 only. Never use this limit to authorize an assembly.
+    std::optional<unsigned> assemblyDifficultyTimeLimit() const;
     std::optional<unsigned> dartOpportunitiesGenerated() const;
     bool receivesRuneStatus() const { return domain::receivesRuneStatus(seat_, robotId_); }
     const QString &actionFeedback() const { return actionFeedback_; }
@@ -68,6 +70,7 @@ private:
     void acceptEvent(const domain::EventData &event, qint64 receivedAtMs);
     void clearEventDiagnostic();
     void acceptBasicMessage(const domain::BasicMessage &message, qint64 ageMs);
+    const domain::GameData *freshGameForIdentity() const;
     void refreshFreshness();
     void setDiagnostic(const QString &detail);
     void setActionFeedback(const QString &detail);
