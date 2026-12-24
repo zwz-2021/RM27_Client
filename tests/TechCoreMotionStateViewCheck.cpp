@@ -1,4 +1,4 @@
-// AT-008/011/013/014/015/016/018/046/047/057. Rule §5.4.3 and independent §2.2.5 / §2.2.22 reports.
+// AT-008/011/013/014/015/016/018/025/046/047/057. Rule §5.4.3 and independent §2.2.5 / §2.2.7 / §2.2.22 reports.
 #include "application/ClientSession.h"
 #include "presentation/ClientViewModel.h"
 #include "protocol/BasicCodec.h"
@@ -107,19 +107,19 @@ struct Station {
     }
 
     void reading(const QString &state = u"未收到"_s, const Values &values = {}, const QString &timeLimit = u"—"_s,
-                 const ProgressText &progress = unknown)
+                 const ProgressText &progress = unknown, const QString &result = u"未收到"_s)
     {
         static const Values keys{u"difficulty"_s, u"position"_s, u"putin"_s, u"move"_s,
                                   u"rotate"_s, u"enemy"_s, u"total"_s, u"step"_s};
         QVariantMap expected{{u"freshness"_s, state}, {u"attention"_s, state != u"未收到"_s && state != u"已收到"_s},
                              {u"timeLimit"_s, timeLimit}, {u"prerequisites"_s, progress.prerequisites},
-                             {u"levelFourCompletion"_s, progress.levelFourCompletion}};
+                             {u"levelFourCompletion"_s, progress.levelFourCompletion}, {u"assemblyResult"_s, result}};
         for (std::size_t i = 0; i < keys.size(); ++i)
             expected.insert(keys[i], state == u"已收到"_s ? values[i] : u"—"_s);
         expect(expected);
     }
 
-    void unbound(const QString &state = u"未收到"_s) { reading(state, {}, u"—"_s, unavailable); }
+    void unbound(const QString &state = u"未收到"_s) { reading(state, {}, u"—"_s, unavailable, u"—"_s); }
 
     void accept(const QByteArray &hex = full, const Values &values = reported, qint64 age = 0)
     {
@@ -159,6 +159,7 @@ void visibility()
             s.source.send(game);
             require(s.source.core(full), "invalid exclusion fixture");
             require(s.source.packet(u"GlobalLogisticsStatus"_s, "1804"), "invalid logistics exclusion fixture");
+            require(s.source.packet(u"Event"_s, "080f120130"), "invalid assembly result exclusion fixture");
             s.expect({});
         }
     }
@@ -223,17 +224,110 @@ void independentTopics()
     s.source.send(logistics);
     s.reading(u"已收到"_s, reported, u"—"_s, afterTwo);
     s.source.send(EventData{14, {}});
-    s.source.send(EventData{15, "8"});
     s.reading(u"已收到"_s, reported, u"—"_s, afterTwo);
+    s.source.send(EventData{15, "8"});
+    const auto expired = u"缓冲期到期，装配流程强制结束"_s;
+    s.reading(u"已收到"_s, reported, u"—"_s, afterTwo, expired);
     require(state.techCoreMotionState.receivedAtMs == at, "unrelated topic renewed core data");
     const auto events = s.view.eventHistorySummary();
     const auto level = s.view.logisticsSummary();
     require(s.source.core(full), "invalid repeat report");
-    s.reading(u"已收到"_s, reported, u"—"_s, afterTwo);
+    s.reading(u"已收到"_s, reported, u"—"_s, afterTwo, expired);
     require(state.receivedHeavyBufferEntry && state.lastAssemblyResult == AssemblyResult::BufferExpired
             && state.logistics.value && state.logistics.value->tech_level == 2
             && s.view.eventHistorySummary() == events && s.view.logisticsSummary() == level,
             "core changed buffer, assembly result or highest achieved level");
+    require(s.source.packet(u"GlobalLogisticsStatus"_s, "1804"), "invalid independent fourth completion");
+    s.reading(u"已收到"_s, reported, u"—"_s, afterFour, expired);
+}
+
+void assemblyResults(int id)
+{
+    Station s;
+    s.bind(id);
+    ClientViewModel official(s.session, RunMode::Official, {}, {});
+    ClientViewModel preview(s.session, RunMode::Preview, {}, {});
+    const auto &state = s.session.basicState();
+    const auto send = [&](const char *hex) {
+        require(s.source.packet(u"Event"_s, hex, 5000), "valid trigger rejected");
+    };
+    const auto check = [&](const QString &text) {
+        s.reading(u"未收到"_s, {}, u"—"_s, unknown, text);
+        require(official.techCoreReading() == s.view.techCoreReading() && preview.techCoreReading().isEmpty()
+                && s.view.assemblyResultEventSummary() == u"装配结果 · "_s + text,
+                "assembly result mode or event summary changed");
+    };
+
+    // Communication §2.2.7. A result has no difficulty or request identifier.
+    const struct { const char *hex; QString text; } results[] = {
+        {"080f120130", u"成功"_s}, {"080f120131", u"拔出"_s}, {"080f120132", u"超时"_s},
+        {"080f120133", u"离开装配区过久"_s}, {"080f120134", u"重装战亡"_s},
+        {"080f120135", u"四级难度未满足完成协作时限"_s}, {"080f120136", u"主动退出"_s},
+        {"080f120137", u"完成装配但结算时未检测到有能量单元"_s},
+        {"080f120138", u"缓冲期到期，装配流程强制结束"_s}
+    };
+    for (const auto &result : results) {
+        send(result.hex);
+        check(result.text);
+        require(!state.receivedHeavyBufferEntry && !state.event.stale && !s.session.requestBusinessAction(),
+                "result expired, entered buffer or granted permission");
+    }
+    send(results[8].hex);
+    check(results[8].text);
+    require(state.eventHistory.size() == 5 && state.eventHistory[3].param == "8"
+            && state.eventHistory[4].param == "8", "duplicate notification lost from history");
+    // A valid occurrence cannot mask the wrong wire type of the same field.
+    for (auto bad : {"120130", "080f", "080f1200", "080f120139", "080f12023030", "080f120230",
+                     "080f1000", "080f1000120130", "080f1201301000", "0a00080f120130", "080f1201300a00"}) {
+        emit s.source.diagnosticReceived({});
+        require(!s.source.packet(u"Event"_s, bad) && !s.session.diagnostic().isEmpty(),
+                "bad result accepted or missing diagnostic");
+        check(results[8].text);
+    }
+    send("080f1201301801"); // A genuine extension (field 3) is allowed.
+    check(results[0].text);
+    send("080e");
+    check(results[0].text);
+    s.source.identity(id, 3000);
+    s.unbound(u"身份已过期"_s);
+    send(results[1].hex);
+    s.unbound(u"身份已过期"_s);
+    s.source.identity(id);
+    check(results[0].text);
+    s.source.identity(102 - id);
+    s.unbound(u"身份不符"_s);
+    s.source.identity(id);
+    s.reading();
+
+    GameData game;
+    game.current_round = 1;
+    s.source.send(game);
+    s.reading();
+    for (const auto &result : results) {
+        for (int nextRound : {2, 1}) {
+            send(result.hex);
+            check(result.text);
+            game.current_round = nextRound;
+            s.source.send(game);
+            s.reading();
+        }
+    }
+    send(results[7].hex);
+    check(results[7].text);
+    s.source.link(ConnectionState::RetryWaiting);
+    s.unbound();
+    s.source.link(ConnectionState::Connected);
+    send(results[0].hex);
+    s.unbound();
+    s.source.identity(id);
+    s.reading();
+    send(results[5].hex);
+    check(results[5].text);
+    s.session.stop();
+    s.unbound();
+    s.session.start();
+    s.source.identity(id);
+    s.reading();
 }
 
 void assemblyProgress(int id)
@@ -487,6 +581,7 @@ int main(int argc, char **argv)
         reports();
         independentTopics();
         for (int id : {1, 101}) {
+            assemblyResults(id);
             assemblyProgress(id);
             assemblyTime(id);
             lifecycle(id);

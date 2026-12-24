@@ -724,14 +724,19 @@ QString ClientViewModel::eliminationEventSummary() const
     return last ? eliminationText(*last) : QString{};
 }
 
-static QString assemblyResultText(domain::AssemblyResult result)
+static QString assemblyResultDescription(domain::AssemblyResult result)
 {
     static const std::array<QString, 9> descriptions{
         QStringLiteral("成功"), QStringLiteral("拔出"), QStringLiteral("超时"),
         QStringLiteral("离开装配区过久"), QStringLiteral("重装战亡"), QStringLiteral("四级难度未满足完成协作时限"),
         QStringLiteral("主动退出"), QStringLiteral("完成装配但结算时未检测到有能量单元"),
         QStringLiteral("缓冲期到期，装配流程强制结束")};
-    return QStringLiteral("装配结果 · ") + descriptions.at(static_cast<std::size_t>(result));
+    return descriptions.at(static_cast<std::size_t>(result));
+}
+
+static QString assemblyResultText(domain::AssemblyResult result)
+{
+    return QStringLiteral("装配结果 · ") + assemblyResultDescription(result);
 }
 
 QString ClientViewModel::assemblyResultEventStatus() const
@@ -986,6 +991,10 @@ void ClientViewModel::refreshTechCoreReading()
         const auto timeLimit = session_.assemblyDifficultyTimeLimit();
         // A logistics expiry must affect the prerequisites and completion record together.
         const auto progress = session_.assemblyProgress();
+        // Progress is present for a bound heavy seat even without a logistics sample.
+        // Event 15 has its own lifetime and does not identify a request or difficulty.
+        const auto &result = session_.basicState().lastAssemblyResult;
+        const auto notice = result ? assemblyResultDescription(*result) : QStringLiteral("未收到");
         const auto &sample = session_.basicState().techCoreMotionState;
         const auto issue = seatIdentityIssue();
         const auto *raw = issue.isEmpty() ? fresh(sample) : nullptr;
@@ -999,6 +1008,7 @@ void ClientViewModel::refreshTechCoreReading()
                 {QStringLiteral("timeLimit"), timeLimit ? QStringLiteral("%1 级").arg(*timeLimit) : missing},
                 {QStringLiteral("prerequisites"), prerequisiteLabels(progress)},
                 {QStringLiteral("levelFourCompletion"), levelFourCompletionLabel(progress)},
+                {QStringLiteral("assemblyResult"), progress ? notice : missing},
                 {QStringLiteral("difficulty"), raw ? reportedName(raw->maximum_difficulty_level, difficulties) : missing},
                 {QStringLiteral("position"), raw ? reportedName(raw->basic_state, positions) : missing},
                 {QStringLiteral("putin"), raw ? reportedName(raw->putin_state, putin) : missing},

@@ -731,6 +731,8 @@ DecodeResult parse(const QByteArray &payload)
             // even if another occurrence has the expected type.
             const auto &unknown = message.GetReflection()->GetUnknownFields(message);
             for (int i = 0; i < unknown.field_count(); ++i) {
+                if (id == 15 && unknown.field(i).number() == wire::Event::kEventIdFieldNumber)
+                    return {std::nullopt, QStringLiteral("装配结果事件 event_id 类型错误，应为整数。")};
                 if (unknown.field(i).number() != wire::Event::kParamFieldNumber) continue;
                 const auto reason = id == 12
                     ? QStringLiteral("对方前哨站停转事件 param 类型错误，应为可省略的字符串。")

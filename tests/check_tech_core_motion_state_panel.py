@@ -240,7 +240,17 @@ async def exercise(window, robot, send):
                       logistics="1804", prerequisites=PRIOR_ALL, completion="已完成")
 
 
-async def check_seat(configuration, folder, robot):
+async def recovery(window, robot, resumed):
+    async with live(window, robot, resumed) as observe:
+        await observe("identity after reconnect", current_round=2)
+        await observe("fresh independent replacement", FULL_WIRE, FULL, current_round=2,
+                      logistics="1804", prerequisites=PRIOR_ALL, completion="已完成", actionFeedbackLabel="^$")
+        await window.action("actionShortcut")
+        await panel(window, "F6 remains read-only", FULL, "已收到", time_limit="4 级",
+                    prerequisites=PRIOR_ALL, completion="已完成", actionFeedbackLabel="重装席.*尚未开放")
+
+
+async def check_seat(configuration, folder, robot, *, exercise=exercise, recovery=recovery, hidden=panel):
     folder.mkdir()
     config = folder / "heavy.json"
     title = "RM27 tech core " + uuid.uuid4().hex
@@ -255,31 +265,17 @@ async def check_seat(configuration, folder, robot):
         async with open_window(config, title, configuration) as window:
             await exercise(window, robot, send)
             await initial.aclose()
-            await panel(window, "disconnect clears readings", connection="等待重连", time_limit="—",
-                        prerequisites=PRIOR_HIDDEN, completion="—")
+            await hidden(window, "disconnect clears readings", connection="等待重连", time_limit="—",
+                         prerequisites=PRIOR_HIDDEN, completion="—")
             async with feed(folder, robot, "recovery", port) as (_, resumed):
-                await panel(window, "resubscription cannot restore readings", time_limit="—",
-                            prerequisites=PRIOR_HIDDEN, completion="—", actionFeedbackLabel="^$")
-                async with live(window, robot, resumed) as observe:
-                    await observe("identity after reconnect", current_round=2)
-                    await observe("fresh independent replacement", FULL_WIRE, FULL, current_round=2,
-                                  logistics="1804", prerequisites=PRIOR_ALL, completion="已完成", actionFeedbackLabel="^$")
-                    await window.action("actionShortcut")
-                    await panel(window, "F6 remains read-only", FULL, "已收到", time_limit="4 级",
-                                prerequisites=PRIOR_ALL, completion="已完成", actionFeedbackLabel="重装席.*尚未开放")
+                await hidden(window, "resubscription cannot restore readings", time_limit="—",
+                             prerequisites=PRIOR_HIDDEN, completion="—", actionFeedbackLabel="^$")
+                await recovery(window, robot, resumed)
                 await window.action("stopButton")
-                await panel(window, "stop clears readings", connection="已停止", time_limit="—",
-                            prerequisites=PRIOR_HIDDEN, completion="—")
+                await hidden(window, "stop clears readings", connection="已停止", time_limit="—",
+                             prerequisites=PRIOR_HIDDEN, completion="—")
     require(config.read_bytes() == original, "read-only heavy configuration changed")
     check_closed(port)
-    packets = json.loads((folder / "initial-packets.json").read_text(encoding="utf-8"))
-    delivered = [r for r in packets if r["kind"] == "broker-publish"]
-    require([r["hex"] for r in delivered if r["topic"] == "Event"] == [wire for _, wire in EVENTS],
-            "missing or duplicated heavy events")
-    require(sum(r["topic"] == TOPIC and r["hex"] == BAD for r in delivered) >= 2,
-            "malformed reports did not continue through expiry")
-    require(sum(r["topic"] == LOGISTICS and r["hex"] == BAD_LOGISTICS for r in delivered) >= 2,
-            "malformed logistics did not continue through expiry")
     closed = json.loads((folder / "closed.json").read_text(encoding="utf-8"))
     checks = [json.loads((folder / f"{name}-checks.json").read_text(encoding="utf-8"))
               for name in ("initial", "recovery")]
@@ -291,7 +287,16 @@ async def check_seat(configuration, folder, robot):
 async def verify(folder, *, configuration):
     seats = {}
     for robot in (1, 101):
-        seats[str(robot)] = await check_seat(configuration, folder / str(robot), robot)
+        path = folder / str(robot)
+        seats[str(robot)] = await check_seat(configuration, path, robot)
+        packets = json.loads((path / "initial-packets.json").read_text(encoding="utf-8"))
+        delivered = [r for r in packets if r["kind"] == "broker-publish"]
+        require([r["hex"] for r in delivered if r["topic"] == "Event"] == [wire for _, wire in EVENTS],
+                "missing or duplicated heavy events")
+        require(sum(r["topic"] == TOPIC and r["hex"] == BAD for r in delivered) >= 2,
+                "malformed reports did not continue through expiry")
+        require(sum(r["topic"] == LOGISTICS and r["hex"] == BAD_LOGISTICS for r in delivered) >= 2,
+                "malformed logistics did not continue through expiry")
     return {"passed": True, "configuration": configuration, "seats": seats, "clientBusinessPublishes": 0}
 
 

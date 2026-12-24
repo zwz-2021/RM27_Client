@@ -6,7 +6,8 @@ Frame {
   id: root
   objectName: "techCorePanel"
   required property var reading
-  padding: 16
+  horizontalPadding: 16
+  verticalPadding: 10
 
   background: Rectangle {
     color: "#ffffff"
@@ -44,7 +45,7 @@ Frame {
 
   ColumnLayout {
     anchors.fill: parent
-    spacing: 8
+    spacing: 6
 
     RowLayout {
       Layout.fillWidth: true
@@ -182,6 +183,28 @@ Frame {
             }
           }
         }
+        RowLayout {
+          Layout.fillWidth: true
+          spacing: 10
+
+          Label {
+            text: "本局最近一次装配结果"
+            color: "#304d70"
+            font.pixelSize: 14
+          }
+          Label {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            objectName: "techCoreAssemblyResult"
+            Accessible.id: objectName
+            text: root.reading.assemblyResult ?? "—"
+            textFormat: Text.PlainText
+            font.pixelSize: 16
+            font.bold: true
+            color: "#153f6b"
+            wrapMode: Text.Wrap
+          }
+        }
         Label {
           Layout.fillWidth: true
           Layout.minimumWidth: 0
@@ -199,7 +222,8 @@ Frame {
       id: conditional
       Layout.fillWidth: true
       Layout.minimumWidth: 0
-      padding: 12
+      horizontalPadding: 12
+      verticalPadding: 7
 
       background: Rectangle {
         radius: 6

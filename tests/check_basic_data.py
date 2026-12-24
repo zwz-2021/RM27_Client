@@ -461,7 +461,12 @@ def main():
             path.write_bytes(bytes.fromhex("08 0f 12 01") + bytes([0x30 + code]))
             require(inspect(executable, "Event", path) == {"event_id": 15, "param": str(code)},
                     f"Assembly result {code} preserves the wire string")
-        for wire in ("080f", "080f1200", "080f120139", "080f12022d31", "080f12023030", "080f1000", "080f1201"):
+        # A valid ID or parameter cannot hide a second occurrence of the wrong type.
+        path.write_bytes(bytes.fromhex("080f1201301801"))
+        require(inspect(executable, "Event", path) == {"event_id": 15, "param": "0"},
+                "Genuine extension rejected in assembly result")
+        for wire in ("080f", "080f1200", "080f120139", "080f12022d31", "080f12023030", "080f1000", "080f1201",
+                     "0a00080f120130", "080f1201300a00", "080f1000120130", "080f1201301000"):
             path.write_bytes(bytes.fromhex(wire))
             rejected = subprocess.run([str(executable), "--decode", "Event", str(path)], capture_output=True)
             require(rejected.returncode == 1, f"Malformed assembly result was accepted: {wire}")
