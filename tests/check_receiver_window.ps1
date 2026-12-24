@@ -49,8 +49,8 @@ function Select-BlueThree {
     (Get-Controls)['receiverRobotBox'].SetFocus()
     # Both stops follow a red 3 session. Advance to the same position in the blue team.
     for ($i = 0; $i -lt 8; $i++) {
-        [void][ReceiverWindowKeys]::SendMessage($client.MainWindowHandle, 0x100, [IntPtr]0x28, [IntPtr]0)
-        [void][ReceiverWindowKeys]::SendMessage($client.MainWindowHandle, 0x101, [IntPtr]0x28, [IntPtr]0)
+        [void][ReceiverWindowKeys]::SendMessage((Get-ProductWindowHandle), 0x100, [IntPtr]0x28, [IntPtr]0)
+        [void][ReceiverWindowKeys]::SendMessage((Get-ProductWindowHandle), 0x101, [IntPtr]0x28, [IntPtr]0)
     }
 }
 

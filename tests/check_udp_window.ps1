@@ -155,8 +155,8 @@ namespace RM27 {
 "@
                 }
                 (Get-Controls)['competitionActionButton'].SetFocus()
-                [void][RM27.WorkbenchKeys]::SendMessage($client.MainWindowHandle, 0x100, [IntPtr]0x75, [IntPtr]0)
-                [void][RM27.WorkbenchKeys]::SendMessage($client.MainWindowHandle, 0x101, [IntPtr]0x75, [IntPtr]0)
+                [void][RM27.WorkbenchKeys]::SendMessage((Get-ProductWindowHandle), 0x100, [IntPtr]0x75, [IntPtr]0)
+                [void][RM27.WorkbenchKeys]::SendMessage((Get-ProductWindowHandle), 0x101, [IntPtr]0x75, [IntPtr]0)
                 [Console]::WriteLine('{"invoked":true}')
             }
             { $_ -in @('snapshot', 'runeSnapshot', 'performanceSnapshot', 'sentrySnapshot', 'techCoreSnapshot', 'dartSnapshot', 'sentryResultSnapshot') } {
@@ -179,22 +179,22 @@ namespace RM27 {
                     . (Join-Path $PSScriptRoot 'capture_qt_preview.ps1')
                 }
                 if ($action -eq 'captureDart') {
-                    $capture = Save-PreviewCapture $client.MainWindowHandle (Join-Path $directory 'dart.png') -WholeWindow -Surface 'dartTarget'
+                    $capture = Save-PreviewCapture (Get-ProductWindowHandle) (Join-Path $directory 'dart.png') -WholeWindow -Surface 'dartTarget'
                 } elseif ($action -eq 'captureCommander') {
-                    $capture = Save-PreviewCapture $client.MainWindowHandle (Join-Path $directory 'commander.png') -WholeWindow -Surface 'seatLabel'
+                    $capture = Save-PreviewCapture (Get-ProductWindowHandle) (Join-Path $directory 'commander.png') -WholeWindow -Surface 'seatLabel'
                 } elseif ($action -eq 'captureHeavy') {
-                    $capture = Save-PreviewCapture $client.MainWindowHandle (Join-Path $directory 'heavy.png') -WholeWindow -Surface 'seatLabel'
+                    $capture = Save-PreviewCapture (Get-ProductWindowHandle) (Join-Path $directory 'heavy.png') -WholeWindow -Surface 'seatLabel'
                 } elseif ($action -eq 'captureDynamic') {
-                    $capture = Save-PreviewCapture $client.MainWindowHandle (Join-Path $directory 'dynamic.png') -WholeWindow -Surface 'dynamicSummary'
+                    $capture = Save-PreviewCapture (Get-ProductWindowHandle) (Join-Path $directory 'dynamic.png') -WholeWindow -Surface 'dynamicSummary'
                 } elseif ($action -eq 'capturePerformance') {
-                    $capture = Save-PreviewCapture $client.MainWindowHandle (Join-Path $directory 'performance.png') -WholeWindow -Surface 'performanceShooter'
+                    $capture = Save-PreviewCapture (Get-ProductWindowHandle) (Join-Path $directory 'performance.png') -WholeWindow -Surface 'performanceShooter'
                 } elseif ($action -eq 'captureRune') {
-                    $capture = Save-PreviewCapture $client.MainWindowHandle (Join-Path $directory 'rune.png') -WholeWindow -Surface 'runeAverage'
+                    $capture = Save-PreviewCapture (Get-ProductWindowHandle) (Join-Path $directory 'rune.png') -WholeWindow -Surface 'runeAverage'
                 } elseif ($action -ne 'capturePreview') {
                     $captureName = if ($action -eq 'captureDecodeRate') { 'decode-rate.png' } else { 'udp-silence.png' }
-                    $capture = Save-PreviewCapture $client.MainWindowHandle (Join-Path $directory $captureName) -WholeWindow
+                    $capture = Save-PreviewCapture (Get-ProductWindowHandle) (Join-Path $directory $captureName) -WholeWindow
                 } else {
-                    $capture = Save-PreviewCapture $client.MainWindowHandle (Join-Path $directory 'capture.png')
+                    $capture = Save-PreviewCapture (Get-ProductWindowHandle) (Join-Path $directory 'capture.png')
                 }
                 [Console]::WriteLine((ConvertTo-Json $capture -Depth 4 -Compress))
             }
