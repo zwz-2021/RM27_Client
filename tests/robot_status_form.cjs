@@ -293,6 +293,7 @@ async function operateForm(page, form, capture, values, mode) {
         await page.locator("#outpost-control-event").screenshot({ path: screenshot });
         return;
     }
+    if (form === "event-selection") return require("./event_selection.cjs")(page, values, capture);
     if (form === "heavy-buffer") {
         // Switching from an event with parameters must not reuse its old value.
         await page.locator("#outpost-event-id").selectOption("15");

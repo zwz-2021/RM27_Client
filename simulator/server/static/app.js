@@ -198,6 +198,18 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
         mechanismPublishing: true,
         mechanismRequestedPublishing: null,
         mechanismFeedback: '',
+        controlEventNames: {
+            1: '比赛淘汰通知',
+            2: '前哨站被摧毁',
+            4: '能量机关已激活',
+            5: '红方前哨阵地',
+            6: '蓝方前哨阵地',
+            7: '红方基地阵地',
+            8: '蓝方基地阵地',
+            14: '重装战亡临时激活，进入强制退出缓冲期',
+            15: '装配结果通知',
+            16: '42 mm 已安装',
+        },
         controlEventId: 5,
         controlEventParam: '1',
         eliminationRobotIds: [],
@@ -1270,6 +1282,9 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
         },
         formatNumberList(values) {
             return Array.isArray(values) ? values.join(', ') : '';
+        },
+        eventRobotLabel(id) {
+            return id ? `${this.getRobotLabel(id)}（${id}）` : '未选择';
         },
         getRobotLabel(robotId) {
             const normalized = Number(robotId);

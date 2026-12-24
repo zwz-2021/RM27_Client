@@ -228,16 +228,7 @@
                         <div class="control-line">
                             <label for="outpost-event-id">事件</label>
                             <select id="outpost-event-id" v-model.number="controlEventId" :disabled="controlEventBusy" @change="controlEventParam = Object.keys(controlEventParameters.options)[0]; controlEventFeedback = ''">
-                                <option :value="1">比赛淘汰通知</option>
-                                <option :value="2">前哨站被摧毁</option>
-                                <option :value="4">能量机关已激活</option>
-                                <option :value="5">红方前哨阵地</option>
-                                <option :value="6">蓝方前哨阵地</option>
-                                <option :value="7">红方基地阵地</option>
-                                <option :value="8">蓝方基地阵地</option>
-                                <option :value="14">重装战亡临时激活，进入强制退出缓冲期</option>
-                                <option :value="15">装配结果通知</option>
-                                <option :value="16">42 mm 已安装</option>
+                                <option v-for="(name, id) in controlEventNames" :key="id" :value="Number(id)">{{ name }}</option>
                             </select>
                         </div>
                         <template v-if="controlEventId === 1">
@@ -245,14 +236,14 @@
                                 <label for="elimination-victim">被淘汰方</label>
                                 <select id="elimination-victim" v-model="eliminationVictim" :disabled="controlEventBusy" @change="controlEventFeedback = ''">
                                     <option value="">请选择被淘汰方</option>
-                                    <option v-for="id in eliminationRobotIds" :key="id" :value="id">{{ getRobotLabel(id) }}（{{ id }}）</option>
+                                    <option v-for="id in eliminationRobotIds" :key="id" :value="id">{{ eventRobotLabel(id) }}</option>
                                 </select>
                             </div>
                             <div class="control-line">
                                 <label for="elimination-killer">淘汰方</label>
                                 <select id="elimination-killer" v-model="eliminationKiller" :disabled="controlEventBusy" @change="controlEventFeedback = ''">
                                     <option value="">请选择淘汰方</option>
-                                    <option v-for="id in eliminationRobotIds" :key="id" :value="id">{{ getRobotLabel(id) }}（{{ id }}）</option>
+                                    <option v-for="id in eliminationRobotIds" :key="id" :value="id">{{ eventRobotLabel(id) }}</option>
                                 </select>
                             </div>
                         </template>
@@ -264,6 +255,14 @@
                                 <option v-for="(label, code) in controlEventParameters.options" :key="code" :value="code">{{ label }}</option>
                             </select>
                         </div>
+                        <output id="outpost-event-selection" aria-label="所选通知" aria-atomic="true">
+                            <strong>{{ controlEventNames[controlEventId] }}</strong>
+                            <template v-if="controlEventId === 1">
+                                <span>被淘汰方 {{ eventRobotLabel(eliminationVictim) }}</span>
+                                <span>淘汰方 {{ eventRobotLabel(eliminationKiller) }}</span>
+                            </template>
+                            <span v-else>{{ controlEventParameters.options[controlEventParam] }}</span>
+                        </output>
                         <div class="actions"><button id="outpost-event-send" @click="sendControlEvent" :disabled="!connected || controlEventBusy">触发一次事件</button></div>
                         <p id="outpost-event-feedback" role="status" class="hint">{{ controlEventFeedback }}</p>
                     </div>
