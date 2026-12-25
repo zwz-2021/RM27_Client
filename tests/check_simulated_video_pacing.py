@@ -24,6 +24,7 @@ from check_hevc_decode import json_file
 from check_mqtt_receive import ROOT, require
 from check_udp_receive import exclusive_udp, open_window
 from simulator.server.video_streamer import VideoStreamer
+from video_sender_timing import SenderCall, save_sender_timing
 
 
 class MeasuredSocket:
@@ -34,21 +35,84 @@ class MeasuredSocket:
         self.packets = 0
         self.frames = []
         self.first_ns = 0
+        self.calls = []
+
+    def record(self, operation, start, end, size, outputs):
+        self.calls.append(SenderCall(len(self.frames), operation, start, end, size, outputs))
 
     def sendto(self, packet, target):
         before = time.perf_counter_ns()
         count = self.sock.sendto(packet, target)
+        after = time.perf_counter_ns()
         require(count == len(packet), "Short UDP send")
         frame, part, size = struct.unpack_from("!HHI", packet)
         self.packets += 1
         if part == 0:
             self.first_ns = before
         if part * 1392 + count - 8 == size:
-            self.frames.append((frame, size, part + 1, self.first_ns, time.perf_counter_ns()))
+            self.frames.append((frame, size, part + 1, self.first_ns, after))
         return count
 
     def close(self):
         self.sock.close()
+
+
+class MeasuredPipe:
+    """Wrap only the stdout of this check's encoder. The normal stop path closes it."""
+
+    def __init__(self, pipe, record):
+        self.pipe = pipe
+        self.record = record
+
+    def read1(self, size):
+        start = time.perf_counter_ns()
+        data = self.pipe.read1(size)
+        self.record("read", start, time.perf_counter_ns(), len(data), 0)
+        return data
+
+    def close(self):
+        self.pipe.close()
+
+
+class MeasuredExtractor:
+    def __init__(self, extractor, record):
+        self.extractor = extractor
+        self.record = record
+
+    def reset(self):
+        self.extractor.reset()
+
+    def push(self, data):
+        start = time.perf_counter_ns()
+        frames = self.extractor.push(data)
+        self.record("push", start, time.perf_counter_ns(), len(data), len(frames))
+        return frames
+
+    def flush(self):
+        start = time.perf_counter_ns()
+        frames = self.extractor.flush()
+        self.record("flush", start, time.perf_counter_ns(), 0, len(frames))
+        return frames
+
+
+class MeasuredStreamer(VideoStreamer):
+    """Keep the web simulator's own worker, read loop, extractor and packetizer."""
+
+    def __init__(self, host, port):
+        super().__init__(host, port)
+        self.sock = MeasuredSocket(self.sock)
+        self.frame_extractor = MeasuredExtractor(self.frame_extractor, self.sock.record)
+
+    def _start_ffmpeg(self):
+        start = time.perf_counter_ns()
+        if not super()._start_ffmpeg():
+            return False
+        self.sock.record("start", start, time.perf_counter_ns(), 0, 0)
+        with self._process_lock:
+            # Stop can take ownership of the process just after it starts.
+            if self.ffmpeg_process is not None:
+                self.ffmpeg_process.stdout = MeasuredPipe(self.ffmpeg_process.stdout, self.sock.record)
+        return True
 
 
 def recording_frames(path):
@@ -86,9 +150,8 @@ async def verify(path, configuration, evidence, report):
         async with open_window(config, title, configuration, trace_video=True) as window:
             await window.observe("session ready", connectionValue="^订阅就绪$", videoPreviewStatus="^等待模拟画面$")
             waiting = await window.action("capturePreview")
-            streamer = VideoStreamer("127.0.0.1", port)
-            trace = MeasuredSocket(streamer.sock)
-            streamer.sock = trace
+            streamer = MeasuredStreamer("127.0.0.1", port)
+            trace = streamer.sock
             try:
                 streamer.start()
                 require(streamer.set_video_file(str(path)) and streamer.start_streaming(), "Recording did not start")
@@ -103,17 +166,16 @@ async def verify(path, configuration, evidence, report):
                     await asyncio.sleep(0.02)
             finally:
                 streamer.stop()
+            require(not streamer._worker.is_alive() and streamer.ffmpeg_process is None and trace.sock.fileno() == -1,
+                    "Sender still active at timing cutoff")
             # The looping sender can finish another picture before stop. Count every datagram it actually sent.
             with (evidence / "frames.csv").open("w", encoding="utf-8", newline="") as file:
                 writer = csv.writer(file)
                 writer.writerow(("frame", "bytes", "datagrams", "first_ns", "last_ns"))
                 writer.writerows(trace.frames)
-            gaps_ms = [(b[3] - a[4]) / 1e6 for a, b in zip(trace.frames, trace.frames[1:])]
-            longest = max(range(len(gaps_ms)), key=gaps_ms.__getitem__)
             report.update(sourceFrames=frame_count, sentFrames=len(trace.frames), sentPackets=trace.packets,
-                          maxFrameBytes=max(row[1] for row in trace.frames),
-                          sendMaxGapMs=round(gaps_ms[longest], 3), frameAfterMaxGap=trace.frames[longest + 1][0],
-                          sendOver100ms=sum(g > 100 for g in gaps_ms))
+                          maxFrameBytes=max(row[1] for row in trace.frames))
+            report.update(save_sender_timing(evidence, trace.frames, trace.calls, frame_count))
             await window.observe("last frame is marked stale", videoPreviewStatus="^画面已过期$")
             await window.action("diagnosticsTab")
             view = await window.observe("decoder drained", videoDecodeLabel=r"等待输入.*已解码 [1-9]\d* 帧")
