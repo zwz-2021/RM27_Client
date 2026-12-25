@@ -311,10 +311,107 @@ void checkHeavy(int robot, domain::RunMode mode)
     session.configureIdentity(3, "invalid heavy", domain::OperatorSeat::Heavy);
     require(view.selfCheckRows().isEmpty(), "heavy check accepted a mismatched seat");
     session.configureIdentity(6, "commander", domain::OperatorSeat::Commander);
-    require(view.selfCheckRows().isEmpty(), "commander claimed a heavy self-check");
+    state(view, "identity", "stopped");
+    require(row(view, "controller").value("reason").toString().contains("指挥席"),
+            "heavy guidance survived a switch to commander");
     session.configureIdentity(robot, "preview", domain::OperatorSeat::Heavy);
     presentation::ClientViewModel preview(session, domain::RunMode::Preview, {}, {});
     require(preview.selfCheckRows().isEmpty(), "heavy preview claimed reception");
+}
+
+void checkCommander(int robot, domain::RunMode mode)
+{
+    Source source;
+    application::ClientSession session(source);
+    session.configureIdentity(robot, "commander", domain::OperatorSeat::Commander);
+    presentation::ClientViewModel view(session, mode, {}, {});
+    require(view.selfCheckRows().size() == 19, "unexpected commander check count");
+    for (const auto &id : {"mqtt", "identity", "modules"}) state(view, id, "stopped");
+    session.start();
+    state(view, "mqtt", "ready");
+    source.send(onlineModules());
+    state(view, "identity", "missing");
+    domain::RobotStaticData identity;
+    identity.robot_id = robot;
+    identity.robot_type = 7; // P-003: the sentry type must not override the aerial ID.
+    source.send(identity);
+    state(view, "modules", "missing");
+    state(view, "module_video_transmission", "missing");
+
+    // Fabrication table 3-3 and communication §2.2.12: independently exercise
+    // missing, offline, online and invalid installation on each aerial field.
+    using Value = decltype(domain::RobotModuleData::power_manager);
+    const Value options[] = {std::nullopt, 0u, 1u, 2u};
+    const auto expected = [](Value value) {
+        if (!value) return "missing";
+        return *value == 1 ? "ready" : "error";
+    };
+    for (auto power : options) {
+        for (auto video : options) {
+            for (auto main : options) {
+                auto values = onlineModules();
+                values.power_manager = power;
+                values.video_transmission = video;
+                values.main_controller = main;
+                values.armor = 2;
+                values.modular_42mm = 1;
+                source.send(values);
+                state(view, "module_power_manager", expected(power));
+                state(view, "module_video_transmission", expected(video));
+                state(view, "module_main_controller", expected(main));
+                for (const auto &id : {"rfid", "light_strip", "small_shooter", "big_shooter",
+                                       "uwb", "armor", "capacitor", "modular_42mm"})
+                    state(view, QStringLiteral("module_") + id, "not_applicable");
+                int ready = 0, faults = 0;
+                for (auto value : {power, video, main}) {
+                    if (value == 1) ++ready;
+                    else if (value) ++faults;
+                }
+                state(view, "modules", faults ? "error" : ready == 3 ? "ready" : "missing");
+                const int total = 2 + ready + (ready == 3 ? 1 : 0);
+                const auto summary = QStringLiteral("就绪 %1 项 · 待处理 %2 项 · 不适用 8 项 · 未验证 5 项。")
+                                         .arg(total).arg(6 - total);
+                require(view.selfCheckSummary().startsWith(summary), "wrong commander summary");
+            }
+        }
+    }
+
+    source.send(onlineModules());
+    const auto ready = view.selfCheckRows();
+    for (const auto &id : {"controller", "authorization", "physical_installation", "official_video", "field_conditions"})
+        state(view, id, "unverified");
+    require(row(view, "official_video").value("reason").toString().contains("图传模块在线不能证明有画面"),
+            "commander inferred video from module health");
+    video::UdpVideoStatus udp;
+    udp.state = video::UdpVideoState::Bound;
+    udp.lastValidPacketAt.start();
+    udp.lastCompletedFrameAt.start();
+    view.setUdpStatus(udp);
+    view.setVideoReceiveHealth({video::VideoReceiveState::Playing, false, {}});
+    require(view.selfCheckRows() == ready, "infantry receiver affected commander self-check");
+    source.send(onlineModules(), 3000);
+    state(view, "modules", "stale");
+    state(view, "module_main_controller", "stale");
+    state(view, "module_modular_42mm", "not_applicable");
+    source.send(identity, 3000);
+    state(view, "identity", "stale");
+    identity.robot_id = 112 - robot;
+    source.send(identity);
+    state(view, "identity", "error");
+    identity.robot_id = robot;
+    source.send(identity);
+    state(view, "modules", "missing");
+    source.send(onlineModules());
+    require(view.selfCheckRows() == ready, "commander data did not recover");
+    session.stop();
+    state(view, "module_video_transmission", "stopped");
+    for (int invalid : {1, 3, 7, 46, 56, 107}) {
+        session.configureIdentity(invalid, "wrong seat", domain::OperatorSeat::Commander);
+        require(view.selfCheckRows().isEmpty(), "non-aerial ID claimed commander coverage");
+    }
+    session.configureIdentity(robot, "preview", domain::OperatorSeat::Commander);
+    presentation::ClientViewModel preview(session, domain::RunMode::Preview, {}, {});
+    require(preview.selfCheckRows().isEmpty(), "commander preview claimed reception");
 }
 
 void checkScope()
@@ -343,6 +440,8 @@ int main(int argc, char **argv)
         checkScope();
         checkHeavy(1, domain::RunMode::Simulation);
         checkHeavy(101, domain::RunMode::Official);
+        checkCommander(6, domain::RunMode::Simulation);
+        checkCommander(106, domain::RunMode::Official);
         std::cout << "PASS: receive self-check identity/module states, independent links, video freshness, failures, scope and restart\n";
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

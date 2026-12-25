@@ -66,7 +66,10 @@ QVariantList ClientViewModel::buildSelfCheckRows() const
 {
     QVariantList rows;
     if (!mode_ || preview()) return rows;
-    if (!infantrySeat() && !domain::isHeavySeat(session_.seat(), session_.robotId())) return rows;
+    const auto seat = session_.seat();
+    const int robot = session_.robotId();
+    if (!infantrySeat() && !domain::isHeavySeat(seat, robot) && !domain::isCommanderSeat(seat, robot))
+        return rows;
     const auto add = [&](const QString &id, const QString &label, const QString &state, const QString &reason) {
         rows.append(item(id, label, state, reason));
     };
@@ -129,8 +132,8 @@ QVariantList ClientViewModel::buildSelfCheckRows() const
             ++moduleMissing;
         } else if (original == "online") {
             state = QStringLiteral("ready");
-            reason = heavySeat() ? module.value("text").toString()
-                                 : QStringLiteral("新鲜报文为在线（1）；硬件安装另需现场核验。");
+            reason = infantrySeat() ? QStringLiteral("新鲜报文为在线（1）；硬件安装另需现场核验。")
+                                    : module.value("text").toString();
             ++moduleReceived;
         } else if (original == "permission_granted" || original == "permission_denied") {
             // Receipt of a permission value (including zero) is neither module health nor installation.
@@ -157,9 +160,9 @@ QVariantList ClientViewModel::buildSelfCheckRows() const
         modulesReason = QStringLiteral("%1 个适用模块离线或安装不规范，具体原因见下方逐项结果。").arg(moduleErrors);
     } else if (moduleMissing) {
         modulesState = QStringLiteral("missing");
-        modulesReason = heavySeat()
-            ? QStringLiteral("%1 个适用字段未收到，等待新报文补齐。").arg(moduleMissing)
-            : QStringLiteral("%1 个适用字段未收到；未提供不代表在线。").arg(moduleMissing);
+        modulesReason = infantrySeat()
+            ? QStringLiteral("%1 个适用字段未收到；未提供不代表在线。").arg(moduleMissing)
+            : QStringLiteral("%1 个适用字段未收到，等待新报文补齐。").arg(moduleMissing);
     } else {
         modulesState = QStringLiteral("ready");
         modulesReason = QStringLiteral("%1 个适用字段已有新鲜状态；不适用项未计作故障。").arg(moduleReceived);
@@ -168,16 +171,21 @@ QVariantList ClientViewModel::buildSelfCheckRows() const
 
     if (infantrySeat()) appendInfantryVideoChecks(rows);
     rows.append(moduleChecks);
-    add("controller", QStringLiteral("真实控制源"), "unverified",
-        heavySeat() ? QStringLiteral("重装席尚未接入外部控制器，未验证上行与机器人响应。")
-                    : QStringLiteral("步兵由官方端控制，本机只读；未检测真实控制器或机器人动作。"));
+    QString controller;
+    if (commanderSeat())
+        controller = QStringLiteral("指挥席只读，未验证实际控制源、哨兵干预和飞镖操作。");
+    else if (heavySeat())
+        controller = QStringLiteral("重装席尚未接入外部控制器，未验证上行与机器人响应。");
+    else
+        controller = QStringLiteral("步兵由官方端控制，本机只读；未检测真实控制器或机器人动作。");
+    add("controller", QStringLiteral("真实控制源"), "unverified", controller);
     add("authorization", QStringLiteral("官方席位授权"), "unverified",
         QStringLiteral("本地配置和 MQTT 订阅成功不能证明官方身份、席位或图源授权。"));
     add("physical_installation", QStringLiteral("硬件安装"), "unverified",
         QStringLiteral("软件仅展示模块报文；真实安装、线缆及设备状态须现场核查。"));
     add("official_video", QStringLiteral("真实图源"), "unverified",
-        heavySeat() ? QStringLiteral("本席尚未接入视频收包、组帧和解码。图传模块在线不能证明有画面。")
-                    : QStringLiteral("本机模拟画面不能代替官方图传、机器人视角和目标显示屏验证。"));
+        infantrySeat() ? QStringLiteral("本机模拟画面不能代替官方图传、机器人视角和目标显示屏验证。")
+                       : QStringLiteral("本席尚未接入视频收包、组帧和解码。图传模块在线不能证明有画面。"));
     add("field_conditions", QStringLiteral("现场条件"), "unverified",
         QStringLiteral("设备清单、电源、布线、控制源及演练安全须按现场清单人工核验。"));
     return rows;
