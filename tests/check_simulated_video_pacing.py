@@ -124,20 +124,34 @@ async def verify(path, configuration, evidence, report):
     rows = [json.loads(line) for line in next(evidence.glob("client-*.jsonl")).read_text(encoding="utf-8").splitlines()]
     timings = [json.loads(row["detail"]) for row in rows if row["event"] == "video.display_timing"]
     require(len(timings) == 1, "Expected one timing summary from the product's video sink")
-    timing = report["displayWhileReceiving"] = timings[0]
+    report["displayWhileReceiving"] = timings[0]
     require(report["maxFrameBytes"] > 65536, "Fixture did not exercise a large burst")
     require(view["udpCountersLabel"].startswith(f"有效包 {trace.packets} · 丢弃 0（"), "Missing or invalid UDP packets")
     require(f"完整帧 {len(trace.frames)} · 丢帧 0（超时 0" in view["udpAssemblyLabel"], "Missing or expired frames")
     require(f"已解码 {len(trace.frames)} 帧" in view["videoDecodeLabel"] and
             "输入丢弃 0 帧" in view["videoDecodeLabel"] and "\n" not in view["videoDecodeLabel"],
             "Incomplete or corrupted decode")
-    # The UI keeps only its latest decoded picture. Allow a little coalescing and
-    # the final decoder drain, while requiring actual delivery of most source pictures.
-    coverage = timing["intervals"] / len(trace.frames)
+    check_pacing(report)
+
+
+def check_pacing(report):
+    timing = report["displayWhileReceiving"]
+    intervals = timing.get("intervals")
+    elapsed_ns = timing.get("elapsedNs")
+    sent = report["sentFrames"]
+    # A first delivery starts the clock. N delivered pictures span N-1 intervals.
+    require(type(intervals) is int and 0 < intervals < sent, f"Invalid delivery count: {timing}")
+    require(type(elapsed_ns) is int and elapsed_ns > 0, f"Missing delivery duration: {timing}")
+    report["displayAverageFps"] = intervals * 1_000_000_000 / elapsed_ns
+    # Keep the independent coverage check: a short fast burst is insufficient.
+    coverage = intervals / sent
     report["displayIntervalCoverage"] = round(coverage, 4)
     require(coverage >= 0.9, "GUI intervals covered less than 90% of the stream")
     require(report["sendOver100ms"] == 0, f"Sender stalled: {report['sendMaxGapMs']} ms")
     require(timing["over100ms"] == 0, f"Display stalled during input: {timing}")
+    # Compare before rounding, including when a displayed value rounds up to 55.
+    require(intervals * 1_000_000_000 >= 55 * elapsed_ns,
+            f"Qt sink delivery below 55 fps: {intervals} intervals in {elapsed_ns} ns")
 
 
 if __name__ == "__main__":
@@ -149,13 +163,14 @@ if __name__ == "__main__":
     directory.mkdir(parents=True)
     report = {"passed": False, "recording": str(args.recording.resolve()), "configuration": args.configuration,
               "timingWindow": "One loop plus at least 60 more frames. Consecutive successful UDP sends "
-                              "between frames and consecutive GUI sink deliveries up to the last accepted input; "
+                              "between frames and first deliveries of new pictures to Qt up to the last accepted input; "
                               "excludes initial startup and the final decoder drain."}
     print(f"Qt recording cadence evidence: {directory}", flush=True)
     try:
         asyncio.run(verify(args.recording.resolve(), args.configuration, directory, report))
         report["passed"] = True
-        print(f"PASS: {report['sentFrames']} frames, {report['sentPackets']} packets, no long gaps.")
+        print(f"PASS: {report['sentFrames']} frames, {report['sentPackets']} packets, "
+              f"Qt sink {report['displayAverageFps']:.3f} fps, no long gaps.")
     except Exception:
         report["error"] = traceback.format_exc()
         print(report["error"], file=sys.stderr)

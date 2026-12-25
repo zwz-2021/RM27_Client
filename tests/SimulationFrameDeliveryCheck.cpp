@@ -2,6 +2,7 @@
 #include "transport/UdpVideoReceiver.h"
 #include <QDir>
 #include <QEvent>
+#include <QJsonDocument>
 #include <QTest>
 #include <functional>
 
@@ -265,6 +266,95 @@ private slots:
         QCOMPARE(presentationRate, zero);
         QVERIFY(!replacement.videoFrame().isValid());
         receiver.stop();
+    }
+
+    void tracedDeliveries()
+    {
+        UdpVideoReceiver receiver;
+        SimulationVideoDecode decode(receiver, true);
+        QVideoSink sink;
+        QList<QJsonObject> timings;
+        // Hashes of the three original YUV planes in sendThreePictures.
+        const QStringList pixels{
+            QStringLiteral("af59235558fc2ea32b134c33df59ad56311392c80cbc0e2cdcaf8c1be376f808"),
+            QStringLiteral("9b597b9297048e5384369c82edb61b3bb5d3b847d2286c45b8a55afe4f813c0a"),
+            QStringLiteral("7eef24715e976f330facbe74a9e8f2f03fcc21df58ee52c333af8a328e492b45")};
+        QStringList traced;
+        connect(&decode, &SimulationVideoDecode::logRecord, this,
+                [&](const QString &, const QString &event, const QString &detail) {
+            if (event == QStringLiteral("video.decode_frame")) {
+                const auto data = QJsonDocument::fromJson(detail.toUtf8()).object();
+                QCOMPARE(data["index"].toInteger(), traced.size() + 1);
+                traced.append(data["sha256"].toString());
+            } else if (event == QStringLiteral("video.display_timing")) {
+                timings.append(QJsonDocument::fromJson(detail.toUtf8()).object());
+            }
+        });
+        const auto loopback = QStringLiteral("127.0.0.1");
+        QVERIFY(receiver.start(loopback, 0, true));
+        sendThreePictures(receiver);
+        const auto drained = [&](int count) {
+            const auto snapshot = decode.diagnosticSnapshot();
+            return snapshot["phase"].toString() == QStringLiteral("idle")
+                && snapshot["decoded_frames_total"].toString() == QString::number(count);
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(drained(3), 5000);
+        QCoreApplication::sendPostedEvents(&decode, QEvent::MetaCall);
+
+        // Only the first attachment delivers a new picture. A remount cannot
+        // add a sample or hide the gap since that first delivery.
+        decode.setVideoSink(&sink);
+        const auto first = sink.videoFrame();
+        QVERIFY(first.isValid());
+        QTest::qWait(120);
+        decode.setVideoSink(nullptr);
+        decode.setVideoSink(&sink);
+        QCOMPARE(sink.videoFrame(), first);
+        const auto detach = connect(&sink, &QVideoSink::videoFrameChanged, this, [&](const QVideoFrame &frame) {
+            if (frame.isValid())
+                decode.setVideoSink(nullptr);
+        });
+        sendThreePictures(receiver);
+        QTRY_VERIFY_WITH_TIMEOUT(!decode.videoSink(), 5000);
+        disconnect(detach);
+
+        // The second picture counted before its callback detached the sink.
+        // Accept more input to snapshot that interval, then deliver a third
+        // picture after input has ended. The latter is outside the sample.
+        sendThreePictures(receiver);
+        QTRY_VERIFY_WITH_TIMEOUT(drained(9), 5000);
+        QCoreApplication::sendPostedEvents(&decode, QEvent::MetaCall);
+        decode.setVideoSink(&sink);
+        QVERIFY(sink.videoFrame().isValid());
+        QVERIFY(sink.videoFrame() != first);
+        receiver.stop();
+        QCOMPARE(timings.size(), 1);
+        QCOMPARE(traced, pixels + pixels + pixels);
+        traced.clear();
+        const auto timing = timings.first();
+        QCOMPARE(timing["intervals"].toInteger(), 1);
+        QCOMPARE(timing["over100ms"].toInteger(), 1);
+        const auto elapsed = timing["elapsedNs"].toInteger();
+        QVERIFY(elapsed > 100'000'000);
+        QCOMPARE(timing["maxGapMs"].toDouble(), elapsed / 1e6);
+
+        // New input after reopening must not capture a previous session's gap.
+        decode.setVideoSink(nullptr);
+        QVERIFY(receiver.start(loopback, 0, true));
+        sendThreePictures(receiver);
+        QTRY_VERIFY_WITH_TIMEOUT(drained(3), 5000);
+        QCoreApplication::sendPostedEvents(&decode, QEvent::MetaCall);
+        decode.setVideoSink(&sink);
+        QVERIFY(sink.videoFrame().isValid());
+        sendThreePictures(receiver);
+        receiver.stop();
+        QCOMPARE(timings.size(), 2);
+        QVERIFY(traced.size() >= 3 && traced.size() <= 6);
+        QCOMPARE(traced, (pixels + pixels).mid(0, traced.size()));
+        QCOMPARE(timings.last()["intervals"].toInteger(-1), 0);
+        QCOMPARE(timings.last()["elapsedNs"].toInteger(-1), 0);
+        QCOMPARE(timings.last()["over100ms"].toInteger(-1), 0);
+        QCOMPARE(timings.last()["maxGapMs"].toDouble(-1), 0.0);
     }
 
     void synchronousSinkChanges()

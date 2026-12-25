@@ -43,6 +43,7 @@ constexpr auto FrameTimeout = std::chrono::seconds(1);
 SimulationVideoDecode::SimulationVideoDecode(transport::UdpVideoReceiver &receiver, bool traceVideo)
     : traceVideo_(traceVideo)
 {
+    hashWorker_.setMaxThreadCount(1);
     refresh_.setInterval(100);
     connect(&refresh_, &QTimer::timeout, this, [this] {
         const auto state = decoder_.status();
@@ -63,11 +64,18 @@ SimulationVideoDecode::SimulationVideoDecode(transport::UdpVideoReceiver &receiv
         if (refresh_.isActive())
             return;
         decoder_.start([this](video::DecodedVideoFrame frame) {
-            if (traceVideo_ && sample_.size() < 32) {
-                const auto hash = QCryptographicHash::hash(frame.pixels, QCryptographicHash::Sha256).toHex();
-                const QJsonObject data{{"index", frame.index}, {"width", frame.width}, {"height", frame.height},
-                                       {"sha256", QString::fromLatin1(hash)}};
-                sample_.append(QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact)));
+            if (traceVideo_ && frame.index > 0 && frame.index <= int(samples_.size())) {
+                // Hashing 1080p pixels inline can block the decoder past the
+                // input queue budget. Share at most one frame with a helper.
+                // When busy, hash here instead of queuing or skipping samples.
+                const auto record = [slot = &samples_[frame.index - 1], frame] {
+                    const auto hash = QCryptographicHash::hash(frame.pixels, QCryptographicHash::Sha256).toHex();
+                    const QJsonObject data{{"index", frame.index}, {"width", frame.width}, {"height", frame.height},
+                                           {"sha256", QString::fromLatin1(hash)}};
+                    *slot = QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact));
+                };
+                if (!hashWorker_.tryStart(record))
+                    record();
             }
             queueFrame(std::move(frame));
         });
@@ -106,7 +114,6 @@ void SimulationVideoDecode::setVideoSink(QVideoSink *sink)
         return;
     if (sink_)
         sink_->setVideoFrame({});
-    previousPresentation_.reset();
     sink_ = sink;
     deliverCurrentFrame();
     emit videoSinkChanged();
@@ -192,6 +199,19 @@ video::VideoReceiveHealth SimulationVideoDecode::receiveHealth() const
     return {expired ? video::VideoReceiveState::Stale : video::VideoReceiveState::Playing, waiting, {}};
 }
 
+void SimulationVideoDecode::DisplayTiming::record(Clock::time_point now)
+{
+    if (previous) {
+        const auto gap = now - *previous;
+        ++intervals;
+        elapsed += gap;
+        if (gap > std::chrono::milliseconds(100))
+            ++over100ms;
+        maxGap = qMax(maxGap, gap);
+    }
+    previous = now;
+}
+
 void SimulationVideoDecode::deliverCurrentFrame()
 {
     if (!sink_)
@@ -203,8 +223,10 @@ void SimulationVideoDecode::deliverCurrentFrame()
     // may detach it (delivery still counts) or stop/reopen (stop clears it).
     if (!currentFrameDelivered_ && frame.isValid() && refresh_.isActive()) {
         currentFrameDelivered_ = true;
-        const auto nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
-        presentationRate_.record(nowMs);
+        const auto now = Clock::now();
+        presentationRate_.record(std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count());
+        if (traceVideo_)
+            displayTiming_.record(now);
     }
     sink_->setVideoFrame(frame);
 }
@@ -223,19 +245,6 @@ void SimulationVideoDecode::presentLatest()
     currentFrame_ = QVideoFrame(std::make_unique<SimulationPixelBuffer>(std::move(*frame)));
     currentFrameDelivered_ = false;
     deliverCurrentFrame();
-    if (sink_) {
-        if (traceVideo_) {
-            const auto presented = Clock::now();
-            if (previousPresentation_) {
-                const auto gap = presented - *previousPresentation_;
-                ++displayTiming_.intervals;
-                if (gap > std::chrono::milliseconds(100))
-                    ++displayTiming_.over100ms;
-                displayTiming_.maxGap = qMax(displayTiming_.maxGap, gap);
-            }
-            previousPresentation_ = presented;
-        }
-    }
     updateDisplay(decoder_.status(), true);
     emit receiveHealthChanged(receiveHealth());
 }
@@ -310,21 +319,25 @@ void SimulationVideoDecode::stop()
         presentationRate_.clear();
         if (sink_)
             sink_->setVideoFrame({});
-        for (const auto &frame : sample_)
-            emit logRecord(QStringLiteral("info"), QStringLiteral("video.decode_frame"), frame);
         if (traceVideo_) {
+            hashWorker_.waitForDone();
+            for (const auto &frame : samples_) {
+                if (!frame.isEmpty())
+                    emit logRecord(QStringLiteral("info"), QStringLiteral("video.decode_frame"), frame);
+            }
+            samples_ = {};
             const auto &timing = timingAtLastInput_;
-            const QJsonObject data{{"intervals", timing.intervals}, {"over100ms", timing.over100ms},
+            const qint64 elapsedNs = std::chrono::duration_cast<std::chrono::nanoseconds>(timing.elapsed).count();
+            const QJsonObject data{{"intervals", timing.intervals}, {"elapsedNs", elapsedNs},
+                {"over100ms", timing.over100ms},
                 {"maxGapMs", std::chrono::duration<double, std::milli>(timing.maxGap).count()}};
             emit logRecord(QStringLiteral("info"), QStringLiteral("video.display_timing"),
                            QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact)));
-            previousPresentation_.reset();
             displayTiming_ = {};
             timingAtLastInput_ = {};
         }
         emit logRecord(last.error.isEmpty() && last.diagnostic.isEmpty() ? QStringLiteral("info") : QStringLiteral("warning"),
                        QStringLiteral("video.decode_summary"), statusText(last));
-        sample_.clear();
         address_.clear();
         port_ = 0;
         otherSourceFrames_ = 0;

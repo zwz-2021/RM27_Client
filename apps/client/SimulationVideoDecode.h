@@ -6,10 +6,12 @@
 #include <QObject>
 #include <QJsonObject>
 #include <QPointer>
-#include <QStringList>
+#include <QString>
+#include <QThreadPool>
 #include <QTimer>
 #include <QVideoFrame>
 #include <QVideoSink>
+#include <array>
 #include <chrono>
 #include <optional>
 
@@ -45,8 +47,11 @@ signals:
 private:
     using Clock = std::chrono::steady_clock;
     struct DisplayTiming {
+        void record(Clock::time_point now);
+        std::optional<Clock::time_point> previous;
         qint64 intervals = 0;
         qint64 over100ms = 0;
+        Clock::duration elapsed{};
         Clock::duration maxGap{};
     };
     void queueFrame(video::DecodedVideoFrame frame);
@@ -69,7 +74,6 @@ private:
     transport::OneSecondCountWindow presentationRate_;
     Clock::time_point lastInput_, lastOutput_;
     const bool traceVideo_;
-    std::optional<Clock::time_point> previousPresentation_;
     DisplayTiming displayTiming_, timingAtLastInput_;
     QString displayStatus_ = QStringLiteral("已停止");
     bool stale_ = false;
@@ -79,8 +83,10 @@ private:
     std::optional<video::DecodedVideoFrame> pendingFrame_;
     Clock::time_point pendingSince_;
     bool deliveryScheduled_ = false;
-    // Only the worker fills the sample. The owner reads it after joining the worker.
-    QStringList sample_;
+    // One writer per index. Destruction joins the decoder and then the
+    // optional hash work before releasing the fixed set of trace slots.
+    std::array<QString, 32> samples_;
+    QThreadPool hashWorker_;
     video::HevcStreamDecoder decoder_;
 };
 
