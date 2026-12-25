@@ -191,6 +191,20 @@ def check_recovery(probe, env, evidence, ffmpeg, ffprobe, clip, expected):
     }
 
 
+def probe_environment(configuration, probe=None):
+    env = os.environ.copy()
+    if probe:
+        probe = probe.resolve(strict=True)
+    else:
+        preset = "local-" + configuration.lower()
+        probe = (ROOT / "build" / preset / "bin" / "RM27_HevcDecodeProbe.exe").resolve(strict=True)
+        presets = json.loads((ROOT / "CMakeUserPresets.json").read_text(encoding="utf-8-sig"))
+        paths = next(item["environment"] for item in presets["configurePresets"] if item["name"] == preset)
+        env["PATH"] = os.pathsep.join((str(Path(paths["RM27_QT_ROOT"]) / "bin"),
+                                       str(Path(paths["RM27_MINGW_ROOT"]) / "bin"), env["PATH"]))
+    return probe, env
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--configuration", choices=("Debug", "Release"), default="Debug")
@@ -200,16 +214,7 @@ def main():
     parser.add_argument("--long-1080p", action="store_true",
                         help="Also verify over 3 GB of decoded 1080p output using the short lossless fixture")
     args = parser.parse_args()
-    env = os.environ.copy()
-    if args.probe:
-        probe = args.probe.resolve(strict=True)
-    else:
-        preset = "local-" + args.configuration.lower()
-        probe = (ROOT / "build" / preset / "bin" / "RM27_HevcDecodeProbe.exe").resolve(strict=True)
-        presets = json.loads((ROOT / "CMakeUserPresets.json").read_text(encoding="utf-8-sig"))
-        paths = next(item["environment"] for item in presets["configurePresets"] if item["name"] == preset)
-        env["PATH"] = os.pathsep.join((str(Path(paths["RM27_QT_ROOT"]) / "bin"),
-                                       str(Path(paths["RM27_MINGW_ROOT"]) / "bin"), env["PATH"]))
+    probe, env = probe_environment(args.configuration, args.probe)
     ffmpeg = args.ffmpeg.resolve(strict=True) if args.ffmpeg else "ffmpeg"
     ffprobe = args.ffprobe.resolve(strict=True) if args.ffprobe else "ffprobe"
     if args.ffmpeg:
