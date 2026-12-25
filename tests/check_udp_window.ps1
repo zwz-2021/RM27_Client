@@ -187,7 +187,8 @@ namespace RM27 {
                 } elseif ($action -eq 'captureDynamic') {
                     $capture = Save-PreviewCapture (Get-ProductWindowHandle) (Join-Path $directory 'dynamic.png') -WholeWindow -Surface 'dynamicSummary'
                 } elseif ($action -eq 'capturePerformance') {
-                    $capture = Save-PreviewCapture (Get-ProductWindowHandle) (Join-Path $directory 'performance.png') -WholeWindow -Surface 'performanceShooter'
+                    . (Join-Path $PSScriptRoot 'capture_performance.ps1')
+                    $capture = Save-PerformanceCapture (Join-Path $directory 'performance.png')
                 } elseif ($action -eq 'captureRune') {
                     $capture = Save-PreviewCapture (Get-ProductWindowHandle) (Join-Path $directory 'rune.png') -WholeWindow -Surface 'runeAverage'
                 } elseif ($action -ne 'capturePreview') {

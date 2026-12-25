@@ -1,4 +1,4 @@
-"""AT-029/062/063. Real referee controls, loopback MQTT and two infantry windows."""
+"""AT-029/060/062/063/066. Real referee controls, loopback MQTT and two infantry windows."""
 import argparse
 import asyncio
 from contextlib import AsyncExitStack
@@ -66,6 +66,24 @@ async def expiry(window, rows, step, previous):
             await asyncio.sleep(.06)
 
 
+def check_capture(shape, step, status):
+    def contains(outer, inner):
+        left, top, width, height = outer
+        x, y, w, h = inner
+        return left <= x < x + w <= left + width and top <= y < y + h <= top + height
+
+    bounds = shape["bounds"]
+    page, card = bounds["overviewPage"], bounds["performancePanel"]
+    chassis, shooter = TEXT.get(step["wire"], EMPTY)
+    expected = dict(performanceFreshness=status, performanceChassis=chassis, performanceShooter=shooter)
+    require(shape["identity"] == f"ID {step['robot']} · 步兵" and shape["round"] == f"局号 {step['round']} / 3",
+            f"wrong seat or round at {step['name']}: {shape}")
+    require(shape["text"] == expected, f"performance changed before capture: {shape}, expected {expected}")
+    require(contains((0, 0, shape["width"], shape["height"]), page) and contains(page, card)
+            and all(contains(card, bounds[name]) for name in expected)
+            and shape["viewport"] == bounds["performanceShooter"], f"clipped performance readout: {shape}")
+
+
 async def qt(window, robot, step, expired, capture):
     active = robot == step["robot"]
     wire = step["wire"] if active else None
@@ -81,9 +99,7 @@ async def qt(window, robot, step, expired, capture):
     await panel(window, step["name"], TEXT.get(wire, EMPTY), freshness=status, snapshot_action=SNAPSHOT, **expected)
     if capture and active:
         shape = await window.action("capturePerformance")
-        x, y, w, h = shape["viewport"]
-        require(0 <= x < x + w <= shape["width"] and 0 <= y < y + h <= shape["height"],
-                f"performance readout outside window: {shape}")
+        check_capture(shape, step, status)
         step["capture"] = shape
         (window.evidence / "performance.png").rename(window.evidence / (step["name"] + ".png"))
 
@@ -233,7 +249,7 @@ def main():
     logging.basicConfig(level=logging.ERROR)
     folder = ROOT / "logs" / datetime.now().strftime("check-performance-live-%Y%m%d-%H%M%S-%f")
     folder.mkdir(parents=True)
-    print(f"AT-029/062/063 evidence: {folder}", flush=True)
+    print(f"AT-029/060/062/063/066 evidence: {folder}", flush=True)
     result = {"configuration": args.configuration, "passed": False, "steps": []}
     try:
         asyncio.run(verify(args.configuration, folder, result))
