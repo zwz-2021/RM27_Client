@@ -24,6 +24,7 @@ from check_hevc_decode import json_file
 from check_mqtt_receive import ROOT, require
 from check_udp_receive import exclusive_udp, open_window
 from simulator.server import video_streamer
+from video_delivery_samples import check_deliveries
 from video_input_samples import check_inputs, observe_sender
 from video_sender_timing import SenderCall, save_sender_timing
 
@@ -188,6 +189,7 @@ async def verify(path, configuration, evidence, report):
     rows = [json.loads(line) for line in next(evidence.glob("client-*.jsonl")).read_text(encoding="utf-8").splitlines()]
     json_file(evidence / "sent-inputs.json", [sent_inputs])
     check_inputs(rows, [sent_inputs])
+    check_deliveries(rows)
     queues = [json.loads(row["detail"]) for row in rows if row["event"] == "video.decode_queue"]
     require(len(queues) == 1, "Expected one decoder queue summary")
     report["decodeQueue"] = queues[0]

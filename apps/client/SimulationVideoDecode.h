@@ -48,6 +48,14 @@ signals:
 private:
     using Clock = std::chrono::steady_clock;
     static constexpr int TraceLimit = 32;
+    // Hashing and delivery may overlap. Each writes only its own member,
+    // and stop() joins both workers before combining the two.
+    struct FrameSample {
+        QJsonObject pixels;
+        QJsonValue presentedNs = QJsonValue::Null;
+    };
+    FrameSample *sampleFor(int index);
+    qint64 traceTimeNs(Clock::time_point at) const;
     struct DisplayTiming {
         void record(Clock::time_point now);
         std::optional<Clock::time_point> previous;
@@ -100,9 +108,9 @@ private:
     std::optional<video::DecodedVideoFrame> pendingFrame_;
     Clock::time_point pendingSince_;
     bool deliveryScheduled_ = false;
-    // One writer per index. Destruction joins the decoder and then the
-    // optional hash work before releasing the fixed set of trace slots.
-    std::array<QString, TraceLimit> samples_;
+    // Fixed storage outlives both the decoder and the optional hash work.
+    std::array<FrameSample, TraceLimit> samples_;
+    FrameSample *currentSample_ = nullptr; // GUI thread, follows currentFrame_
     QThreadPool hashWorker_;
     video::HevcStreamDecoder decoder_;
 };

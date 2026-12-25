@@ -22,6 +22,7 @@ from check_mqtt_receive import INFANTRY_TOPICS, ROOT, TOPICS, require
 from check_udp_receive import exclusive_udp, open_window
 from simulator.server import video_streamer
 from simulator.tools import video_sender
+from video_delivery_samples import check_deliveries
 from video_input_samples import check_inputs, observe_sender
 
 
@@ -141,10 +142,7 @@ async def verify(configuration, evidence):
     json_file(evidence / "sent-inputs.json", [live_inputs, finite_inputs])
     check_inputs(rows, [live_inputs, finite_inputs])
     require(len(finite_inputs) == len(levels), "Finite recording lost inputs")
-    traces = [json.loads(row["detail"]) for row in rows if row["event"] == "video.decode_frame"]
-    starts = [i for i, frame in enumerate(traces) if frame["index"] == 1]
-    require(len(starts) == 2 and starts[0] == 0, f"Expected exactly two sessions of traced pixels, got {starts}")
-    live_trace, finite_trace = traces[:starts[1]], traces[starts[1]:]
+    live_trace, finite_trace = check_deliveries(rows)
     require(1 <= len(live_trace) <= 32, "Expected bounded live pixel evidence")
     live_expected = [live_hashes[i % len(live_hashes)] for i in range(len(live_trace))]
     compare_frames(live_trace, live_expected)

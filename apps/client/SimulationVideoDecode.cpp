@@ -81,15 +81,14 @@ SimulationVideoDecode::SimulationVideoDecode(transport::UdpVideoReceiver &receiv
         if (traceVideo_)
             traceOrigin_ = Clock::now();
         decoder_.start([this](video::DecodedVideoFrame frame) {
-            if (traceVideo_ && frame.index > 0 && frame.index <= int(samples_.size())) {
+            if (auto *sample = sampleFor(frame.index)) {
                 // Hashing 1080p pixels inline can block the decoder past the
                 // input queue budget. Share at most one frame with a helper.
                 // When busy, hash here instead of queuing or skipping samples.
-                const auto record = [slot = &samples_[frame.index - 1], frame] {
+                const auto record = [sample, frame] {
                     const auto hash = QCryptographicHash::hash(frame.pixels, QCryptographicHash::Sha256).toHex();
-                    const QJsonObject data{{"index", frame.index}, {"width", frame.width}, {"height", frame.height},
-                                           {"sha256", QString::fromLatin1(hash)}};
-                    *slot = QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact));
+                    sample->pixels = QJsonObject{{"index", frame.index}, {"width", frame.width},
+                                                 {"height", frame.height}, {"sha256", QString::fromLatin1(hash)}};
                 };
                 if (!hashWorker_.tryStart(record))
                     record();
@@ -127,17 +126,26 @@ SimulationVideoDecode::SimulationVideoDecode(transport::UdpVideoReceiver &receiv
                 // Input and output ordinals can differ (e.g. delayed B pictures).
                 // Keep only a digest, after admission and outside the queue lock.
                 if (inputSamples_.size() < TraceLimit) {
-                    const auto sinceStart = assembledAt - traceOrigin_;
-                    const qint64 ns = std::chrono::duration_cast<std::chrono::nanoseconds>(sinceStart).count();
                     const auto hash = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex();
                     inputSamples_.append(QJsonObject{{"index", queueTrace_.accepted}, {"frameId", frameId},
-                        {"bytes", bytes.size()}, {"assembledNs", ns}, {"sha256", QString::fromLatin1(hash)}});
+                        {"bytes", bytes.size()}, {"assembledNs", traceTimeNs(assembledAt)},
+                        {"sha256", QString::fromLatin1(hash)}});
                 }
             }
             address_ = address;
             port_ = port;
         }
     });
+}
+
+SimulationVideoDecode::FrameSample *SimulationVideoDecode::sampleFor(int index)
+{
+    return traceVideo_ && index > 0 && index <= TraceLimit ? &samples_[index - 1] : nullptr;
+}
+
+qint64 SimulationVideoDecode::traceTimeNs(Clock::time_point at) const
+{
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(at - traceOrigin_).count();
 }
 
 void SimulationVideoDecode::setVideoSink(QVideoSink *sink)
@@ -286,6 +294,8 @@ void SimulationVideoDecode::deliverCurrentFrame()
         if (traceVideo_) {
             ++queueTrace_.delivered;
             displayTiming_.record(now);
+            if (currentSample_)
+                currentSample_->presentedNs = traceTimeNs(now);
         }
     }
     sink_->setVideoFrame(frame);
@@ -304,6 +314,7 @@ void SimulationVideoDecode::presentLatest()
             ++queueTrace_.undelivered;
         lastOutput_ = pendingSince_;
     }
+    currentSample_ = sampleFor(frame->index);
     currentFrame_ = QVideoFrame(std::make_unique<SimulationPixelBuffer>(std::move(*frame)));
     currentFrameDelivered_ = false;
     deliverCurrentFrame();
@@ -383,6 +394,7 @@ void SimulationVideoDecode::stop()
             decodeRate_.clear();
         }
         currentFrame_ = {};
+        currentSample_ = nullptr;
         currentFrameDelivered_ = false;
         presentationRate_.clear();
         if (sink_)
@@ -393,9 +405,12 @@ void SimulationVideoDecode::stop()
                            QString::fromUtf8(QJsonDocument(inputSamples_).toJson(QJsonDocument::Compact)));
             inputSamples_ = {};
             traceOrigin_ = {};
-            for (const auto &frame : samples_) {
-                if (!frame.isEmpty())
-                    emit logRecord(QStringLiteral("info"), QStringLiteral("video.decode_frame"), frame);
+            for (auto &sample : samples_) {
+                if (sample.pixels.isEmpty())
+                    continue;
+                sample.pixels.insert(QStringLiteral("presentedNs"), sample.presentedNs);
+                emit logRecord(QStringLiteral("info"), QStringLiteral("video.decode_frame"),
+                               QString::fromUtf8(QJsonDocument(sample.pixels).toJson(QJsonDocument::Compact)));
             }
             samples_ = {};
             emit logRecord(QStringLiteral("info"), QStringLiteral("video.decode_queue"),

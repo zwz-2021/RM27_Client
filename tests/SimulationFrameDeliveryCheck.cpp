@@ -68,7 +68,13 @@ private slots:
     {
         QFETCH(bool, restart);
         UdpVideoReceiver receiver;
-        SimulationVideoDecode decode(receiver, false);
+        SimulationVideoDecode decode(receiver, restart);
+        QList<QJsonValue> deliveries;
+        connect(&decode, &SimulationVideoDecode::logRecord, this,
+                [&](const QString &, const QString &event, const QString &detail) {
+            if (event == QStringLiteral("video.decode_frame"))
+                deliveries.append(QJsonDocument::fromJson(detail.toUtf8()).object().value("presentedNs"));
+        });
         QVideoSink sink;
         decode.setVideoSink(&sink);
         int displayed = 0;
@@ -155,6 +161,12 @@ private slots:
         QVERIFY(!snapshotBeforeRelease["has_frame"].toBool());
         QCOMPARE(gate.wakeups, 1);
         if (restart) {
+            // All three decoded while the GUI was blocked. Even the latest
+            // pending frame was discarded on stop, before reaching the sink.
+            QCOMPARE(deliveries.size(), 3);
+            for (const auto &time : deliveries)
+                QVERIFY(time.isNull());
+            deliveries.clear();
             QVERIFY(reopened);
             QVERIFY(stoppedRateCleared);
             QCOMPARE(displayed, 0);
@@ -207,6 +219,7 @@ private slots:
         receiver.stop();
         QCOMPARE(rate, stopped);
         QCOMPARE(presentationRate, presentationStopped);
+        QCOMPARE(deliveries.size(), restart ? 3 : 0); // Untraced playback produces no samples.
     }
 
     void firstSinkAndRemount()
@@ -411,6 +424,26 @@ private slots:
         SimulationVideoDecode decode(receiver, true);
         QVideoSink sink;
         QList<QJsonObject> timings, queues;
+        QList<QJsonValue> deliveries;
+        QList<Clock::time_point> assembled, callbacks;
+        QList<int> luma;
+        qint64 firstInputNs = -1;
+        connect(&receiver, &UdpVideoReceiver::frameAssembled, this,
+                [&](quint16, const QByteArray &, const QString &, quint16, Clock::time_point at) {
+            assembled.append(at);
+        });
+        connect(&sink, &QVideoSink::videoFrameChanged, this, [&](QVideoFrame frame) {
+            if (!frame.isValid())
+                return;
+            callbacks.append(Clock::now());
+            QVERIFY(frame.map(QVideoFrame::ReadOnly));
+            luma.append(frame.bits(0)[0]);
+            frame.unmap();
+        });
+        // Express the independent sink observations on the input log's clock.
+        const auto relativeNs = [&](Clock::time_point at) {
+            return firstInputNs + std::chrono::duration_cast<std::chrono::nanoseconds>(at - assembled.first()).count();
+        };
         // Hashes of the three original YUV planes in sendThreePictures.
         const QStringList pixels{
             QStringLiteral("af59235558fc2ea32b134c33df59ad56311392c80cbc0e2cdcaf8c1be376f808"),
@@ -423,6 +456,11 @@ private slots:
                 const auto data = QJsonDocument::fromJson(detail.toUtf8()).object();
                 QCOMPARE(data["index"].toInteger(), traced.size() + 1);
                 traced.append(data["sha256"].toString());
+                deliveries.append(data["presentedNs"]);
+            } else if (event == QStringLiteral("video.input_samples")) {
+                const auto samples = QJsonDocument::fromJson(detail.toUtf8()).array();
+                QVERIFY(!samples.isEmpty());
+                firstInputNs = samples.first().toObject()["assembledNs"].toInteger(-1);
             } else if (event == QStringLiteral("video.decode_queue")) {
                 queues.append(QJsonDocument::fromJson(detail.toUtf8()).object());
             } else if (event == QStringLiteral("video.display_timing")) {
@@ -442,6 +480,7 @@ private slots:
 
         // Only the first attachment delivers a new picture. A remount cannot
         // add a sample or hide the gap since that first delivery.
+        const auto beforeMount = Clock::now();
         decode.setVideoSink(&sink);
         const auto first = sink.videoFrame();
         QVERIFY(first.isValid());
@@ -453,16 +492,19 @@ private slots:
             if (frame.isValid())
                 decode.setVideoSink(nullptr);
         });
+        const auto beforeSecond = Clock::now();
         sendThreePictures(receiver);
         QTRY_VERIFY_WITH_TIMEOUT(!decode.videoSink(), 5000);
         disconnect(detach);
 
         // The second picture counted before its callback detached the sink.
         // Accept more input to snapshot that interval, then deliver a third
-        // picture after input has ended. The latter is outside the sample.
+        // picture after input has ended. It still has a delivery time but
+        // falls outside the receiving-only interval summary.
         sendThreePictures(receiver);
         QTRY_VERIFY_WITH_TIMEOUT(drained(9), 5000);
         QCoreApplication::sendPostedEvents(&decode, QEvent::MetaCall);
+        const auto beforeLast = Clock::now();
         decode.setVideoSink(&sink);
         QVERIFY(sink.videoFrame().isValid());
         QVERIFY(sink.videoFrame() != first);
@@ -485,16 +527,57 @@ private slots:
         QVERIFY(elapsed > 100'000'000);
         QCOMPARE(timing["maxGapMs"].toDouble(), elapsed / 1e6);
 
+        QCOMPARE(assembled.size(), 9);
+        QVERIFY(firstInputNs >= 0);
+        QCOMPARE(callbacks.size(), 4);
+        QCOMPARE(luma.size(), 4);
+        QCOMPARE(luma[0], 224);
+        QCOMPARE(luma[1], 224); // Same picture on remount.
+        QCOMPARE(luma[3], 224);
+        // The detach callback saw one of the middle three pictures. Identify
+        // it from the sink's actual pixels even if GUI wakeups coalesced.
+        const int middle = QList<int>{32, 128, 224}.indexOf(luma[2]);
+        QVERIFY(middle >= 0);
+        const int second = 3 + middle;
+        QCOMPARE(deliveries.size(), 9);
+        for (int i = 0; i < deliveries.size(); ++i) {
+            if (i != 2 && i != second && i != 8)
+                QVERIFY(deliveries[i].isNull());
+        }
+        const auto firstNs = deliveries[2].toInteger(-1);
+        const auto secondNs = deliveries[second].toInteger(-1);
+        const auto lastNs = deliveries[8].toInteger(-1);
+        QVERIFY(relativeNs(beforeMount) <= firstNs && firstNs <= relativeNs(callbacks[0]));
+        QVERIFY(relativeNs(beforeSecond) <= secondNs && secondNs <= relativeNs(callbacks[2]));
+        QVERIFY(relativeNs(beforeLast) <= lastNs && lastNs <= relativeNs(callbacks[3]));
+        QCOMPARE(secondNs - firstNs, elapsed);
+
         // New input after reopening must not capture a previous session's gap.
+        deliveries.clear();
+        assembled.clear();
+        callbacks.clear();
+        firstInputNs = -1;
         decode.setVideoSink(nullptr);
         QVERIFY(receiver.start(loopback, 0, true));
         sendThreePictures(receiver);
         QTRY_VERIFY_WITH_TIMEOUT(drained(3), 5000);
         QCoreApplication::sendPostedEvents(&decode, QEvent::MetaCall);
+        const auto beforeReopenMount = Clock::now();
         decode.setVideoSink(&sink);
         QVERIFY(sink.videoFrame().isValid());
         sendThreePictures(receiver);
         receiver.stop();
+        QCOMPARE(callbacks.size(), 1);
+        QCOMPARE(assembled.size(), 6);
+        QVERIFY(firstInputNs >= 0);
+        QCOMPARE(deliveries.size(), traced.size());
+        QVERIFY(deliveries.size() >= 3);
+        const auto reopenedNs = deliveries[2].toInteger(-1);
+        QVERIFY(relativeNs(beforeReopenMount) <= reopenedNs && reopenedNs <= relativeNs(callbacks.first()));
+        for (int i = 0; i < deliveries.size(); ++i) {
+            if (i != 2)
+                QVERIFY(deliveries[i].isNull());
+        }
         QCOMPARE(queues.size(), 2);
         const auto reopened = queues.last();
         QCOMPARE(reopened["accepted"].toInteger(-1), 6);
@@ -513,7 +596,16 @@ private slots:
     void synchronousSinkChanges()
     {
         UdpVideoReceiver receiver;
-        SimulationVideoDecode decode(receiver, false);
+        SimulationVideoDecode decode(receiver, true);
+        QList<int> deliveredIndices;
+        connect(&decode, &SimulationVideoDecode::logRecord, this,
+                [&](const QString &, const QString &event, const QString &detail) {
+            if (event == QStringLiteral("video.decode_frame")) {
+                const auto data = QJsonDocument::fromJson(detail.toUtf8()).object();
+                if (data["presentedNs"].toInteger(-1) >= 0)
+                    deliveredIndices.append(data["index"].toInt());
+            }
+        });
         QString status, presentationRate;
         connect(&decode, &SimulationVideoDecode::statusChanged, this, [&](const QString &text) { status = text; });
         connect(&decode, &SimulationVideoDecode::presentationRateChanged, this,
@@ -565,6 +657,9 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(changedSession, 5000);
         QVERIFY(reopened);
         QVERIFY(stoppedCleared);
+        QCOMPARE(deliveredIndices.size(), 2);
+        QCOMPARE(deliveredIndices.first(), 3);
+        QVERIFY(deliveredIndices.last() >= 4 && deliveredIndices.last() <= 6);
         QVERIFY(!sink.videoFrame().isValid());
         QCOMPARE(presentationRate, zero);
         disconnect(restart);
@@ -573,6 +668,7 @@ private slots:
         QVERIFY(!sink.videoFrame().isValid());
         receiver.stop();
         QCOMPARE(presentationRate, stopped);
+        QCOMPARE(deliveredIndices.size(), 2);
     }
 };
 
