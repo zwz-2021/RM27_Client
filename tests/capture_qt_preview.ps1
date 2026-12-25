@@ -16,42 +16,121 @@ Add-Type -Namespace RM27 -Name PreviewCapture -MemberDefinition @'
     public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
 '@
 
+# Walk just the owned Qt tree, stopping at the requested object. Enumerating
+# every live delegate can fail when another section refreshes during FindAll.
+function Find-CaptureSurface([string]$Surface, $Timer, [int]$LimitMs) {
+    $root = Get-ProductWindow
+    $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
+    $parents = New-Object System.Collections.Stack
+    $element = $walker.GetFirstChild($root)
+    while ($element) {
+        if ($Timer.ElapsedMilliseconds -ge $LimitMs) { throw [TimeoutException]::new() }
+        $id = $element.Current.AutomationId
+        if ($id -and $id.Split('.')[-1] -ceq $Surface) { return $element }
+        $child = $walker.GetFirstChild($element)
+        if ($child) {
+            $parents.Push($element)
+            $element = $child
+        } else {
+            $element = $walker.GetNextSibling($element)
+            while (-not $element -and $parents.Count) {
+                $element = $walker.GetNextSibling($parents.Pop())
+            }
+        }
+    }
+}
+
+function Get-CaptureRegion($Element, [int]$Owner, [Drawing.Rectangle]$Frame) {
+    if (-not $Element) { return @{ state = 'missing' } }
+    $current = $Element.Current
+    if ($current.ProcessId -ne $Owner) { return @{ state = 'wrong-process' } }
+    if ($current.IsOffscreen) { return @{ state = 'offscreen' } }
+    $area = $current.BoundingRectangle
+    if (-not $area -or $area.IsEmpty -or $area.Width -le 0 -or $area.Height -le 0) {
+        return @{ state = 'empty' }
+    }
+    $rect = [Drawing.Rectangle]::new([Math]::Round($area.X - $Frame.Left), [Math]::Round($area.Y - $Frame.Top),
+                                    [Math]::Round($area.Width), [Math]::Round($area.Height))
+    $state = 'visible'
+    if ($rect.Width -le 0 -or $rect.Height -le 0) { $state = 'empty' }
+    elseif ($rect.X -lt 0 -or $rect.Y -lt 0 -or $rect.Right -gt $Frame.Width -or $rect.Bottom -gt $Frame.Height) {
+        $state = 'outside'
+    }
+    return @{ state = $state; region = @($rect.X, $rect.Y, $rect.Width, $rect.Height) }
+}
+
+function Get-CaptureFrame([IntPtr]$Handle) {
+    if ($Handle -ne (Get-ProductWindowHandle)) { throw 'Capture handle is not the launched window' }
+    $bounds = New-Object 'RM27.PreviewCapture+Rect'
+    if (-not [RM27.PreviewCapture]::GetWindowRect($Handle, [ref]$bounds)) { throw 'No HWND bounds' }
+    return [Drawing.Rectangle]::FromLTRB($bounds.Left, $bounds.Top, $bounds.Right, $bounds.Bottom)
+}
+
+function Wait-CaptureRegion([IntPtr]$Handle, [string]$Surface, $Trace) {
+    $limitMs = 2000
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $sample = @{ startMs = $clock.ElapsedMilliseconds; state = 'window-error' }
+        $Trace.attempts.Add($sample)
+        try {
+            $frame = Get-CaptureFrame $Handle
+            $sample.frame = @($frame.X, $frame.Y, $frame.Width, $frame.Height)
+            if ([RM27.PreviewCapture]::IsIconic($Handle)) {
+                [void][RM27.PreviewCapture]::ShowWindowAsync($Handle, 4) # SW_SHOWNOACTIVATE
+                $sample.state = 'minimized'
+            } elseif ($frame.Width -le 0 -or $frame.Height -le 0) {
+                $sample.state = 'empty-window'
+            } elseif ($Surface) {
+                $sample.state = 'query-error'
+                try {
+                    $element = Find-CaptureSurface $Surface $clock $limitMs
+                    $result = Get-CaptureRegion $element $client.Id $frame
+                    $sample.state = $result.state
+                    if ($result.region) { $sample.region = $result.region }
+                } catch [System.Windows.Automation.ElementNotAvailableException], [Runtime.InteropServices.COMException] {
+                    $failure = $_.Exception.GetBaseException()
+                    $sample.error = $failure.GetType().Name
+                    $sample.hresult = $failure.HResult
+                } catch [TimeoutException] {
+                    $sample.state = 'query-timeout'
+                }
+                if ($sample.state -eq 'wrong-process') { throw 'Capture element belongs to another process' }
+            } else {
+                $sample.state = 'visible'
+            }
+            if ($sample.state -eq 'visible') {
+                $sample.state = 'window-error'
+                $sample.state = if ($frame.Equals((Get-CaptureFrame $Handle))) { 'visible' } else { 'moved' }
+            }
+        } finally {
+            $sample.endMs = $clock.ElapsedMilliseconds
+        }
+        # Never accept a late result, even if the last UI Automation call succeeded.
+        if ($sample.endMs -ge $limitMs) { break }
+        if ($sample.state -eq 'visible') { return $sample }
+        Start-Sleep -Milliseconds 40
+    } while ($clock.ElapsedMilliseconds -lt $limitMs)
+    $Trace.outcome = 'timeout'
+    throw "$Surface not fully visible within $limitMs ms (last state: $($sample.state)). See capture-queries.jsonl"
+}
+
 function Save-PreviewCapture([IntPtr]$Handle, [string]$Destination, [switch]$WholeWindow,
                              [string]$Surface = "") {
     if (-not $Surface -and -not $WholeWindow) { $Surface = "videoPreviewSurface" }
+    $trace = @{ productPid = $client.Id; hwnd = $Handle.ToInt64(); surface = $Surface
+                wholeWindow = [bool]$WholeWindow; attempts = [Collections.Generic.List[object]]::new()
+                outcome = 'failed' }
+    $log = Join-Path (Split-Path -Parent $Destination) 'capture-queries.jsonl'
     # UI Automation supplies physical screen coordinates even on a scaled display.
     $oldContext = [RM27.PreviewCapture]::SetThreadDpiAwarenessContext([IntPtr](-4))
     $window = $graphics = $preview = $rect = $null
     try {
-        $bounds = New-Object 'RM27.PreviewCapture+Rect'
-        $timer = [Diagnostics.Stopwatch]::StartNew()
-        while ($true) {
-            # A minimized HWND has only a taskbar-sized rectangle. Restore this test's window.
-            if ([RM27.PreviewCapture]::IsIconic($Handle)) {
-                [void][RM27.PreviewCapture]::ShowWindowAsync($Handle, 9) # SW_RESTORE
-            }
-            if (-not [RM27.PreviewCapture]::GetWindowRect($Handle, [ref]$bounds)) { throw 'No HWND bounds' }
-            $width = $bounds.Right - $bounds.Left
-            $height = $bounds.Bottom - $bounds.Top
-            if ($WholeWindow -and -not $Surface -and -not [RM27.PreviewCapture]::IsIconic($Handle) -and $width -gt 0 -and $height -gt 0) { break }
-            # Qt can replace or reposition the preview when switching back to the workbench.
-            $area = $null
-            try {
-                $element = (Get-Controls)[$Surface]
-                if ($element -and -not $element.Current.IsOffscreen) { $area = $element.Current.BoundingRectangle }
-            } catch [System.Windows.Automation.ElementNotAvailableException], [Runtime.InteropServices.COMException] {
-                # Query the replacement element on the next iteration.
-            }
-            if ($area -and -not $area.IsEmpty -and $area.Width -gt 0 -and $area.Height -gt 0) {
-                $rect = [Drawing.Rectangle]::new([Math]::Round($area.X - $bounds.Left),
-                    [Math]::Round($area.Y - $bounds.Top), [Math]::Round($area.Width), [Math]::Round($area.Height))
-                if ($rect.X -ge 0 -and $rect.Y -ge 0 -and $rect.Width -gt 0 -and $rect.Height -gt 0 -and
-                    $rect.Right -le $width -and $rect.Bottom -le $height) { break }
-            }
-            if ($timer.Elapsed.TotalSeconds -ge 2) {
-                throw "$Surface not fully visible in test window: surface='$area', HWND=($($bounds.Left),$($bounds.Top),$width,$height)."
-            }
-            Start-Sleep -Milliseconds 40
+        $measurement = Wait-CaptureRegion $Handle $Surface $trace
+        $width = $measurement.frame[2]
+        $height = $measurement.frame[3]
+        if ($Surface) {
+            $x, $y, $w, $h = $measurement.region
+            $rect = [Drawing.Rectangle]::new($x, $y, $w, $h)
         }
         $window = [Drawing.Bitmap]::new($width, $height)
         $graphics = [Drawing.Graphics]::FromImage($window)
@@ -64,6 +143,7 @@ function Save-PreviewCapture([IntPtr]$Handle, [string]$Destination, [switch]$Who
             $window.Save($Destination, [Drawing.Imaging.ImageFormat]::Png)
             $result = @{ width = $width; height = $height }
             if ($rect) { $result.viewport = @($rect.X, $rect.Y, $rect.Width, $rect.Height) }
+            $trace.outcome = 'saved'
             return $result
         }
         try { $preview = $window.Clone($rect, $window.PixelFormat) }
@@ -86,11 +166,14 @@ function Save-PreviewCapture([IntPtr]$Handle, [string]$Destination, [switch]$Who
             $pixel = $preview.GetPixel($x, [int]($rect.Height / 2))
             $margin = @([int]$pixel.R, [int]$pixel.G, [int]$pixel.B)
         }
+        $trace.outcome = 'saved'
         return @{ width = $rect.Width; height = $rect.Height; rgb = $samples; sideMargin = $margin }
     } finally {
         if ($preview) { $preview.Dispose() }
         if ($graphics) { $graphics.Dispose() }
         if ($window) { $window.Dispose() }
         [void][RM27.PreviewCapture]::SetThreadDpiAwarenessContext($oldContext)
+        $line = ConvertTo-Json $trace -Depth 5 -Compress
+        [IO.File]::AppendAllText($log, $line + [Environment]::NewLine)
     }
 }
