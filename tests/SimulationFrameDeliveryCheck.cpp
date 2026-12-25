@@ -2,6 +2,7 @@
 #include "transport/UdpVideoReceiver.h"
 #include <QDir>
 #include <QEvent>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QScopeGuard>
 #include <QTemporaryDir>
@@ -12,6 +13,8 @@ using rm27::client::SimulationVideoDecode;
 using rm27::transport::UdpVideoReceiver;
 
 namespace {
+using Clock = std::chrono::steady_clock;
+
 // Three independently decodable 32x32 YUV420p frames with Y=32,128,224 and U=V=128.
 // Encoded from those uniform planes with libx265 lossless=1:keyint=1:info=0.
 void sendThreePictures(UdpVideoReceiver &receiver)
@@ -25,7 +28,7 @@ void sendThreePictures(UdpVideoReceiver &receiver)
              "0000012801af05b8182eb0d219ffff9bff35fcb7e3bdef7bdef7bdff7fdff7fdff7fdff7fff0883317ad406baaa90660",
              "0000012801af05b872ae7f80",
              "0000012801af05a8182eb0d11a00ff9bff35fcb7e3bdef7bdef7bdff7fdff7fdff7fdff7fff0883317ad406baaa90660"}) {
-        receiver.frameAssembled(++id, headers + QByteArray::fromHex(picture), QStringLiteral("127.0.0.1"), 1);
+        receiver.frameAssembled(++id, headers + QByteArray::fromHex(picture), QStringLiteral("127.0.0.1"), 1, Clock::now());
     }
 }
 
@@ -283,22 +286,31 @@ private slots:
         UdpVideoReceiver receiver;
         SimulationVideoDecode decode(receiver, trace);
         QList<QJsonObject> queues;
+        QList<QJsonArray> inputs;
         connect(&decode, &SimulationVideoDecode::logRecord, this,
                 [&](const QString &, const QString &event, const QString &detail) {
             if (event == QStringLiteral("video.decode_queue"))
                 queues.append(QJsonDocument::fromJson(detail.toUtf8()).object());
+            if (event == QStringLiteral("video.input_samples")) {
+                const auto data = QJsonDocument::fromJson(detail.toUtf8());
+                QVERIFY(data.isArray());
+                inputs.append(data.array());
+            }
         });
 
         const auto loopback = QStringLiteral("127.0.0.1");
         QVERIFY(receiver.start(loopback, 0, true));
         const QByteArray oversized(2 * 1024 * 1024 + 1, 'x');
-        receiver.frameAssembled(65535, oversized, loopback, 2345);
+        receiver.frameAssembled(65535, oversized, loopback, 2345, Clock::now());
         for (int i = 0; i < 100; ++i)
-            receiver.frameAssembled(i, {}, loopback, 2345);
+            receiver.frameAssembled(i, {}, loopback, 2345, Clock::now());
         QVERIFY(queues.isEmpty());
         QCOMPARE(decode.diagnosticSnapshot()["dropped_frames_total"].toString(), QStringLiteral("101"));
         receiver.stop();
         QCOMPARE(queues.size(), trace ? 1 : 0);
+        QCOMPARE(inputs.size(), trace ? 1 : 0);
+        if (trace)
+            QVERIFY(inputs.first().isEmpty());
         if (trace) {
             const QJsonObject first{{"attempt", 1}, {"frameId", 65535}, {"bytes", oversized.size()},
                 {"reason", "too_large"}, {"pendingFrames", 0}, {"pendingBytes", 0}};
@@ -316,13 +328,20 @@ private slots:
         const auto restore = qScopeGuard([&] { qputenv("PATH", path); });
         QVERIFY(qputenv("PATH", empty.path().toLocal8Bit()));
         QVERIFY(receiver.start(loopback, 0, true));
-        receiver.frameAssembled(65535, "abc", loopback, 2345);
+        receiver.frameAssembled(65535, "abc", loopback, 2345, Clock::now());
         QTRY_VERIFY_WITH_TIMEOUT(decode.diagnosticSnapshot()["error_present"].toBool(), 5000);
-        receiver.frameAssembled(0, "test", loopback, 2345);
+        receiver.frameAssembled(0, "test", loopback, 2345, Clock::now());
         QCOMPARE(decode.diagnosticSnapshot()["dropped_frames_total"].toString(), QStringLiteral("2"));
         receiver.stop();
         QCOMPARE(queues.size(), trace ? 2 : 0);
+        QCOMPARE(inputs.size(), trace ? 2 : 0);
         if (trace) {
+            QCOMPARE(inputs.last().size(), 1);
+            auto sample = inputs.last().first().toObject();
+            QVERIFY(sample.take("assembledNs").toInteger(-1) >= 0);
+            const QJsonObject abc{{"index", 1}, {"frameId", 65535}, {"bytes", 3},
+                {"sha256", QStringLiteral("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")}};
+            QCOMPARE(sample, abc);
             const QJsonObject first{{"attempt", 2}, {"frameId", 0}, {"bytes", 4},
                 {"reason", "decoder_error"}, {"pendingFrames", 0}, {"pendingBytes", 0}};
             const QJsonObject expected{{"accepted", 1}, {"rejected", 1}, {"firstRejection", first},
@@ -330,6 +349,60 @@ private slots:
                 {"decoded", 0}, {"delivered", 0}, {"undelivered", 0}};
             QCOMPARE(queues.last(), expected);
         }
+    }
+
+    void inputEvidence()
+    {
+        UdpVideoReceiver receiver;
+        SimulationVideoDecode decode(receiver, true);
+        QList<QJsonArray> samples;
+        connect(&decode, &SimulationVideoDecode::logRecord, this,
+                [&](const QString &, const QString &event, const QString &detail) {
+            if (event == QStringLiteral("video.input_samples"))
+                samples.append(QJsonDocument::fromJson(detail.toUtf8()).array());
+        });
+
+        const auto loopback = QStringLiteral("127.0.0.1");
+        const auto before = Clock::now();
+        QVERIFY(receiver.start(loopback, 0, true));
+        const auto first = Clock::now();
+        QTest::qWait(25); // The assembled timestamp must survive a delayed receiver callback.
+        receiver.frameAssembled(65535, QByteArray::fromHex("00ff7e"), loopback, 3210, first);
+        receiver.frameAssembled(1, "other", loopback, 9876, first + std::chrono::milliseconds(1));
+        receiver.frameAssembled(2, {}, loopback, 3210, first + std::chrono::milliseconds(2));
+        receiver.frameAssembled(0, "abc", loopback, 3210, first + std::chrono::milliseconds(3));
+        const auto snapshot = decode.diagnosticSnapshot();
+        QCOMPARE(snapshot["other_source_frames_total"].toString(), QStringLiteral("1"));
+        QCOMPARE(snapshot["dropped_frames_total"].toString(), QStringLiteral("1"));
+        QVERIFY(!QJsonDocument(snapshot).toJson().contains("assembledNs"));
+        QVERIFY(samples.isEmpty());
+        receiver.stop();
+        QCOMPARE(samples.size(), 1);
+        QCOMPARE(samples.first().size(), 2);
+        const auto a = samples.first().at(0).toObject();
+        const auto b = samples.first().at(1).toObject();
+        const auto start = a["assembledNs"].toInteger(-1);
+        QVERIFY(start >= 0 && start <= std::chrono::duration_cast<std::chrono::nanoseconds>(first - before).count());
+        QCOMPARE(b["assembledNs"].toInteger(-1) - start, 3'000'000);
+        QCOMPARE(a["index"].toInteger(-1), 1);
+        QCOMPARE(a["frameId"].toInteger(-1), 65535);
+        QCOMPARE(a["bytes"].toInteger(-1), 3);
+        QCOMPARE(a["sha256"].toString(), QStringLiteral("3cd0a1300d20d8d433a93b8968ec5e291fed0dafba29b29a2a238104d350b36a"));
+        QCOMPARE(b["index"].toInteger(-1), 2);
+        QCOMPARE(b["frameId"].toInteger(-1), 0);
+
+        const auto again = Clock::now();
+        QVERIFY(receiver.start(loopback, 0, true));
+        sendThreePictures(receiver);
+        const auto until = Clock::now();
+        receiver.stop();
+        QCOMPARE(samples.size(), 2);
+        QCOMPARE(samples.last().size(), 3);
+        const auto reopened = samples.last().first().toObject();
+        QCOMPARE(reopened["index"].toInteger(-1), 1);
+        QCOMPARE(reopened["frameId"].toInteger(-1), 1);
+        const auto ns = reopened["assembledNs"].toInteger(-1);
+        QVERIFY(ns >= 0 && ns <= std::chrono::duration_cast<std::chrono::nanoseconds>(until - again).count());
     }
 
     void tracedDeliveries()

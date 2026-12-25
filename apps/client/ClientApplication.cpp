@@ -77,7 +77,8 @@ int ClientApplication::run(QGuiApplication &app)
     parser.addOption({QStringLiteral("log-dir"), QStringLiteral("Override log directory"),
                       QStringLiteral("path")});
     parser.addOption({QStringLiteral("trace-simulated-video"),
-                      QStringLiteral("Log the first 32 decoded pixel hashes, decoder queue and display timing summaries for local simulation")});
+                      QStringLiteral("Log up to 32 input assembly times and hashes, 32 decoded pixel hashes, "
+                                     "queue and display timing summaries for local simulation")});
     parser.process(app);
 
     const QString configPath = parser.value(QStringLiteral("config"));

@@ -223,6 +223,8 @@ void UdpVideoCheck::assembleSimulationBytes()
     send(second, "ffff 0000 00000002 11");
     QTRY_COMPARE(status.validPacketsLastSecond, 3ULL);
     QCOMPARE(status.completedFramesLastSecond, 0ULL);
+    using Clock = std::chrono::steady_clock;
+    const auto beforeLastPart = Clock::now();
     send(first,  "ffff 0000 00000004 abcd");
     QTRY_COMPARE(frames.count(), 1);
     QCOMPARE(status.validPacketsLastSecond, 4ULL);
@@ -231,6 +233,8 @@ void UdpVideoCheck::assembleSimulationBytes()
     QCOMPARE(frames.at(0).at(1).toByteArray(), QByteArray::fromHex("abcd00ff"));
     QCOMPARE(frames.at(0).at(2).toString(), QStringLiteral("127.0.0.1"));
     QCOMPARE(frames.at(0).at(3).toUInt(), first.localPort());
+    const auto assembled = frames.at(0).at(4).value<Clock::time_point>();
+    QVERIFY(beforeLastPart <= assembled && assembled <= Clock::now());
     send(second, "ffff 0001 00000002 22");
     QTRY_COMPARE(frames.count(), 2);
     QCOMPARE(frames.at(1).at(0).toUInt(), 65535U);
@@ -240,6 +244,9 @@ void UdpVideoCheck::assembleSimulationBytes()
     QTRY_COMPARE(frames.count(), 3);
     QCOMPARE(frames.at(2).at(0).toUInt(), 0U);
     QCOMPARE(frames.at(2).at(1).toByteArray(), QByteArray::fromHex("7e"));
+    const auto next = frames.at(1).at(4).value<Clock::time_point>();
+    const auto wrapped = frames.at(2).at(4).value<Clock::time_point>();
+    QVERIFY(assembled <= next && next <= wrapped && wrapped <= Clock::now());
     QCOMPARE(status.assembly.completedFrames, 3ULL);
     QCOMPARE(status.completedFramesLastSecond, 3ULL);
     QCOMPARE(status.assembly.duplicateFragments, 1ULL);

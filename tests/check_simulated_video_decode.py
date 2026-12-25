@@ -20,8 +20,9 @@ from amqtt.broker import Broker
 from check_hevc_decode import HEIGHT, WIDTH, compare_frames, json_file
 from check_mqtt_receive import INFANTRY_TOPICS, ROOT, TOPICS, require
 from check_udp_receive import exclusive_udp, open_window
-from simulator.server.video_streamer import VideoStreamer
-from simulator.tools.video_sender import send_video_as_hevc_udp
+from simulator.server import video_streamer
+from simulator.tools import video_sender
+from video_input_samples import check_inputs, observe_sender
 
 
 def make_recording(directory, name, levels, u, v):
@@ -96,7 +97,8 @@ async def verify(configuration, evidence):
             await window.action("diagnosticsTab")
             await window.observe("waiting for first recording", udpBindingLabel=rf"已绑定 127\.0\.0\.1:{port}\b",
                                  videoDecodeLabel=r"已解码 0 帧")
-            streamer = VideoStreamer(*target)
+            live_inputs = services.enter_context(observe_sender(video_streamer))
+            streamer = video_streamer.VideoStreamer(*target)
             try:
                 streamer.start()
                 require(streamer.set_video_file(str(live_file)) and streamer.start_streaming(),
@@ -105,7 +107,7 @@ async def verify(configuration, evidence):
                                             videoDecodeLabel=r"(?s)已解码 ([1-9]\d*) 帧.*1920×1080")
                 observed = int(re.search(r"已解码 (\d+) 帧", view["videoDecodeLabel"])[1])
                 require(streamer.is_streaming and not streamer.error, f"Web sender stopped: {streamer.error}")
-                await asyncio.to_thread(send_video_as_hevc_udp, str(finite_file), *target, loop=False)
+                await asyncio.to_thread(video_sender.send_video_as_hevc_udp, str(finite_file), *target, loop=False)
                 view = await window.observe("competing recording ignored while the first one keeps decoding",
                                             videoDecodeLabel=rf"(?s)已解码 (?!{observed} 帧)[1-9]\d* 帧.*"
                                                              rf"忽略其他发送端 {len(levels)} 帧")
@@ -124,7 +126,8 @@ async def verify(configuration, evidence):
             await window.action("diagnosticsTab")
             await window.observe("fresh session without old input or output", udpAssemblyLabel=r"完整帧 0\b",
                                  videoDecodeLabel=r"已解码 0 帧")
-            await asyncio.to_thread(send_video_as_hevc_udp, str(finite_file), *target, loop=False)
+            with observe_sender(video_sender) as finite_inputs:
+                await asyncio.to_thread(video_sender.send_video_as_hevc_udp, str(finite_file), *target, loop=False)
             await window.observe("finite input decoded through its last picture while MQTT is offline",
                                  udpAssemblyLabel=rf"完整帧 {len(levels)}\b",
                                  videoDecodeLabel=rf"(?s)等待输入.*已解码 {len(levels)} 帧.*1920×1080"
@@ -135,6 +138,9 @@ async def verify(configuration, evidence):
     # session. The complete finite input is smaller than that bound.
     log_file, = evidence.glob("client-*.jsonl")
     rows = [json.loads(line) for line in log_file.read_text(encoding="utf-8").splitlines()]
+    json_file(evidence / "sent-inputs.json", [live_inputs, finite_inputs])
+    check_inputs(rows, [live_inputs, finite_inputs])
+    require(len(finite_inputs) == len(levels), "Finite recording lost inputs")
     traces = [json.loads(row["detail"]) for row in rows if row["event"] == "video.decode_frame"]
     starts = [i for i, frame in enumerate(traces) if frame["index"] == 1]
     require(len(starts) == 2 and starts[0] == 0, f"Expected exactly two sessions of traced pixels, got {starts}")

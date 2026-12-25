@@ -6,6 +6,7 @@
 #include <QElapsedTimer>
 #include <QObject>
 #include <QTimer>
+#include <chrono>
 
 class QUdpSocket;
 
@@ -23,7 +24,8 @@ public:
 
 signals:
     void statusChanged();
-    void frameAssembled(quint16 frameId, const QByteArray &bytes, const QString &sourceAddress, quint16 sourcePort);
+    void frameAssembled(quint16 frameId, const QByteArray &bytes, const QString &sourceAddress, quint16 sourcePort,
+                        std::chrono::steady_clock::time_point assembledAt);
 
 private:
     void drain();

@@ -186,10 +186,11 @@ void UdpVideoReceiver::drain()
                     QByteArrayView(bytes + video::VideoHeaderBytes, length - video::VideoHeaderBytes), sessionClock_.elapsed());
                 status_.assembly = assembler_.stats();
                 if (frame) {
+                    const auto assembledAt = std::chrono::steady_clock::now();
                     status_.lastCompletedFrameAt.start();
                     status_.completedFramesLastSecond = frameRate_.record(sessionClock_.elapsed());
                     status_.lastFrame = video::UdpFrameInfo{header.frameId, frame->size(), address, senderPort};
-                    emit frameAssembled(header.frameId, *frame, address, senderPort);
+                    emit frameAssembled(header.frameId, *frame, address, senderPort, assembledAt);
                 }
             }
         }

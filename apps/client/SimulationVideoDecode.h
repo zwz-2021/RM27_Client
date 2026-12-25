@@ -4,6 +4,7 @@
 #include "video/VideoReceiveHealth.h"
 #include "transport/OneSecondCountWindow.h"
 #include <QObject>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QPointer>
 #include <QString>
@@ -46,6 +47,7 @@ signals:
 
 private:
     using Clock = std::chrono::steady_clock;
+    static constexpr int TraceLimit = 32;
     struct DisplayTiming {
         void record(Clock::time_point now);
         std::optional<Clock::time_point> previous;
@@ -88,6 +90,8 @@ private:
     const bool traceVideo_;
     DisplayTiming displayTiming_, timingAtLastInput_;
     QueueTrace queueTrace_;
+    Clock::time_point traceOrigin_;
+    QJsonArray inputSamples_; // owner thread only, capped independently of decoded output
     QString displayStatus_ = QStringLiteral("已停止");
     bool stale_ = false;
     // One replaceable worker output and at most one outstanding GUI wakeup.
@@ -98,7 +102,7 @@ private:
     bool deliveryScheduled_ = false;
     // One writer per index. Destruction joins the decoder and then the
     // optional hash work before releasing the fixed set of trace slots.
-    std::array<QString, 32> samples_;
+    std::array<QString, TraceLimit> samples_;
     QThreadPool hashWorker_;
     video::HevcStreamDecoder decoder_;
 };
