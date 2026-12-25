@@ -17,8 +17,9 @@ from check_robot_module_status import console_service
 from check_rune_panel import EMPTY, NO_EVENTS, PENDING, VALID, panel
 from check_rune_publish import IDLE, PROGRESS, STARTED, TOPIC
 from check_rune_receive import dump
-from check_udp_receive import exclusive_udp, open_window
+from check_udp_receive import open_window
 from live_delivery import DeliveryTrace, check_deliveries
+from live_udp import live_udp_port
 from panel_layout import check_panel_capture
 from simulator.protocol.rm27_base_pb2 import GameStatus, RobotStaticStatus
 from simulator_publications import wait_for
@@ -386,9 +387,10 @@ async def verify(configuration, folder, result):
                      "plugins": {"amqtt.plugins.authentication.AnonymousAuthPlugin": {"allow_anonymous": True},
                                  f"{DeliveryTrace.__module__}.DeliveryTrace": {}}})
     packets = broker.plugins_manager.get_plugin("DeliveryTrace").packets
-    windows, ports = {}, {}
+    windows = {}
     result["interruptions"] = []
     async with AsyncExitStack() as services:
+        ports = {robot: services.enter_context(live_udp_port()) for robot in ROBOTS}
         services.callback(dump, folder / "broker.json", packets)
         await broker.start()
         services.push_async_callback(broker.shutdown)
@@ -400,8 +402,6 @@ async def verify(configuration, folder, result):
             seat.mkdir()
             config = seat / "infantry.json"
             title = "RM27 live rune " + uuid.uuid4().hex
-            with exclusive_udp(0) as reservation:
-                ports[robot] = reservation.getsockname()[1]
             dump(config, {"mode": "simulation", "seat": "infantry",
                           "window": {"title": title, "width": 1280, "height": 1560},
                           "mqtt": {"host": "127.0.0.1", "port": port, "robotId": robot},
@@ -420,8 +420,6 @@ async def verify(configuration, folder, result):
             stop.update(end=len(packets), observedAt=monotonic())
     for robot in ROBOTS:
         check_sessions(packets, robot, 2)
-        with exclusive_udp(ports[robot]):
-            pass
     for tcp in (port, urlsplit(url).port):
         check_closed(tcp)
     result.update(closedTcp=[port, urlsplit(url).port], closedUdp=ports)

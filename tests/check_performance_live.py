@@ -18,8 +18,9 @@ from check_performance_publish import BLUE, EMPTY as OMITTED, RED, SENTRY_ONLY, 
 from check_robot_module_status import console_service
 from check_rune_live import ROBOTS, check_sessions, publications, ready
 from check_rune_receive import dump
-from check_udp_receive import exclusive_udp, open_window
+from check_udp_receive import open_window
 from live_delivery import DeliveryTrace, check_deliveries
+from live_udp import live_udp_port
 from panel_layout import check_panel_capture
 from seat_sample_live import check_streams, inspect_wire
 from simulator_publications import wait_for
@@ -191,9 +192,10 @@ async def verify(configuration, folder, result):
                      "plugins": {"amqtt.plugins.authentication.AnonymousAuthPlugin": {"allow_anonymous": True},
                                  f"{DeliveryTrace.__module__}.DeliveryTrace": {}}})
     rows = broker.plugins_manager.get_plugin("DeliveryTrace").packets
-    windows, ports = {}, {}
+    windows = {}
     result["interruptions"] = []
     async with AsyncExitStack() as services:
+        ports = {robot: services.enter_context(live_udp_port()) for robot in ROBOTS}
         services.callback(dump, folder / "broker.json", rows)
         await broker.start()
         services.push_async_callback(broker.shutdown)
@@ -205,8 +207,6 @@ async def verify(configuration, folder, result):
             seat.mkdir()
             config = seat / "infantry.json"
             title = "RM27 live performance " + uuid.uuid4().hex
-            with exclusive_udp(0) as reservation:
-                ports[robot] = reservation.getsockname()[1]
             dump(config, {"mode": "simulation", "seat": "infantry",
                           "window": {"title": title, "width": 1440, "height": 1720},
                           "mqtt": {"host": "127.0.0.1", "port": port, "robotId": robot},
@@ -223,9 +223,6 @@ async def verify(configuration, folder, result):
             await wait_for(lambda: any(r["kind"] == "closed" and r["clientId"] == str(robot)
                                        and r.get("connection") == 2 for r in rows[stop["start"]:]))
             stop.update(end=len(rows), observedAt=monotonic())
-    for udp in ports.values():
-        with exclusive_udp(udp):
-            pass
     for tcp in (port, urlsplit(url).port):
         check_closed(tcp)
     result.update(closedTcp=[port, urlsplit(url).port], closedUdp=ports)

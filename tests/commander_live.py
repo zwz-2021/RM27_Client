@@ -15,7 +15,8 @@ from check_robot_module_status import console_service
 from check_rune_live import publications
 from check_rune_receive import dump
 from check_sentry_status_receive import STATIC, TOPIC as POSTURE, SentryLog
-from check_udp_receive import exclusive_udp, open_window
+from check_udp_receive import open_window
+from live_udp import live_udp_port
 from static_limits import check_closed
 
 
@@ -77,8 +78,9 @@ async def run_readonly(folder, configuration, *, pair, topic, exercise, panel, c
                      "plugins": {"amqtt.plugins.authentication.AnonymousAuthPlugin": {"allow_anonymous": True},
                                  f"{__name__}.SentryTrace": {}}})
     rows = broker.plugins_manager.get_plugin("SentryTrace").packets
-    windows, ports, originals, steps = {}, {}, {}, []
+    windows, originals, steps = {}, {}, []
     async with AsyncExitStack() as services:
+        ports = {robot: services.enter_context(live_udp_port()) for robot in robots}
         services.callback(dump, folder / "steps.json", steps)
         services.callback(dump, folder / "broker.json", rows)
         await broker.start()
@@ -91,8 +93,6 @@ async def run_readonly(folder, configuration, *, pair, topic, exercise, panel, c
             seat.mkdir()
             config = seat / (pair.seat + ".json")
             title = f"RM27 live {pair.seat} " + uuid.uuid4().hex
-            with exclusive_udp(0) as reservation:
-                ports[robot] = reservation.getsockname()[1]
             dump(config, {"mode": "simulation", "seat": pair.seat,
                           "window": {"title": title, "width": 1440, "height": 1440},
                           "mqtt": {"host": "127.0.0.1", "port": port, "robotId": robot},
@@ -106,9 +106,6 @@ async def run_readonly(folder, configuration, *, pair, topic, exercise, panel, c
             await panel(window, "stopped", connection="已停止")
     for config, original in originals.items():
         require(config.read_bytes() == original, f"changed read-only config {config}")
-    for udp in ports.values():
-        with exclusive_udp(udp):
-            pass
     for tcp in (port, urlsplit(url).port):
         check_closed(tcp)
     result = dict(configuration=configuration, closedTcp=[port, urlsplit(url).port], closedUdp=ports,
