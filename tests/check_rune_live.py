@@ -1,4 +1,4 @@
-"""AT-048/060/062/063/066. Real Edge controls, one local referee stream and two read-only Qt windows."""
+"""AT-048/060/062/063/065/066. Real Edge controls, one local referee stream and two read-only Qt windows."""
 import argparse
 import asyncio
 from contextlib import AsyncExitStack
@@ -11,13 +11,14 @@ import uuid
 
 from amqtt.broker import Broker
 
-from check_mqtt_receive import INFANTRY_TOPICS, ROOT, RecoveryPacketLog, require
+from check_mqtt_receive import INFANTRY_TOPICS, ROOT, require
 from check_outpost_stopped import simulator_page
 from check_robot_module_status import console_service
 from check_rune_panel import EMPTY, NO_EVENTS, PENDING, VALID, panel
 from check_rune_publish import IDLE, PROGRESS, STARTED, TOPIC
 from check_rune_receive import dump
 from check_udp_receive import exclusive_udp, open_window
+from live_delivery import DeliveryTrace, check_deliveries
 from panel_layout import check_panel_capture
 from simulator.protocol.rm27_base_pb2 import GameStatus, RobotStaticStatus
 from simulator_publications import wait_for
@@ -34,11 +35,54 @@ LARGE = ("^正在激活 · 大机关$", ZERO, "^原值 0 · 暂无有效成绩$"
 AMBIGUOUS = ("^正在激活 · 大小待定$", ZERO, "^原值 0 · 待核对$")
 
 
-class LiveTrace(RecoveryPacketLog):
-    def _record(self, row, session, packet):
-        if row["kind"] == "client-publish" and row["topic"] in (TOPIC, "Event", "GameStatus", "RobotStaticStatus"):
-            row["hex"] = packet.payload.data.hex()
-        super()._record(row, session, packet)
+def check_rune_deliveries(rows, result):
+    check_deliveries(rows, result["interruptions"], TOPIC, result)
+    sources = [i for i, r in enumerate(rows) if r["kind"] == "client-publish" and r["topic"] == TOPIC]
+    publishers = {rows[i]["clientId"] for i in sources}
+    require(len(publishers) == 1 and next(iter(publishers)).startswith("rm27_simulator_")
+            and all(type(rows[i].get("connection")) is int and rows[i]["connection"] == 1
+                    and type(rows[i].get("qos")) is int and rows[i]["qos"] == 0 and rows[i].get("retain") is False
+                    and rows[i].get("hex") in (IDLE[0], STARTED[0], PROGRESS[0]) for i in sources),
+            "unexpected rune source, sample, QoS or retain flag")
+    result.update(published=len(sources), delivered={}, runeConnections=[])
+    matched = {item["index"]: item for item in result["acknowledgements"]["matched"]}
+    for link in result["acknowledgements"]["connections"]:
+        client, number = link["clientId"], link["connection"]
+        context = f"{client}/{number}"
+        indices = [i for i in range(link["connect"], link["boundary"])
+                   if rows[i]["clientId"] == client and rows[i].get("connection") == number]
+        requests = [i for i in indices if rows[i]["kind"] == "subscribe"
+                    and any(t == TOPIC for t, _ in rows[i]["topics"])]
+        require(len(requests) == 1, f"{context}: expected one rune subscription")
+        request = rows[requests[0]]
+        subscription_id = request.get("id")
+        require(type(subscription_id) is int and 1 <= subscription_id <= 65535, f"{context}: invalid rune subscription ID")
+        acks = [i for i in indices if rows[i]["kind"] == "suback" and rows[i].get("id") == subscription_id]
+        require([tuple(t) for t in request["topics"]] == [(TOPIC, 1)] and type(request["topics"][0][1]) is int
+                and len(acks) == 1 and requests[0] < acks[0] and type(rows[acks[0]]["id"]) is int
+                and rows[acks[0]]["codes"] == [1] and type(rows[acks[0]]["codes"][0]) is int,
+                f"{context}: incorrect rune subscription or SUBACK")
+
+        # The simulator is already publishing before either window opens and
+        # continues while one seat is offline. Compare only this subscription.
+        suback = acks[0]
+        expected = [i for i in sources if suback < i < link["boundary"]]
+        received = [i for i in indices if rows[i]["kind"] == "broker-publish" and rows[i]["topic"] == TOPIC]
+        require(received and len(expected) == len(received),
+                f"{context}: expected {len(expected)} rune reports, got {len(received)}")
+        # One delivery per source interval. Equal bytes in consecutive
+        # reports must not hide a missing report followed by a duplicate.
+        for sent, delivery, limit in zip(expected, received, expected[1:] + [link["boundary"]], strict=True):
+            source, packet = rows[sent], rows[delivery]
+            require(sent < delivery < limit and rows[suback]["at"] <= source["at"] <= packet["at"]
+                    and packet.get("retain") is False and source["hex"] == packet.get("hex") and delivery in matched,
+                    f"{context}: wrong rune delivery {delivery} for source {sent}")
+            matched[delivery]["sourceIndex"] = sent
+        result["runeConnections"].append(dict(clientId=client, connection=number, subscribe=requests[0],
+                                               suback=suback, readyAt=rows[suback]["at"],
+                                               boundary=link["boundary"], delivered=len(received)))
+        result["delivered"][client] = result["delivered"].get(client, 0) + len(received)
+    require(result["delivered"] == result["confirmed"], "missing rune PUBACKs")
 
 
 def check_sessions(packets, robot, connections):
@@ -271,10 +315,13 @@ async def exercise(submit, windows, broker, packets, result):
     async def reconnect():
         client = str(selected)
         previous = broker.sessions[client][1]
+        cut = dict(clientId=client, connection=1, action="disconnect", start=len(packets), requestedAt=monotonic())
+        result["interruptions"].append(cut)
         await previous.writer.close()
         await wait_for(lambda: client in broker.sessions and broker.sessions[client][1] is not previous
                        and broker.sessions[client][1] is not None)
         await ready(packets, selected)
+        cut.update(end=len(packets), observedAt=monotonic())
 
     await observe("opening", IDLE, INACTIVE)
     await form("manual", "manual")
@@ -337,9 +384,10 @@ async def exercise(submit, windows, broker, packets, result):
 async def verify(configuration, folder, result):
     broker = Broker({"listeners": {"default": {"type": "tcp", "bind": "127.0.0.1:0"}},
                      "plugins": {"amqtt.plugins.authentication.AnonymousAuthPlugin": {"allow_anonymous": True},
-                                 f"{__name__}.LiveTrace": {}}})
-    packets = broker.plugins_manager.get_plugin("LiveTrace").packets
+                                 f"{DeliveryTrace.__module__}.DeliveryTrace": {}}})
+    packets = broker.plugins_manager.get_plugin("DeliveryTrace").packets
     windows, ports = {}, {}
+    result["interruptions"] = []
     async with AsyncExitStack() as services:
         services.callback(dump, folder / "broker.json", packets)
         await broker.start()
@@ -361,21 +409,25 @@ async def verify(configuration, folder, result):
             windows[robot] = await services.enter_async_context(open_window(config, title, configuration))
             await ready(packets, robot)
         await exercise(submit, windows, broker, packets, result)
-        for window in windows.values():
+        for robot, window in windows.items():
+            stop = dict(clientId=str(robot), connection=2, action="stop", start=len(packets), requestedAt=monotonic())
+            result["interruptions"].append(stop)
             await window.action("stopButton")
             await panel(window, "stopped", connection="已停止", snapshot_action="runeSnapshot", **UNBOUND)
+            stop["stoppedAt"] = monotonic()
+            await wait_for(lambda: any(r["kind"] == "closed" and r["clientId"] == str(robot)
+                                       and r.get("connection") == 2 for r in packets[stop["start"]:]))
+            stop.update(end=len(packets), observedAt=monotonic())
     for robot in ROBOTS:
         check_sessions(packets, robot, 2)
         with exclusive_udp(ports[robot]):
             pass
     for tcp in (port, urlsplit(url).port):
         check_closed(tcp)
-    sent = publications(packets, TOPIC)
-    require(sent and all(r["clientId"].startswith("rm27_simulator_") and not r["retain"] and r["qos"] == 0
-                         for r in sent), "wrong source, QoS or retain flag")
+    result.update(closedTcp=[port, urlsplit(url).port], closedUdp=ports)
+    check_rune_deliveries(packets, result)
     require(not any(r.get("topic") == "Event" for r in packets), "unexpected event during rune scenario")
-    result.update(qtConnections=4, clientBusinessPublishes=0, events=0, published=len(sent),
-                  closedTcp=[port, urlsplit(url).port], closedUdp=ports)
+    result.update(qtConnections=4, clientBusinessPublishes=0, events=0)
 
 
 def main():
@@ -385,7 +437,7 @@ def main():
     logging.basicConfig(level=logging.ERROR)
     folder = ROOT / "logs" / datetime.now().strftime("check-rune-live-%Y%m%d-%H%M%S-%f")
     folder.mkdir(parents=True)
-    print(f"AT-048/060/062/063/066 evidence: {folder}", flush=True)
+    print(f"AT-048/060/062/063/065/066 evidence: {folder}", flush=True)
     result = {"configuration": args.configuration, "passed": False, "steps": []}
     try:
         asyncio.run(verify(args.configuration, folder, result))
