@@ -1,4 +1,4 @@
-"""AT-008/011/014/047/057/060–065. Trace live Edge edits to both read-only heavy seats."""
+"""AT-008/011/014/047/057/060–066. Trace live Edge edits to both read-only heavy seats."""
 import argparse
 from functools import partial
 
@@ -11,6 +11,7 @@ from commander_sample_live import PeriodicPanel
 from seat_sample_live import check_streams, game
 from simulator_publications import run_publication_check
 from static_limits import STATIC, static_fields
+from tech_core_timing import CoreTiming
 
 
 HEAVY = ReadOnlyPair((1, 101), "heavy", "重装", "重装", HEAVY_TOPICS)
@@ -149,6 +150,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--configuration", choices=("Debug", "Release"), default="Release")
     args = parser.parse_args()
-    run_publication_check("AT-008/011/014/047/057/060–065", "tech-core-motion-state-live",
+    run_publication_check("AT-008/011/014/047/057/060–066", "tech-core-motion-state-live",
                           partial(run_readonly, configuration=args.configuration, pair=HEAVY,
-                                  topic=TOPIC, exercise=exercise, panel=panel, check=check))
+                                  topic=TOPIC, exercise=exercise, panel=panel, check=check,
+                                  timing=CoreTiming))

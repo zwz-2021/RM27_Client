@@ -1,5 +1,5 @@
 """Edge, the simulator, and a pair of read-only Qt seats on an isolated broker."""
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, ExitStack
 from dataclasses import dataclass
 from functools import partial
 import json
@@ -72,21 +72,29 @@ def check_sessions(rows, robot, topic, topics=COMMANDER_TOPICS):
     return confirmed
 
 
-async def run_readonly(folder, configuration, *, pair, topic, exercise, panel, check):
+async def run_readonly(folder, configuration, *, pair, topic, exercise, panel, check, timing=None):
     robots = pair.robots
+    plugin = timing or SentryTrace
     broker = Broker({"listeners": {"default": {"type": "tcp", "bind": "127.0.0.1:0"}},
                      "plugins": {"amqtt.plugins.authentication.AnonymousAuthPlugin": {"allow_anonymous": True},
-                                 f"{__name__}.SentryTrace": {}}})
-    rows = broker.plugins_manager.get_plugin("SentryTrace").packets
+                                 f"{plugin.__module__}.{plugin.__name__}": {}}})
+    trace = broker.plugins_manager.get_plugin(plugin.__name__)
+    rows = trace.packets
     windows, originals, steps = {}, {}, []
     async with AsyncExitStack() as services:
         ports = {robot: services.enter_context(live_udp_port()) for robot in robots}
         services.callback(dump, folder / "steps.json", steps)
         services.callback(dump, folder / "broker.json", rows)
+        if timing:
+            services.callback(trace.save, folder, robots)
+            # Keep watching until the console stops its publisher, even on a failed step.
+            observer = services.enter_context(ExitStack())
         await broker.start()
         services.push_async_callback(broker.shutdown)
         port = broker._servers["default"].instance.sockets[0].getsockname()[1]
-        url, _, state = await services.enter_async_context(console_service(port))
+        url, _, state, app = await services.enter_async_context(console_service(port, include_app=True))
+        if timing:
+            observer.enter_context(trace.watch(app.fastapi_app.state.simulator.mqtt_publisher))
         submit = await services.enter_async_context(simulator_page(url, folder, robots[0], True))
         for robot in robots:
             seat = folder / str(robot)
@@ -115,6 +123,8 @@ async def run_readonly(folder, configuration, *, pair, topic, exercise, panel, c
     senders = {r["clientId"] for r in rows if r["kind"] == "client-publish"}
     require(senders == {r["clientId"] for r in publications(rows, topic)}, f"unexpected publishers {senders}")
     result["confirmed"] = {str(robot): check_sessions(rows, robot, topic, pair.topics) for robot in robots}
+    if timing:
+        result["timing"] = trace.check()
     result["switchObservations"] = sum(len(views) for s in steps for views in s.get("transition", {}).values())
     return dict(result, passed=True, steps=len(steps), subscriptions=len(pair.topics),
                 qtConnections=4, clientBusinessPublishes=0)
