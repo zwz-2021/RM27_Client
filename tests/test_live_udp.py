@@ -1,10 +1,13 @@
 """AT-066/062. Competing live checks must leave the UDP port free for its own Qt window."""
+import asyncio
 from contextlib import ExitStack
 from itertools import chain
+import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
@@ -45,6 +48,27 @@ class LiveUdpTest(unittest.TestCase):
                 self.assertNotEqual(free, busy)
             with only(busy), self.assertRaises(OSError), live_udp.live_udp_port():
                 self.fail("selected an occupied port")
+
+    def test_display_claims_before_qt_bind_and_releases_on_launch_failure(self):
+        import check_simulated_video_display as display
+
+        def fail_before_bind(config, title, configuration):
+            port = json.loads(config.read_bytes())["video"]["port"]
+            # Qt must be able to bind while another live check must skip it.
+            with exclusive_udp(port):
+                pass
+            with only(port), self.assertRaises(OSError), live_udp.live_udp_port():
+                self.fail("display left its configured port available to another check")
+            raise RuntimeError("window launch failed")
+
+        with TemporaryDirectory() as directory, patch.object(display, "recording"), \
+                patch.object(display, "open_window", side_effect=fail_before_bind):
+            evidence = Path(directory)
+            with self.assertRaisesRegex(RuntimeError, "window launch failed"):
+                asyncio.run(display.verify("Release", evidence))
+            port = json.loads((evidence / "infantry.json").read_bytes())["video"]["port"]
+            with only(port), live_udp.live_udp_port() as reused:
+                self.assertEqual(reused, port)
 
     def test_competing_process_before_qt_bind_and_during_shutdown(self):
         with ExitStack() as services:

@@ -16,6 +16,7 @@ from amqtt.broker import Broker
 from check_hevc_decode import json_file
 from check_mqtt_receive import ROOT, INFANTRY_TOPICS, require
 from check_udp_receive import exclusive_udp, open_window
+from live_udp import live_udp_port
 from simulator.server.video_streamer import VideoStreamer
 
 
@@ -66,8 +67,6 @@ async def verify(configuration, evidence):
     first, second = evidence / "alternating.mkv", evidence / "restored.mkv"
     recording(first, "red", "blue", "lime", "yellow", "cyan")
     recording(second, "blue", "yellow", "magenta", "red")
-    with exclusive_udp(0) as reservation:
-        port = reservation.getsockname()[1]
     broker = Broker({
         "listeners": {"default": {"type": "tcp", "bind": "127.0.0.1:0"}},
         "plugins": {"amqtt.plugins.authentication.AnonymousAuthPlugin": {"allow_anonymous": True},
@@ -76,6 +75,8 @@ async def verify(configuration, evidence):
     title = "RM27 simulated display " + uuid.uuid4().hex
     captures = []
     async with AsyncExitStack() as services:
+        # Keep the port claimed across stop/reopen and the final rebind after Qt exits.
+        port = services.enter_context(live_udp_port())
         await broker.start()
         services.push_async_callback(broker.shutdown)
         mqtt_port = broker._servers["default"].instance.sockets[0].getsockname()[1]
@@ -120,8 +121,6 @@ async def verify(configuration, evidence):
             await window.observe("new session waits for a new recording", connectionValue="^订阅就绪$",
                                  videoPreviewStatus="^等待模拟画面$")
             captures.append(await expect_pixels(window, "reopened", [EMPTY], tolerance=5))
-    with exclusive_udp(port):
-        pass
     json_file(evidence / "broker-packets.json", packets)
     topics = [tuple(pair) for row in packets if row["kind"] == "subscribe" for pair in row["topics"]]
     require(sorted(topics) == sorted([(topic, 1) for topic in INFANTRY_TOPICS] * 2), "Expected two fully subscribed sessions")
