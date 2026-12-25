@@ -54,12 +54,29 @@ function Select-BlueThree {
     }
 }
 
-function Stop-Receiving {
+# This driver and Python's monotonic clock use the same Windows performance counter.
+function Start-ProfileStop([string]$connection) {
+    $start = [Diagnostics.Stopwatch]::GetTimestamp()
+    [IO.File]::WriteAllText((Join-Path $evidence "stop-$connection.flag"), 'stop')
+    return $start
+}
+
+function Write-ProfileStop([string]$operation, [long]$start) {
+    $frequency = [double][Diagnostics.Stopwatch]::Frequency
+    $record = @{ operation = $operation; requestedAt = $start / $frequency
+                 observedAt = [Diagnostics.Stopwatch]::GetTimestamp() / $frequency }
+    [IO.File]::AppendAllText((Join-Path $evidence 'profile-stops.jsonl'),
+        (ConvertTo-Json $record -Compress) + [Environment]::NewLine, $utf8)
+}
+
+function Stop-Receiving([string]$connection) {
+    if ($connection) { $start = Start-ProfileStop $connection }
     Invoke-Control 'stopButton'
     Wait-View 'stopped with empty data and editable selection' {
         param($v)
         $v.connectionValue -eq '已停止' -and $v.healthValue -eq '—' -and $v.receiverRobotBox
     }
+    if ($connection) { Write-ProfileStop 'stopButton' $start }
 }
 
 function Test-InfantryPanelsHidden($view) {
@@ -93,7 +110,7 @@ function Test-ProfileWindow($client) {
     $legacy = '本地席位 · 未指定（只读）'
     if ($Phase -eq 'save') {
         Wait-Receiving 3 '321' $legacy
-        Stop-Receiving
+        Stop-Receiving '3-1'
         Select-BlueThree
         $original = [Convert]::ToBase64String([IO.File]::ReadAllBytes($ConfigFile))
         # Allow reads but deny atomic replacement while the save button is exercised.
@@ -110,7 +127,7 @@ function Test-ProfileWindow($client) {
         } finally { $held.Dispose() }
         Invoke-Control 'startButton'
         Wait-Receiving 3 '321' $legacy
-        Stop-Receiving
+        Stop-Receiving '3-2'
         Select-BlueThree
         Invoke-Control 'saveReceiverButton'
         Wait-View 'saved new seat and ID while stopped' {
@@ -131,18 +148,24 @@ function Test-ProfileWindow($client) {
     Invoke-Control 'competitionActionButton'
     Wait-View 'infantry action explains local refusal' { param($v) $v.actionFeedbackLabel -match '步兵席只读' }
     if ($Phase -eq 'reopen') {
+        $requested = [Diagnostics.Stopwatch]::GetTimestamp()
         [IO.File]::WriteAllText((Join-Path $evidence 'stop-test-broker.flag'), 'stop')
         Wait-View 'waiting for reconnect clears old data and disables editing' {
             param($v)
             $v.connectionValue -eq '等待重连' -and $v.RuneStatusSyncStatus -eq '未收到' -and $v.RobotPerformanceSelectionSyncStatus -eq '未收到' -and (Test-InfantryPanelsEmpty $v) -and $v.healthValue -eq '—' -and $v.identityValue -eq '—' -and
             -not $v.receiverRobotBox -and -not $v.saveReceiverButton
         }
+        Write-ProfileStop 'stopBroker' $requested
         Stop-Receiving
+    } else {
+        # The shared launcher closes the running window as soon as this callback returns.
+        $script:closing = Start-ProfileStop '103-1'
     }
 }
 
 try {
     $closed = Invoke-ProductWindow $ConfigFile $WindowTitle $Configuration $evidence ${function:Test-ProfileWindow}
+    if ($Phase -eq 'save') { Write-ProfileStop 'closeWindow' $script:closing }
     [IO.File]::AppendAllText($log, (ConvertTo-Json $closed -Compress) + [Environment]::NewLine, $utf8)
 } catch {
     [IO.File]::WriteAllText((Join-Path $evidence "$Phase-error.txt"), "$($_.Exception.Message)`n$($_.ScriptStackTrace)", $utf8)

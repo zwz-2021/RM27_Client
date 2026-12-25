@@ -1,4 +1,4 @@
-"""Per-connection MQTT evidence for the two-seat live checks."""
+"""Per-connection MQTT evidence for the live checks."""
 from collections import Counter, defaultdict
 from math import isfinite
 from time import monotonic
@@ -54,7 +54,7 @@ def _time(value):
     return type(value) in (int, float) and isfinite(value)
 
 
-def _closing_source(rows, window, boundary, index):
+def _closing_source(rows, window, boundary, index, *, allow_fixture):
     # AMQTT can report an outgoing packet between DISCONNECT and the
     # broker's close callback. Only identify a unique pre-DISCONNECT input
     # since the preceding delivery on this seat; repeated bytes alone don't suffice.
@@ -66,9 +66,12 @@ def _closing_source(rows, window, boundary, index):
             continue
         if row["kind"] == "broker-publish" and row["clientId"] == target["clientId"]:
             break
-        if row["kind"] != "client-publish":
+        # The profile check uses direct, session-labelled broker injections.
+        fixture = (allow_fixture and row["kind"] == "fixture" and row["clientId"] == target["clientId"]
+                   and row.get("connection") == target["connection"] and row.get("qos") == 1)
+        if row["kind"] != "client-publish" and not fixture:
             continue
-        if (source is not None or i >= boundary or not row["clientId"].startswith("rm27_simulator_")
+        if (source is not None or i >= boundary or not (fixture or row["clientId"].startswith("rm27_simulator_"))
                 or type(row.get("qos")) is not int or row["qos"] not in (0, 1)
                 or row.get("retain") is not False or target.get("retain") is not False
                 or not isinstance(row.get("hex"), str) or row["hex"] != target.get("hex")
@@ -130,7 +133,7 @@ def _check_connection(rows, events, window, topic, report):
             require(sent < boundary, f"{key}: paired delivery after disconnect at {sent}")
             last_confirmed = max(last_confirmed, sent)
             counts[publication["topic"]]["acked"] += 1
-            if publication["topic"] == topic:
+            if topic is None or publication["topic"] == topic:
                 report["matched"].append(dict(clientId=client, connection=number, id=packet,
                                               index=sent, ackIndex=index))
 
@@ -142,17 +145,21 @@ def _check_connection(rows, events, window, topic, report):
         if tail and index < boundary:
             report["inFlight"].append(item)
         elif (tail and window["action"] == "stop" and "requestedAt" in window and "stoppedAt" in window
-              and (source := _closing_source(rows, window, boundary, index)) is not None):
+              and (source := _closing_source(rows, window, boundary, index, allow_fixture=topic is None)) is not None):
             report["afterDisconnect"].append(dict(item, sourceIndex=source, closed=closed))
         else:
             report["unexplained"].append(item)
+    if topic is None:
+        return sum(stats["acked"] for stats in counts.values())
     return counts.get(topic, {}).get("acked", 0)
 
 
 def check_deliveries(rows, windows, topic, result):
     """Separate the target's receipts, unrelated stop traffic and unexplained gaps.
 
-    The half-open intervention windows and packet indices refer to broker.json.
+    Pass topic=None to record every QoS 1 receipt, with no privileged topic.
+    Only a trailing gap within a recorded stop can then remain unconfirmed.
+    Indices and half-open intervention windows refer to the original packet log.
     Callback timing cannot establish what the application displayed or processed.
     """
     report = dict(topic=topic, connections=[], matched=[], inFlight=[], afterDisconnect=[], unexplained=[])
