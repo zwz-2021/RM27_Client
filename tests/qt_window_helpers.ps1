@@ -40,10 +40,104 @@ function Get-Controls {
     }
 }
 
+# Walk just the owned Qt tree, stopping at the requested object. Enumerating
+# every live delegate can fail when another section refreshes during FindAll.
+function Find-ProductElement([string]$Name, $Timer, [int]$LimitMs) {
+    $root = Get-ProductWindow
+    $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
+    $parents = New-Object System.Collections.Stack
+    $element = $walker.GetFirstChild($root)
+    while ($element) {
+        if ($Timer.ElapsedMilliseconds -ge $LimitMs) { throw [TimeoutException]::new() }
+        $id = $element.Current.AutomationId
+        if ($id -and $id.Split('.')[-1] -ceq $Name) { return $element }
+        $child = $walker.GetFirstChild($element)
+        if ($child) {
+            $parents.Push($element)
+            $element = $child
+        } else {
+            $element = $walker.GetNextSibling($element)
+            while (-not $element -and $parents.Count) {
+                $element = $walker.GetNextSibling($parents.Pop())
+            }
+        }
+    }
+}
+
+# Only locating a control and acquiring its pattern are safe to retry.
+function Get-ControlPattern([string]$Name, $Trace) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $limitMs = 2000
+    $firstError = $null
+    do {
+        $sample = @{ startMs = $clock.ElapsedMilliseconds; state = 'lookup' }
+        if ($sample.startMs -ge $limitMs) { break }
+        $Trace.attempts.Add($sample)
+        try {
+            $element = Find-ProductElement $Name $clock $limitMs
+            if (-not $element) {
+                $sample.state = 'missing'
+                throw "$Name is unavailable"
+            }
+            $sample.state = 'identity'
+            $current = $element.Current
+            if ($current.ProcessId -ne $client.Id -or $current.AutomationId.Split('.')[-1] -cne $Name) {
+                throw "Unexpected control identity for $Name"
+            }
+            if (-not $current.IsEnabled) {
+                $sample.state = 'disabled'
+                throw "$Name is unavailable"
+            }
+            $sample.state = 'pattern'
+            $pattern = $element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+            if (-not $pattern) { throw "$Name has no invoke pattern" }
+            $sample.state = 'window'
+            $null = Get-ProductWindow
+            $sample.state = 'ready'
+        } catch [System.Windows.Automation.ElementNotAvailableException], [Runtime.InteropServices.COMException], [TimeoutException] {
+            $cause = $_.Exception.GetBaseException()
+            $sample.error = $cause.GetType().Name
+            $sample.hresult = $cause.HResult
+            if (-not $firstError) { $firstError = $_ }
+        } finally {
+            $sample.endMs = $clock.ElapsedMilliseconds
+            $Trace.queryMs = $sample.endMs
+        }
+        # A synchronous UI Automation call may return after the deadline.
+        if ($sample.endMs -ge $limitMs) { break }
+        if ($sample.state -eq 'ready') { return $pattern }
+        Start-Sleep -Milliseconds ([Math]::Min(50, $limitMs - [int]$sample.endMs))
+    } while ($clock.ElapsedMilliseconds -lt $limitMs)
+    $Trace.queryMs = $clock.ElapsedMilliseconds
+    $Trace.outcome = 'timeout'
+    if ($firstError) { throw $firstError }
+    throw "Late control query for $Name after $limitMs ms"
+}
+
 function Invoke-Control([string]$Name) {
-    $element = (Get-Controls)[$Name]
-    if (-not $element -or -not $element.Current.IsEnabled) { throw "$Name is unavailable" }
-    $element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    # Some checks deliberately block the product log directory.
+    $log = Join-Path (Split-Path -Parent $ConfigFile) 'control-queries.jsonl'
+    $trace = @{ productPid = $client.Id; hwnd = $productHandle.ToInt64(); control = $Name
+                attempts = [Collections.Generic.List[object]]::new(); outcome = 'rejected' }
+    try {
+        $pattern = Get-ControlPattern $Name $trace
+        $trace.outcome = 'invoke-error'
+        $pattern.Invoke()
+        $trace.outcome = 'invoked'
+    } catch {
+        $cause = $_.Exception.GetBaseException()
+        $trace.error = $cause.GetType().Name
+        $trace.hresult = $cause.HResult
+        throw
+    } finally {
+        try {
+            $line = ConvertTo-Json $trace -Depth 4 -Compress
+            [IO.File]::AppendAllText($log, $line + [Environment]::NewLine)
+        } catch {
+            if ($trace.outcome -eq 'invoked') { throw }
+            [Console]::Error.WriteLine("Could not write control query evidence: $($_.Exception.Message)")
+        }
+    }
 }
 
 function Get-ShortcutState([hashtable]$Controls) {

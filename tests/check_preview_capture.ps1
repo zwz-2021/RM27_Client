@@ -76,7 +76,7 @@ $summary.outer = Invoke-ProductWindow $config $title $Configuration (Join-Path $
         foreach ($item in 'missing', 'vanished', 'com', 'hidden', 'empty', 'outside', 'actual', 'foreign', 'late') {
             $steps.Enqueue($item)
         }
-        function Find-CaptureSurface {
+        function Find-ProductElement {
             $owner = $client.Id
             $frame = Get-CaptureFrame $first
             $bounds = $frame

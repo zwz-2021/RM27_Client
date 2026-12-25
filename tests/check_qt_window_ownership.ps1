@@ -41,11 +41,19 @@ function Assert-PreviewState([bool]$Running) {
 
 function Get-PreviewIdentity {
     Assert-PreviewState $true
-    $child = Get-CimInstance Win32_Process -Filter "ProcessId=$($client.Id)" -OperationTimeoutSec 5
-    if ($child.Name -ne 'RM27_Client.exe' -or $child.ParentProcessId -le 0) {
-        throw "Cannot identify preview PID $($client.Id)"
+    # Query this WMI instance directly. A filtered enumeration can exhaust
+    # the query quota while the named process is still available.
+    $child = [System.Management.ManagementObject]::new("Win32_Process.Handle='$($client.Id)'")
+    try {
+        $child.Options.Timeout = [TimeSpan]::FromSeconds(5)
+        $child.Get()
+        if ($child.ProcessId -ne $client.Id -or $child.Name -ne 'RM27_Client.exe' -or $child.ParentProcessId -le 0) {
+            throw "Cannot identify preview PID $($client.Id)"
+        }
+        return @{ productPid = $child.ProcessId; launcherPid = $child.ParentProcessId }
+    } finally {
+        $child.Dispose()
     }
-    return @{ productPid = $client.Id; launcherPid = $child.ParentProcessId }
 }
 
 function Assert-PreviewLog($Directory, $ProductId) {
@@ -106,6 +114,113 @@ function Test-RejectedLaunch($Name, $Path) {
     Assert-PreviewState $true
 }
 
+function Read-ControlQuery {
+    $file = Join-Path $evidence 'control-queries.jsonl'
+    $line = Get-Content -LiteralPath $file -Encoding UTF8 -Tail 1
+    if ($line.Contains($testTitle)) { throw 'Window title leaked into the query trace' }
+    $record = $line | ConvertFrom-Json
+    if ($record.productPid -ne $client.Id -or $record.hwnd -ne $productHandle.ToInt64() -or
+        $record.control -cne 'stopButton' -or -not $record.attempts.Count) { throw 'Unexpected query ownership' }
+    return $record
+}
+
+function Assert-StopRejected($Reason, $Outcome, $State) {
+    try {
+        Invoke-Control 'stopButton'
+        throw 'Unexpected stop'
+    } catch {
+        if ($_.Exception.Message -notmatch $Reason) { throw }
+    }
+    $record = Read-ControlQuery
+    if ($record.outcome -ne $Outcome -or $record.attempts[-1].state -ne $State) {
+        throw "Missing $Outcome/$State evidence for $Reason"
+    }
+    if ($Outcome -ne 'timeout' -and $record.attempts.Count -ne 1) { throw "Retried $Reason" }
+}
+
+function Test-StopQuery {
+    & {
+        $productHandle = $outerHandle
+        Assert-StopRejected 'no longer belongs' 'rejected' 'lookup'
+    }
+    & {
+        $WindowTitle += ' wrong'
+        Assert-StopRejected 'no longer matches' 'rejected' 'lookup'
+    }
+    $button = (Get-Controls)['stopButton']
+    & {
+        # Recheck the root after acquiring a valid pattern, before dispatch.
+        $WindowTitle += ' changed'
+        function Find-ProductElement { return $button }
+        Assert-StopRejected 'no longer matches' 'rejected' 'window'
+    }
+    & {
+        function Find-ProductElement { return $outerButton }
+        Assert-StopRejected 'Unexpected control identity' 'rejected' 'identity'
+    }
+    & {
+        function Find-ProductElement { return @{ Current = @{ ProcessId = $client.Id; AutomationId = 'startButton' } } }
+        Assert-StopRejected 'Unexpected control identity' 'rejected' 'identity'
+    }
+    & {
+        function Find-ProductElement { return }
+        Assert-StopRejected 'is unavailable' 'rejected' 'missing'
+    }
+    & {
+        function Find-ProductElement { Start-Sleep -Milliseconds 2050; return $button }
+        Assert-StopRejected 'Late control query' 'timeout' 'ready'
+        if ((Read-ControlQuery).attempts[-1].endMs -lt 2000) { throw 'Missing late result' }
+    }
+    & {
+        $errors = [Collections.Queue]::new()
+        $errors.Enqueue('first query failed')
+        function Find-ProductElement {
+            $why = if ($errors.Count) { $errors.Dequeue() } else { 'still failing' }
+            throw [Runtime.InteropServices.COMException]::new($why, -2147467259)
+        }
+        Assert-StopRejected 'first query failed' 'timeout' 'lookup'
+        $result = Read-ControlQuery
+        $history = $result.attempts
+        if ($history.Count -lt 2 -or $result.queryMs -lt 2000 -or $history[-1].startMs -ge 2000 -or
+            $history[0].hresult -ne -2147467259) { throw 'Unexpected query budget or COM error' }
+    }
+    & {
+        # An error returned after dispatch is not permission to send a second click.
+        $fake = [pscustomobject]@{ Current = $button.Current; calls = 0 }
+        $fake | Add-Member ScriptMethod GetCurrentPattern { return $this }
+        $fake | Add-Member ScriptMethod Invoke {
+            $this.calls++
+            throw [Runtime.InteropServices.COMException]::new('dispatch failed')
+        }
+        function Find-ProductElement { return $fake }
+        Assert-StopRejected 'dispatch failed' 'invoke-error' 'ready'
+        if ($fake.calls -ne 1) { throw 'Unexpected dispatch count' }
+    }
+    Assert-PreviewState $true
+    & {
+        $lookup = ${function:Find-ProductElement}
+        $steps = [Collections.Queue]::new()
+        $steps.Enqueue('com')
+        $steps.Enqueue('gone')
+        function Find-ProductElement($Name, $Timer, $LimitMs) {
+            if ($steps.Count) {
+                if ($steps.Dequeue() -eq 'com') { [Runtime.InteropServices.Marshal]::ThrowExceptionForHR(-2147467259) }
+                throw [System.Windows.Automation.ElementNotAvailableException]::new()
+            }
+            & $lookup $Name $Timer $LimitMs
+        }
+        Invoke-Control 'stopButton'
+        $done = Read-ControlQuery
+        if ($done.outcome -ne 'invoked' -or $done.attempts.Count -ne 3 -or
+            $done.attempts[0].hresult -ne -2147467259 -or $done.attempts[1].error -ne 'ElementNotAvailableException' -or
+            $done.attempts[-1].state -ne 'ready' -or $done.attempts[-1].endMs -ge 2000) {
+            throw 'Missing recovery after transient query errors'
+        }
+    }
+    Assert-PreviewState $false
+    Assert-StopRejected 'is unavailable' 'rejected' 'disabled'
+}
+
 $outerLog = Join-Path $evidence 'outer'
 $innerLog = Join-Path $evidence 'inner'
 $report.outerClosed = Invoke-ProductWindow $preview $testTitle $Configuration $outerLog {
@@ -113,6 +228,7 @@ $report.outerClosed = Invoke-ProductWindow $preview $testTitle $Configuration $o
     $report.outer = Get-PreviewIdentity
     $outerHandle = Get-ProductWindowHandle
     $outerProcess = $client
+    $outerButton = (Get-Controls)['stopButton']
     $report.innerClosed = Invoke-ProductWindow $preview $testTitle $Configuration $innerLog {
         param($client)
         $report.inner = Get-PreviewIdentity
@@ -144,8 +260,7 @@ $report.outerClosed = Invoke-ProductWindow $preview $testTitle $Configuration $o
             }
             $report.rejectedPid = $trace.productPid
         }
-        Invoke-Control 'stopButton'
-        Assert-PreviewState $false
+        Test-StopQuery
     }
     Assert-PreviewClosed $innerLog $report.inner $report.innerClosed
     # Refreshing Process may select an unrelated input overlay. The driver

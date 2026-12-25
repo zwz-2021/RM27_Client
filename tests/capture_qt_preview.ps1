@@ -16,30 +16,6 @@ Add-Type -Namespace RM27 -Name PreviewCapture -MemberDefinition @'
     public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
 '@
 
-# Walk just the owned Qt tree, stopping at the requested object. Enumerating
-# every live delegate can fail when another section refreshes during FindAll.
-function Find-CaptureSurface([string]$Surface, $Timer, [int]$LimitMs) {
-    $root = Get-ProductWindow
-    $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
-    $parents = New-Object System.Collections.Stack
-    $element = $walker.GetFirstChild($root)
-    while ($element) {
-        if ($Timer.ElapsedMilliseconds -ge $LimitMs) { throw [TimeoutException]::new() }
-        $id = $element.Current.AutomationId
-        if ($id -and $id.Split('.')[-1] -ceq $Surface) { return $element }
-        $child = $walker.GetFirstChild($element)
-        if ($child) {
-            $parents.Push($element)
-            $element = $child
-        } else {
-            $element = $walker.GetNextSibling($element)
-            while (-not $element -and $parents.Count) {
-                $element = $walker.GetNextSibling($parents.Pop())
-            }
-        }
-    }
-}
-
 function Get-CaptureRegion($Element, [int]$Owner, [Drawing.Rectangle]$Frame) {
     if (-not $Element) { return @{ state = 'missing' } }
     $current = $Element.Current
@@ -83,7 +59,7 @@ function Wait-CaptureRegion([IntPtr]$Handle, [string]$Surface, $Trace) {
             } elseif ($Surface) {
                 $sample.state = 'query-error'
                 try {
-                    $element = Find-CaptureSurface $Surface $clock $limitMs
+                    $element = Find-ProductElement $Surface $clock $limitMs
                     $result = Get-CaptureRegion $element $client.Id $frame
                     $sample.state = $result.state
                     if ($result.region) { $sample.region = $result.region }
