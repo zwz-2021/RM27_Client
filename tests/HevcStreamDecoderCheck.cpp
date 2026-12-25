@@ -11,6 +11,7 @@
 using rm27::video::DecodedVideoFrame;
 using rm27::video::HevcStreamDecoder;
 using rm27::video::HevcStreamPhase;
+using rm27::video::HevcSubmission;
 
 namespace {
 // One independently encoded, white 32x32 4:2:0 picture with its parameter sets.
@@ -45,9 +46,8 @@ void HevcStreamDecoderCheck::boundedWhileConsumerIsBusy_data()
 {
     QTest::addColumn<int>("unitBytes");
     QTest::addColumn<int>("accepted");
-    QTest::newRow("frame limit") << 1 << HevcStreamDecoder::MaxPendingFrames;
-    QTest::newRow("byte limit") << HevcStreamDecoder::MaxAccessUnitBytes
-                               << HevcStreamDecoder::MaxPendingBytes / HevcStreamDecoder::MaxAccessUnitBytes;
+    QTest::newRow("frame limit") << 1 << 32;
+    QTest::newRow("byte limit") << (2 * 1024 * 1024) << 2;
 }
 
 void HevcStreamDecoderCheck::boundedWhileConsumerIsBusy()
@@ -58,7 +58,11 @@ void HevcStreamDecoderCheck::boundedWhileConsumerIsBusy()
     QByteArray pixels;
     HevcStreamDecoder decoder;
     const auto releaseOnFailure = qScopeGuard([&] { resume.release(); });
-    QVERIFY(!decoder.submit(WhitePicture));
+    HevcSubmission observation;
+    using Result = HevcSubmission::Result;
+    QVERIFY(!decoder.submit(WhitePicture, &observation));
+    QCOMPARE(observation.result, Result::Inactive);
+    QCOMPARE(decoder.status().droppedFrames, 0ULL);
     QVERIFY(decoder.start([&](DecodedVideoFrame frame) {
         pixels = frame.pixels;
         firstPicture.release();
@@ -68,12 +72,23 @@ void HevcStreamDecoderCheck::boundedWhileConsumerIsBusy()
     QVERIFY(decoder.submit(WhitePicture));
     QVERIFY(firstPicture.tryAcquire(1, 5000)); // The idle segment drains its final picture.
     QCOMPARE(pixels, QByteArray(1024, char(235)) + QByteArray(512, char(128)));
-    QVERIFY(!decoder.submit({}));
-    QVERIFY(!decoder.submit(QByteArray(HevcStreamDecoder::MaxAccessUnitBytes + 1, 'x')));
+    QVERIFY(!decoder.submit({}, &observation));
+    QCOMPARE(observation.result, Result::Empty);
+    QVERIFY(!decoder.submit(QByteArray(2 * 1024 * 1024 + 1, 'x'), &observation));
+    QCOMPARE(observation.result, Result::TooLarge);
+    QCOMPARE(observation.pendingFrames, 0);
+    QCOMPARE(observation.pendingBytes, 0);
     const QByteArray bytes(unitBytes, 'x');
-    for (int index = 0; index < accepted; ++index)
-        QVERIFY(decoder.submit(bytes));
-    QVERIFY(!decoder.submit(bytes));
+    for (int index = 0; index < accepted; ++index) {
+        QVERIFY(decoder.submit(bytes, &observation));
+        QCOMPARE(observation.result, Result::Accepted);
+        QCOMPARE(observation.pendingFrames, index + 1);
+        QCOMPARE(observation.pendingBytes, (index + 1) * unitBytes);
+    }
+    QVERIFY(!decoder.submit("x", &observation));
+    QCOMPARE(observation.result, unitBytes == 1 ? Result::FrameLimit : Result::ByteLimit);
+    QCOMPARE(observation.pendingFrames, accepted);
+    QCOMPARE(observation.pendingBytes, accepted * unitBytes);
     const auto full = decoder.status();
     QCOMPARE(full.pendingFrames, accepted);
     QCOMPARE(full.pendingBytes, accepted * unitBytes);
@@ -92,10 +107,16 @@ void HevcStreamDecoderCheck::boundedWhileConsumerIsBusy()
     unblock->wait();
     QCOMPARE(stopped.decodedFrames, 1ULL);
     QCOMPARE(stopped.droppedFrames, 3ULL);
+    QCOMPARE(stopped.clearedOnStop, quint64(accepted));
+    QCOMPARE(stopped.clearedOnError, 0ULL);
     QCOMPARE(stopped.pendingBytes, 0);
     QCOMPARE(stopped.phase, HevcStreamPhase::Idle);
     QCOMPARE(decoder.status().decodedFrames, 0ULL);
-    QVERIFY(!decoder.submit(WhitePicture));
+    QVERIFY(!decoder.submit(WhitePicture, &observation));
+    QCOMPARE(observation.result, Result::Inactive);
+    QCOMPARE(observation.pendingBytes, 0);
+    QCOMPARE(observation.pendingFrames, 0);
+    QCOMPARE(decoder.status().clearedOnStop, 0ULL);
 }
 
 void HevcStreamDecoderCheck::failedSegmentThenRestart()
@@ -192,6 +213,8 @@ void HevcStreamDecoderCheck::missingDecoderReportsRejectedInput()
     QVERIFY(!decoder.submit(WhitePicture));
     const auto failed = decoder.stop();
     QCOMPARE(failed.droppedFrames, 2ULL);
+    QCOMPARE(failed.clearedOnError, 1ULL);
+    QCOMPARE(failed.clearedOnStop, 0ULL);
     QCOMPARE(failed.decodedFrames, 0ULL);
     QCOMPARE(failed.pendingFrames, 0);
     QCOMPARE(failed.phase, HevcStreamPhase::Idle);

@@ -122,6 +122,9 @@ async def verify(path, configuration, evidence, report):
     with exclusive_udp(port):
         pass
     rows = [json.loads(line) for line in next(evidence.glob("client-*.jsonl")).read_text(encoding="utf-8").splitlines()]
+    queues = [json.loads(row["detail"]) for row in rows if row["event"] == "video.decode_queue"]
+    require(len(queues) == 1, "Expected one decoder queue summary")
+    report["decodeQueue"] = queues[0]
     timings = [json.loads(row["detail"]) for row in rows if row["event"] == "video.display_timing"]
     require(len(timings) == 1, "Expected one timing summary from the product's video sink")
     report["displayWhileReceiving"] = timings[0]
@@ -132,6 +135,27 @@ async def verify(path, configuration, evidence, report):
             "输入丢弃 0 帧" in view["videoDecodeLabel"] and "\n" not in view["videoDecodeLabel"],
             "Incomplete or corrupted decode")
     check_pacing(report)
+    check_decode_queue(report)
+
+
+def check_decode_queue(report):
+    queue = report["decodeQueue"]
+    counts = {"accepted", "rejected", "peakFrames", "peakBytes", "clearedOnError", "clearedOnStop",
+              "decoded", "delivered", "undelivered"}
+    require(set(queue) == counts | {"firstRejection"} and
+            all(type(queue[key]) is int and queue[key] >= 0 for key in counts),
+            f"Invalid decoder queue summary: {queue}")
+    require(not (queue["rejected"] or queue["clearedOnError"] or queue["clearedOnStop"])
+            and queue["firstRejection"] is None, f"Rejected or cleared decoder input: {queue}")
+    sent = report["sentFrames"]
+    require(queue["accepted"] == queue["decoded"] == sent, f"Incomplete decoder input or output: {queue}")
+    require(0 < queue["peakFrames"] <= min(32, sent)
+            and report["maxFrameBytes"] <= queue["peakBytes"] <= 4 * 1024 * 1024,
+            f"Missing or out-of-budget queue peak: {queue}")
+    # Delivery counts include drain, while the timing window ends at the last accepted input.
+    require(queue["delivered"] + queue["undelivered"] == sent
+            and queue["delivered"] > report["displayWhileReceiving"]["intervals"],
+            f"Inconsistent decoded picture counts: {queue}")
 
 
 def check_pacing(report):

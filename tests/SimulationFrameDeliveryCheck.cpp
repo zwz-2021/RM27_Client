@@ -3,6 +3,8 @@
 #include <QDir>
 #include <QEvent>
 #include <QJsonDocument>
+#include <QScopeGuard>
+#include <QTemporaryDir>
 #include <QTest>
 #include <functional>
 
@@ -268,12 +270,74 @@ private slots:
         receiver.stop();
     }
 
+    void rejectedInputs_data()
+    {
+        QTest::addColumn<bool>("trace");
+        QTest::newRow("disabled") << false;
+        QTest::newRow("enabled") << true;
+    }
+
+    void rejectedInputs()
+    {
+        QFETCH(bool, trace);
+        UdpVideoReceiver receiver;
+        SimulationVideoDecode decode(receiver, trace);
+        QList<QJsonObject> queues;
+        connect(&decode, &SimulationVideoDecode::logRecord, this,
+                [&](const QString &, const QString &event, const QString &detail) {
+            if (event == QStringLiteral("video.decode_queue"))
+                queues.append(QJsonDocument::fromJson(detail.toUtf8()).object());
+        });
+
+        const auto loopback = QStringLiteral("127.0.0.1");
+        QVERIFY(receiver.start(loopback, 0, true));
+        const QByteArray oversized(2 * 1024 * 1024 + 1, 'x');
+        receiver.frameAssembled(65535, oversized, loopback, 2345);
+        for (int i = 0; i < 100; ++i)
+            receiver.frameAssembled(i, {}, loopback, 2345);
+        QVERIFY(queues.isEmpty());
+        QCOMPARE(decode.diagnosticSnapshot()["dropped_frames_total"].toString(), QStringLiteral("101"));
+        receiver.stop();
+        QCOMPARE(queues.size(), trace ? 1 : 0);
+        if (trace) {
+            const QJsonObject first{{"attempt", 1}, {"frameId", 65535}, {"bytes", oversized.size()},
+                {"reason", "too_large"}, {"pendingFrames", 0}, {"pendingBytes", 0}};
+            const QJsonObject expected{{"accepted", 0}, {"rejected", 101}, {"firstRejection", first},
+                {"peakFrames", 0}, {"peakBytes", 0}, {"clearedOnError", 0}, {"clearedOnStop", 0},
+                {"decoded", 0}, {"delivered", 0}, {"undelivered", 0}};
+            QCOMPARE(queues.first(), expected);
+        }
+
+        // Missing FFmpeg clears an accepted input. Only the next attempt
+        // is rejected, even though the old dropped total includes both.
+        QTemporaryDir empty;
+        QVERIFY(empty.isValid());
+        const auto path = qgetenv("PATH");
+        const auto restore = qScopeGuard([&] { qputenv("PATH", path); });
+        QVERIFY(qputenv("PATH", empty.path().toLocal8Bit()));
+        QVERIFY(receiver.start(loopback, 0, true));
+        receiver.frameAssembled(65535, "abc", loopback, 2345);
+        QTRY_VERIFY_WITH_TIMEOUT(decode.diagnosticSnapshot()["error_present"].toBool(), 5000);
+        receiver.frameAssembled(0, "test", loopback, 2345);
+        QCOMPARE(decode.diagnosticSnapshot()["dropped_frames_total"].toString(), QStringLiteral("2"));
+        receiver.stop();
+        QCOMPARE(queues.size(), trace ? 2 : 0);
+        if (trace) {
+            const QJsonObject first{{"attempt", 2}, {"frameId", 0}, {"bytes", 4},
+                {"reason", "decoder_error"}, {"pendingFrames", 0}, {"pendingBytes", 0}};
+            const QJsonObject expected{{"accepted", 1}, {"rejected", 1}, {"firstRejection", first},
+                {"peakFrames", 1}, {"peakBytes", 3}, {"clearedOnError", 1}, {"clearedOnStop", 0},
+                {"decoded", 0}, {"delivered", 0}, {"undelivered", 0}};
+            QCOMPARE(queues.last(), expected);
+        }
+    }
+
     void tracedDeliveries()
     {
         UdpVideoReceiver receiver;
         SimulationVideoDecode decode(receiver, true);
         QVideoSink sink;
-        QList<QJsonObject> timings;
+        QList<QJsonObject> timings, queues;
         // Hashes of the three original YUV planes in sendThreePictures.
         const QStringList pixels{
             QStringLiteral("af59235558fc2ea32b134c33df59ad56311392c80cbc0e2cdcaf8c1be376f808"),
@@ -286,6 +350,8 @@ private slots:
                 const auto data = QJsonDocument::fromJson(detail.toUtf8()).object();
                 QCOMPARE(data["index"].toInteger(), traced.size() + 1);
                 traced.append(data["sha256"].toString());
+            } else if (event == QStringLiteral("video.decode_queue")) {
+                queues.append(QJsonDocument::fromJson(detail.toUtf8()).object());
             } else if (event == QStringLiteral("video.display_timing")) {
                 timings.append(QJsonDocument::fromJson(detail.toUtf8()).object());
             }
@@ -328,6 +394,14 @@ private slots:
         QVERIFY(sink.videoFrame().isValid());
         QVERIFY(sink.videoFrame() != first);
         receiver.stop();
+        QCOMPARE(queues.size(), 1);
+        const auto input = queues.first();
+        QCOMPARE(input["accepted"].toInteger(-1), 9);
+        QCOMPARE(input["rejected"].toInteger(-1), 0);
+        QVERIFY(input["firstRejection"].isNull());
+        QCOMPARE(input["decoded"].toInteger(-1), 9);
+        QCOMPARE(input["delivered"].toInteger(-1), 3);
+        QCOMPARE(input["undelivered"].toInteger(-1), 6);
         QCOMPARE(timings.size(), 1);
         QCOMPARE(traced, pixels + pixels + pixels);
         traced.clear();
@@ -348,6 +422,12 @@ private slots:
         QVERIFY(sink.videoFrame().isValid());
         sendThreePictures(receiver);
         receiver.stop();
+        QCOMPARE(queues.size(), 2);
+        const auto reopened = queues.last();
+        QCOMPARE(reopened["accepted"].toInteger(-1), 6);
+        QCOMPARE(reopened["decoded"].toInteger(-1), traced.size());
+        QCOMPARE(reopened["delivered"].toInteger(-1), 1);
+        QCOMPARE(reopened["undelivered"].toInteger(-1), traced.size() - 1);
         QCOMPARE(timings.size(), 2);
         QVERIFY(traced.size() >= 3 && traced.size() <= 6);
         QCOMPARE(traced, (pixels + pixels).mid(0, traced.size()));

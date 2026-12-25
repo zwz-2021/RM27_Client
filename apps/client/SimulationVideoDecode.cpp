@@ -36,6 +36,21 @@ private:
     video::DecodedVideoFrame frame_;
 };
 
+QString rejectionReason(video::HevcSubmission::Result result)
+{
+    using Result = video::HevcSubmission::Result;
+    switch (result) {
+    case Result::Inactive: return QStringLiteral("inactive");
+    case Result::DecoderError: return QStringLiteral("decoder_error");
+    case Result::Empty: return QStringLiteral("empty");
+    case Result::TooLarge: return QStringLiteral("too_large");
+    case Result::FrameLimit: return QStringLiteral("frame_limit");
+    case Result::ByteLimit: return QStringLiteral("byte_limit");
+    case Result::Accepted: break;
+    }
+    Q_UNREACHABLE();
+}
+
 constexpr auto FrameTimeout = std::chrono::seconds(1);
 
 } // namespace
@@ -86,7 +101,7 @@ SimulationVideoDecode::SimulationVideoDecode(transport::UdpVideoReceiver &receiv
         emit receiveHealthChanged(receiveHealth());
     });
     connect(&receiver, &transport::UdpVideoReceiver::frameAssembled, this,
-            [this](quint16, const QByteArray &bytes, const QString &address, quint16 port) {
+            [this](quint16 frameId, const QByteArray &bytes, const QString &address, quint16 port) {
         if (!refresh_.isActive())
             return;
         if (port_ != 0 && (port != port_ || address != address_)) {
@@ -96,7 +111,11 @@ SimulationVideoDecode::SimulationVideoDecode(transport::UdpVideoReceiver &receiv
                 return;
             }
         }
-        if (decoder_.submit(bytes)) {
+        video::HevcSubmission submission;
+        const bool accepted = decoder_.submit(bytes, traceVideo_ ? &submission : nullptr);
+        if (traceVideo_)
+            queueTrace_.record(frameId, bytes.size(), submission);
+        if (accepted) {
             lastInput_ = Clock::now();
             // Stop at the last accepted input. FFmpeg can return delayed pictures
             // during idle drain, after playback of this recording has stopped.
@@ -126,6 +145,8 @@ void SimulationVideoDecode::queueFrame(video::DecodedVideoFrame frame)
     // Idle drain also produces real pixels; timestamp those at delivery, not input.
     const auto now = Clock::now();
     decodeRate_.record(std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count());
+    if (traceVideo_ && pendingFrame_)
+        ++queueTrace_.undelivered;
     pendingFrame_ = std::move(frame);
     pendingSince_ = now;
     if (!deliveryScheduled_) {
@@ -199,6 +220,30 @@ video::VideoReceiveHealth SimulationVideoDecode::receiveHealth() const
     return {expired ? video::VideoReceiveState::Stale : video::VideoReceiveState::Playing, waiting, {}};
 }
 
+void SimulationVideoDecode::QueueTrace::record(quint16 frameId, qsizetype bytes,
+                                                const video::HevcSubmission &submission)
+{
+    peakFrames = qMax(peakFrames, submission.pendingFrames);
+    peakBytes = qMax(peakBytes, submission.pendingBytes);
+    if (submission.result == video::HevcSubmission::Result::Accepted) {
+        ++accepted;
+        return;
+    }
+    if (++rejected == 1) {
+        firstRejection = QJsonObject{{"attempt", accepted + rejected}, {"frameId", frameId}, {"bytes", bytes},
+            {"reason", rejectionReason(submission.result)}, {"pendingFrames", submission.pendingFrames},
+            {"pendingBytes", submission.pendingBytes}};
+    }
+}
+
+QJsonObject SimulationVideoDecode::QueueTrace::summary(const video::HevcStreamStatus &last) const
+{
+    return {{"accepted", accepted}, {"rejected", rejected}, {"firstRejection", firstRejection},
+            {"peakFrames", peakFrames}, {"peakBytes", peakBytes},
+            {"clearedOnError", qint64(last.clearedOnError)}, {"clearedOnStop", qint64(last.clearedOnStop)},
+            {"decoded", qint64(last.decodedFrames)}, {"delivered", delivered}, {"undelivered", undelivered}};
+}
+
 void SimulationVideoDecode::DisplayTiming::record(Clock::time_point now)
 {
     if (previous) {
@@ -225,8 +270,10 @@ void SimulationVideoDecode::deliverCurrentFrame()
         currentFrameDelivered_ = true;
         const auto now = Clock::now();
         presentationRate_.record(std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count());
-        if (traceVideo_)
+        if (traceVideo_) {
+            ++queueTrace_.delivered;
             displayTiming_.record(now);
+        }
     }
     sink_->setVideoFrame(frame);
 }
@@ -240,6 +287,8 @@ void SimulationVideoDecode::presentLatest()
         frame.swap(pendingFrame_);
         if (!frame)
             return;
+        if (traceVideo_ && currentFrame_.isValid() && !currentFrameDelivered_)
+            ++queueTrace_.undelivered;
         lastOutput_ = pendingSince_;
     }
     currentFrame_ = QVideoFrame(std::make_unique<SimulationPixelBuffer>(std::move(*frame)));
@@ -311,6 +360,12 @@ void SimulationVideoDecode::stop()
         // now only take an empty slot or a frame produced by the next session.
         {
             QMutexLocker lock(&frameMutex_);
+            if (traceVideo_) {
+                if (pendingFrame_)
+                    ++queueTrace_.undelivered;
+                if (currentFrame_.isValid() && !currentFrameDelivered_)
+                    ++queueTrace_.undelivered;
+            }
             pendingFrame_.reset();
             decodeRate_.clear();
         }
@@ -326,6 +381,9 @@ void SimulationVideoDecode::stop()
                     emit logRecord(QStringLiteral("info"), QStringLiteral("video.decode_frame"), frame);
             }
             samples_ = {};
+            emit logRecord(QStringLiteral("info"), QStringLiteral("video.decode_queue"),
+                           QString::fromUtf8(QJsonDocument(queueTrace_.summary(last)).toJson(QJsonDocument::Compact)));
+            queueTrace_ = {};
             const auto &timing = timingAtLastInput_;
             const qint64 elapsedNs = std::chrono::duration_cast<std::chrono::nanoseconds>(timing.elapsed).count();
             const QJsonObject data{{"intervals", timing.intervals}, {"elapsedNs", elapsedNs},

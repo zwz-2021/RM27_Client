@@ -9,10 +9,22 @@ namespace rm27::video {
 
 enum class HevcStreamPhase { Idle, WaitingForPicture, Decoding };
 
+// Occupancy at the decision, including this input only if accepted.
+// Sampled under the queue lock before the consumer can take another item.
+struct HevcSubmission {
+    enum class Result { Accepted, Inactive, DecoderError, Empty, TooLarge, FrameLimit, ByteLimit };
+    Result result = Result::Inactive;
+    int pendingFrames = 0;
+    qsizetype pendingBytes = 0;
+};
+
 struct HevcStreamStatus {
     int pendingFrames = 0;
     qsizetype pendingBytes = 0;
     quint64 droppedFrames = 0;
+    // Only a failure adds discarded queued inputs to droppedFrames.
+    quint64 clearedOnError = 0;
+    quint64 clearedOnStop = 0;
     quint64 decodedFrames = 0;
     int width = 0;
     int height = 0;
@@ -33,7 +45,7 @@ public:
 
     ~HevcStreamDecoder();
     bool start(HevcFileDecoder::FrameHandler onFrame);
-    bool submit(const QByteArray &accessUnit);
+    bool submit(const QByteArray &accessUnit, HevcSubmission *observation = nullptr);
     HevcStreamStatus status() const;
     HevcStreamStatus stop(); // Final joined snapshot; subsequent status() is empty.
 

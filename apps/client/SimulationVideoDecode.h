@@ -54,6 +54,18 @@ private:
         Clock::duration elapsed{};
         Clock::duration maxGap{};
     };
+    struct QueueTrace {
+        void record(quint16 frameId, qsizetype bytes, const video::HevcSubmission &submission);
+        QJsonObject summary(const video::HevcStreamStatus &last) const;
+        qint64 accepted = 0;
+        qint64 rejected = 0;
+        int peakFrames = 0;
+        qsizetype peakBytes = 0;
+        QJsonValue firstRejection = QJsonValue::Null;
+        qint64 delivered = 0;
+        // Both the worker and the GUI can replace a picture before delivery.
+        qint64 undelivered = 0; // protected by frameMutex_ until the worker joins
+    };
     void queueFrame(video::DecodedVideoFrame frame);
     void presentLatest();
     void deliverCurrentFrame();
@@ -75,6 +87,7 @@ private:
     Clock::time_point lastInput_, lastOutput_;
     const bool traceVideo_;
     DisplayTiming displayTiming_, timingAtLastInput_;
+    QueueTrace queueTrace_;
     QString displayStatus_ = QStringLiteral("已停止");
     bool stale_ = false;
     // One replaceable worker output and at most one outstanding GUI wakeup.

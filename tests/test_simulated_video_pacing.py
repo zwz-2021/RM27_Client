@@ -1,13 +1,40 @@
 """Exact 1080p60 pacing checks without a sender, a window or sleeps."""
 import unittest
 
-from check_simulated_video_pacing import check_pacing
+from check_simulated_video_pacing import check_decode_queue, check_pacing
 
 
 def sample(intervals=55, elapsed_ns=1_000_000_000):
     return {"sentFrames": 60, "sendOver100ms": 0, "sendMaxGapMs": 20,
             "displayWhileReceiving": {"intervals": intervals, "elapsedNs": elapsed_ns,
                                       "maxGapMs": 20, "over100ms": 0}}
+
+
+class DecodeQueueTest(unittest.TestCase):
+    def setUp(self):
+        self.report = sample()
+        self.queue = {"accepted": 60, "rejected": 0, "firstRejection": None, "peakFrames": 32,
+                      "peakBytes": 4 * 1024 * 1024, "clearedOnError": 0, "clearedOnStop": 0,
+                      "decoded": 60, "delivered": 58, "undelivered": 2}
+        self.report.update(decodeQueue=self.queue, maxFrameBytes=128 * 1024)
+
+    def test_drain_can_deliver_more_pictures_than_in_timing_window(self):
+        check_decode_queue(self.report)
+
+    def test_require_lossless_input_and_consistent_output(self):
+        for key, value in (("rejected", 1), ("firstRejection", {}), ("clearedOnError", 1), ("clearedOnStop", 1),
+                           ("accepted", 59), ("decoded", 59), ("undelivered", 1), ("undelivered", True)):
+            with self.subTest(key=key), self.assertRaises(AssertionError):
+                check_decode_queue({**self.report, "decodeQueue": {**self.queue, key: value}})
+        self.queue.update(delivered=55, undelivered=5)
+        with self.assertRaises(AssertionError):
+            check_decode_queue(self.report)
+
+    def test_require_both_peaks_inside_budget(self):
+        for key, value in (("peakFrames", 0), ("peakFrames", 33), ("peakBytes", 4 * 1024 * 1024 + 1),
+                           ("peakBytes", self.report["maxFrameBytes"] - 1)):
+            with self.subTest(key=key, value=value), self.assertRaises(AssertionError):
+                check_decode_queue({**self.report, "decodeQueue": {**self.queue, key: value}})
 
 
 class DisplayPacingTest(unittest.TestCase):

@@ -26,25 +26,33 @@ bool HevcStreamDecoder::start(HevcFileDecoder::FrameHandler onFrame)
     return true;
 }
 
-bool HevcStreamDecoder::submit(const QByteArray &accessUnit)
+bool HevcStreamDecoder::submit(const QByteArray &accessUnit, HevcSubmission *observation)
 {
+    using Result = HevcSubmission::Result;
     QMutexLocker lock(&mutex_);
-    if (!accepting_) {
-        if (!stopping_ && !status_.error.isEmpty())
-            ++status_.droppedFrames;
-        return false;
-    }
-    if (accessUnit.isEmpty() || accessUnit.size() > MaxAccessUnitBytes ||
-        status_.pendingFrames >= MaxPendingFrames ||
-        accessUnit.size() > MaxPendingBytes - status_.pendingBytes) {
+    Result result = Result::Accepted;
+    if (!accepting_)
+        result = !stopping_ && !status_.error.isEmpty() ? Result::DecoderError : Result::Inactive;
+    else if (accessUnit.isEmpty())
+        result = Result::Empty;
+    else if (accessUnit.size() > MaxAccessUnitBytes)
+        result = Result::TooLarge;
+    else if (status_.pendingFrames >= MaxPendingFrames)
+        result = Result::FrameLimit;
+    else if (accessUnit.size() > MaxPendingBytes - status_.pendingBytes)
+        result = Result::ByteLimit;
+
+    if (result == Result::Accepted) {
+        queue_.push_back(accessUnit);
+        ++status_.pendingFrames;
+        status_.pendingBytes += accessUnit.size();
+        inputReady_.wakeOne();
+    } else if (result != Result::Inactive) {
         ++status_.droppedFrames;
-        return false;
     }
-    queue_.push_back(accessUnit);
-    ++status_.pendingFrames;
-    status_.pendingBytes += accessUnit.size();
-    inputReady_.wakeOne();
-    return true;
+    if (observation)
+        *observation = {result, status_.pendingFrames, status_.pendingBytes};
+    return result == Result::Accepted;
 }
 
 HevcStreamStatus HevcStreamDecoder::status() const
@@ -66,6 +74,7 @@ HevcStreamStatus HevcStreamDecoder::stop()
         QMutexLocker lock(&mutex_);
         accepting_ = false;
         stopping_ = true;
+        status_.clearedOnStop += status_.pendingFrames;
         clearQueue();
         inputReady_.wakeOne();
     }
@@ -170,6 +179,7 @@ void HevcStreamDecoder::run(const HevcFileDecoder::FrameHandler &onFrame)
         status_.diagnostic = result.diagnostic;
         if (!lastWrite.isValid() || !writeError.isEmpty()) {
             // A startup/pipe failure cannot make progress on queued data.
+            status_.clearedOnError += status_.pendingFrames;
             status_.droppedFrames += status_.pendingFrames;
             clearQueue();
             accepting_ = false;
