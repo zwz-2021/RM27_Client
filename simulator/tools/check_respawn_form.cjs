@@ -56,11 +56,12 @@ async function run() {
         await reply(0, { ok: true });
         assert.ok(await save.isDisabled(), "previous robot's ACK unlocked a newer request");
         await state(103, 2, 0);
+        assert.equal(await feedback.innerText(), "");
         await cost.fill("7");
         await reply(1, { ok: false, error: "上一局已结束" });
         await state(103, 2, 0);
         assert.equal(await cost.inputValue(), "7");
-        assert.equal(await feedback.innerText(), "");
+        assert.equal(await feedback.innerText(), "复活状态尚未保存");
 
         // The new connection can reuse the same robot and generation.
         await save.click();
@@ -87,6 +88,20 @@ async function run() {
         await reply(5, { ok: false, error: "开关被拒绝" });
         assert.match(await feedback.innerText(), /开关被拒绝/);
         assert.ok(await publishing.isChecked(), "rejected switch must show the last reported state");
+        // A switch ACK can arrive before the next periodic state update.
+        await cost.fill("9");
+        assert.equal(await feedback.innerText(), "复活状态尚未保存");
+        await publishing.uncheck();
+        await reply(6, { ok: true });
+        assert.ok(!await publishing.isChecked(), "a successful pause must immediately uncheck the switch");
+        assert.match(await feedback.innerText(), /^复活状态尚未保存.*已暂停/);
+        assert.equal(await cost.inputValue(), "9");
+        await publishing.check();
+        await reply(7, { ok: true });
+        assert.ok(await publishing.isChecked());
+        assert.match(await feedback.innerText(), /^复活状态尚未保存.*上次保存/);
+        await state(103, 2, 8);
+        assert.equal(await cost.inputValue(), "9");
         await checkMechanismForm(page);
         assert.deepEqual(errors, []);
         console.log("PASS: Edge respawn draft, identity/round switch, disconnection, delayed ACK, rejection and retry.");

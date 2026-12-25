@@ -185,11 +185,11 @@
                         <div class="control-line" v-for="field in respawnFields" :key="field.key">
                             <label :for="'respawn-' + field.key">{{ field.label }}</label>
                             <select v-if="field.boolean" :id="'respawn-' + field.key" v-model="respawnForm[field.key]"
-                                @change="respawnDirty = true" :disabled="!connected || respawnBusy || injuryFormGeneration == null">
+                                @change="editRespawnStatus" :disabled="!connected || respawnBusy || injuryFormGeneration == null">
                                 <option value="">未提供</option><option value="true">是</option><option value="false">否</option>
                             </select>
                             <input v-else :id="'respawn-' + field.key" type="text" inputmode="numeric" placeholder="未提供"
-                                v-model="respawnForm[field.key]" @input="respawnDirty = true" :disabled="!connected || respawnBusy || injuryFormGeneration == null">
+                                v-model="respawnForm[field.key]" @input="editRespawnStatus" :disabled="!connected || respawnBusy || injuryFormGeneration == null">
                         </div>
                         <div class="control-line">
                             <label for="respawn-publishing">复活状态周期发布（1 Hz）</label>

@@ -1654,6 +1654,10 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
             this.respawnRequestedPublishing = null;
             this.respawnFeedback = feedback;
         },
+        editRespawnStatus() {
+            this.respawnDirty = true;
+            this.respawnFeedback = '复活状态尚未保存';
+        },
         saveRespawnStatus() {
             const payload = { robot_id: this.statusRobotId, expected_generation: this.injuryFormGeneration };
             for (const { key, label, boolean } of this.respawnFields) {
@@ -1685,9 +1689,15 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
                     this.respawnFeedback = error ? '保存超时，请检查连接后重试' : (reply && reply.error) || '保存失败';
                     return;
                 }
-                if (command === 'set_robot_respawn_status') this.respawnDirty = false;
-                const enabled = command === 'set_robot_respawn_publishing' ? payload.enabled : this.respawnPublishing;
-                this.respawnFeedback = enabled ? '已保存，有样本时按 1 Hz 发布' : '已保存，复活状态周期发布已暂停';
+                if (command === 'set_robot_respawn_status') {
+                    this.respawnDirty = false;
+                    this.respawnFeedback = this.respawnPublishing
+                        ? '已保存，有样本时按 1 Hz 发布' : '已保存，复活状态周期发布已暂停';
+                } else {
+                    this.respawnPublishing = payload.enabled;
+                    const status = payload.enabled ? '有样本时按 1 Hz 发布上次保存的内容' : '复活状态周期发布已暂停';
+                    this.respawnFeedback = this.respawnDirty ? '复活状态尚未保存，' + status : status;
+                }
             });
         },
         sendRobotInjuryStat() {
