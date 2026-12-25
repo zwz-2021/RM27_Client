@@ -3,12 +3,16 @@
 [CmdletBinding()]
 param(
     [ValidateSet('Debug', 'Release')][string]$Configuration = 'Debug',
-    [string]$LogDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'logs')
+    [string]$LogDirectory
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 . (Join-Path $PSScriptRoot 'qt_window_helpers.ps1')
 
+# Windows PowerShell 5.1 can bind defaults before $PSScriptRoot is available.
+if (-not $PSBoundParameters.ContainsKey('LogDirectory')) {
+    $LogDirectory = Join-Path (Split-Path -Parent $PSScriptRoot) 'logs'
+}
 $token = [Guid]::NewGuid().ToString('N')
 $evidence = (New-Item -ItemType Directory -Path (Join-Path $LogDirectory "check-qt-window-ownership-$token")).FullName
 $testTitle = "RM27 preview $token"
