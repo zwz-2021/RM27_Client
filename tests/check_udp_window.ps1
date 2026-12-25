@@ -174,7 +174,7 @@ namespace RM27 {
                     }
                 }
             }
-            { $_ -in @('capturePreview', 'captureDiagnostics', 'captureDecodeRate', 'captureRune', 'capturePerformance', 'captureDynamic', 'captureHeavy', 'captureDart', 'captureCommander') } {
+            { $_ -in @('capturePreview', 'captureDiagnostics', 'captureDecodeRate', 'captureRune', 'capturePerformance', 'captureRespawn', 'captureDynamic', 'captureHeavy', 'captureDart', 'captureCommander') } {
                 if (-not (Get-Command Save-PreviewCapture -ErrorAction SilentlyContinue)) {
                     . (Join-Path $PSScriptRoot 'capture_qt_preview.ps1')
                 }
@@ -190,6 +190,10 @@ namespace RM27 {
                     . (Join-Path $PSScriptRoot 'capture_readout_panel.ps1')
                     $fields = @('performanceFreshness', 'performanceChassis', 'performanceShooter')
                     $capture = Save-ReadoutPanelCapture (Join-Path $directory 'performance.png') 'performancePanel' $fields
+                } elseif ($action -eq 'captureRespawn') {
+                    . (Join-Path $PSScriptRoot 'capture_readout_panel.ps1')
+                    $fields = @('respawnStatus', 'respawnSummary', 'respawnLife')
+                    $capture = Save-ReadoutPanelCapture (Join-Path $directory 'respawn.png') 'respawnPanel' $fields
                 } elseif ($action -eq 'captureRune') {
                     . (Join-Path $PSScriptRoot 'capture_readout_panel.ps1')
                     $fields = @('runeFreshness', 'runeStatus', 'runeArms', 'runeAverage')

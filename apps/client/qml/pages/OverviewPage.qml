@@ -324,8 +324,9 @@ ScrollView {
     }
 
     Frame {
+      objectName: "respawnPanel"
       Layout.fillWidth: true
-      visible: !root.viewModel.preview && root.viewModel.infantrySeat
+      visible: !root.viewModel.preview && (root.viewModel.infantrySeat || root.viewModel.heavySeat)
       padding: 20
       ColumnLayout {
         anchors.fill: parent

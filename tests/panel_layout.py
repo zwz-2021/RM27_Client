@@ -13,7 +13,7 @@ def inside(child, parent):
     return child[0] >= parent[0] and child[1] >= parent[1] and child[2] <= parent[2] and child[3] <= parent[3]
 
 
-def check_panel_capture(shape, name, robot, current, expected, *, panel, surface):
+def check_panel_capture(shape, name, robot, current, expected, *, panel, surface, seat="步兵"):
     """Check the same live readout before and during a whole-window screenshot."""
     def edges(rect):
         x, y, width, height = rect
@@ -22,7 +22,7 @@ def check_panel_capture(shape, name, robot, current, expected, *, panel, surface
 
     bounds = shape["bounds"]
     page, card = edges(bounds["overviewPage"]), edges(bounds[panel])
-    require(shape["identity"] == f"ID {robot} · 步兵" and shape["round"] == f"局号 {current} / 3",
+    require(shape["identity"] == f"ID {robot} · {seat}" and shape["round"] == f"局号 {current} / 3",
             f"{name}: wrong seat or round at capture: {shape}")
     require(shape["text"] == expected, f"{name}: readout changed before capture: {shape}, expected {expected}")
     require(inside(page, (0, 0, shape["width"], shape["height"])) and inside(card, page)
