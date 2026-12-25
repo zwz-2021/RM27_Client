@@ -26,6 +26,7 @@ from simulator.server.app import create_app
 from simulator.server.main import build_parser
 from simulator.tools.smoke_test import check_stopped
 from simulator.tools.video_loss_demo import dependent_frames, make_clip, send_clip, send_incomplete, send_loss_series
+from video_recovery_timing import RecoverySender, RecoveryWindow, save_recovery
 
 
 @asynccontextmanager
@@ -310,6 +311,26 @@ async def check_single_output_frame(window, sender, port, frame, frame_id, packe
             "silentTabSwitches": tab_switches}
 
 
+async def check_blue_recovery(window, set_health, captures, timing):
+    await window.observe("new clip playing in the same session", videoPreviewStatus="^正在播放$")
+    # The clip is finite. Check all overview values together before spending any
+    # of its remaining time switching pages to measure the three output rates.
+    timing["commandAt"] = time.monotonic()
+    await set_health(323)
+    timing["commandOkAt"] = time.monotonic()
+    await window.observe("third MQTT value during recovery", videoPreviewStatus="^正在播放$",
+                         healthValue="^323$", connectionValue="^订阅就绪$")
+    timing["observedAt"] = time.monotonic()
+    captures.append(await expect_pixels(window, "recovered-blue", [[BLUE] * 4]))
+    await window.action("diagnosticsTab")
+    rates = await window.observe("complete blue recording resumes real decoder output",
+                                 udpFrameRateLabel=r"^最近 1 秒完整组帧：[1-9]\d* 帧/秒$",
+                                 videoPresentationRateLabel=r"^最近 1 秒控件交付：[1-9]\d* 帧/秒$",
+                                 videoDecodeRateLabel=r"^最近 1 秒解码输出：[1-9]\d* 帧/秒$")
+    await window.action("overviewTab")
+    return rates
+
+
 async def verify(configuration, evidence, scenario):
     red, blue = make_clip("red"), make_clip("blue")
     loops = 4 if scenario == "missing-start" else 5
@@ -319,15 +340,18 @@ async def verify(configuration, evidence, scenario):
     broker = Broker({
         "listeners": {"default": {"type": "tcp", "bind": "127.0.0.1:0"}},
         "plugins": {"amqtt.plugins.authentication.AnonymousAuthPlugin": {"allow_anonymous": True},
-                    "check_mqtt_receive.RecoveryPacketLog": {}},
+                    "live_delivery.DeliveryTrace": {}},
     })
     title = "RM27 simulated fragment loss " + uuid.uuid4().hex
     captures = []
+    timing = dict(clock="time.monotonic seconds", commandAt=None, commandOkAt=None, observedAt=None)
+    packets = []
     async with AsyncExitStack() as services:
+        services.callback(lambda: save_recovery(evidence, timing, packets))
         await broker.start()
         services.push_async_callback(broker.shutdown)
         mqtt_port = broker._servers["default"].instance.sockets[0].getsockname()[1]
-        packets = broker.plugins_manager.get_plugin("RecoveryPacketLog").packets
+        packets = broker.plugins_manager.get_plugin("DeliveryTrace").packets
         web_port, set_health = await services.enter_async_context(simulator_console(mqtt_port))
         config = evidence / "infantry.json"
         json_file(config, {"mode": "simulation", "seat": "infantry",
@@ -371,23 +395,15 @@ async def verify(configuration, evidence, scenario):
                     assembled_before_restart += len(plain)
                     recovery = plain + recovery  # No idle drain between the dependent prefix and the keyframe.
                 next_id = assembled_before_restart + fault["damagedFrames"]
-                async with sending(send_clip, sender, port, next_id, recovery) as restored:
+                recorded = RecoverySender(sender, next_id + len(plain), timing)
+                preview = RecoveryWindow(window, timing)
+                async with sending(send_clip, recorded, port, next_id, recovery) as restored:
                     if plain:
-                        capture, retry_queue = await expect_waiting(window, "retry replaces old failure with waiting",
-                                                                    "waiting-again-red", red_count)
+                        capture, retry_queue = await expect_waiting(
+                            preview, "retry replaces old failure with waiting", "waiting-again-red", red_count)
                         captures.append(capture)
                         fault["waitingQueueSamples"]["retry"] = retry_queue
-                    await window.observe("new clip playing in the same session", videoPreviewStatus="^正在播放$")
-                    await window.action("diagnosticsTab")
-                    recovered_rate = await window.observe("complete blue recording resumes real decoder output",
-                                                          udpFrameRateLabel=r"^最近 1 秒完整组帧：[1-9]\d* 帧/秒$",
-                                                          videoPresentationRateLabel=r"^最近 1 秒控件交付：[1-9]\d* 帧/秒$",
-                                                          videoDecodeRateLabel=r"^最近 1 秒解码输出：[1-9]\d* 帧/秒$")
-                    await window.action("overviewTab")
-                    await set_health(323)
-                    await window.observe("third MQTT value during recovery", videoPreviewStatus="^正在播放$",
-                                         healthValue="^323$", connectionValue="^订阅就绪$")
-                    captures.append(await expect_pixels(window, "recovered-blue", [[BLUE] * 4]))
+                    recovered_rate = await check_blue_recovery(preview, set_health, captures, timing)
                 total_packets = pre_recovery_packets + restored.result()
                 assembled = assembled_before_restart + len(recovery)
                 decoded = red_count + blue_count
@@ -407,7 +423,10 @@ async def verify(configuration, evidence, scenario):
                                  videoDecodeRateLabel="^最近 1 秒解码输出：—$")
 
     client_packets = [row for row in packets if row["clientId"] == "3"]
-    json_file(evidence / "broker-client-packets.json", client_packets)
+    require(timing["delivery"] and timing["delivery"]["ackAt"] is not None,
+            "Missing unambiguous MQTT receipt for first HP 323; see recovery-timing.json")
+    require(timing["firstBlueAt"] is not None and timing["lastBlueId"] == (next_id + len(recovery) - 1) % 65536,
+            "Missing blue clip send observations")
     topics = [tuple(pair) for row in client_packets if row["kind"] == "subscribe" for pair in row["topics"]]
     require(sum(row["kind"] == "connect" for row in client_packets) == 1
             and sorted(topics) == sorted((topic, 1) for topic in INFANTRY_TOPICS), "Expected one Qt connection with all subscriptions")
