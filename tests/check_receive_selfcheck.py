@@ -24,6 +24,7 @@ from check_robot_module_status import FIELDS, INFANTRY, console_service, literal
 from check_simulated_video_display import BLUE, EMPTY, RED, expect_pixels
 from check_simulated_video_loss import sending
 from check_udp_receive import exclusive_udp, open_window
+from live_udp import live_udp_port
 from simulator.tools.video_loss_demo import dependent_frames, make_clip, send_clip
 
 
@@ -56,8 +57,9 @@ async def verify(configuration, evidence, window_width):
         services.push_async_callback(broker.shutdown)
         mqtt_port = broker._servers['default'].instance.sockets[0].getsockname()[1]
         packets = broker.plugins_manager.get_plugin('RecoveryPacketLog').packets
-        blocker = services.enter_context(exclusive_udp(0))
-        udp_port = blocker.getsockname()[1]
+        # Releasing the intentional conflict must not give the port to another check.
+        udp_port = services.enter_context(live_udp_port())
+        blocker = services.enter_context(exclusive_udp(udp_port))
         title = 'RM27 receive self-check ' + uuid.uuid4().hex
         config = evidence / 'infantry.json'
         json_file(config, {'mode': 'simulation', 'seat': 'infantry',
@@ -145,19 +147,23 @@ async def verify(configuration, evidence, window_width):
             await check('matching identity allows fresh module readiness',
                 selfcheck_identity='就绪', selfcheck_modules='就绪')
 
-            with exclusive_udp(0) as sender:
+            with live_udp_port() as sender_port, exclusive_udp(sender_port) as sender:
+                source = rf'来源 127\.0\.0\.1:{sender_port}\b'
                 async with sending(incomplete_packets, sender, udp_port):
                     await check('valid incomplete packets do not imply complete frames',
+                        udpHeaderLabel=source,
                         selfcheck_udp='就绪', selfcheck_assembly='未收到.*尚无完整帧',
                         selfcheck_decode='未收到')
                 # Complete encoded frames without parameter sets/IDR isolate the decoder layer.
                 async with sending(send_clip, sender, udp_port, 0, ordinary, 5):
                     await check('valid packets and complete frames do not imply decodable video',
+                        udpLastFrameLabel=source,
                         selfcheck_udp='就绪', selfcheck_assembly='就绪', selfcheck_decode='未收到.*可解码起点')
                     await capture('selfcheck-waiting-decodable-frame')
                 first_id = len(ordinary) * 5
                 async with sending(send_clip, sender, udp_port, first_id, red, 7):
                     await check('new parameter sets and keyframe recover the complete local chain',
+                        udpLastFrameLabel=source,
                         selfcheck_udp='就绪', selfcheck_assembly='就绪', selfcheck_decode='就绪',
                         selfcheck_modules='就绪',
                         selfCheckSummary='就绪 15 项 · 待处理 0 项 · 不适用 2 项 · 未验证 5 项.*不代表比赛合格')
@@ -179,6 +185,7 @@ async def verify(configuration, evidence, window_width):
                     captures.append(await expect_pixels(window, 'selfcheck-blue', [[BLUE] * 4]))
                     await window.action('diagnosticsTab')
                     await check('all local receive layers recover with fresh blue frames',
+                        udpLastFrameLabel=source,
                         selfcheck_udp='就绪', selfcheck_assembly='就绪', selfcheck_decode='就绪')
                     await window.action('overviewTab')
                     await window.action('stopButton')
@@ -202,8 +209,6 @@ async def verify(configuration, evidence, window_width):
                     selfcheck_assembly='未收到', selfcheck_decode='未收到')
                 await command('set_robot_module_publishing', enabled=True)
                 await check('new module sample accepted after reopen', selfcheck_modules='就绪')
-        with exclusive_udp(udp_port):
-            pass
 
     json_file(evidence / 'broker-packets.json', packets)
     clients = [row for row in packets if row.get('clientId') == '3']
@@ -213,6 +218,7 @@ async def verify(configuration, evidence, window_width):
     require(not any(row['kind'] == 'client-publish' for row in clients), 'Read-only client published business data')
     return {'checks': observations, 'captures': captures, 'connections': connections,
             'clientBusinessPublishes': 0, 'moduleWireOracle': 'literal field tags from communication PDF63-64',
+            'releasedUdpPort': udp_port, 'releasedSenderPort': sender_port,
             'resourcesClosed': True, 'scope': 'local simulator/AMQTT and normal Qt; official hardware not verified'}
 
 

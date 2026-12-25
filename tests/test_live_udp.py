@@ -70,6 +70,30 @@ class LiveUdpTest(unittest.TestCase):
             with only(port), live_udp.live_udp_port() as reused:
                 self.assertEqual(reused, port)
 
+    def test_selfcheck_claims_its_blocker_and_releases_on_launch_failure(self):
+        import check_receive_selfcheck as selfcheck
+
+        def fail_with_conflict(config, title, configuration):
+            port = json.loads(config.read_bytes())["video"]["port"]
+            # The conflict is intentional, but a competing check must not even probe it.
+            with self.assertRaises(OSError), exclusive_udp(port):
+                self.fail("self-check lost its initial bind conflict")
+            with only(port), patch.object(live_udp, "exclusive_udp", wraps=exclusive_udp) as probe:
+                with self.assertRaises(OSError), live_udp.live_udp_port():
+                    self.fail("competing check selected the blocked port")
+                probe.assert_not_called()
+            raise RuntimeError("window launch failed")
+
+        with TemporaryDirectory() as directory, patch.object(selfcheck, "make_clip"), \
+                patch.object(selfcheck, "dependent_frames"), \
+                patch.object(selfcheck, "open_window", side_effect=fail_with_conflict):
+            evidence = Path(directory)
+            with self.assertRaisesRegex(RuntimeError, "window launch failed"):
+                asyncio.run(selfcheck.verify("Release", evidence, 820))
+            port = json.loads((evidence / "infantry.json").read_bytes())["video"]["port"]
+            with only(port), live_udp.live_udp_port() as reused:
+                self.assertEqual(reused, port)
+
     def test_competing_process_before_qt_bind_and_during_shutdown(self):
         with ExitStack() as services:
             port = services.enter_context(live_udp.live_udp_port())
