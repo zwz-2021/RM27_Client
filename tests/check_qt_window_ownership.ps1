@@ -107,11 +107,38 @@ $innerLog = Join-Path $evidence 'inner'
 $report.outerClosed = Invoke-ProductWindow $preview $testTitle $Configuration $outerLog {
     param($client)
     $report.outer = Get-PreviewIdentity
+    $outerHandle = Get-ProductWindowHandle
+    $outerProcess = $client
     $report.innerClosed = Invoke-ProductWindow $preview $testTitle $Configuration $innerLog {
         param($client)
         $report.inner = Get-PreviewIdentity
         if ($report.outer.productPid -eq $client.Id -or $report.outer.launcherPid -eq $report.inner.launcherPid) {
             throw 'Second launch selected the first preview'
+        }
+        # Neither title nor GUI thread focus can distinguish two private previews.
+        $inner = [RM27.ProductWindows]::Focus((Get-ProductWindowHandle), $client.Id)
+        $outer = [RM27.ProductWindows]::Focus($outerHandle, $outerProcess.Id)
+        $report.previews = @{ inner = $inner; outer = $outer }
+        if ($inner.target -and $outer.target) { throw 'Two F6 targets' }
+        & {
+            $rejected = $innerLog
+            if (-not $outer.target) {
+                $client = $outerProcess
+                $productHandle = $outerHandle
+                $rejected = $outerLog
+            }
+            try {
+                Invoke-ActionShortcut $rejected
+                throw 'F6 accepted on a non-target preview'
+            } catch {
+                if ($_.Exception.Message -ne 'F6 target is not the focused window') { throw }
+            }
+            $trace = Get-Content -LiteralPath (Join-Path $rejected 'shortcut.jsonl') -Encoding UTF8 | ConvertFrom-Json
+            if ($trace.productPid -ne $client.Id -or $trace.hwnd -ne $productHandle.ToInt64() -or
+                $trace.initial.target -or $trace.keyDown -or $trace.keyUp -or $trace.beforeKey) {
+                throw 'Unexpected F6 dispatch on non-target preview'
+            }
+            $report.rejectedPid = $trace.productPid
         }
         Invoke-Control 'stopButton'
         Assert-PreviewState $false

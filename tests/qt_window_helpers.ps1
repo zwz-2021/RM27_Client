@@ -46,6 +46,50 @@ function Invoke-Control([string]$Name) {
     $element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
+function Get-ShortcutState([hashtable]$Controls) {
+    $button = $Controls['competitionActionButton']
+    $feedback = $Controls['actionFeedbackLabel']
+    $text = if ($feedback) { $feedback.Current.Name } else { '' }
+    $focused = $button -and $button.Current.HasKeyboardFocus
+    $window = [RM27.ProductWindows]::Focus((Get-ProductWindowHandle), $client.Id)
+    $state = @{} + $window
+    $state.buttonFocus = $focused
+    $state.feedback = $text
+    $state.ticks = [Diagnostics.Stopwatch]::GetTimestamp()
+    return $state
+}
+
+function Invoke-ActionShortcut([string]$Directory) {
+    $target = Get-ProductWindowHandle
+    $trace = @{ productPid = $client.Id; hwnd = $target.ToInt64(); keyDown = $false; keyUp = $false
+                frequency = [Diagnostics.Stopwatch]::Frequency }
+    try {
+        $controls = Get-Controls
+        $trace.initial = Get-ShortcutState $controls
+        if (-not $trace.initial.target) { throw 'F6 target is not the focused window' }
+        if ($trace.initial.feedback) { throw 'Old feedback before F6' }
+        $button = $controls['competitionActionButton']
+        if (-not $button -or -not $button.Current.IsEnabled) { throw 'F6 button unavailable' }
+        if (-not $trace.initial.buttonFocus) { $button.SetFocus() }
+        $trace.beforeKey = Get-ShortcutState (Get-Controls)
+        $at = $trace.beforeKey
+        if (-not $at.target -or -not $at.buttonFocus -or $at.feedback) {
+            throw 'F6 requires a focused action button and cleared feedback'
+        }
+        [RM27.ProductWindows]::SendF6($target, $client.Id, $true)
+        $trace.keyDown = $true
+        [RM27.ProductWindows]::SendF6($target, $client.Id, $false)
+        $trace.keyUp = $true
+        $trace.afterKey = Get-ShortcutState (Get-Controls)
+    } catch {
+        $trace.error = $_.Exception.Message
+        throw
+    } finally {
+        $line = ConvertTo-Json $trace -Depth 4 -Compress
+        [IO.File]::AppendAllText((Join-Path $Directory 'shortcut.jsonl'), $line + [Environment]::NewLine)
+    }
+}
+
 function Invoke-ProductWindow([string]$ConfigFile, [string]$WindowTitle, [string]$Configuration,
                               [string]$LogDirectory, [scriptblock]$Exercise, [switch]$TraceSimulatedVideo) {
     $entry = Join-Path (Split-Path -Parent $PSScriptRoot) 'scripts/run.ps1'

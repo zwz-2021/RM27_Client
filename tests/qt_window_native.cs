@@ -92,6 +92,74 @@ namespace RM27 {
             return GetWindowThreadProcessId(hwnd, out owner) != 0 && owner == pid;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct GuiThreadInfo {
+            public int Size, Flags;
+            public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+            public int Left, Top, Right, Bottom;
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr w, IntPtr l,
+                                                        uint flags, uint timeout, out UIntPtr result);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr GetThreadDesktop(uint thread);
+        [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool GetUserObjectInformation(IntPtr desktop, int index, out int value,
+                                                            int length, out int required);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetWindowLong(IntPtr hwnd, int index);
+
+        private static bool OnlyTarget(IntPtr target) {
+            bool found = false;
+            bool complete = EnumWindows(delegate(IntPtr hwnd, IntPtr state) {
+                if (hwnd == target) found = IsWindowVisible(hwnd);
+                else if (IsWindowVisible(hwnd) &&
+                         (GetWindowLong(hwnd, -20 /* GWL_EXSTYLE */) & 0x08000000 /* WS_EX_NOACTIVATE */) == 0)
+                    return false;
+                return true;
+            }, IntPtr.Zero);
+            return complete && found;
+        }
+
+        public static Dictionary<string, bool> Focus(IntPtr hwnd, int pid) {
+            int owner;
+            uint thread = GetWindowThreadProcessId(hwnd, out owner);
+            if (thread == 0 || owner != pid) throw new InvalidOperationException("Wrong shortcut window");
+            var info = new GuiThreadInfo { Size = Marshal.SizeOf(typeof(GuiThreadInfo)) };
+            if (!GetGUIThreadInfo(thread, ref info)) throw new Win32Exception();
+            int input, required;
+            if (!GetUserObjectInformation(GetThreadDesktop(thread), 6 /* UOI_IO */, out input, 4, out required))
+                throw new Win32Exception();
+            IntPtr front = GetForegroundWindow();
+            // Private desktops can have no system foreground window. Thread focus
+            // alone is ambiguous: two separate Qt threads can each report focus.
+            bool isolated = input == 0 && front == IntPtr.Zero && OnlyTarget(hwnd);
+            return new Dictionary<string, bool> {
+                { "foreground", front == hwnd }, { "hasForeground", front != IntPtr.Zero },
+                { "inputDesktop", input != 0 }, { "isolated", isolated },
+                { "active", info.Active == hwnd }, { "focus", info.Focus == hwnd },
+                { "target", (front == hwnd || isolated) && info.Active == hwnd && info.Focus == hwnd }
+            };
+        }
+
+        public static void SendF6(IntPtr hwnd, int pid, bool down) {
+            // Recheck immediately before keydown. Always release on the same owned HWND.
+            if (down) {
+                if (!Focus(hwnd, pid)["target"])
+                    throw new InvalidOperationException("Lost shortcut focus before keydown");
+            } else if (!OwnedBy(hwnd, pid)) throw new InvalidOperationException("Lost shortcut window");
+            UIntPtr result;
+            if (SendMessageTimeout(hwnd, down ? 0x100u : 0x101u, (IntPtr)0x75, IntPtr.Zero,
+                                   0x22 /* ABORTIFHUNG | ERRORONEXIT */, 2000, out result) == IntPtr.Zero)
+                throw new Win32Exception();
+        }
+
         // For cleanup only, an empty title selects a named top-level
         // window of the same child even if the configuration was rejected.
         public static IntPtr Find(int pid, string title) {

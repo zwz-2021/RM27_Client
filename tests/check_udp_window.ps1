@@ -141,22 +141,7 @@ $closed = Invoke-ProductWindow $ConfigFile $WindowTitle $Configuration $director
     while ($null -ne ($action = [Console]::ReadLine())) {
         switch ($action) {
             'actionShortcut' {
-                # Target this test's Qt window only. Never send keys to the foreground application.
-                if (-not ('RM27.WorkbenchKeys' -as [type])) {
-                    Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-namespace RM27 {
-    public static class WorkbenchKeys {
-        [DllImport("user32.dll")]
-        public static extern IntPtr SendMessage(IntPtr window, int message, IntPtr key, IntPtr data);
-    }
-}
-"@
-                }
-                (Get-Controls)['competitionActionButton'].SetFocus()
-                [void][RM27.WorkbenchKeys]::SendMessage((Get-ProductWindowHandle), 0x100, [IntPtr]0x75, [IntPtr]0)
-                [void][RM27.WorkbenchKeys]::SendMessage((Get-ProductWindowHandle), 0x101, [IntPtr]0x75, [IntPtr]0)
+                Invoke-ActionShortcut $directory
                 [Console]::WriteLine('{"invoked":true}')
             }
             { $_ -in @('snapshot', 'runeSnapshot', 'performanceSnapshot', 'sentrySnapshot', 'techCoreSnapshot', 'dartSnapshot', 'sentryResultSnapshot') } {

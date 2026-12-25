@@ -60,16 +60,26 @@ async def open_window(config, title, configuration, *, trace_video=False):
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors,
             creationflags=subprocess.CREATE_NO_WINDOW)
         window = Window(process, config.parent)
+        failure = None
         try:
             require((await window.reply()).get("ready"), "Window driver did not open")
             yield window
+        except BaseException as error:
+            failure = error
+            raise
         finally:
-            process.stdin.close()
-            exit_code = await asyncio.wait_for(process.wait(), 20)
-        require(exit_code == 0, "Window failed to close; see window-driver.log")
-        receipt = await window.reply()
-        require(receipt["observation"] == "closed", "Missing normal window shutdown")
-        (config.parent / "closed.json").write_text(json.dumps(receipt), encoding="utf-8")
+            # Keep the receipt after a failed observation. Preserve the original error.
+            try:
+                process.stdin.close()
+                exit_code = await asyncio.wait_for(process.wait(), 20)
+                require(exit_code == 0, f"Window driver exited with code {exit_code}. See window-driver.log")
+                receipt = await window.reply()
+                require(receipt["observation"] == "closed", "Missing normal window shutdown")
+                (config.parent / "closed.json").write_text(json.dumps(receipt), encoding="utf-8")
+            except Exception as shutdown:
+                if failure is None:
+                    raise
+                failure.add_note(f"Driver cleanup raised {shutdown!r}")
 
 
 def exclusive_udp(port):
