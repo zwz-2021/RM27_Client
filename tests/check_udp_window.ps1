@@ -101,7 +101,7 @@ function Write-WindowSnapshot {
     }
     foreach ($id in $controls.Keys) {
         if ($id -like 'module_*' -or $id -like 'selfcheck_*' -or
-            $id -in @('moduleStatus', 'moduleSummary', 'diagnosticLabel', 'selfCheckSummary',
+            $id -in @('moduleStatus', 'moduleSummary', 'diagnosticLabel', 'recentDiagnostic', 'selfCheckSummary',
                       'injuryStatus', 'injurySummary', 'respawnStatus', 'respawnSummary', 'respawnLife',
                       'mechanismStatus', 'mechanismSummary', 'outpostEventStatus', 'outpostEventSummary',
                       'destroyedOutpostEventStatus', 'destroyedOutpostEventSummary',

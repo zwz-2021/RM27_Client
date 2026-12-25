@@ -1,4 +1,5 @@
 #include "ClientViewModel.h"
+#include "domain/PositionAccess.h"
 
 namespace rm27::presentation {
 namespace {
@@ -10,6 +11,7 @@ constexpr qint64 VideoFreshnessMs = 1000;
 QString stateLabel(const QString &state)
 {
     if (state == "ready") return QStringLiteral("就绪");
+    if (state == "reported") return QStringLiteral("已收到");
     if (state == "stale") return QStringLiteral("过期");
     if (state == "error") return QStringLiteral("异常");
     if (state == "not_applicable") return QStringLiteral("不适用");
@@ -44,23 +46,27 @@ void ClientViewModel::refreshSelfCheck()
 
 QString ClientViewModel::selfCheckSummary() const
 {
-    if (selfCheckRows_.isEmpty()) return QStringLiteral("当前席位不在步兵本机接收自检范围。");
-    int ready = 0, attention = 0, unverified = 0, inapplicable = 0;
+    if (selfCheckRows_.isEmpty()) return QStringLiteral("当前席位不在本机接收自检范围。");
+    int ready = 0, attention = 0, unverified = 0, inapplicable = 0, reported = 0;
     for (const auto &row : selfCheckRows_) {
         const auto state = row.toMap().value("state").toString();
         if (state == "ready") ++ready;
+        else if (state == "reported") ++reported;
         else if (state == "unverified") ++unverified;
         else if (state == "not_applicable") ++inapplicable;
         else ++attention;
     }
-    return QStringLiteral("就绪 %1 项 · 待处理 %2 项 · 不适用 %3 项 · 未验证 %4 项。仅反映本机接收状态，不代表比赛合格。")
+    auto summary = QStringLiteral("就绪 %1 项 · 待处理 %2 项 · 不适用 %3 项 · 未验证 %4 项")
         .arg(ready).arg(attention).arg(inapplicable).arg(unverified);
+    if (reported) summary += QStringLiteral(" · 已收到权限值 %1 项").arg(reported);
+    return summary + QStringLiteral("。仅反映本机接收状态，不代表比赛合格。");
 }
 
 QVariantList ClientViewModel::buildSelfCheckRows() const
 {
     QVariantList rows;
-    if (!infantrySeat() || preview() || !mode_) return rows;
+    if (!mode_ || preview()) return rows;
+    if (!infantrySeat() && !domain::isHeavySeat(session_.seat(), session_.robotId())) return rows;
     const auto add = [&](const QString &id, const QString &label, const QString &state, const QString &reason) {
         rows.append(item(id, label, state, reason));
     };
@@ -100,10 +106,11 @@ QVariantList ClientViewModel::buildSelfCheckRows() const
     add("identity", QStringLiteral("机器人身份"), identityState, identityReason);
 
     QVariantList moduleChecks;
-    int moduleReady = 0, moduleMissing = 0, moduleErrors = 0;
+    int moduleReceived = 0, moduleMissing = 0, moduleErrors = 0;
     for (const auto &entry : moduleRows()) {
         const auto module = entry.toMap();
         const auto original = module.value("state").toString();
+        const bool permission = module.value("field").toString() == "modular_42mm";
         QString state, reason;
         if (!matching) {
             state = identityState;
@@ -113,19 +120,23 @@ QVariantList ClientViewModel::buildSelfCheckRows() const
             reason = QStringLiteral("本机器人角色不适用，不计作模块故障。");
         } else if (original == "stale") {
             state = QStringLiteral("stale");
-            reason = QStringLiteral("模块报文超过本机 3 秒时效，旧值不能证明当前在线。");
+            reason = permission ? QStringLiteral("上次权限值已超过 3 秒，等待新报文。")
+                                : QStringLiteral("模块报文超过本机 3 秒时效，旧值不能证明当前在线。");
         } else if (original == "missing") {
             state = QStringLiteral("missing");
-            reason = QStringLiteral("本会话尚未提供该字段，不能按在线处理。");
+            reason = permission ? QStringLiteral("尚未收到权限值，无法判断是否有安装权限。")
+                                : QStringLiteral("本会话尚未提供该字段，不能按在线处理。");
             ++moduleMissing;
         } else if (original == "online") {
             state = QStringLiteral("ready");
-            reason = QStringLiteral("新鲜报文为在线（1）；硬件安装另需现场核验。");
-            ++moduleReady;
+            reason = heavySeat() ? module.value("text").toString()
+                                 : QStringLiteral("新鲜报文为在线（1）；硬件安装另需现场核验。");
+            ++moduleReceived;
         } else if (original == "permission_granted" || original == "permission_denied") {
-            state = QStringLiteral("ready");
-            reason = module.value("text").toString() + QStringLiteral("；仅确认已收到权限值，不代表安装成功。");
-            ++moduleReady;
+            // Receipt of a permission value (including zero) is neither module health nor installation.
+            state = QStringLiteral("reported");
+            reason = module.value("text").toString() + QStringLiteral("，实际安装结果需另行确认。");
+            ++moduleReceived;
         } else {
             state = QStringLiteral("error");
             reason = module.value("text").toString() + QStringLiteral("，请核查对应模块。");
@@ -146,13 +157,35 @@ QVariantList ClientViewModel::buildSelfCheckRows() const
         modulesReason = QStringLiteral("%1 个适用模块离线或安装不规范，具体原因见下方逐项结果。").arg(moduleErrors);
     } else if (moduleMissing) {
         modulesState = QStringLiteral("missing");
-        modulesReason = QStringLiteral("%1 个适用字段未收到；未提供不代表在线。").arg(moduleMissing);
+        modulesReason = heavySeat()
+            ? QStringLiteral("%1 个适用字段未收到，等待新报文补齐。").arg(moduleMissing)
+            : QStringLiteral("%1 个适用字段未收到；未提供不代表在线。").arg(moduleMissing);
     } else {
         modulesState = QStringLiteral("ready");
-        modulesReason = QStringLiteral("%1 个适用字段已有新鲜状态；不适用项未计作故障。").arg(moduleReady);
+        modulesReason = QStringLiteral("%1 个适用字段已有新鲜状态；不适用项未计作故障。").arg(moduleReceived);
     }
     add("modules", QStringLiteral("模块接收"), modulesState, modulesReason);
 
+    if (infantrySeat()) appendInfantryVideoChecks(rows);
+    rows.append(moduleChecks);
+    add("controller", QStringLiteral("真实控制源"), "unverified",
+        heavySeat() ? QStringLiteral("重装席尚未接入外部控制器，未验证上行与机器人响应。")
+                    : QStringLiteral("步兵由官方端控制，本机只读；未检测真实控制器或机器人动作。"));
+    add("authorization", QStringLiteral("官方席位授权"), "unverified",
+        QStringLiteral("本地配置和 MQTT 订阅成功不能证明官方身份、席位或图源授权。"));
+    add("physical_installation", QStringLiteral("硬件安装"), "unverified",
+        QStringLiteral("软件仅展示模块报文；真实安装、线缆及设备状态须现场核查。"));
+    add("official_video", QStringLiteral("真实图源"), "unverified",
+        heavySeat() ? QStringLiteral("本席尚未接入视频收包、组帧和解码。图传模块在线不能证明有画面。")
+                    : QStringLiteral("本机模拟画面不能代替官方图传、机器人视角和目标显示屏验证。"));
+    add("field_conditions", QStringLiteral("现场条件"), "unverified",
+        QStringLiteral("设备清单、电源、布线、控制源及演练安全须按现场清单人工核验。"));
+    return rows;
+}
+
+void ClientViewModel::appendInfantryVideoChecks(QVariantList &rows) const
+{
+    const bool running = session_.active();
     QString udpState, udpReason;
     if (!running) {
         udpState = QStringLiteral("stopped"); udpReason = QStringLiteral("数据源未运行。");
@@ -171,7 +204,7 @@ QVariantList ClientViewModel::buildSelfCheckRows() const
     } else {
         udpState = QStringLiteral("ready"); udpReason = QStringLiteral("最近 1 秒收到有效视频包；不代表已组成或解码画面。");
     }
-    add("udp", QStringLiteral("UDP 有效收包"), udpState, udpReason);
+    rows.append(item("udp", QStringLiteral("UDP 有效收包"), udpState, udpReason));
 
     const bool simulation = mode_ == domain::RunMode::Simulation;
     QString assemblyState, assemblyReason;
@@ -192,7 +225,7 @@ QVariantList ClientViewModel::buildSelfCheckRows() const
         assemblyState = QStringLiteral("ready");
         assemblyReason = QStringLiteral("最近 1 秒组出本机模拟完整帧；不代表已成功解码。");
     }
-    add("assembly", QStringLiteral("完整组帧"), assemblyState, assemblyReason);
+    rows.append(item("assembly", QStringLiteral("完整组帧"), assemblyState, assemblyReason));
 
     QString decodeState, decodeReason;
     if (!simulation) {
@@ -225,19 +258,7 @@ QVariantList ClientViewModel::buildSelfCheckRows() const
             break;
         }
     }
-    add("decode", QStringLiteral("像素解码"), decodeState, decodeReason);
-    rows.append(moduleChecks);
-    add("controller", QStringLiteral("真实控制源"), "unverified",
-        QStringLiteral("步兵由官方端控制，本机只读；未检测真实控制器或机器人动作。"));
-    add("authorization", QStringLiteral("官方席位授权"), "unverified",
-        QStringLiteral("本地配置和 MQTT 订阅成功不能证明官方身份、席位或图源授权。"));
-    add("physical_installation", QStringLiteral("硬件安装"), "unverified",
-        QStringLiteral("软件仅展示模块报文；真实安装、线缆及设备状态须现场核查。"));
-    add("official_video", QStringLiteral("真实图源"), "unverified",
-        QStringLiteral("本机模拟画面不能代替官方图传、机器人视角和目标显示屏验证。"));
-    add("field_conditions", QStringLiteral("现场条件"), "unverified",
-        QStringLiteral("设备清单、电源、布线、控制源及演练安全须按现场清单人工核验。"));
-    return rows;
+    rows.append(item("decode", QStringLiteral("像素解码"), decodeState, decodeReason));
 }
 
 } // namespace rm27::presentation

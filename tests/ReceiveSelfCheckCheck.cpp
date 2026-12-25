@@ -217,6 +217,106 @@ void checkStateAndLifecycle()
     session.stop();
 }
 
+void checkHeavy(int robot, domain::RunMode mode)
+{
+    Source source;
+    application::ClientSession session(source);
+    session.configureIdentity(robot, "local test", domain::OperatorSeat::Heavy);
+    presentation::ClientViewModel view(session, mode, {}, {});
+    require(view.selfCheckRows().size() == 19, "unexpected heavy check count");
+    for (const auto &id : {"mqtt", "identity", "modules"}) state(view, id, "stopped");
+    for (const auto &id : {"controller", "authorization", "physical_installation", "official_video", "field_conditions"})
+        state(view, id, "unverified");
+    require(row(view, "controller").value("reason").toString().contains("重装席"), "wrong controller scope");
+
+    session.start();
+    state(view, "mqtt", "ready");
+    auto values = onlineModules();
+    values.small_shooter = 2; // Not fitted to heavy in fabrication table 3-3.
+    values.big_shooter = 1;
+    source.send(values);
+    state(view, "identity", "missing");
+    domain::RobotStaticData identity;
+    identity.robot_id = robot;
+    identity.robot_type = 3; // P-003: a matching ID still defines the role.
+    source.send(identity);
+    state(view, "modules", "missing");
+    state(view, "module_small_shooter", "not_applicable");
+    for (unsigned permission : {0u, 1u}) {
+        values.modular_42mm = permission;
+        source.send(values);
+        state(view, "module_big_shooter", "ready");
+        state(view, "module_modular_42mm", "reported");
+        state(view, "modules", "ready");
+        const auto reason = row(view, "module_modular_42mm").value("reason").toString();
+        require(reason.startsWith(permission ? "拥有安装权限（1）" : "未拥有安装权限（0）"),
+                "installation permission misreported");
+        require(view.selfCheckSummary().startsWith("就绪 12 项 · 待处理 0 项 · 不适用 1 项 · 未验证 5 项 · 已收到权限值 1 项"),
+                "permission counted as a healthy or broken device");
+    }
+
+    // Video inputs outside this seat cannot supply a check result.
+    const auto ready = view.selfCheckRows();
+    video::UdpVideoStatus udp;
+    udp.state = video::UdpVideoState::Bound;
+    udp.lastValidPacketAt.start();
+    udp.lastCompletedFrameAt.start();
+    view.setUdpStatus(udp);
+    view.setVideoReceiveHealth({video::VideoReceiveState::Playing, false, {}});
+    require(view.selfCheckRows() == ready, "infantry video state reached the heavy check");
+    values.big_shooter = 2;
+    values.power_manager = 0;
+    values.armor.reset();
+    source.send(values);
+    state(view, "modules", "error");
+    state(view, "module_modular_42mm", "reported");
+    state(view, "module_big_shooter", "error");
+    state(view, "module_power_manager", "error");
+    state(view, "module_armor", "missing");
+    require(row(view, "modules").value("reason").toString().startsWith("2 个"), "inapplicable fault counted");
+
+    values.big_shooter = values.power_manager = values.armor = 1;
+    values.modular_42mm.reset();
+    source.send(values);
+    state(view, "module_modular_42mm", "missing");
+    state(view, "modules", "missing");
+    values.modular_42mm = 1;
+    source.send(values, 3000);
+    state(view, "modules", "stale");
+    state(view, "module_modular_42mm", "stale");
+    state(view, "module_small_shooter", "not_applicable");
+    source.send(values);
+    source.send(identity, 3000);
+    state(view, "identity", "stale");
+    state(view, "modules", "stale");
+
+    identity.robot_id = 102 - robot;
+    source.send(identity);
+    state(view, "identity", "error");
+    state(view, "module_modular_42mm", "error");
+    identity.robot_id = robot;
+    source.send(identity);
+    state(view, "modules", "missing");
+    source.send(values);
+    source.connectionChanged(domain::ConnectionState::RetryWaiting, "retry");
+    state(view, "mqtt", "error");
+    state(view, "identity", "missing");
+    source.start();
+    source.send(identity);
+    state(view, "modules", "missing");
+    source.send(values);
+    require(view.selfCheckRows() == ready, "new heavy samples did not restore reception");
+    session.stop();
+    for (const auto &id : {"mqtt", "identity", "modules", "module_modular_42mm"}) state(view, id, "stopped");
+    session.configureIdentity(3, "invalid heavy", domain::OperatorSeat::Heavy);
+    require(view.selfCheckRows().isEmpty(), "heavy check accepted a mismatched seat");
+    session.configureIdentity(6, "commander", domain::OperatorSeat::Commander);
+    require(view.selfCheckRows().isEmpty(), "commander claimed a heavy self-check");
+    session.configureIdentity(robot, "preview", domain::OperatorSeat::Heavy);
+    presentation::ClientViewModel preview(session, domain::RunMode::Preview, {}, {});
+    require(preview.selfCheckRows().isEmpty(), "heavy preview claimed reception");
+}
+
 void checkScope()
 {
     Source source;
@@ -241,6 +341,8 @@ int main(int argc, char **argv)
     try {
         checkStateAndLifecycle();
         checkScope();
+        checkHeavy(1, domain::RunMode::Simulation);
+        checkHeavy(101, domain::RunMode::Official);
         std::cout << "PASS: receive self-check identity/module states, independent links, video freshness, failures, scope and restart\n";
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

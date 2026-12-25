@@ -22,7 +22,7 @@ BAD = "08011002"  # A valid attack posture followed by an invalid bool.
 
 
 @asynccontextmanager
-async def feed(folder, robot, name, port=0, *, topic=TOPIC):
+async def feed(folder, robot, name, port=0, *, topic=TOPIC, topics=COMMANDER_TOPICS):
     broker = Broker({"listeners": {"default": {"type": "tcp", "bind": f"127.0.0.1:{port}"}},
                      "plugins": {"amqtt.plugins.authentication.AnonymousAuthPlugin": {"allow_anonymous": True},
                                  f"{SentryLog.__module__}.SentryLog": {}}})
@@ -41,7 +41,7 @@ async def feed(folder, robot, name, port=0, *, topic=TOPIC):
     finally:
         await broker.shutdown()
         dump(folder / f"{name}-packets.json", rows)
-    checks = check_packets(rows, robot, COMMANDER_TOPICS, [sent], topic=topic)
+    checks = check_packets(rows, robot, topics, [sent], topic=topic)
     if name == "initial" and topic == TOPIC:
         require(sent.count((BAD, 0)) >= 2, "malformed reports did not continue through expiry")
     dump(folder / f"{name}-checks.json", checks)

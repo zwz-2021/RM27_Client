@@ -16,12 +16,17 @@ ScrollView {
 
     Frame {
       Layout.fillWidth: true
-      visible: root.viewModel.infantrySeat && !root.viewModel.preview
+      visible: root.viewModel.selfCheckRows.length > 0
       padding: 20
       ColumnLayout {
         anchors.fill: parent
         spacing: 12
-        Label { text: "步兵本机接收自检"; font.bold: true; font.pixelSize: 18 }
+        Label {
+          objectName: "selfcheck_heading"
+          text: root.viewModel.heavySeat ? "重装本机接收自检" : "步兵本机接收自检"
+          font.bold: true
+          font.pixelSize: 18
+        }
         Label {
           objectName: "selfCheckSummary"
           Layout.fillWidth: true
@@ -30,7 +35,9 @@ ScrollView {
         }
         Label {
           Layout.fillWidth: true
-          text: "自动随本会话更新。模块与身份采用本机 3 秒时效，视频采用 1 秒时效；这些是软件诊断门槛。"
+          text: root.viewModel.heavySeat
+            ? "身份和模块状态按本机 3 秒时效更新。42 mm 测速、安装权限和实际安装结果分别核对。"
+            : "自动随本会话更新。模块与身份采用本机 3 秒时效，视频采用 1 秒时效；这些是软件诊断门槛。"
           color: "#526078"
           wrapMode: Text.Wrap
         }
@@ -224,6 +231,8 @@ ScrollView {
     InfoCard {
       Layout.fillWidth: true
       heading: "最近诊断"
+      Accessible.id: "recentDiagnostic"
+      Accessible.name: description
       description: root.viewModel.diagnosticText.length > 0
         ? root.viewModel.diagnosticText : "暂无诊断。数据接收情况请查看工作台中的逐消息状态。"
     }

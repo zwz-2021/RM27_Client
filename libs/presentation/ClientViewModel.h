@@ -255,6 +255,7 @@ private:
     void refreshSentryResultReading();
     void refreshRuneReading();
     QVariantList buildSelfCheckRows() const;
+    void appendInfantryVideoChecks(QVariantList &rows) const;
     void refreshSelfCheck();
     application::ClientSession &session_;
     QVariantMap performanceReading_;
