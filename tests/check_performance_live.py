@@ -1,4 +1,4 @@
-"""AT-029/060/062/063/066. Real referee controls, loopback MQTT and two infantry windows."""
+"""AT-029/060/062/063/065/066. Real referee controls, loopback MQTT and two infantry windows."""
 import argparse
 import asyncio
 from contextlib import AsyncExitStack
@@ -15,15 +15,15 @@ from check_mqtt_receive import INFANTRY_TOPICS, ROOT, require
 from check_outpost_stopped import simulator_page
 from check_performance_panel import CHOICE, EMPTY, MISSING, OTHER, panel
 from check_performance_publish import BLUE, EMPTY as OMITTED, RED, SENTRY_ONLY, TOPIC, UNKNOWN, ZERO
-from check_performance_receive import SelectionLog
 from check_robot_module_status import console_service
 from check_rune_live import ROBOTS, check_sessions, publications, ready
 from check_rune_receive import dump
 from check_udp_receive import exclusive_udp, open_window
+from live_delivery import DeliveryTrace, check_deliveries
 from panel_layout import check_panel_capture
 from seat_sample_live import check_streams, inspect_wire
 from simulator_publications import wait_for
-from static_limits import STATIC, check_closed
+from static_limits import check_closed
 
 
 # Each pair is a form input and an independent hand-written §2.2.24 payload.
@@ -33,13 +33,6 @@ TEXT = {RED[1]: CHOICE, BLUE[1]: OTHER, OMITTED[1]: MISSING, SENTRY_ONLY[1]: MIS
         ZERO[1]: ("未提供", "未知值 0"), CHASSIS[1]: ("血量优先", "未提供"),
         UNKNOWN[1]: ("未知值 0", "未知值 4294967295")}
 SNAPSHOT = "performanceSnapshot"
-
-
-class PerformanceTrace(SelectionLog):
-    def _record(self, row, session, packet):
-        if row["kind"] == "client-publish" and row["topic"] in (TOPIC, STATIC, "GameStatus"):
-            row["hex"] = packet.payload.data.hex()
-        super()._record(row, session, packet)
 
 
 def static_choices(fields):
@@ -94,7 +87,7 @@ async def qt(window, robot, step, expired, capture):
         (window.evidence / "performance.png").rename(window.evidence / (step["name"] + ".png"))
 
 
-async def disconnect(window, broker, rows, step):
+async def disconnect(window, broker, rows, step, interruptions):
     # Clear in the browser while the old reading is still fresh in Qt.
     # Silence cannot by itself change it to "未收到" before the 3 s boundary.
     robot = str(step["robot"])
@@ -102,12 +95,15 @@ async def disconnect(window, broker, rows, step):
     view = await window.action(SNAPSHOT)
     require(view["performanceFreshness"] == "已收到", f"missing reading before disconnect: {view}")
     step["disconnect"] = len(rows)
+    cut = dict(clientId=robot, connection=1, action="disconnect", start=len(rows), requestedAt=monotonic())
+    interruptions.append(cut)
     await previous.writer.close()
     await panel(window, step["name"] + "-waiting", connection="等待重连", snapshot_action=SNAPSHOT)
     await wait_for(lambda: robot in broker.sessions and broker.sessions[robot][1] not in (None, previous))
     await ready(rows, robot)
     require(not publications(rows[step["settled"]:], TOPIC), "unexpected selection during reconnect")
     step["reconnected"] = len(rows)
+    cut.update(end=len(rows), observedAt=monotonic())
 
 
 async def exercise(submit, state, windows, broker, rows, result):
@@ -149,7 +145,7 @@ async def exercise(submit, state, windows, broker, rows, result):
                 == (selected, current, sample, static[selected], True), f"wrong HTTP state at {name}")
         step.update(settled=len(rows), saved=sample, generation=web["performanceGeneration"])
         if reconnect:
-            await disconnect(windows[selected], broker, rows, step)
+            await disconnect(windows[selected], broker, rows, step, result["interruptions"])
         async with asyncio.TaskGroup() as group:
             group.create_task(inspect_wire(rows, step, count, TOPIC, ROBOTS, static_choices))
             if expire:
@@ -193,9 +189,10 @@ async def exercise(submit, state, windows, broker, rows, result):
 async def verify(configuration, folder, result):
     broker = Broker({"listeners": {"default": {"type": "tcp", "bind": "127.0.0.1:0"}},
                      "plugins": {"amqtt.plugins.authentication.AnonymousAuthPlugin": {"allow_anonymous": True},
-                                 f"{__name__}.PerformanceTrace": {}}})
-    rows = broker.plugins_manager.get_plugin("PerformanceTrace").packets
+                                 f"{DeliveryTrace.__module__}.DeliveryTrace": {}}})
+    rows = broker.plugins_manager.get_plugin("DeliveryTrace").packets
     windows, ports = {}, {}
+    result["interruptions"] = []
     async with AsyncExitStack() as services:
         services.callback(dump, folder / "broker.json", rows)
         await broker.start()
@@ -217,18 +214,26 @@ async def verify(configuration, folder, result):
             windows[robot] = await services.enter_async_context(open_window(config, title, configuration))
             await ready(rows, robot)
         await exercise(submit, state, windows, broker, rows, result)
-        for window in windows.values():
+        for robot, window in windows.items():
+            stop = dict(clientId=str(robot), connection=2, action="stop", start=len(rows), requestedAt=monotonic())
+            result["interruptions"].append(stop)
             await window.action("stopButton")
             await panel(window, "stopped", connection="已停止", snapshot_action=SNAPSHOT)
+            stop["stoppedAt"] = monotonic()
+            await wait_for(lambda: any(r["kind"] == "closed" and r["clientId"] == str(robot)
+                                       and r.get("connection") == 2 for r in rows[stop["start"]:]))
+            stop.update(end=len(rows), observedAt=monotonic())
     for udp in ports.values():
         with exclusive_udp(udp):
             pass
     for tcp in (port, urlsplit(url).port):
         check_closed(tcp)
     result.update(closedTcp=[port, urlsplit(url).port], closedUdp=ports)
+    check_deliveries(rows, result["interruptions"], TOPIC, result)
     check_streams(rows, result["steps"], result, TOPIC, ROBOTS)
     for robot in ROBOTS:
         check_sessions(rows, robot, 2)
+        require(result["confirmed"][str(robot)] == result["published"], f"{robot}: missing performance PUBACK")
     result.update(qtConnections=4, subscriptions=len(INFANTRY_TOPICS), clientBusinessPublishes=0)
 
 
@@ -239,7 +244,7 @@ def main():
     logging.basicConfig(level=logging.ERROR)
     folder = ROOT / "logs" / datetime.now().strftime("check-performance-live-%Y%m%d-%H%M%S-%f")
     folder.mkdir(parents=True)
-    print(f"AT-029/060/062/063/066 evidence: {folder}", flush=True)
+    print(f"AT-029/060/062/063/065/066 evidence: {folder}", flush=True)
     result = {"configuration": args.configuration, "passed": False, "steps": []}
     try:
         asyncio.run(verify(args.configuration, folder, result))
