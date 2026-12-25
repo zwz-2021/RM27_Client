@@ -13,6 +13,7 @@ from check_mqtt_receive import ROOT, RecoveryPacketLog, require
 from check_rune_receive import check_packets, dump
 from check_udp_receive import exclusive_udp, open_window
 from rune_pending import PROGRESS, TOPIC
+from simulator_publications import wait_for
 
 
 IDENTITIES = {3: "2003", 103: "2067"}
@@ -29,8 +30,8 @@ def includes(*patterns):
     return "(?s)^" + "".join(f"(?=.*{pattern})" for pattern in patterns)
 
 
-PENDING = (includes("正在激活", "大小待定"), FOUR, includes(r"7\.25", "待核对"))
-VALID = (includes("正在激活", "大机关"), FOUR, SCORE)
+PENDING = ("^正在激活 · 大小待定$", FOUR, r"^原值 7\.25 · 待核对$")
+VALID = ("^正在激活 · 大机关$", FOUR, SCORE)
 EVENTS = {"runeEventSummary": "小能量机关已激活", "runeResultEventSummary": r"激活灯臂数 8 .*平均环数 9\.5"}
 NO_EVENTS = {"runeEventStatus": "未收到$", "runeResultEventStatus": "未收到$",
              "runeEventSummary": "^$", "runeResultEventSummary": "^$"}
@@ -38,29 +39,60 @@ NO_EVENTS = {"runeEventStatus": "未收到$", "runeResultEventStatus": "未收�
 
 async def panel(window, label, values=EMPTY, *, freshness="未收到", connection="订阅就绪", **other):
     status, arms, average = values
-    await window.observe(label, connectionValue=f"^{connection}$", runeFreshness=f"^{freshness}$",
-                         runeStatus=status, runeArms=arms, runeAverage=average, **other)
+    return await window.observe(label, connectionValue=f"^{connection}$", runeFreshness=f"^{freshness}$",
+                                runeStatus=status, runeArms=arms, runeAverage=average, **other)
+
+
+class PanelLog(RecoveryPacketLog):
+    def _record(self, row, session, packet):
+        if row["kind"] == "broker-publish":
+            row.update(qos=packet.qos, id=packet.variable_header.packet_id)
+        super()._record(row, session, packet)
+
+
+def delivered(packets, injected):
+    reports, pending = [], {}
+    for row in packets:
+        if row["kind"] == "broker-publish":
+            reports.append((row["topic"], row["hex"], row["qos"]))
+            if row["qos"] == 1:
+                key = row["clientId"], row["id"]
+                if not row["id"] or not 1 <= row["id"] <= 65535 or key in pending:
+                    return False
+                pending[key] = row["at"]
+        elif row["kind"] == "client-puback":
+            key = row["clientId"], row["id"]
+            if key not in pending or row["at"] < pending.pop(key):
+                return False
+    return reports == injected and not pending
 
 
 @asynccontextmanager
 async def feed(folder, robot, name, port=0):
     broker = Broker({"listeners": {"default": {"type": "tcp", "bind": f"127.0.0.1:{port}"}},
                      "plugins": {"amqtt.plugins.authentication.AnonymousAuthPlugin": {"allow_anonymous": True},
-                                 f"{RecoveryPacketLog.__module__}.RecoveryPacketLog": {}}})
-    packets = broker.plugins_manager.get_plugin("RecoveryPacketLog").packets
-    sent = []
+                                 f"{__name__}.PanelLog": {}}})
+    packets = broker.plugins_manager.get_plugin("PanelLog").packets
+    injected = []
 
     async def send(topic, wire):
-        if topic == TOPIC:
-            sent.append(wire)
-        await broker.internal_message_broadcast(topic, bytes.fromhex(wire), qos=0 if topic in (TOPIC, "Event") else 1)
+        qos = 0 if topic in (TOPIC, "Event") else 1
+        await broker.internal_message_broadcast(topic, bytes.fromhex(wire), qos=qos)
+        injected.append((topic, wire, qos))
 
     await broker.start()
     try:
         yield broker._servers["default"].instance.sockets[0].getsockname()[1], send
+        # The heartbeat may still have identity and clock packets in flight
+        # after the last UI read. Drain them before forcing a disconnect.
+        await wait_for(lambda: delivered(packets, injected))
     finally:
-        await broker.shutdown()
-        dump(folder / f"{name}-packets.json", packets)
+        try:
+            await broker.shutdown()
+        finally:
+            dump(folder / f"{name}-packets.json", packets)
+    require(delivered(packets, injected), f"{robot}/{name}: delivery or PUBACK mismatch at shutdown")
+    sent = [wire for topic, wire, _ in injected if topic == TOPIC]
     dump(folder / f"{name}-checks.json", check_packets(packets, robot, True, sent))
 
 

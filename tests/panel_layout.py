@@ -13,6 +13,23 @@ def inside(child, parent):
     return child[0] >= parent[0] and child[1] >= parent[1] and child[2] <= parent[2] and child[3] <= parent[3]
 
 
+def check_panel_capture(shape, name, robot, current, expected, *, panel, surface):
+    """Check the same live readout before and during a whole-window screenshot."""
+    def edges(rect):
+        x, y, width, height = rect
+        require(width > 0 and height > 0, f"{name}: empty readout rectangle {rect}")
+        return x, y, x + width, y + height
+
+    bounds = shape["bounds"]
+    page, card = edges(bounds["overviewPage"]), edges(bounds[panel])
+    require(shape["identity"] == f"ID {robot} · 步兵" and shape["round"] == f"局号 {current} / 3",
+            f"{name}: wrong seat or round at capture: {shape}")
+    require(shape["text"] == expected, f"{name}: readout changed before capture: {shape}, expected {expected}")
+    require(inside(page, (0, 0, shape["width"], shape["height"])) and inside(card, page)
+            and all(inside(edges(bounds[key]), card) for key in expected)
+            and shape["viewport"] == bounds[surface], f"{name}: clipped {panel} readout: {shape}")
+
+
 def check_layout(layout, scale, size, expected, captions):
     require(layout["saved"] and isclose(layout["scale"], scale, abs_tol=1e-5) and layout["size"] == list(size),
             f"wrong scale or capture size: {layout}")

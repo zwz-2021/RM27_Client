@@ -20,6 +20,7 @@ from check_robot_module_status import console_service
 from check_rune_live import ROBOTS, check_sessions, publications, ready
 from check_rune_receive import dump
 from check_udp_receive import exclusive_udp, open_window
+from panel_layout import check_panel_capture
 from seat_sample_live import check_streams, inspect_wire
 from simulator_publications import wait_for
 from static_limits import STATIC, check_closed
@@ -67,21 +68,10 @@ async def expiry(window, rows, step, previous):
 
 
 def check_capture(shape, step, status):
-    def contains(outer, inner):
-        left, top, width, height = outer
-        x, y, w, h = inner
-        return left <= x < x + w <= left + width and top <= y < y + h <= top + height
-
-    bounds = shape["bounds"]
-    page, card = bounds["overviewPage"], bounds["performancePanel"]
     chassis, shooter = TEXT.get(step["wire"], EMPTY)
     expected = dict(performanceFreshness=status, performanceChassis=chassis, performanceShooter=shooter)
-    require(shape["identity"] == f"ID {step['robot']} · 步兵" and shape["round"] == f"局号 {step['round']} / 3",
-            f"wrong seat or round at {step['name']}: {shape}")
-    require(shape["text"] == expected, f"performance changed before capture: {shape}, expected {expected}")
-    require(contains((0, 0, shape["width"], shape["height"]), page) and contains(page, card)
-            and all(contains(card, bounds[name]) for name in expected)
-            and shape["viewport"] == bounds["performanceShooter"], f"clipped performance readout: {shape}")
+    check_panel_capture(shape, step["name"], step["robot"], step["round"], expected,
+                        panel="performancePanel", surface="performanceShooter")
 
 
 async def qt(window, robot, step, expired, capture):

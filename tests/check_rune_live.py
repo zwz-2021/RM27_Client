@@ -1,4 +1,4 @@
-"""AT-048/062. Real Edge controls, one local referee stream and two read-only Qt windows."""
+"""AT-048/060/062/063/066. Real Edge controls, one local referee stream and two read-only Qt windows."""
 import argparse
 import asyncio
 from contextlib import AsyncExitStack
@@ -18,6 +18,7 @@ from check_rune_panel import EMPTY, NO_EVENTS, PENDING, VALID, panel
 from check_rune_publish import IDLE, PROGRESS, STARTED, TOPIC
 from check_rune_receive import dump
 from check_udp_receive import exclusive_udp, open_window
+from panel_layout import check_panel_capture
 from simulator.protocol.rm27_base_pb2 import GameStatus, RobotStaticStatus
 from simulator_publications import wait_for
 from static_limits import check_closed
@@ -70,6 +71,62 @@ def publications(rows, topic, client=None):
             and (client is None or r["clientId"] == str(client))]
 
 
+def check_split_tick(packets, clock, start, selected, current, second, expected):
+    # The 5 Hz clock may land between the preceding identity and its 1 Hz
+    # rune report. Prove that pair on all three streams before checking
+    # the next complete tick. A silent step must still have no report.
+    tail = packets[clock:start]
+    if not any(publications(tail, TOPIC, client) for client in (None, *ROBOTS)):
+        return
+
+    def previous(topic, end):
+        for i in range(end - 1, -1, -1):
+            if packets[i]["kind"] == "client-publish" and packets[i]["topic"] == topic:
+                return i
+        raise AssertionError(f"rune report without preceding {topic}")
+
+    identity = previous("RobotStaticStatus", clock)
+    if not publications(tail, TOPIC):
+        # An earlier publish can be in flight at the sampling boundary.
+        # Every late delivery still needs its own matching source sample.
+        history = publications(packets[identity:clock], TOPIC)
+        require(len(history) == 1 and history[0]["clientId"] == packets[identity]["clientId"],
+                "rune delivery without a unique source report")
+        for robot in ROBOTS:
+            late = publications(tail, TOPIC, robot)
+            if late:
+                require(len(publications(packets[identity:start], TOPIC, robot)) == 1
+                        and late[0]["hex"] == history[0]["hex"], f"{robot}: invalid late rune delivery")
+        return
+
+    require(expected, "unexpected rune report during silence")
+    begin = previous("GameStatus", identity)
+    require(not any(r["kind"] == "connect" for r in packets[identity:start]),
+            "split rune tick across a reconnect")
+    for client in (None, *ROBOTS):
+        # A newly reconnected seat can only see clocks in its own session.
+        joined = [i for i in range(begin, identity)
+                  if packets[i]["kind"] == "connect" and packets[i]["clientId"] == str(client)]
+        segment = packets[joined[-1] if joined else begin:start]
+        clocks = publications(segment, "GameStatus", client)
+        identities = publications(segment, "RobotStaticStatus", client)
+        reports = publications(segment, TOPIC, client)
+        require(len(identities) == len(reports) == 1 and len(clocks) >= (1 if joined else 2),
+                f"{client}: incomplete or repeated split rune tick")
+        owner, report = identities[0], reports[0]
+        if client is None:
+            require(report["clientId"] == owner["clientId"] == packets[start]["clientId"]
+                    and report["qos"] == 0 and not report["retain"], "invalid split rune publication")
+        require(RobotStaticStatus.FromString(bytes.fromhex(owner["hex"])).robot_id == selected
+                and owner["hex"] == packets[identity]["hex"] and report["hex"] == expected[0],
+                f"{client}: wrong identity or sample in split rune tick")
+        tick = clocks[0 if joined else 1]
+        require((joined or clocks[0]["at"] <= owner["at"])
+                and owner["at"] <= tick["at"] <= report["at"]
+                and all(matching_clock(r, current, second) for r in clocks),
+                f"{client}: wrong time or order in split rune tick")
+
+
 async def inspect_tick(packets, selected, current, second, expected):
     # Wait for the 5 Hz clock update first. A separate 1 Hz tick can overlap a web edit.
     offset = len(packets)
@@ -83,7 +140,7 @@ async def inspect_tick(packets, selected, current, second, expected):
     await wait_for(lambda: publications(packets[clock:], "RobotStaticStatus"))
     start = next(i for i, r in enumerate(packets[clock:], clock)
                  if r["kind"] == "client-publish" and r["topic"] == "RobotStaticStatus")
-    require(not publications(packets[clock:start], TOPIC), "source reported before the next identity")
+    check_split_tick(packets, clock, start, selected, current, second, expected)
     if expected:
         await wait_for(lambda: all(publications(packets[start:], TOPIC, robot) for robot in ROBOTS))
     else:
@@ -185,15 +242,15 @@ async def exercise(submit, windows, broker, packets, result):
                 freshness = "已过期" if expired else "已收到"
             if expired and matched:
                 await watch_expiry(window, packets, robot, step)
-            await panel(window, name, fields if matched else EMPTY, freshness=freshness,
-                        snapshot_action="runeSnapshot",
-                        RuneStatusSyncStatus=f"^{freshness}$", identityValue=f"^ID {robot} ·" if matched else "^—$",
-                        gameValue=stage, gameSummary=game, **(NO_EVENTS if matched else UNBOUND))
+            view = await panel(window, name, fields if matched else EMPTY, freshness=freshness,
+                               snapshot_action="runeSnapshot", RuneStatusSyncStatus=f"^{freshness}$",
+                               identityValue=f"^ID {robot} · 步兵$" if matched else "^—$",
+                               gameValue=stage, gameSummary=game, **(NO_EVENTS if matched else UNBOUND))
             if capture and matched:
                 shape = await window.action("captureRune")
-                x, y, width, height = shape["viewport"]
-                require(0 <= x < x + width <= shape["width"] and 0 <= y < y + height <= shape["height"],
-                        f"{name}: missing rune readout in window capture: {shape}")
+                expected = {key: view[key] for key in ("runeFreshness", "runeStatus", "runeArms", "runeAverage")}
+                check_panel_capture(shape, name, robot, current, expected, panel="runePanel", surface="runeAverage")
+                require(shape["gameSummary"] == view["gameSummary"], f"{name}: game clock changed at capture")
                 step["capture"] = shape
                 (window.evidence / "rune.png").rename(window.evidence / f"{name}.png")
 
@@ -233,7 +290,7 @@ async def exercise(submit, windows, broker, packets, result):
     await scenario(109, 1, [2, 1], [1, 2])
     await observe("red-small-19", STARTED, SMALL, capture=True)
     await scenario(110, 1, [1, 1], [1, 2])
-    await observe("red-small-20", IDLE, INACTIVE)
+    await observe("red-small-20", IDLE, INACTIVE, capture=True)
 
     await switch(103)
     await scenario(160, 1, [1, 1], [1, 2])
@@ -256,7 +313,7 @@ async def exercise(submit, windows, broker, packets, result):
     await reconnect()
     await observe("red-reconnected-at-199", STARTED, AMBIGUOUS, capture=True)
     await scenario(200, 2, [1, 0], [None, 1])
-    await observe("red-large-20", IDLE, INACTIVE)
+    await observe("red-large-20", IDLE, INACTIVE, capture=True)
     await scenario(255, 2, [1, 1], [None, 2])
     await scenario(255, 2, [2, 0], [None, 2], team="red")
     await observe("red-later-large", STARTED, LARGE)
@@ -328,7 +385,7 @@ def main():
     logging.basicConfig(level=logging.ERROR)
     folder = ROOT / "logs" / datetime.now().strftime("check-rune-live-%Y%m%d-%H%M%S-%f")
     folder.mkdir(parents=True)
-    print(f"AT-048 evidence: {folder}", flush=True)
+    print(f"AT-048/060/062/063/066 evidence: {folder}", flush=True)
     result = {"configuration": args.configuration, "passed": False, "steps": []}
     try:
         asyncio.run(verify(args.configuration, folder, result))

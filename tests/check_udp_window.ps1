@@ -187,10 +187,13 @@ namespace RM27 {
                 } elseif ($action -eq 'captureDynamic') {
                     $capture = Save-PreviewCapture (Get-ProductWindowHandle) (Join-Path $directory 'dynamic.png') -WholeWindow -Surface 'dynamicSummary'
                 } elseif ($action -eq 'capturePerformance') {
-                    . (Join-Path $PSScriptRoot 'capture_performance.ps1')
-                    $capture = Save-PerformanceCapture (Join-Path $directory 'performance.png')
+                    . (Join-Path $PSScriptRoot 'capture_readout_panel.ps1')
+                    $fields = @('performanceFreshness', 'performanceChassis', 'performanceShooter')
+                    $capture = Save-ReadoutPanelCapture (Join-Path $directory 'performance.png') 'performancePanel' $fields
                 } elseif ($action -eq 'captureRune') {
-                    $capture = Save-PreviewCapture (Get-ProductWindowHandle) (Join-Path $directory 'rune.png') -WholeWindow -Surface 'runeAverage'
+                    . (Join-Path $PSScriptRoot 'capture_readout_panel.ps1')
+                    $fields = @('runeFreshness', 'runeStatus', 'runeArms', 'runeAverage')
+                    $capture = Save-ReadoutPanelCapture (Join-Path $directory 'rune.png') 'runePanel' $fields -IncludeClock
                 } elseif ($action -ne 'capturePreview') {
                     $captureName = if ($action -eq 'captureDecodeRate') { 'decode-rate.png' } else { 'udp-silence.png' }
                     $capture = Save-PreviewCapture (Get-ProductWindowHandle) (Join-Path $directory $captureName) -WholeWindow
