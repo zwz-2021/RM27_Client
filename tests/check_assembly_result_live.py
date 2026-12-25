@@ -1,4 +1,4 @@
-"""AT-008/014/015/025/046/047/057/060/062–065. Edge assembly notices on two live heavy seats."""
+"""AT-008/014/015/025/046/047/057/060/062–065. Buffer entries and assembly results on two live heavy seats."""
 import argparse
 import asyncio
 from functools import partial
@@ -34,54 +34,65 @@ def acknowledged(rows, robot):
     return False
 
 
+def entry_text(entry):
+    return "已收到" if entry else "未收到"
+
+
 async def cleared(window, name, **other):
     await panel(window, name, time_limit="—", prerequisites=PRIOR_HIDDEN, completion="—",
-                techCoreAssemblyResult="^—$", EventStatus="^未收到$", identityValue="^—$", **other)
+                techCoreAssemblyResult="^—$", techCoreBufferEntry="^—$", EventStatus="^未收到$",
+                identityValue="^—$", **other)
 
 
 async def exercise(submit, state, windows, broker, rows, steps):
     levels = {"red": 1, "blue": 1}
-    latest, received = "未收到", False
+    latest, entry = "未收到", False
 
     async def observe(window, name, values=EMPTY, freshness="未收到", **other):
         if other.get("connection") == "等待重连":
             await cleared(window, name, **other)
             return
+        owner = f"ID {window.evidence.name} · 重装"
         if name.endswith("-resubscribed"):
             # The first new identity can race the subscription-ready observation.
             view = await panel(window, name, values, freshness, EventStatus="^未收到$",
-                               techCoreAssemblyResult="^(?:—|未收到)$", **other)
+                               techCoreAssemblyResult="^(?:—|未收到)$", techCoreBufferEntry="^(?:—|未收到)$", **other)
+            require(view["identityValue"] in ("—", owner), f"{name}: foreign identity after reconnect")
             expected = "—" if view["identityValue"] == "—" else "未收到"
-            require(view["techCoreAssemblyResult"] == expected, f"{name}: result survived disconnect")
+            require(view["techCoreAssemblyResult"] == view["techCoreBufferEntry"] == expected,
+                    f"{name}: notice survived disconnect")
             return
         active = freshness != "身份不符"
-        outcome, seen = latest, received
+        other.setdefault("identityValue", f"^{owner}$" if active else "^—$")
+        outcome, has_entry = latest, entry
         if name.endswith("-before"):
-            outcome, seen = steps[-2]["latest"], steps[-2]["received"]
+            outcome, has_entry = steps[-2]["latest"], steps[-2]["entry"]
+        seen = has_entry or outcome != "未收到"
         level = levels[TEAM[steps[-1]["robot"]]]
         prior, record = LEVELS[level][1:] if active else (PRIOR_HIDDEN, "—")
         await panel(window, name, values, freshness, time_limit="—", prerequisites=prior, completion=record,
                     techCoreAssemblyResult="^" + re.escape(outcome if active else "—") + "$",
+                    techCoreBufferEntry=f"^{entry_text(has_entry)}$" if active else "^—$",
                     EventStatus="^已收到$" if active and seen else "^未收到$", **other)
 
     class NoticePanel(CorePanel):
         async def snapshot(self, window):
             view, status, values = await super().snapshot(window)
-            # A switch may still show the previous seat's result only alongside
+            # A switch may still show the previous seat's notices only alongside
             # its own identity and round. No new event is sent during a switch.
             previous, step = steps[-2:]
             robot = int(window.evidence.name)
             require(view["identityValue"] in ("—", f"ID {robot} · 重装"), f"{robot}: foreign identity at switch")
             old = (view["identityValue"] == f"ID {previous['robot']} · 重装"
                    and view["gameSummary"].startswith(f"局号 {previous['round']} / 3"))
-            expected = previous["latest"] if old else "未收到"
+            expected = (previous["latest"], entry_text(previous["entry"])) if old else ("未收到", "未收到")
             if view["identityValue"] == "—":
-                expected = "—"
-            shown = view["techCoreAssemblyResult"]
+                expected = ("—", "—")
+            shown = view["techCoreAssemblyResult"], view["techCoreBufferEntry"]
             require(shown == expected, f"{step['name']}: crossed seat or round: {shown}, expected {expected}")
             step.setdefault("samples", []).append(dict(robot=robot, end=len(rows),
                                                        identity=view["identityValue"], game=view["gameSummary"],
-                                                       result=shown))
+                                                       result=shown[0], entry=shown[1]))
             return view, status, values
 
     core = NoticePanel(observe)
@@ -89,17 +100,18 @@ async def exercise(submit, state, windows, broker, rows, steps):
 
     def finish(step, web):
         record_state(web, step, levels, None)
-        step.update(level=levels[TEAM[step["robot"]]], latest=latest, received=received, end=len(rows))
+        step.update(level=levels[TEAM[step["robot"]]], latest=latest, entry=entry,
+                    received=entry or latest != "未收到", end=len(rows))
 
     async def sample(name, report=None, **options):
-        nonlocal latest, received
+        nonlocal latest, entry
         if any(options.get(key) for key in ("robot", "next_round", "reconnect")):
-            latest, received = "未收到", False
+            latest, entry = "未收到", False
         step = await run(name, report, **options)
         finish(step, await state())
 
     async def edit(name, notice=None, *, level=None):
-        nonlocal latest, received
+        nonlocal latest, entry
         step = {key: steps[-1][key] for key in ("robot", "round", "wire", "saved", "generation")}
         robot, current = step["robot"], step["round"]
         print(f"Checking {name}", flush=True)
@@ -116,10 +128,10 @@ async def exercise(submit, state, windows, broker, rows, steps):
             step.update(action="notice", eventId=event_id, param=param, eventWire=wire)
             if event_id == 14:
                 await submit("heavy-buffer", dict(step=name, round=current))
+                entry = True
             else:
                 latest = description.removeprefix("装配结果 · ")
                 await submit("assembly-result", dict(step=name, round=current, param=param, label=latest))
-            received = True
         web = await state()
         if notice is not None:
             step["httpEvent"] = web["lastEventCommand"]
@@ -141,7 +153,10 @@ async def exercise(submit, state, windows, broker, rows, steps):
         await sample(side + "-opening", robot=robot if robot == 101 else None)
         await sample(side + "-core", report)
         await edit(side + "-three", level=3)
+        # An expiry result and a reported step duration cannot stand in for Event 14.
+        await edit(side + "-expiry-first", ASSEMBLY_RESULTS[8])
         await edit(side + "-entry", HEAVY_BUFFER)
+        await edit(side + "-entry-repeat", HEAVY_BUFFER)
         for code, notice in enumerate(ASSEMBLY_RESULTS):
             await edit(f"{side}-result-{code}", notice)
         await edit(side + "-repeat", ASSEMBLY_RESULTS[8])
@@ -153,17 +168,21 @@ async def exercise(submit, state, windows, broker, rows, steps):
                       actionFeedbackLabel="重装席.*尚未开放")
         await sample(side + "-reconnect", reconnect=True)
         await sample(side + "-fresh", report)
+        await edit(side + "-entry-restored", HEAVY_BUFFER)
         await edit(side + "-after-reconnect", ASSEMBLY_RESULTS[2])
 
     await sample("red-restored", robot=1)
     await sample("blue-restored", robot=101)
     await edit("blue-before-round", ASSEMBLY_RESULTS[5])
+    await edit("blue-enter-before-round", HEAVY_BUFFER)
     await sample("blue-round-two", next_round=True)
     await sample("blue-new-core", RED)
     await edit("blue-new-result", ASSEMBLY_RESULTS[6])
+    await edit("blue-new-entry", HEAVY_BUFFER)
     await sample("red-round-two", robot=1)
     await sample("red-new-core", ALTERNATE)
     await edit("red-new-result", ASSEMBLY_RESULTS[7])
+    await edit("red-new-entry", HEAVY_BUFFER)
     await sample("red-core-expired", expire=True)
 
 
@@ -174,9 +193,10 @@ def check(rows, steps, result, *, robots):
     for robot in robots:
         sequence = [s["eventWire"] for s in notices if s["robot"] == robot]
         entry = HEAVY_BUFFER[2]
-        expected = [entry, *(r[2] for r in ASSEMBLY_RESULTS), ASSEMBLY_RESULTS[8][2],
-                    ASSEMBLY_RESULTS[0][2], entry, ASSEMBLY_RESULTS[2][2]]
-        require(sequence[:len(expected)] == expected, f"{robot}: missing buffer, repeat or correction")
+        codes = [r[2] for r in ASSEMBLY_RESULTS]
+        expected = [codes[8], entry, entry, *codes, codes[8], codes[0], entry, entry, codes[2]]
+        expected += [codes[7], entry] if robot == 1 else [codes[5], entry, codes[6], entry]
+        require(sequence == expected, f"{robot}: unexpected sequence of entries and results: {sequence}")
     counts = result["events"] = {}
     for dest in (None, *robots):
         check_logistics(rows, steps, dest)

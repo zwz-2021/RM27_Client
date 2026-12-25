@@ -44,7 +44,7 @@ class CorePanel(PeriodicPanel):
         # UI Automation can omit controls during a seat switch. Read the
         # entire panel once more only for absent keys, never for wrong text.
         keys = (*self.fields, "techCoreFreshness", "techCoreTimeLimit", "techCoreLevelFourCompletion",
-                "techCoreAssemblyResult", "identityValue", "gameSummary",
+                "techCoreAssemblyResult", "techCoreBufferEntry", "identityValue", "gameSummary",
                 *(f"techCorePrerequisite{level}" for level in range(1, 5)))
         view = await window.action("techCoreSnapshot")
         missing = [key for key in keys if key not in view]
