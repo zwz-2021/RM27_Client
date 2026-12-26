@@ -29,6 +29,16 @@ struct UdpFrameInfo {
     quint16 sourcePort;
 };
 
+// Independent per-reception maxima, measured only for accepted fragments.
+// Byte counts cover buffered payloads, excluding headers and the contiguous result.
+struct VideoFrameAssemblyPeaks {
+    int frameBytes = 0;
+    int frameFragments = 0;
+    int pendingFrames = 0;
+    int bufferedBytes = 0;
+    int bufferedFragments = 0;
+};
+
 struct VideoFrameAssemblyStats {
     quint64 completedFrames = 0;
     quint64 timeoutFrames = 0;
@@ -39,6 +49,8 @@ struct VideoFrameAssemblyStats {
     int pendingFrames = 0;
     int bufferedBytes = 0;
     int bufferedFragments = 0;
+
+    VideoFrameAssemblyPeaks peaks;
 
     quint64 droppedFrames() const { return timeoutFrames + conflictFrames + limitFrames; }
 };

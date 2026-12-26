@@ -618,9 +618,14 @@ ScrollView {
         spacing: 10
         Label { text: "逐消息接收状态"; font.bold: true }
         Repeater {
-          model: root.viewModel.topicStates
+          id: topicList
+          // A receipt timestamp changes on every packet. Keep the delegates for
+          // a stable topic count and update their fields from the latest rows.
+          readonly property var rows: root.viewModel.topicStates
+          model: rows.length
           delegate: RowLayout {
-            required property var modelData
+            required property int index
+            readonly property var modelData: topicList.rows[index] ?? ({topic: "", state: ""})
             Layout.fillWidth: true
             Label {
               Layout.fillWidth: true

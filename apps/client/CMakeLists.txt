@@ -15,6 +15,9 @@ target_link_libraries(RM27_Client PRIVATE
     rm27_config rm27_diagnostics rm27_transport rm27_presentation rm27_protocol
     Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Multimedia Qt6::Concurrent
 )
+if(WIN32)
+    target_link_libraries(RM27_Client PRIVATE bcrypt)
+endif()
 target_compile_definitions(RM27_Client PRIVATE
     RM27_VERSION="${PROJECT_VERSION}"
 )
@@ -163,6 +166,14 @@ if(BUILD_TESTING)
     set_target_properties(RM27_LinkDiagnosticsCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME link_diagnostics COMMAND RM27_LinkDiagnosticsCheck)
 
+    qt_add_executable(RM27_OverviewRowsCheck ../../tests/OverviewRowsCheck.cpp client.qrc)
+    target_link_libraries(RM27_OverviewRowsCheck PRIVATE rm27_presentation
+        Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2)
+    set_target_properties(RM27_OverviewRowsCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_test(NAME overview_rows COMMAND RM27_OverviewRowsCheck)
+    set_tests_properties(overview_rows PROPERTIES TIMEOUT 30
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+
     qt_add_executable(RM27_MqttCheck ../../tests/MqttReceiveCheck.cpp client.qrc)
     target_link_libraries(RM27_MqttCheck PRIVATE rm27_transport rm27_presentation rm27_config
         Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Test)
@@ -173,6 +184,9 @@ if(BUILD_TESTING)
             SimulationVideoDecode.cpp SimulationVideoDecode.h)
         target_include_directories(RM27_SimulationFrameDeliveryCheck PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
         target_link_libraries(RM27_SimulationFrameDeliveryCheck PRIVATE rm27_transport Qt6::Multimedia Qt6::Test)
+        if(WIN32)
+            target_link_libraries(RM27_SimulationFrameDeliveryCheck PRIVATE bcrypt)
+        endif()
         set_target_properties(RM27_SimulationFrameDeliveryCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
         add_test(NAME simulation_frame_delivery COMMAND RM27_SimulationFrameDeliveryCheck)
         get_filename_component(ffmpeg_dir "${RM27_FFMPEG_EXECUTABLE}" DIRECTORY)

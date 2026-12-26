@@ -15,6 +15,8 @@ param(
     [string]$LogDirectory,
     [Parameter(ParameterSetName = 'Client')]
     [switch]$TraceSimulatedVideo,
+    [Parameter(ParameterSetName = 'Client')]
+    [switch]$TraceSimulatedReplay,
 
     [Parameter(Mandatory, ParameterSetName = 'Hevc')]
     [string[]]$HevcFile,
@@ -78,7 +80,10 @@ try {
         }
         $programArguments += @('--log-dir', $LogDirectory)
     }
-    if ($TraceSimulatedVideo) {
+    if ($TraceSimulatedReplay) {
+        $programArguments += '--trace-simulated-replay'
+    }
+    elseif ($TraceSimulatedVideo) {
         $programArguments += '--trace-simulated-video'
     }
 

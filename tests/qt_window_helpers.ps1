@@ -243,12 +243,14 @@ function Invoke-ActionShortcut([string]$Directory) {
 }
 
 function Invoke-ProductWindow([string]$ConfigFile, [string]$WindowTitle, [string]$Configuration,
-                              [string]$LogDirectory, [scriptblock]$Exercise, [switch]$TraceSimulatedVideo) {
+                              [string]$LogDirectory, [scriptblock]$Exercise, [switch]$TraceSimulatedVideo,
+                              [switch]$TraceSimulatedReplay) {
     $entry = Join-Path (Split-Path -Parent $PSScriptRoot) 'scripts/run.ps1'
     $arguments = @(
         '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $entry + '"'), '-SkipBuild',
         '-Configuration', $Configuration, '-ConfigFile', ('"' + $ConfigFile + '"'),
         '-LogDirectory', ('"' + $LogDirectory + '"'))
+    if ($TraceSimulatedReplay) { $arguments += '-TraceSimulatedReplay' }
     elseif ($TraceSimulatedVideo) { $arguments += '-TraceSimulatedVideo' }
     if (-not $WindowTitle) { throw 'The expected product title must not be empty' }
     $launcher = Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList $arguments

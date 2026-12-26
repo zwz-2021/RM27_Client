@@ -8,6 +8,7 @@
 #include <QLocalSocket>
 #include <QProcess>
 #include <QUuid>
+#include <array>
 #include <exception>
 #include <utility>
 
@@ -57,10 +58,23 @@ public:
 
     QByteArray readPixels(int size)
     {
-        QByteArray pixels(size, Qt::Uninitialized);
+        // A value handed to a consumer keeps its own shared reference. Only
+        // rewrite a slot after all copies, including Qt and hashing, are gone.
+        // If all four are held, preserve the original one-off allocation path.
+        QByteArray temporary;
+        QByteArray *pixels = &temporary;
+        for (auto &slot : pixelBuffers_) {
+            if (slot.isEmpty() || slot.isDetached()) {
+                pixels = &slot;
+                break;
+            }
+        }
+        if (pixels->size() != size)
+            *pixels = QByteArray(size, Qt::Uninitialized);
+        char *output = pixels->data();
         qsizetype received = 0;
         while (received < size && waitForData()) {
-            const auto count = socket_.read(pixels.data() + received, size - received);
+            const auto count = socket_.read(output + received, size - received);
             if (count <= 0) {
                 error_ = socket_.errorString();
                 return {};
@@ -68,7 +82,7 @@ public:
             received += count;
         }
         if (received == size)
-            return pixels;
+            return *pixels;
         if (error_.isEmpty() && !stopRequested_)
             error_ = QStringLiteral("FFmpeg 像素流在帧内中断");
         return {};
@@ -94,6 +108,9 @@ private:
         return false;
     }
 
+    // One segment has a fixed validated format. At most 4 x 3,110,400
+    // bytes of reusable plane data at 1080p, allocated only when needed.
+    std::array<QByteArray, 4> pixelBuffers_;
     QLocalSocket &socket_;
     const std::atomic_bool &stopRequested_;
     QDeadlineTimer deadline_;

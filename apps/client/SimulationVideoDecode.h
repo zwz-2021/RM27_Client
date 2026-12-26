@@ -4,7 +4,6 @@
 #include "video/VideoReceiveHealth.h"
 #include "transport/OneSecondCountWindow.h"
 #include <QObject>
-#include <QJsonArray>
 #include <QJsonObject>
 #include <QPointer>
 #include <QString>
@@ -12,9 +11,9 @@
 #include <QTimer>
 #include <QVideoFrame>
 #include <QVideoSink>
-#include <array>
 #include <chrono>
 #include <optional>
+#include <vector>
 
 namespace rm27::transport { class UdpVideoReceiver; }
 
@@ -27,7 +26,8 @@ class SimulationVideoDecode final : public QObject {
     Q_PROPERTY(QString statusText READ displayStatus NOTIFY displayStateChanged)
     Q_PROPERTY(bool stale READ stale NOTIFY displayStateChanged)
 public:
-    SimulationVideoDecode(transport::UdpVideoReceiver &receiver, bool traceVideo);
+    enum class Trace { Off, Prefix, Replay };
+    SimulationVideoDecode(transport::UdpVideoReceiver &receiver, Trace trace);
     QVideoSink *videoSink() const { return sink_.data(); }
     void setVideoSink(QVideoSink *sink);
     QString displayStatus() const { return displayStatus_; }
@@ -47,14 +47,18 @@ signals:
 
 private:
     using Clock = std::chrono::steady_clock;
-    static constexpr int TraceLimit = 32;
+    static constexpr int TraceBatch = 32;
+    static constexpr int ReplayLimit = 4096;
     // Hashing and delivery may overlap. Each writes only its own member,
     // and stop() joins both workers before combining the two.
     struct FrameSample {
+        // Independent input/output ordinals. Matching indices need not describe the same picture.
+        QJsonObject input;
         QJsonObject pixels;
         QJsonValue presentedNs = QJsonValue::Null;
     };
-    FrameSample *sampleFor(int index);
+    FrameSample *sampleFor(qint64 index);
+    void writeSamples(const video::HevcStreamStatus &last);
     qint64 traceTimeNs(Clock::time_point at) const;
     struct DisplayTiming {
         void record(Clock::time_point now);
@@ -99,7 +103,6 @@ private:
     DisplayTiming displayTiming_, timingAtLastInput_;
     QueueTrace queueTrace_;
     Clock::time_point traceOrigin_;
-    QJsonArray inputSamples_; // owner thread only, capped independently of decoded output
     QString displayStatus_ = QStringLiteral("已停止");
     bool stale_ = false;
     // One replaceable worker output and at most one outstanding GUI wakeup.
@@ -109,7 +112,7 @@ private:
     Clock::time_point pendingSince_;
     bool deliveryScheduled_ = false;
     // Fixed storage outlives both the decoder and the optional hash work.
-    std::array<FrameSample, TraceLimit> samples_;
+    std::vector<FrameSample> samples_; // never resized after construction
     FrameSample *currentSample_ = nullptr; // GUI thread, follows currentFrame_
     QThreadPool hashWorker_;
     video::HevcStreamDecoder decoder_;

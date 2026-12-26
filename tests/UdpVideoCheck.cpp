@@ -262,6 +262,12 @@ void UdpVideoCheck::assembleSimulationBytes()
     QTRY_COMPARE(status.assembly.ignoredLateFragments, 2ULL);
     QCOMPARE(status.emptyPayloadPackets, 1ULL);
     QCOMPARE(status.assembly.conflictFrames, 2ULL);
+    const auto &peaks = status.assembly.peaks;
+    QCOMPARE(peaks.frameBytes, 4);
+    QCOMPARE(peaks.frameFragments, 2);
+    QCOMPARE(peaks.pendingFrames, 2);
+    QCOMPARE(peaks.bufferedBytes, 5);
+    QCOMPARE(peaks.bufferedFragments, 3);
     QCOMPARE(status.assembly.pendingFrames, 0);
     QCOMPARE(frames.size(), 3);
     QCOMPARE(status.completedFramesLastSecond, 3ULL);
@@ -283,20 +289,30 @@ void UdpVideoCheck::assemblySessionBoundary()
 
     QVERIFY(receiver.start(address, 0)); // header-only reception
     QVERIFY(!status.simulationReceiveBufferBytes);
+    const auto &peaks = status.assembly.peaks;
     const quint16 port = status.bindPort;
     send("0000 0000 00000001 01");
     QTRY_COMPARE(status.validPackets, 1ULL);
     QCOMPARE(frames.size(), 0);
     QCOMPARE(status.completedFramesLastSecond, 0ULL);
+    QCOMPARE(peaks.bufferedFragments, 0);
     QVERIFY(receiver.start(address, port, true));
-    send("0010 0000 00000002 aa");
+    send("0010 0000 00000003 aacc");
     QTRY_COMPARE(status.assembly.pendingFrames, 1);
+    QCOMPARE(peaks.bufferedBytes, 2);
     receiver.stop();
     QCOMPARE(status.assembly.pendingFrames, 0);
+    QCOMPARE(peaks.frameBytes, 0);
+    QCOMPARE(peaks.frameFragments, 0);
+    QCOMPARE(peaks.pendingFrames, 0);
+    QCOMPARE(peaks.bufferedBytes, 0);
+    QCOMPARE(peaks.bufferedFragments, 0);
     QVERIFY(receiver.start(address, port, true));
     send("0010 0001 00000002 bb");
     QTRY_COMPARE(status.assembly.timeoutFrames, 1ULL); // no further incoming packets
     QCOMPARE(status.assembly.bufferedBytes, 0);
+    QCOMPARE(peaks.frameBytes, 1);
+    QCOMPARE(peaks.bufferedBytes, 1);
     QCOMPARE(status.completedFramesLastSecond, 0ULL);
     QCOMPARE(frames.size(), 0);
 }

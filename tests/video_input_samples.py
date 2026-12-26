@@ -8,14 +8,15 @@ from check_mqtt_receive import require
 
 
 @contextmanager
-def observe_sender(module):
+def observe_sender(module, *, limit=32):
     """Observe only this sender. The sending thread must stop before the context exits."""
+    require(type(limit) is int and 0 < limit <= 4096, "Invalid sender trace limit")
     samples = []
     send = module.send_video_frame
 
     def record(sock, target, frame_number, frame):
         result = send(sock, target, frame_number, frame)
-        if len(samples) < 32:
+        if len(samples) < limit:
             samples.append(dict(index=len(samples) + 1, frameId=frame_number % 65536, bytes=len(frame),
                                 sha256=hashlib.sha256(frame).hexdigest()))
         return result

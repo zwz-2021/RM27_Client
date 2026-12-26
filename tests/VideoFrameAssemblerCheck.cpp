@@ -8,6 +8,17 @@ using rm27::video::VideoFrameAssembler;
 namespace {
 const QString Local = QStringLiteral("127.0.0.1");
 constexpr quint16 Port = 40234;
+
+void comparePeaks(const VideoFrameAssembler &frames, int frameBytes, int frameFragments,
+                  int pendingFrames, int bufferedBytes, int bufferedFragments)
+{
+    const auto &peaks = frames.stats().peaks;
+    QCOMPARE(peaks.frameBytes, frameBytes);
+    QCOMPARE(peaks.frameFragments, frameFragments);
+    QCOMPARE(peaks.pendingFrames, pendingFrames);
+    QCOMPARE(peaks.bufferedBytes, bufferedBytes);
+    QCOMPARE(peaks.bufferedFragments, bufferedFragments);
+}
 }
 
 class VideoFrameAssemblerCheck final : public QObject {
@@ -17,6 +28,7 @@ private slots:
     void endpointIsolation();
     void conflicts();
     void deadlinesAndReset();
+    void independentPeaks();
     void frameAndMetadataLimits();
     void totalByteBudget();
 };
@@ -45,6 +57,7 @@ void VideoFrameAssemblerCheck::reversedFragmentsAndWrap()
     QCOMPARE(frames.stats().bufferedBytes, 0);
     QCOMPARE(frames.stats().bufferedFragments, 0);
     QVERIFY(!frames.nextDeadlineMs());
+    comparePeaks(frames, 11, 3, 2, 13, 4);
 }
 
 void VideoFrameAssemblerCheck::endpointIsolation()
@@ -62,6 +75,7 @@ void VideoFrameAssemblerCheck::endpointIsolation()
     QCOMPARE(*first, QByteArray("AB"));
     QCOMPARE(*second, QByteArray("CD"));
     QCOMPARE(*third, QByteArray("EF"));
+    comparePeaks(frames, 2, 2, 3, 4, 4);
 }
 
 void VideoFrameAssemblerCheck::conflicts()
@@ -77,6 +91,7 @@ void VideoFrameAssemblerCheck::conflicts()
     QVERIFY(!frames.accept(Local, Port, {14, 2, 2}, "Z", 0)); // A missing index cannot be empty.
     QVERIFY(!frames.accept(Local, Port, {15, 0, 1}, "AB", 0)); // Even a single fragment cannot fit.
     QCOMPARE(frames.stats().conflictFrames, 5ULL);
+    comparePeaks(frames, 2, 1, 1, 2, 1);
     QCOMPARE(frames.stats().ignoredLateFragments, 1ULL);
     QCOMPARE(frames.stats().completedFrames, 0ULL);
     QCOMPARE(frames.stats().pendingFrames, 0);
@@ -104,6 +119,7 @@ void VideoFrameAssemblerCheck::deadlinesAndReset()
     const auto reused = frames.accept(Local, Port, {7, 0, 1}, "X", 2 * deadline);
     QVERIFY(reused && *reused == "X");
     QCOMPARE(frames.stats().timeoutFrames, 2ULL);
+    comparePeaks(frames, 1, 1, 2, 2, 2);
     QVERIFY(!frames.accept(Local, Port, {9, 0, 2}, "Y", 2 * deadline));
     frames.reset();
     QCOMPARE(frames.stats().bufferedFragments, 0);
@@ -112,7 +128,37 @@ void VideoFrameAssemblerCheck::deadlinesAndReset()
     QCOMPARE(frames.stats().droppedFrames(), 0ULL);
     QCOMPARE(frames.stats().ignoredLateFragments, 0ULL);
     QVERIFY(!frames.nextDeadlineMs());
+    comparePeaks(frames, 0, 0, 0, 0, 0);
     QVERIFY(frames.accept(Local, Port, {7, 0, 1}, "Z", 0));
+}
+
+void VideoFrameAssemblerCheck::independentPeaks()
+{
+    VideoFrameAssembler frames;
+    QVERIFY(!frames.accept(Local, Port, {0, 3, 3}, "A", 0)); // Cannot fit the missing indices.
+    QVERIFY(!frames.accept(Local, Port, {1, 0, 2097153}, "X", 0));
+    comparePeaks(frames, 0, 0, 0, 0, 0);
+
+    const QByteArray single(1392, 'A');
+    const auto unit = frames.accept(Local, Port, {2, 0, 1392}, single, 0);
+    QVERIFY(unit && *unit == single);
+    QCOMPARE(frames.stats().pendingFrames, 0);
+    comparePeaks(frames, 1392, 1, 1, 1392, 1);
+
+    // Fragment count and payload maxima need not come from the same frame.
+    QVERIFY(!frames.accept(Local, Port, {3, 1, 2097152}, "BC", 1));
+    QVERIFY(!frames.accept(Local, Port, {3, 1, 2097152}, "BC", 2));
+    QVERIFY(!frames.accept(Local, Port, {4, 0, 3}, "D", 3));
+    QVERIFY(frames.accept(Local, Port, {4, 1, 3}, "EF", 4));
+    QVERIFY(!frames.accept(Local, Port, {3, 1, 2097152}, single, 5)); // Conflicting duplicate.
+    comparePeaks(frames, 1392, 2, 2, 1392, 3);
+
+    frames.reset();
+    for (quint16 i = 0; i < 4095; ++i)
+        QVERIFY(!frames.accept(Local, Port, {5, i, 4096}, "Z", 0));
+    const auto maxParts = frames.accept(Local, Port, {5, 4095, 4096}, "Z", 0);
+    QVERIFY(maxParts && *maxParts == QByteArray(4096, 'Z'));
+    comparePeaks(frames, 4096, 4096, 1, 4096, 4096);
 }
 
 void VideoFrameAssemblerCheck::frameAndMetadataLimits()
@@ -127,6 +173,7 @@ void VideoFrameAssemblerCheck::frameAndMetadataLimits()
     QVERIFY(!frames.accept(Local, Port, {30, 0, 2}, "Y", 0));
     QCOMPARE(frames.stats().pendingFrames, VideoFrameAssembler::MaxPendingFrames);
     QCOMPARE(frames.stats().limitFrames, 3ULL);
+    comparePeaks(frames, 1, 1, 8, 8, 8);
     QVERIFY(frames.accept(Local, Port, {10, 1, 2}, "Z", 0));
 
     frames.reset();
@@ -142,6 +189,7 @@ void VideoFrameAssemblerCheck::frameAndMetadataLimits()
     QCOMPARE(frames.stats().bufferedFragments, 0);
     QCOMPARE(frames.stats().bufferedBytes, 0);
     QCOMPARE(frames.stats().timeoutFrames, 4ULL);
+    comparePeaks(frames, 2048, 2048, 4, 8192, 8192);
 }
 
 void VideoFrameAssemblerCheck::totalByteBudget()
@@ -164,6 +212,7 @@ void VideoFrameAssemblerCheck::totalByteBudget()
     QVERIFY(!frames.accept(Local, Port, {102, 1, 3}, "C", 0)); // One byte over, discard only 102.
     QCOMPARE(frames.stats().limitFrames, 1ULL);
     QCOMPARE(frames.stats().bufferedBytes, VideoFrameAssembler::MaxBufferedBytes - 2);
+    comparePeaks(frames, 2097151, 1507, 3, 4194304, 3015);
     const QByteArray expected = QByteArray(frameSize - 1, 'Q') + 'Z';
     for (quint16 id : {100, 101}) {
         const auto complete = frames.accept(Local, Port, {id, nextIndex, frameSize}, "Z", 0);
@@ -173,6 +222,7 @@ void VideoFrameAssemblerCheck::totalByteBudget()
     QCOMPARE(frames.stats().pendingFrames, 0);
     QCOMPARE(frames.stats().bufferedBytes, 0);
     QCOMPARE(frames.stats().bufferedFragments, 0);
+    comparePeaks(frames, 2097152, 1508, 3, 4194304, 3015);
 }
 
 QTEST_GUILESS_MAIN(VideoFrameAssemblerCheck)

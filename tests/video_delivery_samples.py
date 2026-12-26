@@ -48,3 +48,19 @@ def check_deliveries(rows):
             frames = None
     require(sessions and frames is None, "Missing or unfinished video trace")
     return sessions
+
+
+def check_complete_decode(queue, sent, max_frame_bytes):
+    """These healthy fixtures must decode every sent input, including the final drain."""
+    counts = {"accepted", "rejected", "peakFrames", "peakBytes", "clearedOnError", "clearedOnStop",
+              "decoded", "delivered", "undelivered"}
+    require(set(queue) == counts | {"firstRejection"} and
+            all(type(queue[key]) is int and queue[key] >= 0 for key in counts),
+            f"Invalid decoder queue summary: {queue}")
+    require(not (queue["rejected"] or queue["clearedOnError"] or queue["clearedOnStop"])
+            and queue["firstRejection"] is None, f"Rejected or cleared decoder input: {queue}")
+    require(queue["accepted"] == queue["decoded"] == sent, f"Incomplete decoder input or output: {queue}")
+    require(0 < queue["peakFrames"] <= min(32, sent)
+            and max_frame_bytes <= queue["peakBytes"] <= 4 * 1024 * 1024,
+            f"Missing or out-of-budget queue peak: {queue}")
+    require(queue["delivered"] + queue["undelivered"] == sent, f"Inconsistent decoded picture counts: {queue}")

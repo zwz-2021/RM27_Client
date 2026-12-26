@@ -108,6 +108,14 @@ std::optional<QByteArray> VideoFrameAssembler::accept(const QString &sourceAddre
     frame->receivedBytes = nextBytes;
     stats_.bufferedBytes += payloadBytes;
     ++stats_.bufferedFragments;
+
+    // Even a one-packet frame is present here and may be released before the next status update.
+    auto &peaks = stats_.peaks;
+    peaks.frameBytes = std::max(peaks.frameBytes, nextBytes);
+    peaks.frameFragments = std::max(peaks.frameFragments, static_cast<int>(fragments.size()));
+    peaks.pendingFrames = std::max(peaks.pendingFrames, stats_.pendingFrames);
+    peaks.bufferedBytes = std::max(peaks.bufferedBytes, stats_.bufferedBytes);
+    peaks.bufferedFragments = std::max(peaks.bufferedFragments, stats_.bufferedFragments);
     if (nextBytes != static_cast<int>(header.frameBytes))
         return std::nullopt;
 

@@ -20,6 +20,8 @@
 #include <QFutureWatcher>
 #include <QtConcurrentRun>
 #include <QGuiApplication>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QWindow>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
@@ -43,6 +45,18 @@ QString logDirectory(const QCommandLineParser &parser, const config::AppConfig &
     }
     return QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation))
         .filePath(QStringLiteral("logs"));
+}
+
+QString assemblyPeaks(const video::VideoFrameAssemblyPeaks &peaks)
+{
+    const QJsonObject values{
+        {QStringLiteral("frameBytes"), peaks.frameBytes},
+        {QStringLiteral("frameFragments"), peaks.frameFragments},
+        {QStringLiteral("pendingFrames"), peaks.pendingFrames},
+        {QStringLiteral("bufferedBytes"), peaks.bufferedBytes},
+        {QStringLiteral("bufferedFragments"), peaks.bufferedFragments},
+    };
+    return QString::fromUtf8(QJsonDocument(values).toJson(QJsonDocument::Compact));
 }
 
 void appendError(QString &errors, const QString &message)
@@ -78,7 +92,9 @@ int ClientApplication::run(QGuiApplication &app)
                       QStringLiteral("path")});
     parser.addOption({QStringLiteral("trace-simulated-video"),
                       QStringLiteral("Log up to 32 input assembly times and hashes, 32 decoded pixel hashes "
-                                     "with first sink delivery times, queue and display timing summaries for local simulation")});
+                                     "with first sink delivery times, assembly peaks, queue and display timing summaries for local simulation")});
+    parser.addOption({QStringLiteral("trace-simulated-replay"),
+                      QStringLiteral("Extend local simulation video tracing to 4096 inputs and pictures per reception")});
     parser.process(app);
 
     const QString configPath = parser.value(QStringLiteral("config"));
@@ -129,10 +145,13 @@ int ClientApplication::run(QGuiApplication &app)
         if (logOpen && !logger.write(level, event, detail)) qWarning().noquote() << logger.errorString();
     };
     using video::UdpVideoState;
+    using Trace = SimulationVideoDecode::Trace;
+    const auto trace = parser.isSet(QStringLiteral("trace-simulated-replay")) ? Trace::Replay
+                     : parser.isSet(QStringLiteral("trace-simulated-video")) ? Trace::Prefix : Trace::Off;
     std::unique_ptr<SimulationVideoDecode> simulationDecode;
     // The active session checks the seat before binding UDP, including after personal config edits.
     if (result.config && settings.mode == domain::RunMode::Simulation) {
-        simulationDecode = std::make_unique<SimulationVideoDecode>(udp, parser.isSet(QStringLiteral("trace-simulated-video")));
+        simulationDecode = std::make_unique<SimulationVideoDecode>(udp, trace);
         QObject::connect(simulationDecode.get(), &SimulationVideoDecode::statusChanged,
                          &viewModel, &presentation::ClientViewModel::setVideoDecodeText);
         QObject::connect(simulationDecode.get(), &SimulationVideoDecode::decodeRateChanged,
@@ -166,6 +185,9 @@ int ClientApplication::run(QGuiApplication &app)
                 viewModel.setUdpStatus(status);
                 logVideo(QStringLiteral("info"), QStringLiteral("video.assembly_summary"),
                          viewModel.udpAssemblyText());
+                if (trace != Trace::Off)
+                    logVideo(QStringLiteral("info"), QStringLiteral("video.assembly_peaks"),
+                             assemblyPeaks(status.assembly.peaks));
             }
             logVideo(QStringLiteral("info"), QStringLiteral("video.stopped"),
                      QStringLiteral("有效包 %1 · 丢弃 %2").arg(status.validPackets).arg(status.droppedPackets()));

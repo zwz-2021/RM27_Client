@@ -14,6 +14,7 @@ using rm27::transport::UdpVideoReceiver;
 
 namespace {
 using Clock = std::chrono::steady_clock;
+using Trace = SimulationVideoDecode::Trace;
 
 // Three independently decodable 32x32 YUV420p frames with Y=32,128,224 and U=V=128.
 // Encoded from those uniform planes with libx265 lossless=1:keyint=1:info=0.
@@ -68,7 +69,7 @@ private slots:
     {
         QFETCH(bool, restart);
         UdpVideoReceiver receiver;
-        SimulationVideoDecode decode(receiver, restart);
+        SimulationVideoDecode decode(receiver, restart ? Trace::Prefix : Trace::Off);
         QList<QJsonValue> deliveries;
         connect(&decode, &SimulationVideoDecode::logRecord, this,
                 [&](const QString &, const QString &event, const QString &detail) {
@@ -225,7 +226,7 @@ private slots:
     void firstSinkAndRemount()
     {
         UdpVideoReceiver receiver;
-        SimulationVideoDecode decode(receiver, false);
+        SimulationVideoDecode decode(receiver, Trace::Off);
         QString status, decodeRate, presentationRate;
         connect(&decode, &SimulationVideoDecode::statusChanged, this, [&](const QString &text) { status = text; });
         connect(&decode, &SimulationVideoDecode::decodeRateChanged, this, [&](const QString &text) { decodeRate = text; });
@@ -297,7 +298,7 @@ private slots:
     {
         QFETCH(bool, trace);
         UdpVideoReceiver receiver;
-        SimulationVideoDecode decode(receiver, trace);
+        SimulationVideoDecode decode(receiver, trace ? Trace::Prefix : Trace::Off);
         QList<QJsonObject> queues;
         QList<QJsonArray> inputs;
         connect(&decode, &SimulationVideoDecode::logRecord, this,
@@ -367,7 +368,7 @@ private slots:
     void inputEvidence()
     {
         UdpVideoReceiver receiver;
-        SimulationVideoDecode decode(receiver, true);
+        SimulationVideoDecode decode(receiver, Trace::Prefix);
         QList<QJsonArray> samples;
         connect(&decode, &SimulationVideoDecode::logRecord, this,
                 [&](const QString &, const QString &event, const QString &detail) {
@@ -418,15 +419,87 @@ private slots:
         QVERIFY(ns >= 0 && ns <= std::chrono::duration_cast<std::chrono::nanoseconds>(until - again).count());
     }
 
+    void replayTrace()
+    {
+        UdpVideoReceiver receiver;
+        SimulationVideoDecode decode(receiver, Trace::Replay);
+        QVideoSink sink;
+        QList<QJsonArray> inputs, pictures;
+        QList<QJsonObject> summaries;
+        connect(&decode, &SimulationVideoDecode::logRecord, this,
+                [&](const QString &, const QString &event, const QString &detail) {
+            if (event == QStringLiteral("video.replay_inputs"))
+                inputs.append(QJsonDocument::fromJson(detail.toUtf8()).array());
+            if (event == QStringLiteral("video.replay_frames"))
+                pictures.append(QJsonDocument::fromJson(detail.toUtf8()).array());
+            if (event == QStringLiteral("video.replay_trace"))
+                summaries.append(QJsonDocument::fromJson(detail.toUtf8()).object());
+        });
+
+        const auto loopback = QStringLiteral("127.0.0.1");
+        QVERIFY(receiver.start(loopback, 0, true));
+        const auto keys = decode.diagnosticSnapshot().keys();
+        for (const int triplets : {9, 9, 4}) {
+            for (int i = 0; i < triplets; ++i)
+                sendThreePictures(receiver);
+            QTRY_COMPARE_WITH_TIMEOUT(decode.diagnosticSnapshot()["pending_frames"].toInteger(-1), 0, 5000);
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(decode.diagnosticSnapshot()["decoded_frames_total"].toString(),
+                                  QStringLiteral("66"), 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(decode.diagnosticSnapshot()["phase"].toString(), QStringLiteral("idle"), 5000);
+        QCoreApplication::sendPostedEvents(&decode, QEvent::MetaCall);
+        QCOMPARE(decode.diagnosticSnapshot().keys(), keys);
+        QVERIFY(!QJsonDocument(decode.diagnosticSnapshot()).toJson().contains("sha256"));
+        // No sink until all 66 frames drain. Only the latest one can be presented.
+        decode.setVideoSink(&sink);
+        QVERIFY(sink.videoFrame().isValid());
+        QVERIFY(inputs.isEmpty() && pictures.isEmpty() && summaries.isEmpty());
+        receiver.stop();
+        QCOMPARE(summaries.size(), 1);
+        const QJsonObject full{{"limit", 4096}, {"inputs", 66}, {"pictures", 66},
+                               {"omittedInputs", 0}, {"omittedPictures", 0}};
+        QCOMPARE(summaries[0], full);
+        QCOMPARE(inputs.size(), 2);
+        QCOMPARE(pictures.size(), 2);
+        QCOMPARE(inputs[0].size(), 32);
+        QCOMPARE(pictures[0].size(), 32);
+        QCOMPARE(inputs[1].size(), 2);
+        QCOMPARE(pictures[1].size(), 2);
+        for (int i = 0; i < 34; ++i) {
+            const auto input = inputs.at(i / 32).at(i % 32).toObject();
+            const auto frame = pictures.at(i / 32).at(i % 32).toObject();
+            QCOMPARE(input["index"].toInteger(-1), i + 33);
+            QCOMPARE(frame["index"].toInteger(-1), i + 33);
+            QCOMPARE(input["frameId"].toInteger(-1), (i + 32) % 3 + 1);
+            QVERIFY(input["assembledNs"].toInteger(-1) >= 0);
+            if (i < 33)
+                QVERIFY(frame["presentedNs"].isNull());
+            else
+                QVERIFY(frame["presentedNs"].toInteger(-1) >= input["assembledNs"].toInteger());
+        }
+
+        QVERIFY(receiver.start(loopback, 0, true));
+        receiver.frameAssembled(12, {}, loopback, 1, Clock::now());
+        receiver.stop();
+        QCOMPARE(summaries.size(), 2);
+        const QJsonObject empty{{"limit", 4096}, {"inputs", 0}, {"pictures", 0},
+                                {"omittedInputs", 0}, {"omittedPictures", 0}};
+        QCOMPARE(summaries[1], empty);
+        QCOMPARE(inputs.size(), 2);
+        QCOMPARE(pictures.size(), 2);
+    }
+
     void tracedDeliveries()
     {
         UdpVideoReceiver receiver;
-        SimulationVideoDecode decode(receiver, true);
+        SimulationVideoDecode decode(receiver, Trace::Prefix);
         QVideoSink sink;
         QList<QJsonObject> timings, queues;
         QList<QJsonValue> deliveries;
         QList<Clock::time_point> assembled, callbacks;
         QList<int> luma;
+        QList<QVideoFrame> retained;
+        QList<int> retainedLuma;
         qint64 firstInputNs = -1;
         connect(&receiver, &UdpVideoReceiver::frameAssembled, this,
                 [&](quint16, const QByteArray &, const QString &, quint16, Clock::time_point at) {
@@ -439,6 +512,8 @@ private slots:
             QVERIFY(frame.map(QVideoFrame::ReadOnly));
             luma.append(frame.bits(0)[0]);
             frame.unmap();
+            retained.append(frame);
+            retainedLuma.append(luma.last());
         });
         // Express the independent sink observations on the input log's clock.
         const auto relativeNs = [&](Clock::time_point at) {
@@ -591,12 +666,27 @@ private slots:
         QCOMPARE(timings.last()["elapsedNs"].toInteger(-1), 0);
         QCOMPARE(timings.last()["over100ms"].toInteger(-1), 0);
         QCOMPARE(timings.last()["maxGapMs"].toDouble(-1), 0.0);
+
+        // Copies held by the sink must outlive the pixel pipe, the hash work,
+        // later pictures, a detach/remount and the next reception.
+        QCOMPARE(retained.size(), 5);
+        for (int i = 0; i < retained.size(); ++i) {
+            auto &frame = retained[i];
+            QVERIFY(!frame.map(QVideoFrame::ReadWrite));
+            QVERIFY(!frame.map(QVideoFrame::WriteOnly));
+            QVERIFY(frame.map(QVideoFrame::ReadOnly));
+            QCOMPARE(frame.planeCount(), 3);
+            QCOMPARE(QByteArrayView(frame.bits(0), frame.mappedBytes(0)), QByteArray(1024, char(retainedLuma.at(i))));
+            for (int plane : {1, 2})
+                QCOMPARE(QByteArrayView(frame.bits(plane), frame.mappedBytes(plane)), QByteArray(256, char(128)));
+            frame.unmap();
+        }
     }
 
     void synchronousSinkChanges()
     {
         UdpVideoReceiver receiver;
-        SimulationVideoDecode decode(receiver, true);
+        SimulationVideoDecode decode(receiver, Trace::Prefix);
         QList<int> deliveredIndices;
         connect(&decode, &SimulationVideoDecode::logRecord, this,
                 [&](const QString &, const QString &event, const QString &detail) {

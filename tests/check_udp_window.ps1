@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory)][string]$ConfigFile,
     [Parameter(Mandatory)][string]$WindowTitle,
     [ValidateSet('Debug', 'Release')][string]$Configuration = 'Debug',
+    [switch]$TraceSimulatedReplay,
     [switch]$TraceSimulatedVideo
 )
 $ErrorActionPreference = 'Stop'
@@ -227,5 +228,5 @@ $closed = Invoke-ProductWindow $ConfigFile $WindowTitle $Configuration $director
             default { throw "Unknown test action: $action" }
         }
     }
-} -TraceSimulatedVideo:$TraceSimulatedVideo
+} -TraceSimulatedVideo:$TraceSimulatedVideo -TraceSimulatedReplay:$TraceSimulatedReplay
 [Console]::WriteLine((ConvertTo-Json $closed -Compress))

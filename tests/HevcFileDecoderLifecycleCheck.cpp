@@ -15,6 +15,7 @@ class HevcFileDecoderLifecycleCheck final : public QObject {
     Q_OBJECT
 private slots:
     void initTestCase();
+    void retainedFramesAndReuse();
     void ownerStopsWhileDelivering();
     void destructorJoinsActiveCallback();
 
@@ -44,6 +45,59 @@ void HevcFileDecoderLifecycleCheck::initTestCase()
     QFile file(clip_);
     QVERIFY(file.open(QIODevice::WriteOnly));
     QCOMPARE(file.write(bytes), bytes.size());
+}
+
+void HevcFileDecoderLifecycleCheck::retainedFramesAndReuse()
+{
+    HevcFileDecoder decoder;
+    QList<QByteArray> held;
+    QList<bool> shared;
+    QList<quintptr> storage;
+    const auto collect = [&](DecodedVideoFrame frame) {
+        shared.append(!frame.pixels.isDetached());
+        storage.append(reinterpret_cast<quintptr>(frame.pixels.constData()));
+        held.append(std::move(frame.pixels));
+        // Keep the first four alive into frame 5. Then release exactly one.
+        if (frame.index == 5)
+            held[1].clear();
+    };
+    QVERIFY(decoder.start(clip_, collect));
+    const auto complete = decoder.waitForFinished();
+    QVERIFY2(complete.error.isEmpty(), qPrintable(complete.error));
+    QVERIFY(complete.diagnostic.isEmpty());
+    QCOMPARE(complete.frames, 8);
+    QCOMPARE(held.size(), 8);
+    // A retained slot shares its bytes with the reader. With no free slot,
+    // return a normal owned picture without waiting or growing the cache.
+    QCOMPARE(shared, (QList<bool>{true, true, true, true, false, true, false, false}));
+    QCOMPARE(storage.at(5), storage.at(1));
+    const QByteArray white = QByteArray(1024, char(235)) + QByteArray(512, char(128));
+    for (int i = 0; i < held.size(); ++i) {
+        if (i == 1)
+            continue;
+        QVERIFY(held[i].isDetached()); // No cache references survive decoder shutdown.
+        QCOMPARE(held.at(i), white);
+        for (int j = i + 1; j < held.size(); ++j) {
+            if (j != 1)
+                QVERIFY(storage.at(i) != storage.at(j));
+        }
+    }
+
+    // A fresh segment with an immediate consumer needs only one block.
+    storage.clear();
+    bool ownedByReader = true;
+    QVERIFY(decoder.start(clip_, [&](DecodedVideoFrame frame) {
+        ownedByReader = ownedByReader && !frame.pixels.isDetached();
+        storage.append(reinterpret_cast<quintptr>(frame.pixels.constData()));
+    }));
+    const auto replay = decoder.waitForFinished();
+    QVERIFY2(replay.error.isEmpty(), qPrintable(replay.error));
+    QCOMPARE(replay.frames, 8);
+    QCOMPARE(storage.size(), 8);
+    QVERIFY(ownedByReader);
+    for (const auto address : std::as_const(storage))
+        QCOMPARE(address, storage.first());
+    QCOMPARE(held.first(), white);
 }
 
 void HevcFileDecoderLifecycleCheck::ownerStopsWhileDelivering()

@@ -51,13 +51,13 @@ class Window:
 
 
 @asynccontextmanager
-async def open_window(config, title, configuration, *, trace_video=False):
+async def open_window(config, title, configuration, *, trace_video=False, trace_replay=False):
     with (config.parent / "window-driver.log").open("wb") as errors:
         process = await asyncio.create_subprocess_exec(
             "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
             str(ROOT / "tests" / "check_udp_window.ps1"), "-ConfigFile", str(config),
             "-WindowTitle", title, "-Configuration", configuration,
-            *(["-TraceSimulatedVideo"] if trace_video else []), cwd=ROOT,
+            *(["-TraceSimulatedReplay"] if trace_replay else ["-TraceSimulatedVideo"] if trace_video else []), cwd=ROOT,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors,
             creationflags=subprocess.CREATE_NO_WINDOW)
         window = Window(process, config.parent)
