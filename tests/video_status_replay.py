@@ -4,16 +4,17 @@ from collections import Counter, defaultdict, deque
 from contextlib import asynccontextmanager
 import json
 from pathlib import Path
-import re
 import socket
 import time
 from unittest.mock import patch
 
 from check_infantry_memory import traffic
-from check_mqtt_receive import INFANTRY_LABEL, INFANTRY_TOPICS, RecoveryPacketLog, require
+from check_mqtt_receive import INFANTRY_TOPICS, RecoveryPacketLog, require
 from check_robot_module_status import console_service
 from simulator.protocol.rm27_base_pb2 import GameStatus, RobotStaticStatus
 from simulator.server import app
+from video_match_clock import (SETTLED, TOTALS, absolute_second, check_clock, check_judgement, checkpoint_name,
+                               checkpoints, display_matches, game_at, wire_position)
 
 
 class ReplayPacketLog(RecoveryPacketLog):
@@ -35,31 +36,6 @@ class ReplayPacketLog(RecoveryPacketLog):
             row.update(hex=packet.payload.data.hex(), id=packet.variable_header.packet_id,
                        dup=bool(packet.dup_flag))
         super()._record(row, session, packet)
-
-
-def preparation(tick):
-    require(type(tick) is int and 0 <= tick < 180, f"Not a preparation tick: {tick}")
-    return dict(current_round=1, total_rounds=3, red_score=0, blue_score=0, current_stage=1,
-                stage_countdown_sec=180 - tick, stage_elapsed_sec=tick, is_paused=False,
-                game_result=255, end_reason=255)
-
-
-def clock_tick(row):
-    message = GameStatus.FromString(bytes.fromhex(row["hex"]))
-    for field, value in preparation(message.stage_elapsed_sec).items():
-        require(message.HasField(field) and getattr(message, field) == value,
-                f"Unexpected {field} during video playback: {row}")
-    return message.stage_elapsed_sec
-
-
-def display_matches(view, tick):
-    expected = (rf"局号 1 / 3\s+·\s+比分 红 0 : 蓝 0\s+"
-                rf"剩余 {180 - tick} 秒\s+·\s+已过 {tick} 秒\s+·\s+暂停 否")
-    # The earlier client also shows a fixed explanatory line in this field.
-    note = r"(?:\s+结算结果仅在收到结算阶段时展示；时间与比分按报文显示。)?"
-    return (view["connectionValue"] == "订阅就绪" and view["seatLabel"] == INFANTRY_LABEL
-            and view["identityValue"] == "ID 3 · 步兵" and view["gameValue"] == "准备阶段"
-            and re.fullmatch(expected + note, view["gameSummary"] or "") is not None)
 
 
 def check_acknowledgements(rows, start, end, *, upstream=False):
@@ -125,33 +101,7 @@ def check_sources(packets, rows, start, end):
     return dict(simulatorPublish=report, changedQosByTopic=conversions)
 
 
-def check_clock(clock):
-    first = None
-    previous = None
-    peak = 0
-    peak_tick = None
-    for row in clock:
-        tick = clock_tick(row)
-        if previous is not None:
-            require(tick in (previous, previous + 1), f"Clock jumped from {previous} to {tick}")
-            if tick != previous:
-                # The first observed second may already be part-way through.
-                if first is None:
-                    first = tick, row["at"]
-                error = abs((row["at"] - first[1]) - (tick - first[0]))
-                if error > peak:
-                    peak, peak_tick = error, tick
-        previous = tick
-    require(first is not None, "Clock did not advance during the recording")
-    gaps = [b["at"] - a["at"] for a, b in zip(clock, clock[1:])]
-    # Keep the complete observations on a drift failure. check_pacing applies
-    # this test alongside video cadence and latency, before rounding.
-    return dict(firstSecond=clock_tick(clock[0]), lastSecond=previous,
-                clockWithinLimit=peak <= .4, maxClockErrorSecond=peak_tick,
-                maxClockErrorMs=round(peak * 1000, 3), maxIntervalMs=round(max(gaps) * 1000, 3))
-
-
-def check_status(packets, samples, start, end, sent, receipt, *, records):
+def check_status(packets, samples, start, end, sent, receipt, *, records, transitions=False, rounds=1):
     require(0 < start < end and sent > 0, "Missing frame interval")
     report = traffic(packets, start, end, True)
     rows = [p for p in packets if p["clientId"] == "3"]
@@ -159,36 +109,62 @@ def check_status(packets, samples, start, end, sent, receipt, *, records):
     report.update(check_sources(packets, rows, start, end))
     games = [p for p in rows if p["kind"] == "broker-publish" and p["topic"] == "GameStatus"]
     clock = [p for p in games if start <= p["at"] <= end]
-    report.update(check_clock(clock))
-    require([s["phase"] for s in samples] == ["before", "quarter", "middle", "three quarters", "after"],
-            "Incomplete video and status observations")
+    # Long recordings interleave the quarter-of-video observations and clock boundaries.
+    quarters = ["quarter", "middle", "three quarters"]
+    targets = {checkpoint_name(n, t): (n, t) for n, t in checkpoints(transitions, rounds)}
+    labels = [s["phase"] for s in samples]
+    require([label for label in labels if label not in targets] == ["before", *quarters, "after"]
+            and [label for label in labels if label in targets] == list(targets)
+            and labels[0] == "before" and labels[-1] == "after", "Incomplete video and status observations")
+    if transitions:
+        first = next((p["at"] for p in games if p["hex"] == samples[0]["expectedHex"]), None)
+        require(first is not None and first <= samples[0]["at"] <= start, "Missing preparation baseline")
+        clock = [p for p in games if first <= p["at"] <= end]
+    report.update(check_clock(clock, transitions=transitions, rounds=rounds))
+    if rounds > 1:
+        settled, = [r for r in report["transitions"] if r["stage"] == 5]
+        report["judgement"] = check_judgement(rows, settled["at"])
     require(receipt["observation"] == "closed" and receipt["productPid"] > 0, "Missing client receipt")
     last_query = 0
     hwnd = samples[0]["view"]["labelQuery"]["hwnd"]
+    previous = (1, 0)
     for i, s in enumerate(samples):
         request, at = s["requestedAt"], s["at"]
         view, game = s["view"], s["game"]
         query = view["labelQuery"]
-        tick = game["stage_elapsed_sec"]
-        require(game == preparation(tick) and display_matches(view, tick), "Window and API disagree")
+        tick = absolute_second(game["current_stage"], game["stage_elapsed_sec"])
+        number, label = game["current_round"], s["phase"]
+        require((transitions or tick < 180) and previous <= (number, tick) and number <= rounds,
+                "Unexpected stage, round or clock reversal in window")
+        previous = (number, tick)
+        if label in targets:
+            require((number, tick) == targets[label], f"Missed stage boundary: {label}")
+        require(game == game_at(tick, number) and display_matches(view, tick, number), "Window and API disagree")
+        if rounds > 1:
+            # These attack totals are used for the timeout tie-breaker only. They
+            # differ from cumulative team damage (GlobalUnitStatus fields 13/14).
+            totals = TOTALS if number == 1 else dict.fromkeys(TOTALS, 0)
+            require(s["settlementTotals"] == totals, f"Wrong settlement totals in {label}")
         require(query["productPid"] == receipt["productPid"] and query["hwnd"] == hwnd and hwnd
                 and query["totalQueries"] > last_query, "Different or reused Qt observation")
         last_query = query["totalQueries"]
         require(request <= at and (not i or samples[i - 1]["at"] <= request), "Reversed observation")
-        require(any(clock_tick(p) == tick for p in reversed(games)
+        require(any(wire_position(p) == (number, tick) for p in reversed(games)
                     if request - 1 < p["at"] <= at and p["hex"] == s["expectedHex"]), "No matching live clock")
         if i == 0:
             require(at <= start and s["sent"] == 0, "Already streaming at the baseline")
-        elif i == 4:
+        elif label == "after":
             require(end <= request and s["sent"] == sent, "Missing final frame or stop observation")
         else:
             require(start <= request <= at <= end and samples[i - 1]["sent"] < s["sent"] < sent,
                     "Not a live observation inside the frame interval")
-            require(abs(4 * s["sent"] - i * sent) * 2 <= sent, "Missed the intended quarter of playback")
+            if label in quarters:
+                rank = quarters.index(label) + 1
+                require(abs(4 * s["sent"] - rank * sent) * 2 <= sent, "Missed the intended quarter of playback")
         video = s["video"]
-        require(video["is_streaming"] is (0 < i < 4) and not video["paused"] and not video["error"],
+        require(video["is_streaming"] is (0 < i < len(samples) - 1) and not video["paused"] and not video["error"],
                 "Unexpected simulator video state")
-    require(samples[1]["game"]["stage_elapsed_sec"] < samples[-2]["game"]["stage_elapsed_sec"],
+    require(samples[labels.index("quarter")]["game"] != samples[labels.index("three quarters")]["game"],
             "No visible clock progression during playback")
     # A PUBACK can precede a parser rejection. A later clear must not erase
     # the failure from the normal, fault-free playback check.
@@ -207,8 +183,11 @@ class ReplayConsole:
         self.path = path
         self.evidence = evidence
         self.samples = []
+        self.transitions = False
+        self.rounds = self.number = 1
+        self.pending = deque()
 
-    async def sample(self, window, phase):
+    async def sample(self, window, phase, target=None):
         async with asyncio.timeout(8):
             while True:
                 requested = time.monotonic()
@@ -216,27 +195,62 @@ class ReplayConsole:
                 video = state["videoStatus"]
                 require(video["current_video"] == self.path.name, "Wrong simulator recording")
                 fields = state["gameStatus"]
-                tick = fields["stage_elapsed_sec"]
-                game = preparation(tick)
+                tick = absolute_second(fields["current_stage"], fields["stage_elapsed_sec"])
+                require(self.transitions or tick < 180, "Simulator left preparation during short replay")
+                if target is not None:
+                    require(tick <= target, f"Missed {phase}, already at second {tick}")
+                    if tick != target:
+                        await asyncio.sleep(.03)
+                        continue
+                game = game_at(tick, self.number)
                 require(all(fields[k] == v for k, v in game.items()), "Unexpected simulator clock")
                 view = await window.action("gameSnapshot")
                 at = time.monotonic()
-                if display_matches(view, tick):
+                if display_matches(view, tick, self.number):
                     break
                 # Wait out an ordinary API-to-MQTT transition. Re-read both endpoints.
                 await asyncio.sleep(.05)
         sample = dict(phase=phase, requestedAt=requested, at=at, game=game, view=view,
                       sent=len(self.streamer.sock.frames), video=video,
                       expectedHex=GameStatus(**game).SerializeToString().hex())
+        if self.rounds > 1:
+            sample["settlementTotals"] = {key: state["globalUnitStatus"][key] for key in TOTALS}
+            require(sample["settlementTotals"] == (TOTALS if self.number == 1 else dict.fromkeys(TOTALS, 0)),
+                    f"Missing or stale totals in {phase}")
         self.samples.append(sample)
         with (self.evidence / "status.jsonl").open("a", encoding="utf-8") as log:
             log.write(json.dumps(sample, ensure_ascii=False) + "\n")
 
-    async def start(self, window):
+    async def sample_boundary(self, window, packets):
+        if not self.pending or time.monotonic() < self.started_at + self.pending[0][1] + .1:
+            return
+        number, target = self.pending.popleft()
+        require(number == self.number, "Unexpected round while observing video")
+        await self.sample(window, checkpoint_name(number, target), target)
+        if target == SETTLED:
+            # A second start in any earlier stage would fast-forward the match.
+            # Require the actual displayed result AND a matching recent downlink first.
+            sample = self.samples[-1]
+            require(any(r["clientId"] == "3" and r["kind"] == "broker-publish" and r["topic"] == "GameStatus"
+                        and sample["requestedAt"] - 1 < r["at"] <= sample["at"]
+                        and r["hex"] == sample["expectedHex"] for r in reversed(packets)),
+                    "No settlement receipt before restart")
+            require(self.number < self.rounds, "Unplanned restart")
+            self.number += 1
+            self.started_at = time.monotonic()
+            await self.command("start")
+
+    async def start(self, window, *, transitions=False, rounds=1):
+        self.transitions = transitions
+        self.rounds = rounds
+        self.pending.extend(checkpoints(transitions, rounds))
         await self.command("set_video", filename=str(self.path))
         require(Path(self.streamer.current_video).resolve() == self.path, "Simulator did not select the recording")
+        self.started_at = time.monotonic()
         await self.command("start")
-        await self.sample(window, "before")
+        if rounds > 1:
+            await self.command("set_settlement_totals", expected_round=1, **TOTALS)
+        await self.sample(window, "before", 0 if transitions else None)
         await self.command("video_control", action="start")
         require(self.streamer.is_streaming, "Simulator did not start the recording")
 
@@ -255,7 +269,7 @@ class ReplayConsole:
                 "Wrong client log or missing normal stop")
         trace = self.streamer.sock
         report = check_status(packets, self.samples, trace.first_at, trace.last_at, len(trace.frames), receipt,
-                              records=records)
+                              records=records, transitions=self.transitions, rounds=self.rounds)
         return dict(report, releasedMqttPort=mqtt_port, releasedWebPort=self.web_port)
 
 

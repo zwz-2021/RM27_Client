@@ -1,0 +1,147 @@
+"""Bounded send, receiver and trace checks for a continuous local infantry replay."""
+import hashlib
+import math
+import struct
+
+from check_hevc_decode import HEIGHT, WIDTH
+from check_mqtt_receive import require
+from video_assembly_peaks import LIMITS
+from video_frame_latency import receptions
+from video_replay_samples import LIMIT, read_replay
+
+
+# Input 4095 is 65535, the last sampled input is 0, the first omitted one is 1.
+FIRST_ID = 65536 - LIMIT + 1
+MAX_SOURCE_FRAMES = 4800
+PAYLOAD = 1392
+BUDGETS = {
+    90: dict(frames=8192, packets=131072, wireBytes=128 * 1024 * 1024, calls=65536),
+    225: dict(frames=16384, packets=262144, wireBytes=256 * 1024 * 1024, calls=131072),
+    640: dict(frames=49152, packets=786432, wireBytes=768 * 1024 * 1024, calls=393216),
+}
+
+
+class ContinuousCapture:
+    """Digest payloads after successful sendto, without storing datagrams or whole frames."""
+
+    def __init__(self, seconds=90):
+        require(type(seconds) is int and seconds in BUDGETS, "Invalid continuous playback duration")
+        self.seconds = seconds
+        self.limits = dict(**BUDGETS[seconds], sampledInputs=LIMIT, sampledPictures=LIMIT)
+        self.inputs = []
+        self.size = self.packets = self.part = 0
+        self.length = 0
+        self.digest = None
+
+    def record(self, packet):
+        require(8 < len(packet) <= 1400, "Invalid datagram length")
+        require(self.packets < self.limits["packets"] and self.size + len(packet) <= self.limits["wireBytes"]
+                and len(self.inputs) < self.limits["frames"], "Continuous replay exceeded the sender budget")
+        wire, part, length = struct.unpack_from("!HHI", packet)
+        index = len(self.inputs)
+        require(wire == (FIRST_ID + index) % 65536 and part == self.part,
+                f"Unexpected frame/fragment {wire}/{part} at input {index + 1}")
+        remaining = length - part * PAYLOAD
+        require(0 < length <= LIMITS["frameBytes"] and remaining > 0 and len(packet) == 8 + min(PAYLOAD, remaining),
+                f"Invalid fragment length at input {index + 1}")
+        if not part:
+            self.digest = hashlib.sha256()
+            self.length = length
+        require(self.length == length, "Frame length changed between fragments")
+        self.digest.update(memoryview(packet)[8:])
+        self.packets += 1
+        self.size += len(packet)
+        self.part += 1
+        if remaining <= PAYLOAD:
+            self.inputs.append(dict(index=index + 1, frameId=wire, bytes=length, sha256=self.digest.hexdigest()))
+            self.digest = None
+            self.part = 0
+
+    def check(self, frames, packets, sent):
+        require(not self.part and self.digest is None and len(self.inputs) == len(frames) > LIMIT,
+                "Truncated replay or missing unsampled tail")
+        require(self.packets == packets == sum(frame[2] for frame in frames)
+                and self.size == packets * 8 + sum(frame[1] for frame in frames),
+                "Datagram totals differ from frame measurements")
+        for i, (entry, frame) in enumerate(zip(self.inputs, frames, strict=True)):
+            wire, size, count, start, end = frame
+            require(entry["index"] == i + 1 and entry["frameId"] == wire == (FIRST_ID + i) % 65536
+                    and entry["bytes"] == size and count == (size + PAYLOAD - 1) // PAYLOAD
+                    and 0 < start <= end and (not i or frames[i - 1][4] <= start),
+                    f"Unexpected completed frame at input {i + 1}")
+        require(sent == self.inputs[:LIMIT], "Packetizer prefix differs from successfully sent bytes")
+
+
+def check_receiver(rows, view, frames, source_port):
+    """Check the tail independently of the capped per-picture log."""
+    wire, size, parts, _, _ = frames[-1]
+    sender = f"127.0.0.1:{source_port}"
+    last = size - (parts - 1) * PAYLOAD + 8
+    require(view["udpHeaderLabel"] == f"最近有效包 · 来源 {sender} · 整包 {last} 字节 · 帧号 {wire}"
+            f" · 分片号 {parts - 1} · 整帧 {size} 字节"
+            and view["udpLastFrameLabel"] == f"最近完整帧 · 帧号 {wire} · 长度 {size} 字节 · 来源 {sender}",
+            "Last packet, frame or source differs from the sender")
+    expected = {
+        "video.stopped": f"有效包 {sum(f[2] for f in frames)} · 丢弃 0",
+        "video.assembly_summary": f"本机模拟组帧 · 完整帧 {len(frames)} · 丢帧 0（超时 0 · 冲突 0 · 超出预算 0）"
+                                  " · 重复分片 0 · 迟到分片 0\n在途 0 帧 · 缓存 0 字节（0 片）",
+        "video.decode_summary": f"本机模拟解码 · 等待输入 · 已解码 {len(frames)} 帧 · {WIDTH}×{HEIGHT}"
+                                " · 排队 0 帧 / 0 字节 · 输入丢弃 0 帧",
+    }
+    for key, text in expected.items():
+        require([row["detail"] for row in rows if row["event"] == key] == [text],
+                f"Missing or inconsistent receiver summary: {key}")
+    require(view["udpAssemblyLabel"] == expected["video.assembly_summary"]
+            and view["videoDecodeLabel"] == expected["video.decode_summary"], "Window and stop counts disagree")
+
+
+def delivery_counts(rows, inputs, queue, timing):
+    """Check the sampled prefix against the full counters. No inferred input-to-output timestamps."""
+    _, pictures, bounds = read_replay(rows, inputs)
+    require(len(pictures) == LIMIT and all((x["width"], x["height"]) == (WIDTH, HEIGHT) for x in pictures),
+            "Missing or wrong-sized sampled pictures")
+    times = [p["presentedNs"] for p in pictures if p["presentedNs"] is not None]
+    intervals, elapsed = timing["intervals"], timing["elapsedNs"]
+    longest = timing["maxGapMs"]
+    require(type(intervals) is int and type(elapsed) is int and type(timing["over100ms"]) is int
+            and type(longest) in (int, float) and math.isfinite(longest) and 0 < longest
+            and 0 <= timing["over100ms"] <= intervals, "Invalid delivery timing")
+    # In this steady replay, the prefix must finish while the unsampled tail is still arriving.
+    require(len(times) >= 2 and intervals + 1 > len(times) and times[-1] - times[0] < elapsed,
+            "Delivery timing does not cover the sampled pictures and subsequent input")
+    gaps = [b - a for a, b in zip(times, times[1:])]
+    require(max(gaps) <= round(longest * 1e6) and sum(gap > 100_000_000 for gap in gaps) <= timing["over100ms"],
+            "Sampled gaps exceed the reported display gaps")
+    tail = queue["delivered"] - len(times)
+    missing = queue["undelivered"] - (len(pictures) - len(times))
+    require(bounds["omittedInputs"] == bounds["omittedPictures"] == len(inputs) - LIMIT
+            and tail >= 0 and missing >= 0 and tail + missing == bounds["omittedPictures"]
+            and queue["delivered"] >= intervals + 1, "Unaccounted tail or drain deliveries")
+    return dict(trace=bounds, sampledDelivered=len(times),
+                sampledUndelivered=[p["index"] for p in pictures if p["presentedNs"] is None],
+                unsampledDelivered=tail, unsampledUndelivered=missing,
+                whileReceiving=intervals + 1, drained=queue["delivered"] - intervals - 1)
+
+
+def check_continuous(trace, sent, rows, report, samples, source_port):
+    frames = trace.frames
+    capture = trace.capture
+    capture.check(frames, trace.packets, sent)
+    count, source = len(frames), report["sourceFrames"]
+    require(0 < source <= MAX_SOURCE_FRAMES and count >= source + 60,
+            "Replay did not pass the nominal source loop by 60 frames")
+    require(frames[-1][3] - frames[0][3] >= capture.seconds * 1_000_000_000
+            and trace.last_at - trace.first_at >= capture.seconds,
+            f"Less than {capture.seconds} seconds of continuous video")
+    calls = trace.calls
+    require(len(calls) <= capture.limits["calls"] and sum(c.operation == "start" for c in calls) == 1
+            and not any(c.operation == "flush" for c in calls), "Encoding restarted or exceeded the call budget")
+    require(samples[0]["video"]["frame_id"] == FIRST_ID
+            and samples[-1]["video"]["frame_id"] == (FIRST_ID + count) % 65536,
+            "Simulator start or stop frame counter disagrees with the wire")
+    group, = receptions(rows, 1)
+    check_receiver(group, report["window"], frames, source_port)
+    counts = delivery_counts(group, capture.inputs, report["decodeQueue"], report["displayWhileReceiving"])
+    return dict(**counts, firstFrameId=FIRST_ID, wrapInput=LIMIT, lastFrameId=frames[-1][0],
+                sourcePort=source_port, calls=len(calls), wireBytes=capture.size,
+                minimumSeconds=capture.seconds, durationSeconds=trace.last_at - trace.first_at)

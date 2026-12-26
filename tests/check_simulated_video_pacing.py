@@ -27,11 +27,13 @@ from check_udp_receive import open_window
 from live_udp import live_udp_port
 from simulator.server import video_streamer
 from video_assembly_peaks import check_serial_peaks
+import video_continuous_replay as continuous_replay
 from video_delivery_samples import check_complete_decode, check_deliveries
 from video_full_latency import require_capacity, unverified, verify_full_replay
 from video_input_samples import check_inputs, observe_sender
 from video_replay_samples import BATCH, LIMIT
 from video_replay_latency import ReplayCapture, verify_replay
+from video_read_only_input import ACTIONS, OFFSET as INPUT_OFFSET, exercise, verify_input
 from video_sender_timing import SenderCall, save_sender_timing
 
 
@@ -44,10 +46,15 @@ class MeasuredSocket:
         self.frames = []
         self.first_ns = 0
         self._calls = []
+        self.call_limit = None
+        self.call_overflow = False
         self.capture = None
         self.first_at = self.last_at = None
 
     def record(self, operation, start, end, size, outputs):
+        if self.call_limit is not None and len(self._calls) >= self.call_limit:
+            self.call_overflow = True
+            raise AssertionError("Sender exceeded the replay call budget")
         self._calls.append(SenderCall(len(self.frames), operation, start, end, size, outputs))
 
     @property
@@ -155,14 +162,27 @@ def recording_frames(path):
 
 
 async def verify(path, configuration, evidence, report, *, check_latency=False, full_latency=False,
-                 with_status=False, measure_resources=False):
-    require(not with_status or full_latency, "Concurrent status checks require full latency evidence")
+                 with_status=False, measure_resources=False, continuous=False, seconds=90, read_only_input=None):
+    require(read_only_input is None or (continuous and read_only_input in ACTIONS),
+            "Read-only input needs a continuous status and video session")
+    pending_input = read_only_input
+    require(not continuous or not (check_latency or full_latency), "Continuous playback has no full latency map")
+    require(not with_status or full_latency or continuous, "Concurrent status needs full or continuous replay")
+    require(continuous or seconds == 90, "Only continuous playback accepts a duration")
+    if continuous:
+        with_status = measure_resources = True
+    extended = full_latency or continuous
     resources = None
     frame_count = recording_frames(path)
     # Keep streaming into the next cycle to include seek/decoder restart stalls.
     target_frames = frame_count + 60
     if full_latency:
         require_capacity(target_frames)
+    if continuous:
+        require(0 < frame_count <= continuous_replay.MAX_SOURCE_FRAMES,
+                "Continuous playback needs a recording of at most 4800 frames")
+        capture = continuous_replay.ContinuousCapture(seconds)
+        report["continuousLimits"] = capture.limits
     plugins = {"amqtt.plugins.authentication.AnonymousAuthPlugin": {"allow_anonymous": True}}
     console = None
     if with_status:
@@ -175,6 +195,9 @@ async def verify(path, configuration, evidence, report, *, check_latency=False, 
             executable = ROOT / "build" / ("local-" + configuration.lower()) / "bin" / "RM27_Client.exe"
             resources = await services.enter_async_context(ReplayResources(evidence, executable))
         port = services.enter_context(live_udp_port())
+        if continuous:
+            source = services.enter_context(live_udp_port())
+            services.callback(json_file, evidence / "packetized-inputs.json", capture.inputs)
         if with_status:
             log = services.enter_context((evidence / "service.log").open("w", encoding="utf-8"))
             services.enter_context(redirect_stdout(log))
@@ -193,20 +216,27 @@ async def verify(path, configuration, evidence, report, *, check_latency=False, 
                            "window": {"width": 960, "height": 760, "title": title},
                            "mqtt": {"host": "127.0.0.1", "port": mqtt_port, "robotId": 3},
                            "video": {"bindAddress": "127.0.0.1", "port": port}})
-        async with open_window(config, title, configuration, trace_video=not full_latency,
-                               trace_replay=full_latency) as window:
+        async with open_window(config, title, configuration, trace_video=not extended,
+                               trace_replay=extended) as window:
             await window.observe("session ready", connectionValue="^订阅就绪$", videoPreviewStatus="^等待模拟画面$")
             waiting = await window.action("capturePreview")
             if resources:
                 await resources.before(window)
-            sent_inputs = services.enter_context(observe_sender(video_streamer, limit=LIMIT if full_latency else BATCH))
+            sent_inputs = services.enter_context(observe_sender(video_streamer, limit=LIMIT if extended else BATCH))
             streamer = console.streamer if console else MeasuredStreamer("127.0.0.1", port)
             trace = streamer.sock
-            if check_latency or full_latency:
+            if continuous:
+                # Seed the fixture only. The simulator still increments and wraps every ID.
+                streamer.frame_id = continuous_replay.FIRST_ID
+                trace.sock.bind(("127.0.0.1", source))
+                trace.capture = capture
+                trace.call_limit = capture.limits["calls"]
+            elif check_latency or full_latency:
                 trace.capture = ReplayCapture()
             try:
                 if console:
-                    await console.start(window)
+                    await console.start(window, transitions=continuous and seconds >= 225,
+                                        rounds=2 if seconds == 640 else 1)
                 else:
                     streamer.start()
                     require(streamer.set_video_file(str(path)) and streamer.start_streaming(), "Recording did not start")
@@ -214,16 +244,27 @@ async def verify(path, configuration, evidence, report, *, check_latency=False, 
                 playing = await window.action("capturePreview")
                 require(playing["rgb"] != waiting["rgb"], "The displayed recording still matches the empty surface")
                 shutil.copyfile(evidence / "capture.png", evidence / "playing.png")
-                deadline = time.monotonic() + target_frames / 60 * 2 + 10
-                checks = [(target_frames * i // 4, phase)
+                deadline = time.monotonic() + (seconds + 40 if continuous else target_frames / 60 * 2 + 10)
+                # Keep the last five-second process observation inside active video.
+                target = seconds + 1 if continuous else target_frames
+                checks = [(target * i // 4, phase)
                           for i, phase in enumerate(("quarter", "middle", "three quarters"), 1)]
-                while len(trace.frames) < target_frames:
+                while True:
+                    progress = trace.last_at - trace.first_at if continuous else len(trace.frames)
+                    if progress >= target:
+                        break
                     require(streamer.is_streaming, f"Sender stopped early: {streamer.error}")
-                    require(time.monotonic() < deadline, "Sender failed to finish one full recording")
+                    require(time.monotonic() < deadline, "Sender failed to finish the expected replay")
                     if resources:
                         await resources.sample_if_due(window, streamer)
-                    if console and checks and len(trace.frames) >= checks[0][0]:
+                    if pending_input and progress >= INPUT_OFFSET:
+                        # One intent per fresh window. Never retry an ambiguous activation.
+                        pending_input = None
+                        await exercise(window, trace, read_only_input)
+                    if console and checks and progress >= checks[0][0]:
                         await console.sample(window, checks.pop(0)[1])
+                    if console and console.transitions:
+                        await console.sample_boundary(window, packets)
                     await asyncio.sleep(0.02)
                 if console:
                     await console.stop()
@@ -259,6 +300,9 @@ async def verify(path, configuration, evidence, report, *, check_latency=False, 
     require(len(trace.frames) == report["sentFrames"] and trace.packets == report["sentPackets"],
             "Sender changed after the timing cutoff")
     report["releasedUdpPort"] = port
+    if continuous:
+        report["releasedSourcePort"] = source
+        require(not trace.call_overflow, "Missing sender calls after budget overflow")
     client_log, = evidence.glob("client-*.jsonl")
     rows = [json.loads(line) for line in client_log.read_text(encoding="utf-8").splitlines()]
     if resources:
@@ -273,6 +317,12 @@ async def verify(path, configuration, evidence, report, *, check_latency=False, 
         except Exception:
             # Still account for the actual video. A failed status check must fail the whole run.
             report["statusError"] = traceback.format_exc()
+        if read_only_input and "statusTraffic" in report:
+            try:
+                report["readOnlyInput"] = verify_input(evidence, read_only_input, report["statusTraffic"],
+                                                      packets, len(trace.frames))
+            except Exception:
+                report["inputError"] = traceback.format_exc()
     queues = [json.loads(row["detail"]) for row in rows if row["event"] == "video.decode_queue"]
     require(len(queues) == 1, "Expected one decoder queue summary")
     report["decodeQueue"] = queues[0]
@@ -287,7 +337,10 @@ async def verify(path, configuration, evidence, report, *, check_latency=False, 
             "Incomplete or corrupted decode")
     report["assemblyPeaks"] = check_serial_peaks(rows, report["maxFrameBytes"], max(row[2] for row in trace.frames))
     check_decode_queue(report)
-    if full_latency:
+    if continuous:
+        report["continuous"] = continuous_replay.check_continuous(
+            trace, sent_inputs, rows, report, console.samples, source)
+    elif full_latency:
         verify_full_replay(trace.capture, trace.frames, rows, sent_inputs, evidence, report)
     else:
         check_inputs(rows, [sent_inputs])
@@ -323,6 +376,8 @@ def check_pacing(report):
         problems["resources"] = report["resourceError"]
     elif "resources" in report and report["resources"]["passed"] is not True:
         problems["resources"] = f"Replay resource limits exceeded: {report['resources']['violations']}"
+    if "inputError" in report:
+        problems["input"] = report["inputError"]
     if "statusError" in report:
         problems["status"] = report["statusError"]
     elif "statusTraffic" in report:
@@ -333,8 +388,8 @@ def check_pacing(report):
                     or any(resource[k] != status[k] for k in ("hwnd", "firstFrameAt", "lastFrameAt"))):
                 problems["resourceSession"] = "Resource and status observations cover different windows or streams"
         if status["clockWithinLimit"] is not True:
-            problems["status"] = (f"Preparation clock drifted by {status['maxClockErrorMs']} ms "
-                                  f"at second {status['maxClockErrorSecond']}")
+            problems["status"] = (f"GameStatus clock drifted by {status['maxClockErrorMs']} ms "
+                                  f"in round {status.get('maxClockErrorRound', 1)} at second {status['maxClockErrorSecond']}")
         if status["clientDiagnostics"]:
             problems["clientDiagnostic"] = f"Client reported a session problem: {status['firstDiagnostic']}"
     if coverage < 0.9:
@@ -360,24 +415,39 @@ if __name__ == "__main__":
     latency.add_argument("--check-latency", action="store_true", help="Verify the first 32 replay samples")
     latency.add_argument("--check-full-latency", action="store_true",
                          help="Verify every input through the final drain (up to 4096) and check the 100 ms P95")
+    latency.add_argument("--check-continuous", nargs="?", type=int, const=90, choices=tuple(continuous_replay.BUDGETS),
+                         help="Continuous replay with status and resources. 90 s by default, 225 s into battle, 640 s into round 2")
     parser.add_argument("--with-status", action="store_true",
                         help="Run the full replay in the simulator while it publishes infantry status")
     parser.add_argument("--measure-resources", action="store_true",
                         help="Sample the Windows client and its own FFmpeg decoder every 5 seconds (requires psutil)")
+    parser.add_argument("--read-only-input", choices=tuple(ACTIONS),
+                        help="Exercise one infantry action during continuous playback in a fresh window")
     args = parser.parse_args()
-    if args.with_status and not args.check_full_latency:
-        parser.error("--with-status requires --check-full-latency")
+    if args.read_only_input and not args.check_continuous:
+        parser.error("--read-only-input requires --check-continuous")
+    if args.check_continuous:
+        args.with_status = args.measure_resources = True
+    if args.with_status and not (args.check_full_latency or args.check_continuous):
+        parser.error("--with-status requires --check-full-latency or --check-continuous")
     directory = ROOT / "logs" / datetime.now().strftime("check-simulated-pacing-%Y%m%d-%H%M%S-%f")
     directory.mkdir(parents=True)
     report = {"passed": False, "recording": str(args.recording.resolve()), "configuration": args.configuration,
               "timingWindow": "One loop plus at least 60 more frames. Consecutive successful UDP sends "
                               "between frames and first deliveries of new pictures to Qt up to the last accepted input; "
                               "excludes initial startup and the final decoder drain."}
+    if args.check_continuous:
+        report["timingWindow"] = (f"At least {args.check_continuous} seconds of continuous replay. "
+                                  "Delivery intervals end at the last "
+                                  "accepted input. Counts include the drain. Only the first 4096 inputs and "
+                                  "pictures are sampled by the client. No whole-stream latency measurement.")
     print(f"Qt recording cadence evidence: {directory}", flush=True)
     try:
         asyncio.run(verify(args.recording.resolve(), args.configuration, directory, report,
                            check_latency=args.check_latency, full_latency=args.check_full_latency,
-                           with_status=args.with_status, measure_resources=args.measure_resources))
+                           with_status=args.with_status, measure_resources=args.measure_resources,
+                           continuous=args.check_continuous is not None, seconds=args.check_continuous or 90,
+                           read_only_input=args.read_only_input))
         if args.measure_resources:
             data = report["resources"]
             print(f"Resources: {data['samples']} playback samples, combined private memory up to "
@@ -386,6 +456,19 @@ if __name__ == "__main__":
             live = report["statusTraffic"]
             print(f"Concurrent status: {live['observations']} checks, {live['deliveries']['GameStatus']} clock "
                   f"deliveries, {live['clientBusinessPublishes']} business publications.")
+            if "stageSeconds" in live:
+                print(f"Completed stage durations: {live['stageSeconds']}, "
+                      f"maximum clock error {live['maxClockErrorMs']} ms.")
+        if args.read_only_input:
+            tested = report["readOnlyInput"]
+            print(f"Read-only: {tested['mode']}, feedback observed after {tested['observedAfterMs']} ms, "
+                  "no infantry publications.")
+        if args.check_continuous:
+            counts = report["continuous"]
+            queue = report["decodeQueue"]
+            print(f"Continuous: {counts['durationSeconds']:.3f} s, ID wrap at input {counts['wrapInput']}, "
+                  f"{queue['delivered']}/{queue['decoded']} delivered, {queue['undelivered']} undelivered "
+                  f"({len(counts['sampledUndelivered'])} in the prefix, {counts['unsampledUndelivered']} in the tail).")
         if args.check_full_latency:
             stats = report["fullLatency"]
             print(f"Full replay: {stats['within100ms']}/{stats['inputs']} within 100 ms, "
