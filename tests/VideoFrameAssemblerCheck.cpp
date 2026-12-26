@@ -25,6 +25,7 @@ class VideoFrameAssemblerCheck final : public QObject {
     Q_OBJECT
 private slots:
     void reversedFragmentsAndWrap();
+    void completedCopyLifetime();
     void endpointIsolation();
     void conflicts();
     void deadlinesAndReset();
@@ -58,6 +59,49 @@ void VideoFrameAssemblerCheck::reversedFragmentsAndWrap()
     QCOMPARE(frames.stats().bufferedFragments, 0);
     QVERIFY(!frames.nextDeadlineMs());
     comparePeaks(frames, 11, 3, 2, 13, 4);
+}
+
+void VideoFrameAssemblerCheck::completedCopyLifetime()
+{
+    VideoFrameAssembler frames;
+    auto first = frames.accept(Local, Port, {1, 0, 8}, "ABCDEFGH", 0);
+    const auto second = frames.accept(Local, Port, {2, 0, 3}, "123", 0);
+    // Both copies are still in use. The third must stand alone, not evict either.
+    const auto third = frames.accept(Local, Port, {3, 0, 3}, "xyz", 0);
+    QVERIFY(first && second && third);
+    QVERIFY(!first->isDetached() && !second->isDetached() && third->isDetached());
+    QCOMPARE(*first, QByteArray("ABCDEFGH"));
+    const void *slot = first->constData();
+    first.reset();
+    QVERIFY(!frames.accept(Local, Port, {4, 1, 4}, "34", 0));
+    const auto reused = frames.accept(Local, Port, {4, 0, 4}, "12", 0);
+    QVERIFY(reused && !reused->isDetached());
+    QCOMPARE(static_cast<const void *>(reused->constData()), slot);
+    QCOMPARE(*reused, QByteArray("1234"));
+    QCOMPARE(*second, QByteArray("123"));
+    QCOMPARE(*third, QByteArray("xyz"));
+    QCOMPARE(frames.stats().completedFrames, 4ULL);
+    comparePeaks(frames, 8, 2, 1, 8, 2);
+    frames.reset();
+    QVERIFY(reused->isDetached() && second->isDetached());
+    QCOMPARE(*reused, QByteArray("1234"));
+    comparePeaks(frames, 0, 0, 0, 0, 0);
+
+    constexpr int limit = 256 * 1024;
+    for (int size : {limit + 1, limit}) {
+        const QByteArray payload(size, 'Q');
+        std::optional<QByteArray> result;
+        for (int offset = 0; offset < size; offset += 1392) {
+            QVERIFY(!result);
+            const auto fragment = QByteArrayView(payload).sliced(offset, std::min(1392, size - offset));
+            result = frames.accept(Local, Port, {1, quint16(offset / 1392), quint32(size)}, fragment, 0);
+        }
+        QVERIFY(result && *result == payload);
+        QCOMPARE(result->isDetached(), size > limit);
+        if (size <= limit) QVERIFY(result->capacity() <= limit);
+        frames.reset();
+        QVERIFY(result->isDetached());
+    }
 }
 
 void VideoFrameAssemblerCheck::endpointIsolation()

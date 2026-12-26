@@ -189,14 +189,6 @@ QString formattedSlots(const std::vector<T> &values, const std::array<int, N> &i
     return parts.join(QStringLiteral("  ·  "));
 }
 
-template<class T> QVariantMap topicEntry(const QString &topic, const domain::BasicSample<T> &sample)
-{
-    return {{QStringLiteral("topic"), topic}, {QStringLiteral("state"), status(sample)},
-            {QStringLiteral("received"), sample.value.has_value()},
-            {QStringLiteral("stale"), sample.stale},
-            {QStringLiteral("receivedAtMs"), static_cast<qlonglong>(sample.receivedAtMs)}};
-}
-
 QString describeHeavyControl(const application::ClientSession &session)
 {
     using State = application::HeavyControlState;
@@ -240,6 +232,9 @@ ClientViewModel::ClientViewModel(application::ClientSession &session,
             this, &ClientViewModel::snapshotChanged);
     connect(&session_, &application::ClientSession::basicStateChanged,
             this, &ClientViewModel::basicStateChanged);
+    // Update before self-check and external observers read the module list.
+    connect(this, &ClientViewModel::topicStatesChanged, this, &ClientViewModel::refreshOverviewRows);
+    refreshOverviewRows();
     connect(this, &ClientViewModel::identityChanged, this, &ClientViewModel::topicStatesChanged);
     connect(this, &ClientViewModel::basicStateChanged, this, &ClientViewModel::topicStatesChanged);
     connect(&session_, &application::ClientSession::diagnosticChanged,
@@ -1221,7 +1216,7 @@ QString ClientViewModel::moduleSummary() const
                           "42mm 安装权限独立于测速模块状态；不适用项不计作离线故障。");
 }
 
-QVariantList ClientViewModel::moduleRows() const
+QVariantList ClientViewModel::buildModuleRows() const
 {
     using Role = domain::RobotRole;
     using Data = domain::RobotModuleData;
@@ -1298,8 +1293,34 @@ QVariantList ClientViewModel::moduleRows() const
     return rows;
 }
 
+void ClientViewModel::refreshOverviewRows()
+{
+    auto modules = buildModuleRows();
+    auto topics = buildTopicRows(false);
+    const bool moduleChange = modules != moduleRows_;
+    const bool topicChange = topics != visibleTopicRows_;
+    if (moduleChange) moduleRows_ = std::move(modules);
+    if (topicChange) visibleTopicRows_ = std::move(topics);
+    if (moduleChange) emit moduleRowsChanged();
+    if (topicChange) emit visibleTopicRowsChanged();
+}
+
 QVariantList ClientViewModel::topicStates() const
 {
+    // Diagnostic snapshots must still observe every sample's actual receipt time.
+    return buildTopicRows(true);
+}
+
+QVariantList ClientViewModel::buildTopicRows(bool includeTiming) const
+{
+    const auto topicEntry = [includeTiming](const QString &topic, const auto &sample) {
+        QVariantMap row{{QStringLiteral("topic"), topic}, {QStringLiteral("state"), status(sample)},
+                        {QStringLiteral("received"), sample.value.has_value()},
+                        {QStringLiteral("stale"), sample.stale}};
+        if (includeTiming)
+            row.insert(QStringLiteral("receivedAtMs"), static_cast<qlonglong>(sample.receivedAtMs));
+        return row;
+    };
     const auto &state = session_.basicState();
     QVariantList entries{topicEntry(QStringLiteral("GameStatus"), state.game),
             topicEntry(QStringLiteral("GlobalUnitStatus"), state.units),

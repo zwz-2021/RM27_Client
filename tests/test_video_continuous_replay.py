@@ -58,16 +58,54 @@ class CaptureTest(unittest.TestCase):
         for seconds in (0, 1, 224, 226, True, 90., "225"):
             with self.subTest(seconds=seconds), self.assertRaises(AssertionError):
                 replay.ContinuousCapture(seconds)
-        for seconds, ratio in ((90, 1), (225, 2), (640, 6)):
+        for seconds, ratio in ((90, 1), (225, 2), (640, 6), (1800, 16)):
             limits = replay.ContinuousCapture(seconds).limits
             self.assertEqual(limits, dict(frames=8192 * ratio, packets=131072 * ratio,
                                           wireBytes=134217728 * ratio, calls=65536 * ratio,
                                           sampledInputs=4096, sampledPictures=4096))
 
+    def test_complete_hevc_bytes_and_first_slices_without_retaining_the_video(self):
+        header = b"\0\0\0\1"
+        key = header + b"\x40\1\3" + header + b"\x28\1\x80"
+        inter = header + b"\2\1\x80"
+        cra = header + b"\x2a\1\x80" + header + b"\x2a\1\x40"
+        capture = replay.ContinuousCapture(1800)
+        for n, data in enumerate([key] + [inter] * 14 + [cra], 61441):
+            capture.record(datagram(n, 0, len(data), data))
+            capture.check_access_unit(n, data)
+        self.assertEqual(capture.inspected, 16)
+        self.assertEqual(capture.random_access, [dict(index=1, frameId=61441, nalType=20),
+                                                dict(index=16, frameId=61456, nalType=21)])
+        for data in (inter, key + key, header + b"\x28\1", header + b"\x28\1\0", b"no picture"):
+            with self.subTest(data=data), self.assertRaises(AssertionError):
+                broken = replay.ContinuousCapture(1800)
+                broken.record(datagram(61441, 0, len(data), data))
+                broken.check_access_unit(61441, data)
+        capture.record(datagram(61457, 0, len(inter), inter))
+        with self.assertRaisesRegex(AssertionError, "fragments disagree"):
+            capture.check_access_unit(61457, inter[:-1] + b"\x81")
+        self.assertEqual(capture.inspected, 16)
+
+    def test_two_wraps_are_checked_separately(self):
+        frames = [((i + 61441) % 65536, 2, 1, i * 10 + 1, i * 10 + 8) for i in range(70000)]
+        self.assertEqual(replay.check_wraps(frames, 1800), ([4096, 69632], [
+            dict(index=4096, beforeNs=3, afterNs=3), dict(index=69632, beforeNs=3, afterNs=3)]))
+        for stop in (4096, 50000, 69632):
+            with self.subTest(stop=stop), self.assertRaises(AssertionError):
+                replay.check_wraps(frames[:stop], 1800)
+        for i, field, val in [(4096, 0, 3), (69630, 0, 65534), (69631, 3, 0), (69631, 0, 1),
+                              (69632, 0, 0), (69632, 3, 696310)]:
+            bad = frames.copy()
+            row = list(bad[i])
+            row[field] = val
+            bad[i] = tuple(row)
+            with self.subTest(index=i, field=field), self.assertRaises(AssertionError):
+                replay.check_wraps(bad, 1800)
+
     def test_invalid_mode_or_fixture_stops_before_start(self):
         with TemporaryDirectory() as name, patch("check_simulated_video_pacing.Broker") as broker:
             for size, options in [(4801, {}), (0, {}), (3762, {"full_latency": True}),
-                                  (3762, {"check_latency": True})]:
+                                  (3762, {"check_latency": True}), (3762, {"seconds": 1800})]:
                 with self.subTest(size=size, options=options), \
                         patch("check_simulated_video_pacing.recording_frames", return_value=size), \
                         self.assertRaises(AssertionError):
@@ -86,6 +124,7 @@ class ContinuousTest(unittest.TestCase):
             frames.append((wire, 2, 1, stamp, stamp + 100))
             capture.record(datagram(wire, 0, 2, b"ab"))
         self.trace = SimpleNamespace(frames=frames, packets=5401, capture=capture, first_at=5., last_at=95.,
+                                     waits=[object()],
                                      calls=[SimpleNamespace(operation="start"), SimpleNamespace(operation="read")])
         self.sent = [dict(index=i + 1, frameId=(61441 + i) % 65536, bytes=2, sha256=sha256(b"ab").hexdigest())
                      for i in range(4096)]
@@ -100,7 +139,8 @@ class ContinuousTest(unittest.TestCase):
             videoDecodeLabel="本机模拟解码 · 等待输入 · 已解码 5401 帧 · 1920×1080 · 排队 0 帧 / 0 字节 · 输入丢弃 0 帧")
         self.queue = dict(accepted=5401, decoded=5401, delivered=5399, undelivered=2)
         self.timing = dict(intervals=5394, elapsedNs=89_900_000_000, over100ms=0, maxGapMs=20)
-        self.report = dict(sourceFrames=3762, decodeQueue=self.queue, window=self.view, displayWhileReceiving=self.timing)
+        self.report = dict(sourceFrames=3762, decodeQueue=self.queue, window=self.view, displayWhileReceiving=self.timing,
+                           readerWaits={"waits": 1})
         self.samples = [dict(video=dict(frame_id=x)) for x in (61441, 1306)]
         self.rows = [record("bound", {}), dict(event="video.assembly_summary", detail=self.view["udpAssemblyLabel"]),
                      dict(event="video.stopped", detail="有效包 5401 · 丢弃 0"), record("input_samples", inputs[:32]),
@@ -122,6 +162,11 @@ class ContinuousTest(unittest.TestCase):
                          (4095, 1304, 1))
         self.assertEqual((result["whileReceiving"], result["drained"]), (5395, 4))
         self.assertEqual(result["sampledUndelivered"], [3900])
+        self.assertEqual((result["calls"], result["totalCalls"]), (2, 3))
+        with patch.dict(self.trace.capture.limits, calls=2), self.assertRaisesRegex(AssertionError, "budget"):
+            self.verify()
+        with patch.dict(self.report["readerWaits"], waits=2), self.assertRaisesRegex(AssertionError, "reader wait"):
+            self.verify()
         self.assertNotIn("p95Ns", result)
 
     def test_missing_and_misattributed_evidence(self):

@@ -10,6 +10,7 @@ from contextlib import AsyncExitStack, redirect_stderr, redirect_stdout
 import csv
 from datetime import datetime
 from fractions import Fraction
+from math import ceil
 import json
 from pathlib import Path
 import shutil
@@ -17,6 +18,7 @@ import struct
 import subprocess
 import sys
 import time
+from threading import Lock
 import traceback
 import uuid
 
@@ -34,7 +36,7 @@ from video_input_samples import check_inputs, observe_sender
 from video_replay_samples import BATCH, LIMIT
 from video_replay_latency import ReplayCapture, verify_replay
 from video_read_only_input import ACTIONS, OFFSET as INPUT_OFFSET, exercise, verify_input
-from video_sender_timing import SenderCall, save_sender_timing
+from video_sender_timing import ReadWait, SenderCall, save_read_waits, save_sender_timing
 
 
 class MeasuredSocket:
@@ -46,16 +48,26 @@ class MeasuredSocket:
         self.frames = []
         self.first_ns = 0
         self._calls = []
+        self.waits = []
+        self._record_lock = Lock()
         self.call_limit = None
         self.call_overflow = False
         self.capture = None
         self.first_at = self.last_at = None
 
+    def _append(self, target, item):
+        # A pipe read and a sender wait can finish concurrently. Reserve one common budget.
+        with self._record_lock:
+            if self.call_limit is not None and len(self._calls) + len(self.waits) >= self.call_limit:
+                self.call_overflow = True
+                raise AssertionError("Sender exceeded the replay call budget")
+            target.append(item)
+
     def record(self, operation, start, end, size, outputs):
-        if self.call_limit is not None and len(self._calls) >= self.call_limit:
-            self.call_overflow = True
-            raise AssertionError("Sender exceeded the replay call budget")
-        self._calls.append(SenderCall(len(self.frames), operation, start, end, size, outputs))
+        self._append(self._calls, SenderCall(len(self.frames), operation, start, end, size, outputs))
+
+    def record_wait(self, start, end, timeout, ready):
+        self._append(self.waits, ReadWait(len(self.frames), start, end, ceil(timeout * 1e9), ready))
 
     @property
     def calls(self):
@@ -137,6 +149,21 @@ class MeasuredStreamer(video_streamer.VideoStreamer):
         self.sock = MeasuredSocket(self.sock)
         self.frame_extractor = MeasuredExtractor(self.frame_extractor, self.sock.record)
 
+    def _wait_for_read(self, reading, timeout):
+        if self.sock.call_limit is None:
+            return super()._wait_for_read(reading, timeout)
+        start = time.perf_counter_ns()
+        ready = super()._wait_for_read(reading, timeout)
+        self.sock.record_wait(start, time.perf_counter_ns(), timeout, ready)
+        return ready
+
+    def _send_frame(self, data):
+        number = self.frame_id
+        super()._send_frame(data)
+        capture = self.sock.capture
+        if isinstance(capture, continuous_replay.ContinuousCapture) and capture.seconds == 1800:
+            capture.check_access_unit(number, data)
+
     def _start_ffmpeg(self):
         start = time.perf_counter_ns()
         if not super()._start_ffmpeg():
@@ -165,6 +192,8 @@ async def verify(path, configuration, evidence, report, *, check_latency=False, 
                  with_status=False, measure_resources=False, continuous=False, seconds=90, read_only_input=None):
     require(read_only_input is None or (continuous and read_only_input in ACTIONS),
             "Read-only input needs a continuous status and video session")
+    stability = continuous and seconds == 1800
+    require(not stability or read_only_input is not None, "30-minute playback needs a read-only input")
     pending_input = read_only_input
     require(not continuous or not (check_latency or full_latency), "Continuous playback has no full latency map")
     require(not with_status or full_latency or continuous, "Concurrent status needs full or continuous replay")
@@ -198,6 +227,8 @@ async def verify(path, configuration, evidence, report, *, check_latency=False, 
         if continuous:
             source = services.enter_context(live_udp_port())
             services.callback(json_file, evidence / "packetized-inputs.json", capture.inputs)
+            if stability:
+                services.callback(json_file, evidence / "random-access.json", capture.random_access)
         if with_status:
             log = services.enter_context((evidence / "service.log").open("w", encoding="utf-8"))
             services.enter_context(redirect_stdout(log))
@@ -236,7 +267,7 @@ async def verify(path, configuration, evidence, report, *, check_latency=False, 
             try:
                 if console:
                     await console.start(window, transitions=continuous and seconds >= 225,
-                                        rounds=2 if seconds == 640 else 1)
+                                        rounds={640: 2, 1800: 3}.get(seconds, 1))
                 else:
                     streamer.start()
                     require(streamer.set_video_file(str(path)) and streamer.start_streaming(), "Recording did not start")
@@ -261,6 +292,8 @@ async def verify(path, configuration, evidence, report, *, check_latency=False, 
                         # One intent per fresh window. Never retry an ambiguous activation.
                         pending_input = None
                         await exercise(window, trace, read_only_input)
+                    if console:
+                        require(not packets.overflow, "Broker observation exceeded its recording budget")
                     if console and checks and progress >= checks[0][0]:
                         await console.sample(window, checks.pop(0)[1])
                     if console and console.transitions:
@@ -303,11 +336,12 @@ async def verify(path, configuration, evidence, report, *, check_latency=False, 
     if continuous:
         report["releasedSourcePort"] = source
         require(not trace.call_overflow, "Missing sender calls after budget overflow")
+        report["readerWaits"] = save_read_waits(evidence, trace.frames, trace.waits)
     client_log, = evidence.glob("client-*.jsonl")
     rows = [json.loads(line) for line in client_log.read_text(encoding="utf-8").splitlines()]
     if resources:
         try:
-            report["resources"] = resources.finish(trace, client_log)
+            report["resources"] = resources.finish(trace, client_log, stability=stability)
         except Exception:
             report["resourceError"] = traceback.format_exc()
     json_file(evidence / "sent-inputs.json", [sent_inputs])
@@ -376,12 +410,26 @@ def check_pacing(report):
         problems["resources"] = report["resourceError"]
     elif "resources" in report and report["resources"]["passed"] is not True:
         problems["resources"] = f"Replay resource limits exceeded: {report['resources']['violations']}"
+    stability = report.get("continuous", {}).get("minimumSeconds") == 1800
+    status = report.get("statusTraffic", {})
+    if stability:
+        if report.get("resources", {}).get("stability", {}).get("passed") is not True:
+            problems.setdefault("resources", "Missing or unsuccessful steady-state check")
+        if status.get("lastRound") != 3 or status.get("clientBusinessPublishes") != 0:
+            problems["status"] = "Expected a third round with no infantry publications"
+    if stability or "readOnlyInput" in report:
+        action = report.get("readOnlyInput")
+        if not (isinstance(action, dict) and isinstance(action.get("mode"), str) and action["mode"] in ACTIONS
+                and type(action.get("clientBusinessPublishes")) is int and action["clientBusinessPublishes"] == 0
+                and status.get("clientBusinessPublishes") == 0
+                and all(type(action.get(k)) is int and action[k] == status.get(k) != 0
+                        for k in ("productPid", "hwnd"))):
+            problems["input"] = "Missing or mismatched read-only input evidence"
     if "inputError" in report:
         problems["input"] = report["inputError"]
     if "statusError" in report:
         problems["status"] = report["statusError"]
     elif "statusTraffic" in report:
-        status = report["statusTraffic"]
         if "resources" in report:
             resource = report["resources"]
             if (resource["client"]["pid"] != status["productPid"]
@@ -416,7 +464,8 @@ if __name__ == "__main__":
     latency.add_argument("--check-full-latency", action="store_true",
                          help="Verify every input through the final drain (up to 4096) and check the 100 ms P95")
     latency.add_argument("--check-continuous", nargs="?", type=int, const=90, choices=tuple(continuous_replay.BUDGETS),
-                         help="Continuous replay with status and resources. 90 s by default, 225 s into battle, 640 s into round 2")
+                         help="Status and resources. Default 90 s, 225 s into battle, 640 s into round 2, "
+                              "1800 s into round 3 (requires --read-only-input)")
     parser.add_argument("--with-status", action="store_true",
                         help="Run the full replay in the simulator while it publishes infantry status")
     parser.add_argument("--measure-resources", action="store_true",
@@ -426,6 +475,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.read_only_input and not args.check_continuous:
         parser.error("--read-only-input requires --check-continuous")
+    if args.check_continuous == 1800 and not args.read_only_input:
+        parser.error("--check-continuous 1800 requires --read-only-input button or f6")
     if args.check_continuous:
         args.with_status = args.measure_resources = True
     if args.with_status and not (args.check_full_latency or args.check_continuous):
@@ -452,12 +503,16 @@ if __name__ == "__main__":
             data = report["resources"]
             print(f"Resources: {data['samples']} playback samples, combined private memory up to "
                   f"{data['peakCombinedPrivateBytes'] / 1048576:.2f} MiB, {data['logBytes']} client log bytes.")
+            if "stability" in data:
+                steady = data["stability"]
+                print(f"Steady state: {steady['samples']} samples after {steady['warmupSeconds']} s warmup, "
+                      f"{len(steady['violations'])} growth alerts.")
         if args.with_status:
             live = report["statusTraffic"]
             print(f"Concurrent status: {live['observations']} checks, {live['deliveries']['GameStatus']} clock "
                   f"deliveries, {live['clientBusinessPublishes']} business publications.")
             if "stageSeconds" in live:
-                print(f"Completed stage durations: {live['stageSeconds']}, "
+                print(f"Completed stage durations by round: {live['stageSecondsByRound']}, "
                       f"maximum clock error {live['maxClockErrorMs']} ms.")
         if args.read_only_input:
             tested = report["readOnlyInput"]
@@ -466,7 +521,7 @@ if __name__ == "__main__":
         if args.check_continuous:
             counts = report["continuous"]
             queue = report["decodeQueue"]
-            print(f"Continuous: {counts['durationSeconds']:.3f} s, ID wrap at input {counts['wrapInput']}, "
+            print(f"Continuous: {counts['durationSeconds']:.3f} s, ID wraps at {counts['wrapInputs']}, "
                   f"{queue['delivered']}/{queue['decoded']} delivered, {queue['undelivered']} undelivered "
                   f"({len(counts['sampledUndelivered'])} in the prefix, {counts['unsampledUndelivered']} in the tail).")
         if args.check_full_latency:

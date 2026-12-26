@@ -3,7 +3,7 @@ import hashlib
 import math
 import struct
 
-from check_hevc_decode import HEIGHT, WIDTH
+from check_hevc_decode import HEIGHT, WIDTH, nal_units
 from check_mqtt_receive import require
 from video_assembly_peaks import LIMITS
 from video_frame_latency import receptions
@@ -18,6 +18,7 @@ BUDGETS = {
     90: dict(frames=8192, packets=131072, wireBytes=128 * 1024 * 1024, calls=65536),
     225: dict(frames=16384, packets=262144, wireBytes=256 * 1024 * 1024, calls=131072),
     640: dict(frames=49152, packets=786432, wireBytes=768 * 1024 * 1024, calls=393216),
+    1800: dict(frames=131072, packets=2097152, wireBytes=2 * 1024 ** 3, calls=1048576),
 }
 
 
@@ -29,6 +30,8 @@ class ContinuousCapture:
         self.seconds = seconds
         self.limits = dict(**BUDGETS[seconds], sampledInputs=LIMIT, sampledPictures=LIMIT)
         self.inputs = []
+        self.inspected = 0
+        self.random_access = []
         self.size = self.packets = self.part = 0
         self.length = 0
         self.digest = None
@@ -57,6 +60,23 @@ class ContinuousCapture:
             self.digest = None
             self.part = 0
 
+    def check_access_unit(self, number, data):
+        """Inspect the complete Annex B frame after its datagrams succeeded. Retain no video."""
+        index = self.inspected + 1
+        require(len(self.inputs) == index and self.inputs[-1] == dict(
+            index=index, frameId=number, bytes=len(data), sha256=hashlib.sha256(data).hexdigest()),
+            f"Successful fragments disagree with complete HEVC input {index}")
+        slices = [(kind, start, end) for kind, start, end in nal_units(data) if kind < 32]
+        require(slices and all(end >= start + 3 and kind == slices[0][0] for kind, start, end in slices)
+                and [bool(data[start + 2] & 128) for _, start, _ in slices] == [True] + [False] * (len(slices) - 1),
+                f"Invalid HEVC picture boundary at input {index}")
+        kind = slices[0][0]
+        random_access = 16 <= kind <= 21
+        require(random_access == (index % 15 == 1), f"Unexpected HEVC key picture interval at input {index}")
+        if random_access:
+            self.random_access.append(dict(index=index, frameId=number, nalType=kind))
+        self.inspected = index
+
     def check(self, frames, packets, sent):
         require(not self.part and self.digest is None and len(self.inputs) == len(frames) > LIMIT,
                 "Truncated replay or missing unsampled tail")
@@ -70,6 +90,10 @@ class ContinuousCapture:
                     and 0 < start <= end and (not i or frames[i - 1][4] <= start),
                     f"Unexpected completed frame at input {i + 1}")
         require(sent == self.inputs[:LIMIT], "Packetizer prefix differs from successfully sent bytes")
+        if self.seconds == 1800:
+            require(self.inspected == len(frames)
+                    and [r["index"] for r in self.random_access] == list(range(1, len(frames) + 1, 15)),
+                    "Missing successful HEVC picture observations")
 
 
 def check_receiver(rows, view, frames, source_port):
@@ -123,6 +147,22 @@ def delivery_counts(rows, inputs, queue, timing):
                 whileReceiving=intervals + 1, drained=queue["delivered"] - intervals - 1)
 
 
+def check_wraps(frames, seconds):
+    """Use the one-based send ordinal, since a wire ID can now appear twice."""
+    expected = [4096, 69632] if seconds == 1800 else [4096]
+    indices = [i for i, frame in enumerate(frames, 1) if frame[0] == 0]
+    require(indices == expected, "Missing or unexpected frame ID wrap")
+    intervals = []
+    for i in indices:
+        require(i < len(frames), "No evidence after frame ID wrap")
+        left, zero, right = frames[i - 2:i + 1]
+        require((left[0], zero[0], right[0]) == (65535, 0, 1)
+                and 0 < left[3] <= left[4] <= zero[3] <= zero[4] <= right[3] <= right[4],
+                "Invalid neighbors at frame ID wrap")
+        intervals.append(dict(index=i, beforeNs=zero[3] - left[4], afterNs=right[3] - zero[4]))
+    return indices, intervals
+
+
 def check_continuous(trace, sent, rows, report, samples, source_port):
     frames = trace.frames
     capture = trace.capture
@@ -134,7 +174,9 @@ def check_continuous(trace, sent, rows, report, samples, source_port):
             and trace.last_at - trace.first_at >= capture.seconds,
             f"Less than {capture.seconds} seconds of continuous video")
     calls = trace.calls
-    require(len(calls) <= capture.limits["calls"] and sum(c.operation == "start" for c in calls) == 1
+    waits = len(trace.waits)
+    require(waits > 0 and report["readerWaits"]["waits"] == waits, "Incomplete reader wait evidence")
+    require(len(calls) + waits <= capture.limits["calls"] and sum(c.operation == "start" for c in calls) == 1
             and not any(c.operation == "flush" for c in calls), "Encoding restarted or exceeded the call budget")
     require(samples[0]["video"]["frame_id"] == FIRST_ID
             and samples[-1]["video"]["frame_id"] == (FIRST_ID + count) % 65536,
@@ -142,6 +184,11 @@ def check_continuous(trace, sent, rows, report, samples, source_port):
     group, = receptions(rows, 1)
     check_receiver(group, report["window"], frames, source_port)
     counts = delivery_counts(group, capture.inputs, report["decodeQueue"], report["displayWhileReceiving"])
-    return dict(**counts, firstFrameId=FIRST_ID, wrapInput=LIMIT, lastFrameId=frames[-1][0],
-                sourcePort=source_port, calls=len(calls), wireBytes=capture.size,
-                minimumSeconds=capture.seconds, durationSeconds=trace.last_at - trace.first_at)
+    indices, intervals = check_wraps(frames, capture.seconds)
+    duration = trace.last_at - trace.first_at
+    if capture.seconds == 1800:
+        counts.update(inspectedInputs=capture.inspected, keyPictures=len(capture.random_access), keyInterval=15)
+    return dict(**counts, firstFrameId=FIRST_ID, wrapInput=indices[0], wrapInputs=indices, wrapGaps=intervals,
+                lastFrameId=frames[-1][0], encodedMbps=(capture.size - 8 * trace.packets) * 8 / duration / 1e6,
+                sourcePort=source_port, calls=len(calls), totalCalls=len(calls) + waits, wireBytes=capture.size,
+                minimumSeconds=capture.seconds, durationSeconds=duration)

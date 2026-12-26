@@ -221,7 +221,10 @@ HevcDecodeResult detail::decodeHevc(const QString &file, const std::atomic_bool 
     if (pumpInput) {
         // A live recording may join mid-GOP. A high fraction of early undecodable
         // pictures must not turn a later successful recovery into an EOF failure.
-        arguments << "-probesize" << "32" << "-analyzeduration" << "1" << "-max_error_rate" << "1";
+        // The live output requires only YUV420p. Limit the filter pool
+        // separately from the two HEVC decoder threads.
+        arguments << "-probesize" << "32" << "-analyzeduration" << "1" << "-max_error_rate" << "1"
+                  << "-filter_threads" << "1";
     }
     arguments << QStringList{"-f", "hevc", "-i", pumpInput ? QStringLiteral("pipe:0") : input.absoluteFilePath(),
         "-map", "0:v:0",

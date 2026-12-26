@@ -14,11 +14,27 @@ from check_robot_module_status import console_service
 from simulator.protocol.rm27_base_pb2 import GameStatus, RobotStaticStatus
 from simulator.server import app
 from video_match_clock import (SETTLED, TOTALS, absolute_second, check_clock, check_judgement, checkpoint_name,
-                               checkpoints, display_matches, game_at, wire_position)
+                               checkpoints, display_matches, game_at, judgement_totals, wire_position)
+
+
+class PacketHistory(list):
+    """Bound the observer. A callback may finish during shutdown, so fail on any overflow."""
+    limit = 196608
+    overflow = False
+
+    def append(self, row):
+        if len(self) >= self.limit:
+            self.overflow = True
+        else:
+            super().append(row)
 
 
 class ReplayPacketLog(RecoveryPacketLog):
     """Observe both hops separately. The local broker can change the effective QoS."""
+
+    def __init__(self, context):
+        super().__init__(context)
+        self.packets = PacketHistory()
 
     async def on_mqtt_packet_sent(self, *, packet, session=None):
         from amqtt.mqtt.packet import PUBACK
@@ -69,41 +85,63 @@ def check_acknowledgements(rows, start, end, *, upstream=False):
     return dict(confirmedByTopic=confirmed, qos0ByTopic=qos0, unconfirmedOutsidePlayback=len(pending))
 
 
+def align_publications(topic, source, received, start, end):
+    # A message sent before the first frame can arrive after it. A message
+    # sent near the last frame can arrive outside playback. Allow those edges
+    # but never skip an interior publication even when adjacent bytes agree.
+    if not received:
+        require(not any(start <= x["at"] <= end - 1 for x in source), f"No downstream {topic}")
+        return []
+    first = received[0]["at"]
+    for i in range(len(source) - len(received), -1, -1):
+        if source[i]["at"] < first - 1:
+            break
+        if source[i]["at"] > first or (i and source[i - 1]["at"] >= start):
+            continue
+        stop = i + len(received)
+        if stop < len(source) and source[stop]["at"] <= end - 1:
+            continue
+        items = source[i:stop]
+        if all(a["hex"] == b["hex"] and 0 <= b["at"] - a["at"] <= 1 for a, b in zip(items, received)):
+            return items
+    raise AssertionError(f"No continuous simulator publication sequence for {topic}")
+
+
 def check_sources(packets, rows, start, end):
     publishers = {p["clientId"] for p in packets if p["kind"] == "client-publish"}
     require(len(publishers) == 1, "Expected one simulator publisher")
     source = [p for p in packets if p["clientId"] in publishers]
     report = check_acknowledgements(source, start, end, upstream=True)
-    available = defaultdict(deque)
+    available, delivered = defaultdict(list), defaultdict(list)
     for p in source:
-        if p["kind"] == "client-publish":
+        if p["kind"] == "client-publish" and p["topic"] in INFANTRY_TOPICS:
             available[p["topic"]].append(p)
-    conversions = Counter()
     for row in rows:
-        if row["kind"] != "broker-publish" or not start <= row["at"] <= end:
-            continue
-        topic = row["topic"]
-        require(topic in INFANTRY_TOPICS, f"Unexpected infantry delivery: {topic}")
-        # Take each matching publication once, in topic order. Boundary messages
-        # published before playback can still reach Qt inside the interval.
-        queue = available[topic]
-        while queue and (queue[0]["at"] < row["at"] - 1 or queue[0]["hex"] != row["hex"]):
-            queue.popleft()
-        require(queue and queue[0]["at"] <= row["at"], f"No matching simulator publication: {topic}")
-        sent = queue.popleft()
-        if sent["qos"] != row["qos"]:
-            conversions[topic] += 1
-        if topic == "GameStatus":
-            require(sent["qos"] == row["qos"] == 1, "Wrong clock QoS")
-        elif topic == "RobotStaticStatus":
-            identity = RobotStaticStatus.FromString(bytes.fromhex(row["hex"]))
-            require(identity.robot_id == identity.robot_type == 3, "Not the red 3 infantry identity")
-    return dict(simulatorPublish=report, changedQosByTopic=conversions)
+        if row["kind"] == "broker-publish" and start <= row["at"] <= end:
+            require(row["topic"] in INFANTRY_TOPICS, f"Unexpected infantry delivery: {row['topic']}")
+            delivered[row["topic"]].append(row)
+    conversions = Counter()
+    for topic in sorted(available.keys() | delivered.keys()):
+        received = delivered[topic]
+        publications = align_publications(topic, available[topic], received, start, end)
+        for sent, row in zip(publications, received, strict=True):
+            if sent["qos"] != row["qos"]:
+                conversions[topic] += 1
+            if topic == "GameStatus":
+                require(sent["qos"] == row["qos"] == 1, "Wrong clock QoS")
+            elif topic == "RobotStaticStatus":
+                identity = RobotStaticStatus.FromString(bytes.fromhex(row["hex"]))
+                require(identity.robot_id == identity.robot_type == 3, "Not the red 3 infantry identity")
+    return dict(simulatorPublish=report, changedQosByTopic=conversions,
+                matchedPublications=sum(map(len, delivered.values())))
 
 
 def check_status(packets, samples, start, end, sent, receipt, *, records, transitions=False, rounds=1):
     require(0 < start < end and sent > 0, "Missing frame interval")
+    require(not getattr(packets, "overflow", False) and len(packets) <= PacketHistory.limit,
+            "Broker history exceeded the recording budget")
     report = traffic(packets, start, end, True)
+    report.update(brokerRecords=len(packets), brokerRecordLimit=PacketHistory.limit)
     rows = [p for p in packets if p["clientId"] == "3"]
     report.update(check_acknowledgements(rows, start, end))
     report.update(check_sources(packets, rows, start, end))
@@ -122,8 +160,10 @@ def check_status(packets, samples, start, end, sent, receipt, *, records, transi
         clock = [p for p in games if first <= p["at"] <= end]
     report.update(check_clock(clock, transitions=transitions, rounds=rounds))
     if rounds > 1:
-        settled, = [r for r in report["transitions"] if r["stage"] == 5]
-        report["judgement"] = check_judgement(rows, settled["at"])
+        verdicts = {t["round"]: check_judgement(rows, t["at"], t["round"])
+                    for t in report["transitions"] if t["stage"] == 5}
+        require(list(verdicts) == list(range(1, rounds)), "Missing settlement observations")
+        report.update(judgement=verdicts[1], judgementsByRound=verdicts)
     require(receipt["observation"] == "closed" and receipt["productPid"] > 0, "Missing client receipt")
     last_query = 0
     hwnd = samples[0]["view"]["labelQuery"]["hwnd"]
@@ -143,7 +183,7 @@ def check_status(packets, samples, start, end, sent, receipt, *, records, transi
         if rounds > 1:
             # These attack totals are used for the timeout tie-breaker only. They
             # differ from cumulative team damage (GlobalUnitStatus fields 13/14).
-            totals = TOTALS if number == 1 else dict.fromkeys(TOTALS, 0)
+            totals = judgement_totals(number, tick, rounds)
             require(s["settlementTotals"] == totals, f"Wrong settlement totals in {label}")
         require(query["productPid"] == receipt["productPid"] and query["hwnd"] == hwnd and hwnd
                 and query["totalQueries"] > last_query, "Different or reused Qt observation")
@@ -215,7 +255,7 @@ class ReplayConsole:
                       expectedHex=GameStatus(**game).SerializeToString().hex())
         if self.rounds > 1:
             sample["settlementTotals"] = {key: state["globalUnitStatus"][key] for key in TOTALS}
-            require(sample["settlementTotals"] == (TOTALS if self.number == 1 else dict.fromkeys(TOTALS, 0)),
+            require(sample["settlementTotals"] == judgement_totals(self.number, tick, self.rounds),
                     f"Missing or stale totals in {phase}")
         self.samples.append(sample)
         with (self.evidence / "status.jsonl").open("a", encoding="utf-8") as log:
@@ -227,6 +267,9 @@ class ReplayConsole:
         number, target = self.pending.popleft()
         require(number == self.number, "Unexpected round while observing video")
         await self.sample(window, checkpoint_name(number, target), target)
+        if (number, target) == (2, 0) and self.rounds == 3:
+            # The fresh opening must have zero totals before this second edit.
+            await self.command("set_settlement_totals", expected_round=2, **judgement_totals(2, 1, 3))
         if target == SETTLED:
             # A second start in any earlier stage would fast-forward the match.
             # Require the actual displayed result AND a matching recent downlink first.

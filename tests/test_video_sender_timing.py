@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from check_simulated_video_pacing import MeasuredStreamer
-from video_sender_timing import SenderCall, save_sender_timing, send_gaps
+from video_sender_timing import ReadWait, SenderCall, save_read_waits, save_sender_timing, send_gaps
 
 
 class SenderTimingTest(unittest.TestCase):
@@ -115,6 +115,51 @@ class SenderTimingTest(unittest.TestCase):
         with self.assertRaises(AssertionError):
             send_gaps(frames, calls, 4, max_pending=2)
 
+    def test_reader_waits_are_a_separate_clock_and_can_finish_late_with_data(self):
+        frames = [(65535, 1, 1, 200, 220), (0, 4, 1, 180_000_220, 180_000_240)]
+        waits = [ReadWait(0, 100, 160, 50, False), ReadWait(1, 220, 100_000_220, 100_000_000, False),
+                 ReadWait(1, 100_000_220, 178_000_220, 60_000_000, True),
+                 ReadWait(2, 180_001_000, 280_001_001, 82_000_000, True)]
+        with TemporaryDirectory() as directory:
+            path = Path(directory)
+            result = save_read_waits(path, frames, waits)
+            self.assertEqual(result["waits"], 4)
+            self.assertEqual(result["timeouts"], 2)
+            self.assertEqual(result["over100ms"], 1)
+            self.assertEqual(result["maxExcessNs"], 18_000_001)
+            self.assertEqual(result["readyAfterDeadline"], 2)
+            with (path / "sender-waits.csv").open(encoding="utf-8", newline="") as file:
+                records = list(csv.DictReader(file))
+            self.assertEqual([int(x["sent"]) for x in records], [0, 1, 1, 2])
+            self.assertEqual([x["ready"] for x in records], ["False", "False", "True", "True"])
+            for fields in (dict(sent=0), dict(sent=3), dict(start_ns=210), dict(timeout_ns=0),
+                           dict(ready=1), dict(end_ns=200), dict(end_ns=180_000_221)):
+                with self.subTest(fields=fields), self.assertRaises(AssertionError):
+                    save_read_waits(path, frames, [waits[0], waits[1]._replace(**fields)])
+            for invalid in ([], [waits[1], waits[1]], [waits[2], waits[1]]):
+                with self.assertRaises(AssertionError):
+                    save_read_waits(path, frames, invalid)
+
+    def test_deadline_observations_and_pipe_reads_share_the_record_limit(self):
+        with patch("simulator.server.video_streamer.socket.socket"), \
+                patch("simulator.server.video_streamer.VideoStreamer._wait_for_read", return_value=False) as wait:
+            streamer = MeasuredStreamer("127.0.0.1", 3334)
+            self.addCleanup(streamer.stop)
+            trace = streamer.sock
+            self.assertFalse(streamer._wait_for_read(None, .05))
+            self.assertEqual(trace.waits, [])
+            trace.call_limit = 2
+            trace.record("start", 1, 2, 0, 0)
+            self.assertFalse(streamer._wait_for_read(None, .082))
+            wait.assert_called_with(None, .082)
+            self.assertEqual(len(trace.calls), 1)
+            self.assertEqual(len(trace.waits), 1)
+            self.assertEqual(trace.waits[0].timeout_ns, 82_000_000)
+            self.assertFalse(trace.waits[0].ready)
+            with self.assertRaisesRegex(AssertionError, "budget"):
+                trace.record("read", 3, 4, 5, 0)
+            self.assertTrue(trace.call_overflow)
+
     def test_web_worker_uses_real_extractor_and_unchanged_wire_on_restart(self):
         # Four synthetic first slices, split inside the first start code.
         pictures = [bytes.fromhex("000001020180") + bytes([i]) for i in range(1, 5)]
@@ -129,6 +174,7 @@ class SenderTimingTest(unittest.TestCase):
             streamer = MeasuredStreamer("127.0.0.1", 3334)
             # This case exercises EOF, not a timer racing the mock worker.
             streamer._SEND_INTERVAL_LIMIT = 5
+            streamer.sock.call_limit = 100
             streamer._log = Mock()
             streamer.running = streamer.is_streaming = True
             streamer._stop_event.wait = Mock(side_effect=AssertionError("worker went idle"))
@@ -146,6 +192,7 @@ class SenderTimingTest(unittest.TestCase):
                     for i, picture in enumerate(pictures * 2)]
         self.assertEqual([call.args for call in raw.sendto.call_args_list], expected)
         trace = streamer.sock
+        self.assertEqual([(w.sent, w.ready) for w in trace.waits], [(0, True), (4, True)])
         gaps = send_gaps(trace.frames, trace.calls, 4, max_pending=2)
         # Both pictures from push are held until EOF on each pass.
         self.assertEqual([row["reads"] for row in gaps], [0, 0, 0, 3, 0, 0, 0])

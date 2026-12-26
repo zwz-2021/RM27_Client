@@ -6,6 +6,40 @@ from typing import NamedTuple
 from check_mqtt_receive import require
 
 
+class ReadWait(NamedTuple):
+    sent: int
+    start_ns: int
+    end_ns: int
+    timeout_ns: int
+    ready: bool
+
+
+def save_read_waits(directory, frames, waits):
+    """Measure the sender's timed waits independently of the overlapping pipe reads."""
+    require(waits and frames, "Missing pending picture waits or sends")
+    last = timeouts = over = late_ready = peak = 0
+    for w in waits:
+        require(all(type(x) is int for x in (w.sent, w.start_ns, w.end_ns, w.timeout_ns))
+                and type(w.ready) is bool and 0 <= w.sent <= len(frames)
+                and 0 < w.start_ns <= w.end_ns and w.start_ns >= last and w.timeout_ns > 0,
+                f"Invalid or overlapping wait: {w}")
+        require((not w.sent or frames[w.sent - 1][4] <= w.start_ns)
+                and (w.sent == len(frames) or w.end_ns <= frames[w.sent][3]),
+                f"Wait overlaps a send or has the wrong ordinal: {w}")
+        last = w.end_ns
+        duration = w.end_ns - w.start_ns
+        timeouts += not w.ready
+        over += duration > 100_000_000
+        late_ready += w.ready and duration > w.timeout_ns
+        peak = max(peak, duration - w.timeout_ns)
+    with (directory / "sender-waits.csv").open("w", encoding="utf-8", newline="") as file:
+        writer = csv.writer(file)
+        writer.writerow(ReadWait._fields)
+        writer.writerows(waits)
+    return dict(waits=len(waits), timeouts=timeouts, readyAfterDeadline=late_ready,
+                over100ms=over, maxExcessNs=peak)
+
+
 class SenderCall(NamedTuple):
     sent: int  # Number of completed frames before this call, independent of the 16-bit ID.
     operation: str

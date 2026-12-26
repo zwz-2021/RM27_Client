@@ -125,9 +125,7 @@ SimulationVideoDecode::SimulationVideoDecode(transport::UdpVideoReceiver &receiv
                 // input queue budget. Share at most one frame with a helper.
                 // When busy, hash here instead of queuing or skipping samples.
                 const auto record = [sample, frame, replay = samples_.size() == ReplayLimit] {
-                    const auto hash = pixelDigest(frame.pixels, replay).toHex();
-                    sample->pixels = QJsonObject{{"index", frame.index}, {"width", frame.width},
-                                                 {"height", frame.height}, {"sha256", QString::fromLatin1(hash)}};
+                    sample->picture = {frame.width, frame.height, pixelDigest(frame.pixels, replay)};
                 };
                 if (!hashWorker_.tryStart(record))
                     record();
@@ -165,10 +163,8 @@ SimulationVideoDecode::SimulationVideoDecode(transport::UdpVideoReceiver &receiv
                 // Input and output ordinals can differ (e.g. delayed B pictures).
                 // Keep only a digest, after admission and outside the queue lock.
                 if (auto *sample = sampleFor(queueTrace_.accepted)) {
-                    const auto hash = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex();
-                    sample->input = QJsonObject{{"index", queueTrace_.accepted}, {"frameId", frameId},
-                        {"bytes", bytes.size()}, {"assembledNs", traceTimeNs(assembledAt)},
-                        {"sha256", QString::fromLatin1(hash)}};
+                    sample->input = {frameId, bytes.size(), traceTimeNs(assembledAt),
+                                     QCryptographicHash::hash(bytes, QCryptographicHash::Sha256)};
                 }
             }
             address_ = address;
@@ -197,11 +193,15 @@ void SimulationVideoDecode::writeSamples(const video::HevcStreamStatus &last)
         QJsonArray decoded;
         for (int i = base; i < base + TraceBatch; ++i) {
             auto &sample = samples_[i];
-            if (!sample.input.isEmpty())
-                compressed.append(sample.input);
-            if (!sample.pixels.isEmpty()) {
-                sample.pixels.insert(QStringLiteral("presentedNs"), sample.presentedNs);
-                decoded.append(sample.pixels);
+            const auto &input = sample.input;
+            if (input.bytes)
+                compressed.append(QJsonObject{{"index", i + 1}, {"frameId", input.frameId}, {"bytes", input.bytes},
+                    {"assembledNs", input.assembledNs}, {"sha256", QString::fromLatin1(input.digest.toHex())}});
+            const auto &picture = sample.picture;
+            if (picture.width) {
+                const auto time = sample.presentedNs ? QJsonValue(*sample.presentedNs) : QJsonValue(QJsonValue::Null);
+                decoded.append(QJsonObject{{"index", i + 1}, {"width", picture.width}, {"height", picture.height},
+                    {"sha256", QString::fromLatin1(picture.digest.toHex())}, {"presentedNs", time}});
             }
             sample = {};
         }

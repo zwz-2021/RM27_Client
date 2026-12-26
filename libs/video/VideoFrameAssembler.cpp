@@ -45,6 +45,7 @@ void VideoFrameAssembler::reset()
 {
     pending_.clear();
     recent_.clear();
+    completedCopies_ = {};
     stats_ = {};
 }
 
@@ -121,14 +122,24 @@ std::optional<QByteArray> VideoFrameAssembler::accept(const QString &sourceAddre
 
     // Contiguity is proved above when nextBytes == declaredBytes. Allocate the
     // contiguous result only now, from the number of bytes actually received.
-    QByteArray bytes;
-    bytes.reserve(nextBytes);
+    QByteArray temporary;
+    QByteArray *bytes = &temporary;
+    if (nextBytes <= CopyLimit) {
+        for (auto &copy : completedCopies_) {
+            if (copy.isEmpty() || copy.isDetached()) {
+                bytes = &copy;
+                break;
+            }
+        }
+    }
+    bytes->resize(0);
+    bytes->reserve(nextBytes);
     for (const auto &fragment : fragments)
-        bytes.append(fragment.second);
+        bytes->append(fragment.second);
     removePending(frame);
     remember(key, nowMs);
     ++stats_.completedFrames;
-    return bytes;
+    return *bytes;
 }
 
 } // namespace rm27::video

@@ -103,7 +103,8 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(double respawnProgressRatio READ respawnProgressRatio NOTIFY basicStateChanged)
     Q_PROPERTY(QString moduleStatusText READ moduleStatusText NOTIFY basicStateChanged)
     Q_PROPERTY(QString moduleSummary READ moduleSummary NOTIFY basicStateChanged)
-    Q_PROPERTY(QVariantList moduleRows READ moduleRows NOTIFY basicStateChanged)
+    Q_PROPERTY(QVariantList moduleRows READ moduleRows NOTIFY moduleRowsChanged)
+    Q_PROPERTY(QVariantList visibleTopicRows READ visibleTopicRows NOTIFY visibleTopicRowsChanged)
     Q_PROPERTY(QVariantList topicStates READ topicStates NOTIFY topicStatesChanged)
     Q_PROPERTY(QVariantList selfCheckRows READ selfCheckRows NOTIFY selfCheckChanged)
     Q_PROPERTY(QString selfCheckSummary READ selfCheckSummary NOTIFY selfCheckChanged)
@@ -205,7 +206,8 @@ public:
     double respawnProgressRatio() const;
     QString moduleStatusText() const;
     QString moduleSummary() const;
-    QVariantList moduleRows() const;
+    QVariantList moduleRows() const { return moduleRows_; }
+    QVariantList visibleTopicRows() const { return visibleTopicRows_; }
     QVariantList topicStates() const;
     QVariantList selfCheckRows() const { return selfCheckRows_; }
     QString selfCheckSummary() const;
@@ -230,6 +232,8 @@ signals:
     void sentryResultReadingChanged();
     void runeReadingChanged();
     void topicStatesChanged();
+    void visibleTopicRowsChanged();
+    void moduleRowsChanged();
     void basicStateChanged();
     void diagnosticChanged();
     void udpChanged();
@@ -256,6 +260,9 @@ private:
     void refreshRuneReading();
     QVariantList buildSelfCheckRows() const;
     void appendInfantryVideoChecks(QVariantList &rows) const;
+    void refreshOverviewRows();
+    QVariantList buildTopicRows(bool includeTiming) const;
+    QVariantList buildModuleRows() const;
     void refreshSelfCheck();
     application::ClientSession &session_;
     QVariantMap performanceReading_;
@@ -276,6 +283,8 @@ private:
     QString configFeedback_;
     video::UdpVideoStatus udpStatus_;
     video::VideoReceiveHealth videoReceiveHealth_;
+    QVariantList moduleRows_;
+    QVariantList visibleTopicRows_;
     QVariantList selfCheckRows_;
     QTimer udpPacketAgeRefresh_;
     QString videoDecodeText_;

@@ -85,6 +85,30 @@ void checkRows()
     QPointer<QQuickItem> topic = row("RobotModuleStatusStatus");
     QPointer<QQuickItem> module = row("module_power_manager");
     int topicRebuilds = 0, moduleRebuilds = 0;
+    int topicUpdates = 0, moduleUpdates = 0, diagnosticUpdates = 0;
+    QObject watcher;
+    using Model = presentation::ClientViewModel;
+    QObject::connect(&view, &Model::visibleTopicRowsChanged, &watcher, [&] { ++topicUpdates; });
+    QObject::connect(&view, &Model::moduleRowsChanged, &watcher, [&] { ++moduleUpdates; });
+    QObject::connect(&view, &Model::topicStatesChanged, &watcher, [&] { ++diagnosticUpdates; });
+    const auto checkTopics = [&] {
+        const auto details = view.topicStates();
+        const auto visible = view.visibleTopicRows();
+        require(details.size() == visible.size(), "Topic membership diverged");
+        for (qsizetype i = 0; i < details.size(); ++i) {
+            auto entry = details[i].toMap();
+            const auto time = entry.take("receivedAtMs");
+            require(time.isValid() && entry == visible[i].toMap(), "Topic detail or diagnostic time lost");
+            if (entry.value("topic") == "RobotModuleStatus")
+                require(time.toLongLong() == session.basicState().robotModule.receivedAtMs, "Old receipt time");
+        }
+    };
+    source.send(modules, 700);
+    const auto previousTime = session.basicState().robotModule.receivedAtMs;
+    checkTopics();
+    source.send(modules);
+    require(session.basicState().robotModule.receivedAtMs >= previousTime + 700, "Missing second receipt");
+    checkTopics();
     qint64 notifyNs = 0;
     const auto update = [&](const domain::BasicMessage &message) {
         QElapsedTimer timer;
@@ -110,35 +134,47 @@ void checkRows()
     std::cout << "120 notifications, topic replacements " << topicRebuilds
               << ", module replacements " << moduleRebuilds
               << ", synchronous dispatch " << notifyNs / 1000000. << " ms\n";
+    require(diagnosticUpdates == 122, "Lost per-packet diagnostic notification");
+    require(!topicUpdates && !moduleUpdates, "Unchanged overview rows notified QML");
+    checkTopics();
     expect("healthValue", "240");
     expect("gameSummary", "剩余 120 秒");
     modules.power_manager = 0;
     source.send(modules);
     expect("module_power_manager", "离线（0）");
+    require(moduleUpdates == 1 && !topicUpdates, "Module change invalidated receipt state");
     source.send(modules, 3000);
     expect("module_power_manager", "已过期");
     expect("RobotModuleStatusStatus", "已过期");
     source.send(modules);
     expect("RobotModuleStatusStatus", "已收到");
+    require(moduleUpdates == 3 && topicUpdates == 2, "Stale or recovery notification missed");
+    checkTopics();
     source.connectionChanged(domain::ConnectionState::RetryWaiting, "lost");
+    checkTopics();
     expect("module_power_manager", "等待本机器人身份");
     expect("RobotModuleStatusStatus", "未收到");
     source.connectionChanged(domain::ConnectionState::Connected, "reconnected");
     source.send(identity);
     source.send(modules);
     expect("module_power_manager", "离线（0）");
+    checkTopics();
     session.stop();
     expect("GameStatusStatus", "未收到");
+    checkTopics();
 
     // A new seat can change both the length and membership of the topic list.
     require(find(overview, "RuneStatusSyncStatus"), "Missing infantry topic");
     session.configureIdentity(1, "local", domain::OperatorSeat::Heavy);
+    checkTopics();
     require(!find(overview, "RuneStatusSyncStatus"), "Infantry topic survived seat change");
     expect("TechCoreMotionStateSyncStatus", "未收到");
     session.configureIdentity(6, "local", domain::OperatorSeat::Commander);
+    checkTopics();
     require(!find(overview, "TechCoreMotionStateSyncStatus"), "Heavy topic survived seat change");
     expect("SentryStatusSyncStatus", "未收到");
     session.configureIdentity(103, "local", domain::OperatorSeat::Infantry);
+    checkTopics();
     require(!find(overview, "SentryStatusSyncStatus"), "Commander topic survived seat change");
     expect("RuneStatusSyncStatus", "未收到");
     require(!topicRebuilds && !moduleRebuilds, "Unrelated messages recreated the overview rows");
@@ -147,6 +183,9 @@ void checkRows()
 
 int main(int argc, char **argv)
 {
+    // Parallel checkouts can embed different pages at the same qrc URL
+    // and timestamp. Always exercise the QML bundled in this test binary.
+    qputenv("QML_DISABLE_DISK_CACHE", "1");
     QGuiApplication app(argc, argv);
     QQuickStyle::setStyle("Basic");
     qmlRegisterUncreatableType<presentation::ClientViewModel>("RM27.Client", 1, 0, "ClientViewModel", "test");

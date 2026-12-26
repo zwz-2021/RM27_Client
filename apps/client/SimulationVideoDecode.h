@@ -53,9 +53,18 @@ private:
     // and stop() joins both workers before combining the two.
     struct FrameSample {
         // Independent input/output ordinals. Matching indices need not describe the same picture.
-        QJsonObject input;
-        QJsonObject pixels;
-        QJsonValue presentedNs = QJsonValue::Null;
+        // Store binary digests until stop, without keeping thousands of JSON objects.
+        struct Input {
+            quint16 frameId = 0;
+            qsizetype bytes = 0;
+            qint64 assembledNs = 0;
+            QByteArray digest;
+        } input;
+        struct Picture {
+            int width = 0, height = 0;
+            QByteArray digest;
+        } picture;
+        std::optional<qint64> presentedNs;
     };
     FrameSample *sampleFor(qint64 index);
     void writeSamples(const video::HevcStreamStatus &last);

@@ -49,6 +49,9 @@ def own_decoder(client, ffmpeg):
     pairs = set(zip(args, args[1:]))
     require({("-i", "pipe:0"), ("-f", "hevc"), ("-f", "yuv4mpegpipe"), ("-hwaccel", "none")} <= pairs,
             "Client child is not the live HEVC software decoder")
+    for option, count in (("-threads", "2"), ("-filter_threads", "1")):
+        require(args.count(option) == 1 and args.index(option) < args.index("-i")
+                and (option, count) in pairs, f"Unexpected decoder threads option {option}")
     return decoder
 
 
@@ -165,12 +168,12 @@ class ReplayResources:
     async def drained(self, window):
         await self.record(window, "drained")
 
-    def finish(self, trace, client_log):
+    def finish(self, trace, client_log, *, stability=False):
         receipt = json.loads((self.folder / "closed.json").read_bytes())
         require(client_log.stem.endswith(f"-{receipt['productPid']}"), "Log belongs to a different client")
         rows = [json.loads(line) for line in self.file.read_bytes().splitlines()]
         return summarize(rows, trace.first_at, trace.last_at, receipt, self.client_exe, self.ffmpeg,
-                         os.getpid(), client_log.stat().st_size, self.exited)
+                         os.getpid(), client_log.stat().st_size, self.exited, stability=stability)
 
 
 def positive(value):
@@ -209,8 +212,8 @@ def usage(rows, role):
     return {key: max(item[key] for item in samples) for key in (*LIMITS[role], "workingSetBytes")}
 
 
-def summarize(rows, first, last, receipt, client_exe, ffmpeg, owner, log_bytes, exited):
-    """Validate ownership and coverage before applying the local short-replay limits."""
+def summarize(rows, first, last, receipt, client_exe, ffmpeg, owner, log_bytes, exited, *, stability=False):
+    """Validate ownership and coverage before applying the local replay limits."""
     require(valid_time(first) and valid_time(last) and first < last and positive(owner), "Invalid replay boundary")
     require(receipt["observation"] == "closed" and positive(receipt["productPid"]) and positive(receipt["launcherPid"])
             and type(receipt["exitMs"]) is int and receipt["exitMs"] >= 0, "Invalid client receipt")
@@ -276,6 +279,10 @@ def summarize(rows, first, last, receipt, client_exe, ffmpeg, owner, log_bytes, 
         violations.append("pair.cpu")
     if not positive(log_bytes) or log_bytes > LOG_BYTES:
         violations.append("client.logBytes")
+    if stability:
+        from video_replay_stability import assess
+        summary["stability"] = assess(active)
+        violations.extend("stability." + name for name in summary["stability"]["violations"])
     return dict(**summary, samples=len(active), hwnd=rows[0]["driver"]["hwnd"],
                 firstFrameAt=first, lastFrameAt=last, cpuSpanSeconds=span,
                 monitorPid=host["monitorPid"], systemBytes=host["totalBytes"],

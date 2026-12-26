@@ -4,6 +4,7 @@
 #include <QByteArray>
 #include <QByteArrayView>
 #include <QString>
+#include <array>
 #include <deque>
 #include <list>
 #include <map>
@@ -60,6 +61,10 @@ private:
 
     std::list<Pending> pending_; // Earliest deadline first, regardless of wire frame ID.
     std::deque<Closed> recent_;
+    // A completed contiguous copy can still be in the decoder or the UI.
+    // Reuse only detached copies, never reserve from a declared length.
+    static constexpr int CopyLimit = 256 * 1024;
+    std::array<QByteArray, 2> completedCopies_;
     VideoFrameAssemblyStats stats_;
 };
 

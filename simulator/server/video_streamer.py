@@ -323,10 +323,12 @@ class VideoStreamer:
                     process.stdout.close()
             self._log("FFmpeg 进程已停止")
 
-    # 最多暂存两份完整帧。第三份就绪即发最早一份。否则自上次
-    # 发送后每 50 ms 放行一份，首份从拆出时起算，不等下一次管道读取。
+    # 第三份就绪立即发最早一份。启动时每 50 ms 兜底放行一份。
+    # 进入连续发送后若已留足两份，按第 82、164 ms 放行。
+    # 以同一起点计时，第一份唤醒稍晚不会再把第二份顺延。
     _PENDING_LIMIT = 2
     _SEND_INTERVAL_LIMIT = 0.050
+    _FULL_QUEUE_INTERVAL = 0.082
 
     def _ready(self, process):
         while self.running and self.is_streaming and self.ffmpeg_process is process:
@@ -335,9 +337,24 @@ class VideoStreamer:
             self._stop_event.wait(0.05)
         return False
 
+    def _wait_for_read(self, reading, timeout):
+        # Windows 上一次等满可能晚醒一个调度周期。正常读取仍靠完成通知，
+        # 留出末尾 25 ms，用短睡眠复查同一次读取，不自旋、不延长截止时间。
+        deadline = time.monotonic() + timeout
+        coarse = timeout - 0.025
+        if coarse > 0 and wait([reading], timeout=coarse).done:
+            return True
+        while not reading.done():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            time.sleep(min(remaining, 0.002))
+        return True
+
     def _frames(self, process, reader):
         pending = deque()
-        deadline = None
+        deadline = second_deadline = None
+        sent = False
         while self._ready(process):
             if not pending:
                 data = process.stdout.read1(64 * 1024)
@@ -346,10 +363,13 @@ class VideoStreamer:
                 reading = reader.submit(process.stdout.read1, 64 * 1024)
                 while pending:
                     remaining = deadline - time.monotonic()
-                    if remaining > 0 and wait([reading], timeout=remaining).done:
+                    if remaining > 0 and self._wait_for_read(reading, remaining):
                         break
                     yield pending.popleft()
-                    deadline = time.monotonic() + self._SEND_INTERVAL_LIMIT
+                    sent = True
+                    deadline = (second_deadline if second_deadline is not None and pending
+                                else time.monotonic() + self._SEND_INTERVAL_LIMIT)
+                    second_deadline = None
                 data = reading.result()
             if not self._ready(process):
                 return
@@ -357,7 +377,13 @@ class VideoStreamer:
             for frame in frames:
                 if len(pending) == self._PENDING_LIMIT:
                     yield pending.popleft()
-                    deadline = time.monotonic() + self._SEND_INTERVAL_LIMIT
+                    now = time.monotonic()
+                    if sent:
+                        deadline = now + self._FULL_QUEUE_INTERVAL
+                        second_deadline = now + 2 * self._FULL_QUEUE_INTERVAL
+                    else:
+                        deadline = now + self._SEND_INTERVAL_LIMIT
+                    sent = True
                 elif deadline is None:
                     deadline = time.monotonic() + self._SEND_INTERVAL_LIMIT
                 pending.append(frame)

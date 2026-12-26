@@ -1,4 +1,4 @@
-"""Independent first-match and restart expectations for the local continuous replay."""
+"""Independent match and restart expectations for the local continuous replay."""
 import math
 import re
 
@@ -18,11 +18,29 @@ SETTLED = 620
 TOTALS = dict(total_CP_red=6, total_CP_blue=10, total_damage_red=50, total_damage_blue=0)
 
 
+def judgement_totals(number, tick, rounds):
+    if number == 1:
+        return TOTALS
+    if number == 2 and rounds == 3 and tick > 0:
+        return dict(total_CP_red=10, total_CP_blue=6, total_damage_red=0, total_damage_blue=50)
+    # Observe reset before setting the second fixture. Leave the last round alone.
+    return dict.fromkeys(TOTALS, 0)
+
+
 def checkpoints(transitions, rounds):
-    if rounds == 1:
-        return [(1, second) for second in BOUNDARIES] if transitions else []
-    require(rounds == 2 and transitions, "Unexpected round count")
-    return [(1, second) for second in (*BOUNDARIES, 619, SETTLED)] + [(2, 0), (2, 3)]
+    require(type(rounds) is int and rounds in (1, 2, 3) and (rounds == 1 or transitions),
+            "Unexpected round count")
+    if not transitions:
+        return []
+    points = []
+    for n in range(1, rounds + 1):
+        if n > 1:
+            points.extend([(n, 0), (n, 3)])
+        if rounds != 2 or n == 1:
+            points.extend((n, second) for second in BOUNDARIES)
+        if n < rounds:
+            points.extend([(n, 619), (n, SETTLED)])
+    return points
 
 
 def checkpoint_name(number, second):
@@ -30,14 +48,14 @@ def checkpoint_name(number, second):
 
 
 def game_at(second, number=1):
-    require(type(number) is int and number in (1, 2) and type(second) is int and 0 <= second <= SETTLED,
+    require(type(number) is int and number in (1, 2, 3) and type(second) is int and 0 <= second <= SETTLED,
             f"Invalid match position: {number}/{second}")
-    game = dict(current_round=number, total_rounds=3, red_score=0, blue_score=number - 1,
+    game = dict(current_round=number, total_rounds=3, red_score=int(number == 3), blue_score=int(number >= 2),
                 is_paused=False, game_result=255, end_reason=255)
     if second == SETTLED:
-        require(number == 1, "Unexpected second settlement")
-        return dict(game, blue_score=1, current_stage=5, stage_countdown_sec=0, stage_elapsed_sec=0,
-                    game_result=2, end_reason=2)
+        require(number < 3, "Unexpected final settlement")
+        return dict(game, red_score=int(number == 2), blue_score=1, current_stage=5,
+                    stage_countdown_sec=0, stage_elapsed_sec=0, game_result=2 if number == 1 else 1, end_reason=2)
     for stage, (start, duration, _) in STAGES.items():
         if second < start + duration:
             elapsed = second - start
@@ -68,7 +86,8 @@ def display_matches(view, second, number=1):
                 rf"剩余 {game['stage_countdown_sec']} 秒\s+·\s+已过 {game['stage_elapsed_sec']} 秒\s+·\s+暂停 否")
     if second == SETTLED:
         label = "结算阶段"
-        expected += r"\s+结果 蓝方胜\s+·\s+结束原因 控制度"
+        winner = "蓝方胜" if number == 1 else "红方胜"
+        expected += rf"\s+结果 {winner}\s+·\s+结束原因 控制度"
     else:
         label = STAGES[game["current_stage"]][2]
         # The earlier client also shows a fixed explanatory line in this field.
@@ -122,8 +141,12 @@ def check_clock(clock, *, transitions=False, rounds=1):
     if transitions:
         require(0 in times[1] and all(tick in times[n] for n, tick in expected) and 201 in times[1],
                 "Missing preparation, battle or restart evidence")
-        extra["stageSeconds"] = {stage: round(times[1][start + length] - times[1][start], 6)
-                                 for stage, (start, length, _) in STAGES.items() if start + length in times[1]}
+        if rounds == 3:
+            require(201 in times[3], "Did not reach battle in round 3")
+        durations = {n: {stage: round(t[start + length] - t[start], 6)
+                         for stage, (start, length, _) in STAGES.items() if start + length in t}
+                     for n, t in times.items()}
+        extra.update(stageSeconds=durations[1], stageSecondsByRound=durations)
         extra["transitions"] = [dict(round=n, second=tick, at=times[n][tick], stage=game_at(tick, n)["current_stage"])
                                 for n, tick in expected]
     errors = {n: round_timing(values, transitions) for n, values in times.items()}
@@ -134,14 +157,15 @@ def check_clock(clock, *, transitions=False, rounds=1):
                 maxClockErrorMs=round(peak * 1000, 3), maxIntervalMs=round(max(gaps) * 1000, 3), **extra)
 
 
-def check_judgement(rows, settled_at):
+def check_judgement(rows, settled_at, number=1):
     """Control points decide this fixture. Observe the actual red-3 downlink before timeout."""
     samples = [r for r in rows if r["kind"] == "broker-publish" and r["topic"] == "GlobalUnitStatus"
                and settled_at - 2 <= r["at"] < settled_at]
-    require(samples, "Missing control points before settlement")
+    require(number in (1, 2) and samples, "Missing control points before settlement")
+    red, blue = (6, 10) if number == 1 else (10, 6)
     for row in samples:
         msg = GlobalUnitStatus.FromString(bytes.fromhex(row["hex"]))
         require(msg.HasField("total_CP_ally") and msg.HasField("total_CP_enemy")
-                and (msg.total_CP_ally, msg.total_CP_enemy) == (6, 10)
+                and (msg.total_CP_ally, msg.total_CP_enemy) == (red, blue)
                 and min(msg.base_health, msg.enemy_base_health) > 0, "Unexpected settlement control or base HP")
-    return dict(red=6, blue=10, samples=len(samples))
+    return dict(red=red, blue=blue, samples=len(samples))

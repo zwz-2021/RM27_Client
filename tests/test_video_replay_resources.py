@@ -92,14 +92,23 @@ class ProcessTest(unittest.TestCase):
         decoder.exe.return_value = str(FFMPEG)
         decoder.name.return_value = "FFMPEG.EXE"
         decoder.ppid.return_value = 11
-        decoder.cmdline.return_value = ["ffmpeg", "-hwaccel", "none", "-f", "hevc", "-i", "pipe:0",
-                                        "-f", "yuv4mpegpipe"]
+        args = ["ffmpeg", "-hwaccel", "none", "-threads", "2", "-filter_threads", "1",
+                "-f", "hevc", "-i", "pipe:0", "-f", "yuv4mpegpipe"]
+        decoder.cmdline.return_value = args
         for children in ([], [decoder, decoder]):
             client.children.return_value = children
             with self.assertRaises(AssertionError):
                 own_decoder(client, FFMPEG)
         client.children.return_value = [decoder]
         self.assertIs(own_decoder(client, FFMPEG), decoder)
+        for key in ("-threads", "-filter_threads"):
+            i = args.index(key)
+            for invalid in (args[:i] + args[i + 2:], args[:i + 1] + ["8"] + args[i + 2:],
+                            [*args, key, "8"], args[:i] + args[i + 2:] + args[i:i + 2]):
+                decoder.cmdline.return_value = invalid
+                with self.subTest(args=invalid), self.assertRaisesRegex(AssertionError, "threads"):
+                    own_decoder(client, FFMPEG)
+        decoder.cmdline.return_value = args
         for method, wrong in (("ppid", 5), ("exe", "other/ffmpeg.exe"), ("cmdline", ["ffmpeg", "-i", "movie"])):
             child = deepcopy(decoder)
             getattr(child, method).return_value = wrong
