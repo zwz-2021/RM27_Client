@@ -20,6 +20,7 @@ from amqtt.broker import Broker
 from check_hevc_decode import HEIGHT, WIDTH, compare_frames, json_file
 from check_mqtt_receive import INFANTRY_TOPICS, ROOT, TOPICS, require
 from check_udp_receive import exclusive_udp, open_window
+from live_udp import live_udp_port
 from simulator.server import video_streamer
 from simulator.tools import video_sender
 from video_delivery_samples import check_deliveries
@@ -59,7 +60,23 @@ async def stop_and_check(window, port):
         pass
 
 
+def check_receiver_port(rows, port):
+    events = [row for row in rows if row["event"] in ("video.bound", "video.bind_failed", "video.stopped")]
+    require([row["event"] for row in events] == ["video.bound", "video.stopped"] * 2,
+            "Expected two completed UDP sessions on the saved infantry seat")
+    for bound in events[::2]:
+        require(re.match(rf"已绑定 127\.0\.0\.1:{port}\b", bound["detail"]),
+                f"Receiver did not reuse the configured video port {port}: {bound['detail']}")
+
+
 async def verify(configuration, evidence):
+    # The broker is deliberately shut down while Qt still uses this port.
+    # Keep the claim outside the service stack and through window cleanup.
+    with live_udp_port() as port:
+        return await verify_sessions(configuration, evidence, port)
+
+
+async def verify_sessions(configuration, evidence, port):
     levels = range(32, 209, 16)
     live_file, live_hashes = make_recording(evidence, "loop", levels, 96, 160)
     finite_file, finite_hashes = make_recording(evidence, "finite", levels[::-1], 160, 96)
@@ -70,8 +87,6 @@ async def verify(configuration, evidence):
                     "check_mqtt_receive.RecoveryPacketLog": {}},
     })
     title = "RM27 local decode " + uuid.uuid4().hex
-    with exclusive_udp(0) as reservation:
-        port = reservation.getsockname()[1]
     target = ("127.0.0.1", port)
     async with AsyncExitStack() as services:
         await broker.start()
@@ -92,7 +107,9 @@ async def verify(configuration, evidence):
             await window.observe("profile is editable", connectionValue="^已停止$")
             await window.action("saveReceiverButton")
             await window.observe("saved personal infantry seat without closing the window", seatLabel=r"步兵（只读）")
-            require(json.loads(config.read_text(encoding="utf-8"))["seat"] == "infantry", "Seat was not saved")
+            saved = json.loads(config.read_bytes())
+            require(saved["seat"] == "infantry", "Seat was not saved")
+            require(saved["video"]["port"] == port, "Saving the seat changed the reserved video port")
             await window.action("startButton")
             await window.observe("first infantry receive session", connectionValue="^订阅就绪$")
             await window.action("diagnosticsTab")
@@ -140,6 +157,7 @@ async def verify(configuration, evidence):
     log_file, = evidence.glob("client-*.jsonl")
     rows = [json.loads(line) for line in log_file.read_text(encoding="utf-8").splitlines()]
     json_file(evidence / "sent-inputs.json", [live_inputs, finite_inputs])
+    check_receiver_port(rows, port)
     check_inputs(rows, [live_inputs, finite_inputs])
     require(len(finite_inputs) == len(levels), "Finite recording lost inputs")
     live_trace, finite_trace = check_deliveries(rows)
@@ -157,7 +175,7 @@ async def verify(configuration, evidence):
         require(packets[begin]["clientId"] == "3" and sorted(topics) == sorted((topic, 1) for topic in expected),
                 f"Unexpected subscriptions in session {index + 1}: {topics}")
     require(not any(row["kind"] == "client-publish" for row in packets), "Unexpected client business publish")
-    with exclusive_udp(port), socket.socket() as probe:
+    with socket.socket() as probe:
         probe.settimeout(1)
         require(probe.connect_ex(("127.0.0.1", mqtt_port)) != 0, "Test broker still listening")
     return {"profileSavedFromUnspecified": True, "liveFramesSeenBeforeStop": continued,

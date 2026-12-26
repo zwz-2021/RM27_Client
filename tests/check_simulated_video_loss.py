@@ -21,6 +21,7 @@ from check_hevc_decode import json_file
 from check_mqtt_receive import ROOT, INFANTRY_TOPICS, require
 from check_simulated_video_display import BLUE, EMPTY, RED, expect_pixels
 from check_udp_receive import exclusive_udp, open_window
+from live_udp import live_udp_port
 from simulator.protocol.rm27_base_pb2 import RobotDynamicStatus
 from simulator.server.app import create_app
 from simulator.server.main import build_parser
@@ -99,7 +100,7 @@ async def expect_drained(window, description, packets, assembled, decoded, last_
                          r".*在途 0 帧 · 缓存 0 字节（0 片）",
         videoDecodeLabel=rf"等待输入 · 已解码 {decoded} 帧 · 1920×1080"
                          r" · 排队 0 帧 / 0 字节 · 输入丢弃 0 帧" + detail,
-        **({"udpHeaderLabel": header} if header else {}))
+        udpHeaderLabel=header or rf"来源 127\.0\.0\.1:{source_port}\b")
     await window.action("overviewTab")
     return view
 
@@ -335,8 +336,6 @@ async def verify(configuration, evidence, scenario):
     red, blue = make_clip("red"), make_clip("blue")
     loops = 4 if scenario == "missing-start" else 5
     red_count, blue_count = len(red) * loops, len(blue) * loops
-    with exclusive_udp(0) as reservation:
-        port = reservation.getsockname()[1]
     broker = Broker({
         "listeners": {"default": {"type": "tcp", "bind": "127.0.0.1:0"}},
         "plugins": {"amqtt.plugins.authentication.AnonymousAuthPlugin": {"allow_anonymous": True},
@@ -348,6 +347,9 @@ async def verify(configuration, evidence, scenario):
     packets = []
     async with AsyncExitStack() as services:
         services.callback(lambda: save_recovery(evidence, timing, packets))
+        # Avoid probing another check's reserved endpoint, even before either socket is bound.
+        port = services.enter_context(live_udp_port())
+        source_port = services.enter_context(live_udp_port())
         await broker.start()
         services.push_async_callback(broker.shutdown)
         mqtt_port = broker._servers["default"].instance.sockets[0].getsockname()[1]
@@ -364,11 +366,12 @@ async def verify(configuration, evidence, scenario):
                                  videoPreviewStatus="^等待模拟画面$", healthValue="^321$")
             await window.action("diagnosticsTab")
             await window.observe("no picture delivered before the first video input",
+                                 udpBindingLabel=rf"已绑定 127\.0\.0\.1:{port}\b",
                                  videoDecodeRateLabel="^最近 1 秒解码输出：0 帧/秒$",
                                  videoPresentationRateLabel="^最近 1 秒控件交付：0 帧/秒$")
             await window.action("overviewTab")
-            with exclusive_udp(0) as sender:
-                source_port = sender.getsockname()[1]
+            with exclusive_udp(source_port) as sender:
+                require(sender.getsockname() == ("127.0.0.1", source_port), "Wrong loss fixture source")
 
                 async with sending(send_clip, sender, port, 0, red, loops) as initial:
                     await window.observe("red clip is playing before loss", videoPreviewStatus="^正在播放$",
@@ -434,11 +437,10 @@ async def verify(configuration, evidence, scenario):
     wire_health = {RobotDynamicStatus.FromString(bytes.fromhex(row["hex"])).current_health
                    for row in client_packets if row["kind"] == "broker-publish" and row["topic"] == "RobotDynamicStatus"}
     require({321, 322, 323} <= wire_health, f"Missing MQTT health changes on Qt connection: {wire_health}")
-    with exclusive_udp(port):
-        for tcp_port in (mqtt_port, web_port):
-            with socket.socket() as probe:
-                probe.settimeout(1)
-                require(probe.connect_ex(("127.0.0.1", tcp_port)) != 0, f"Listener still on port {tcp_port}")
+    for tcp_port in (mqtt_port, web_port):
+        with socket.socket() as probe:
+            probe.settimeout(1)
+            require(probe.connect_ex(("127.0.0.1", tcp_port)) != 0, f"Listener still on port {tcp_port}")
     return {"redFrames": red_count, **fault, "recoveredBlueFrames": blue_count,
             "receivedPackets": total_packets, "assembledFrames": assembled,
             "decodedFrames": decoded,
@@ -446,7 +448,7 @@ async def verify(configuration, evidence, scenario):
             "presentationRateDuringRecovery": recovered_rate["videoPresentationRateLabel"],
             "pendingFragments": 0, "bufferedBytes": 0, "decoderQueuedBytes": 0, "captures": captures,
             "mqttHealthInWindow": [321, 322, 323], "clientBusinessPublishes": 0,
-            "releasedPorts": {"udp": port, "mqtt": mqtt_port, "web": web_port}}
+            "releasedPorts": {"udp": port, "udpSender": source_port, "mqtt": mqtt_port, "web": web_port}}
 
 
 if __name__ == "__main__":

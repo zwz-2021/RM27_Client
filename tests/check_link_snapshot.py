@@ -20,6 +20,7 @@ from check_mqtt_receive import ROOT, INFANTRY_TOPICS, require
 from check_simulated_video_display import BLUE, RED, expect_pixels
 from check_simulated_video_loss import sending, simulator_console
 from check_udp_receive import exclusive_udp, open_window
+from live_udp import live_udp_port
 from simulator.protocol.rm27_base_pb2 import RobotDynamicStatus
 from simulator.tools.video_loss_demo import make_clip, send_clip
 
@@ -133,12 +134,14 @@ async def verify(configuration, evidence):
     })
     title = "RM27 diagnostic snapshot " + uuid.uuid4().hex
     async with AsyncExitStack() as services:
+        # Keep both claims across the deliberate bind conflict, retry and reopen.
+        port = services.enter_context(live_udp_port())
+        source_port = services.enter_context(live_udp_port())
         await broker.start()
         services.push_async_callback(broker.shutdown)
         mqtt_port = broker._servers["default"].instance.sockets[0].getsockname()[1]
         packets = broker.plugins_manager.get_plugin("RecoveryPacketLog").packets
-        blocker = services.enter_context(exclusive_udp(0))
-        port = blocker.getsockname()[1]
+        blocker = services.enter_context(exclusive_udp(port))
         config = evidence / "infantry.json"
         json_file(config, {"mode": "simulation", "seat": "infantry",
                            "window": {"title": title, "width": 960, "height": 760},
@@ -231,7 +234,8 @@ async def verify(configuration, evidence):
             snapshots["runeReceived"] = "rune-received.json"
 
             total_packets = 0
-            with exclusive_udp(0) as sender:
+            with exclusive_udp(source_port) as sender:
+                source = rf"来源 127\.0\.0\.1:{source_port}\b"
                 for index, (name, clip, color) in enumerate((("red", red, RED), ("blue", blue, BLUE))):
                     await window.action("overviewTab")
                     async with sending(send_clip, sender, port, index * frames_per_clip, clip, loops) as transfer:
@@ -239,6 +243,7 @@ async def verify(configuration, evidence):
                         captures.append(await expect_pixels(window, name + "-playing", [[color] * 4]))
                         await window.action("diagnosticsTab")
                         await window.observe(name + " four active rates",
+                                             udpHeaderLabel=source, udpLastFrameLabel=source,
                                              udpPacketRateLabel=r"^最近 1 秒有效 UDP 收包：[1-9]\d* 包/秒$",
                                              udpFrameRateLabel=r"^最近 1 秒完整组帧：[1-9]\d* 帧/秒$",
                                              videoDecodeRateLabel=r"^最近 1 秒解码输出：[1-9]\d* 帧/秒$",
@@ -253,6 +258,7 @@ async def verify(configuration, evidence):
                     total_packets += transfer.result()
                     expected_frames = (index + 1) * frames_per_clip
                     await window.observe(name + " drained and all rates expired",
+                                         udpHeaderLabel=source, udpLastFrameLabel=source,
                                          udpCountersLabel=rf"^有效包 {total_packets} · 丢弃 0\b",
                                          udpAssemblyLabel=rf"完整帧 {expected_frames} · 丢帧 0\b",
                                          videoDecodeLabel=rf"等待输入 · 已解码 {expected_frames} 帧\b.*排队 0 帧 / 0 字节",
@@ -337,20 +343,24 @@ async def verify(configuration, evidence):
     wire_health = {RobotDynamicStatus.FromString(bytes.fromhex(row["hex"])).current_health
                    for row in client_packets if row["kind"] == "broker-publish" and row["topic"] == "RobotDynamicStatus"}
     require({321, 322, 323, 324} <= wire_health, f"Missing actual MQTT health updates: {wire_health}")
-    with exclusive_udp(port):
-        for tcp_port in (mqtt_port, web_port):
-            with socket.socket() as probe:
-                probe.settimeout(1)
-                require(probe.connect_ex(("127.0.0.1", tcp_port)) != 0, f"Test listener still on port {tcp_port}")
+    for tcp_port in (mqtt_port, web_port):
+        with socket.socket() as probe:
+            probe.settimeout(1)
+            require(probe.connect_ex(("127.0.0.1", tcp_port)) != 0, f"Test listener still on port {tcp_port}")
     log_file, = evidence.glob("client-*.jsonl")
     records = [json.loads(line) for line in log_file.read_text(encoding="utf-8").splitlines()]
     require(records[-1]["event"] == "client.stop", "Client did not log normal shutdown")
+    bindings = [r for r in records if r["event"] in ("video.bound", "video.bind_failed", "video.stopped")]
+    require([r["event"] for r in bindings] == ["video.bind_failed", "video.stopped"]
+            + ["video.bound", "video.stopped"] * 2, "Unexpected snapshot receiver lifecycle")
+    require(all(f"127.0.0.1:{port} ·" in r["detail"] for r in bindings[::2]),
+            "Bind failure, recovery and reopen must all use the configured video port")
     return {"snapshots": snapshots, "captures": captures, "framesPerClip": frames_per_clip,
             "receivedPackets": total_packets, "decodedFrames": frames_per_clip * 2,
             "writeFailurePreservedPreviousFile": True, "repeatedSaves": 3,
             "mqttHealthInWindow": [321, 322, 323, 324], "mqttConnections": 3,
             "clientBusinessPublishes": 0, "clientLog": log_file.name,
-            "releasedPorts": {"udp": port, "mqtt": mqtt_port, "web": web_port}}
+            "releasedPorts": {"udp": port, "udpSender": source_port, "mqtt": mqtt_port, "web": web_port}}
 
 
 if __name__ == "__main__":

@@ -4,8 +4,18 @@ import ctypes
 from ctypes import wintypes
 import errno
 import random
+import socket
 
-from check_udp_receive import exclusive_udp
+
+def exclusive_udp(port):
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        sock.bind(("127.0.0.1", port))
+        return sock
+    except OSError:
+        sock.close()
+        raise
 
 
 def _candidates():

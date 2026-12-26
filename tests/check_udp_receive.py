@@ -16,6 +16,7 @@ import uuid
 
 from amqtt.broker import Broker
 from check_mqtt_receive import ROOT, INFANTRY_TOPICS, require
+from live_udp import exclusive_udp, live_udp_port
 from simulator.tools.video_sender import send_video_as_hevc_udp
 
 
@@ -82,21 +83,10 @@ async def open_window(config, title, configuration, *, trace_video=False):
                 failure.add_note(f"Driver cleanup raised {shutdown!r}")
 
 
-def exclusive_udp(port):
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        sock.bind(("127.0.0.1", port))
-        return sock
-    except OSError:
-        sock.close()
-        raise
-
-
-async def check_assembly(window, target):
+async def check_assembly(window, target, assembly_port):
     # Independent literal samples, deliberately using unequal fragment lengths.
-    with exclusive_udp(0) as sender:
-        source = rf"来源 127\.0\.0\.1:{sender.getsockname()[1]}\b"
+    with exclusive_udp(assembly_port) as sender:
+        source = rf"来源 127\.0\.0\.1:{assembly_port}\b"
         fragments = [
             bytes.fromhex("ff ff 00 00 00 00 00 06 41"),
             bytes.fromhex("ff ff 00 01 00 00 00 06 42 43"),
@@ -116,7 +106,7 @@ async def check_assembly(window, target):
                                      videoPresentationRateLabel="^最近 1 秒控件交付：0 帧/秒$",
                                      udpCountersLabel=r"^有效包 4 · 丢弃 2\b",
                                      udpAssemblyLabel=r"完整帧 1\b.*重复分片 1\b",
-                                     udpLastFrameLabel=rf"帧号 65535 · 长度 6 字节 · {source}")
+                                     udpHeaderLabel=source, udpLastFrameLabel=rf"帧号 65535 · 长度 6 字节 · {source}")
         idle = await window.observe("one second of silence expires four packets and one completed frame",
                                     udpPacketRateLabel="^最近 1 秒有效 UDP 收包：0 包/秒$",
                                     udpFrameRateLabel="^最近 1 秒完整组帧：0 帧/秒$",
@@ -162,7 +152,8 @@ async def check_assembly(window, target):
                              udpFrameRateLabel="^最近 1 秒完整组帧：0 帧/秒$",
                              udpAssemblyLabel=r"(?s)完整帧 2\b.*丢帧 3\b.*超时 1\b.*冲突 1\b.*超出预算 1\b"
                                               r".*重复分片 1\b.*迟到分片 1\b.*在途 0 帧.*缓存 0 字节",
-                             udpLastFrameLabel=last, udpCountersLabel=r"^有效包 10 · 丢弃 2\b")
+                             udpHeaderLabel=source, udpLastFrameLabel=last,
+                             udpCountersLabel=r"^有效包 10 · 丢弃 2\b")
         stages = {"burst": burst, "idle": idle, "resumed": resumed, "incomplete": incomplete}
         packet_rates = {key: view["udpPacketRateLabel"] for key, view in stages.items()}
         packet_rates["idleObservedAfterSeconds"] = round(idle_elapsed, 3)
@@ -171,6 +162,12 @@ async def check_assembly(window, target):
 
 
 async def verify(configuration, evidence):
+    # The service stack closes partway through the first receiving session.
+    with live_udp_port() as port, live_udp_port() as source_port, live_udp_port() as assembly_port:
+        return await verify_sessions(configuration, evidence, port, source_port, assembly_port)
+
+
+async def verify_sessions(configuration, evidence, port, source_port, assembly_port):
     clip = evidence / "four-frames.mp4"
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=blue:size=1920x1080:rate=60",
                     "-frames:v", "4", "-c:v", "libx264", str(clip)], check=True, timeout=20)
@@ -185,8 +182,7 @@ async def verify(configuration, evidence):
         services.push_async_callback(broker.shutdown)
         mqtt_port = broker._servers["default"].instance.sockets[0].getsockname()[1]
         packets = broker.plugins_manager.get_plugin("RecoveryPacketLog").packets
-        blocker = services.enter_context(exclusive_udp(0))
-        port = blocker.getsockname()[1]
+        blocker = services.enter_context(exclusive_udp(port))
         target = ("127.0.0.1", port)
         config = evidence / "infantry.json"
         config.write_text(json.dumps({
@@ -225,8 +221,7 @@ async def verify(configuration, evidence):
                                  udpPacketRateLabel="^最近 1 秒有效 UDP 收包：0 包/秒$",
                                  udpAssemblyLabel=r"完整帧 0\b", udpLastFrameLabel="尚未收到完整帧")
 
-            with exclusive_udp(0) as sender:
-                source_port = sender.getsockname()[1]
+            with exclusive_udp(source_port) as sender:
                 # PDF p.47: literal network-order bytes independent of both protocol implementations.
                 max_packet = bytes.fromhex("ff ff 01 02 00 10 20 30") + bytes(1392)
                 sender.sendto(max_packet, target)
@@ -247,7 +242,7 @@ async def verify(configuration, evidence):
                 sender.sendto(bytes.fromhex("00 00 00 00 00 00 00 01 aa"), target)
                 await window.action("diagnosticsTab")
                 await window.observe("frame 65535 to 0 while MQTT offline", udpCountersLabel=r"^有效包 2 · 丢弃 11\b",
-                                     udpHeaderLabel=r"整包 9 字节 · 帧号 0 · 分片号 0 · 整帧 1 字节",
+                                     udpHeaderLabel=rf"来源 127\.0\.0\.1:{source_port} · 整包 9 字节 · 帧号 0 · 分片号 0 · 整帧 1 字节",
                                      udpAssemblyLabel=r"完整帧 1\b",
                                      udpLastFrameLabel=rf"帧号 0 · 长度 1 字节 · 来源 127\.0\.0\.1:{source_port}\b")
 
@@ -256,6 +251,10 @@ async def verify(configuration, evidence):
             simulator = await window.observe("four HEVC frames from the simulator sender", udpHeaderLabel=r"帧号 3 · 分片号",
                                              udpCountersLabel=r"^有效包 (\d+) · 丢弃 11\b",
                                              udpAssemblyLabel=r"完整帧 5\b", udpLastFrameLabel=r"帧号 3 · 长度 [1-9]\d* 字节")
+            simulator_source = re.search(r"来源 127\.0\.0\.1:(\d+)\b", simulator["udpHeaderLabel"])
+            require(simulator_source and int(simulator_source[1]) != source_port
+                    and simulator["udpLastFrameLabel"].endswith(simulator_source[0]),
+                    "Expected the simulator's own source for both packet and frame")
             simulator_packets = int(re.search(r"有效包 (\d+)", simulator["udpCountersLabel"])[1]) - 2
             require(simulator_packets >= 4, "Missing simulator packets")
             await window.action("overviewTab")
@@ -283,9 +282,9 @@ async def verify(configuration, evidence):
                                  udpPacketAgeLabel="^等待本会话首个有效 UDP 包$",
                                  udpPacketRateLabel="^最近 1 秒有效 UDP 收包：0 包/秒$",
                                  udpAssemblyLabel=r"完整帧 0\b", udpLastFrameLabel="尚未收到完整帧")
-            rates = await check_assembly(window, target)
+            rates = await check_assembly(window, target, assembly_port)
 
-    with exclusive_udp(port), socket.socket() as probe:
+    with socket.socket() as probe:
         probe.settimeout(1)
         require(probe.connect_ex(("127.0.0.1", mqtt_port)) != 0, "Test broker still listening")
     (evidence / "broker-packets.json").write_text(json.dumps(packets, indent=2), encoding="utf-8")
@@ -299,6 +298,9 @@ async def verify(configuration, evidence):
     require(events == ["video.bind_failed", "video.stopped", "video.bound", "video.stopped",
                        "video.bound", "video.stopped"] and records[-1]["event"] == "client.stop",
             f"Unexpected client lifecycle log: {events}")
+    require(all(f"127.0.0.1:{port} ·" in row["detail"] for row in records
+                if row["event"] in ("video.bound", "video.bind_failed")),
+            "Bind failure, recovery and reopen must all use the configured UDP port")
     totals = [row["detail"] for row in records if row["event"] == "video.stopped"]
     require(totals == ["有效包 0 · 丢弃 0", f"有效包 {simulator_packets + 2} · 丢弃 11", "有效包 10 · 丢弃 2"],
             f"Client log disagrees with window counters: {totals}")
@@ -307,6 +309,7 @@ async def verify(configuration, evidence):
             and re.search(r"完整帧 2\b.*超时 1\b.*冲突 1\b.*超出预算 1\b", assembly[1]),
             f"Client log disagrees with frame results: {assembly}")
     return {"udpPortReleased": port, "brokerPortReleased": mqtt_port, "simulatorPackets": simulator_packets,
+            "headerSenderPortReleased": source_port, "assemblySenderPortReleased": assembly_port,
             "simulatorCompleteFrames": 4, "fixtureCompleteFrames": 2, "fixtureTimeouts": 1,
             "fixtureConflicts": 1, "fixtureBudgetDrops": 1, "mqttSubscriptions": len(topics),
             "clientBusinessPublishes": 0, "clientLog": log_file.name, **rates}
