@@ -76,6 +76,45 @@ class SenderTimingTest(unittest.TestCase):
             with (path / "sender-calls.csv").open(encoding="utf-8", newline="") as file:
                 self.assertEqual([row["operation"] for row in csv.DictReader(file)], ["start", "read", "push"])
 
+    def test_one_read_crosses_one_send_and_does_not_charge_its_datagrams(self):
+        frames = [(65535, 3, 1, 100, 120), (0, 3, 1, 140, 145), (1, 3, 1, 180, 190)]
+        calls = [SenderCall(0, "start", 1, 20, 0, 0), SenderCall(0, "read", 30, 40, 6, 0),
+                 SenderCall(0, "push", 50, 60, 6, 2), SenderCall(1, "read", 130, 165, 3, 0),
+                 SenderCall(2, "push", 165, 168, 3, 1)]
+        with self.assertRaises(AssertionError):  # impossible on the original serial path
+            send_gaps(frames, calls, 3)
+        gaps = send_gaps(frames, calls, 3, max_pending=1)
+        self.assertEqual([(g["reads"], g["readNs"], g["extractNs"], g["otherNs"]) for g in gaps],
+                         [(1, 10, 0, 10), (1, 20, 3, 12)])
+        with TemporaryDirectory() as directory:
+            path = Path(directory)
+            stats = save_sender_timing(path, frames, calls, 3, max_pending=1)
+            self.assertEqual(stats["readyToSend"], dict(frames=3, meanNs=44, p95Ns=80, maxNs=80))
+            with (path / "sender-ready.csv").open(encoding="utf-8", newline="") as file:
+                self.assertEqual([int(row["waitNs"]) for row in csv.DictReader(file)], [40, 80, 12])
+        for index, changes in [(2, dict(outputs=3)), (2, dict(end_ns=105)),
+                               (3, dict(sent=2)), (3, dict(end_ns=185)), (4, dict(end_ns=181))]:
+            altered = calls.copy()
+            altered[index] = altered[index]._replace(**changes)
+            with self.subTest(changes=changes), self.assertRaises(AssertionError):
+                send_gaps(frames, altered, 3, max_pending=1)
+
+    def test_two_pending_sends_split_one_read_across_three_gaps(self):
+        frames = [(1, 3, 1, 100, 120), (2, 3, 1, 140, 145),
+                  (3, 3, 1, 160, 170), (4, 3, 1, 195, 210)]
+        calls = [SenderCall(0, "start", 1, 20, 0, 0), SenderCall(0, "read", 30, 40, 9, 0),
+                 SenderCall(0, "push", 50, 60, 9, 3), SenderCall(1, "read", 130, 182, 3, 0),
+                 SenderCall(3, "push", 183, 190, 3, 1)]
+        gaps = send_gaps(frames, calls, 4, max_pending=2)
+        self.assertEqual([(g["readNs"], g["extractNs"], g["otherNs"]) for g in gaps],
+                         [(10, 0, 10), (15, 0, 0), (12, 7, 6)])
+        for budget in (0, 1, 3, -1, 2.0, True):
+            with self.subTest(budget=budget), self.assertRaises(AssertionError):
+                send_gaps(frames, calls, 4, max_pending=budget)
+        calls[2] = calls[2]._replace(outputs=4)
+        with self.assertRaises(AssertionError):
+            send_gaps(frames, calls, 4, max_pending=2)
+
     def test_web_worker_uses_real_extractor_and_unchanged_wire_on_restart(self):
         # Four synthetic first slices, split inside the first start code.
         pictures = [bytes.fromhex("000001020180") + bytes([i]) for i in range(1, 5)]
@@ -88,6 +127,8 @@ class SenderTimingTest(unittest.TestCase):
         with patch("simulator.server.video_streamer.socket.socket") as socket_factory, \
                 patch("simulator.server.video_streamer.subprocess.Popen", side_effect=encoders):
             streamer = MeasuredStreamer("127.0.0.1", 3334)
+            # This case exercises EOF, not a timer racing the mock worker.
+            streamer._SEND_INTERVAL_LIMIT = 5
             streamer._log = Mock()
             streamer.running = streamer.is_streaming = True
             streamer._stop_event.wait = Mock(side_effect=AssertionError("worker went idle"))
@@ -105,9 +146,10 @@ class SenderTimingTest(unittest.TestCase):
                     for i, picture in enumerate(pictures * 2)]
         self.assertEqual([call.args for call in raw.sendto.call_args_list], expected)
         trace = streamer.sock
-        gaps = send_gaps(trace.frames, trace.calls, 4)
-        self.assertEqual([row["reads"] for row in gaps], [0, 1, 0, 2, 0, 1, 0])
-        self.assertEqual([row["index"] for row in gaps if row["flushes"]], [2, 6])
+        gaps = send_gaps(trace.frames, trace.calls, 4, max_pending=2)
+        # Both pictures from push are held until EOF on each pass.
+        self.assertEqual([row["reads"] for row in gaps], [0, 0, 0, 3, 0, 0, 0])
+        self.assertEqual([row["index"] for row in gaps if row["flushes"]], [4])
         self.assertEqual([row["index"] for row in gaps if row["starts"]], [4])
         self.assertEqual([c.outputs for c in trace.calls if c.operation in ("push", "flush")], [0, 2, 2] * 2)
 

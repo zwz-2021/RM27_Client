@@ -5,7 +5,8 @@ Use --recording to test another 1080p60 MP4 with compressed pictures larger than
 """
 import argparse
 import asyncio
-from contextlib import AsyncExitStack
+from bisect import bisect_right
+from contextlib import AsyncExitStack, redirect_stderr, redirect_stdout
 import csv
 from datetime import datetime
 from fractions import Fraction
@@ -22,10 +23,15 @@ import uuid
 from amqtt.broker import Broker
 from check_hevc_decode import json_file
 from check_mqtt_receive import ROOT, require
-from check_udp_receive import exclusive_udp, open_window
+from check_udp_receive import open_window
+from live_udp import live_udp_port
 from simulator.server import video_streamer
-from video_delivery_samples import check_deliveries
+from video_assembly_peaks import check_serial_peaks
+from video_delivery_samples import check_complete_decode, check_deliveries
+from video_full_latency import require_capacity, unverified, verify_full_replay
 from video_input_samples import check_inputs, observe_sender
+from video_replay_samples import BATCH, LIMIT
+from video_replay_latency import ReplayCapture, verify_replay
 from video_sender_timing import SenderCall, save_sender_timing
 
 
@@ -37,10 +43,20 @@ class MeasuredSocket:
         self.packets = 0
         self.frames = []
         self.first_ns = 0
-        self.calls = []
+        self._calls = []
+        self.capture = None
+        self.first_at = self.last_at = None
 
     def record(self, operation, start, end, size, outputs):
-        self.calls.append(SenderCall(len(self.frames), operation, start, end, size, outputs))
+        self._calls.append(SenderCall(len(self.frames), operation, start, end, size, outputs))
+
+    @property
+    def calls(self):
+        # A read can finish during or after a UDP send. Recover the count at
+        # its start from the sender's exact completion times after streaming.
+        endings = [row[4] for row in self.frames]
+        return [call._replace(sent=bisect_right(endings, call.start_ns)) if call.operation == "read" else call
+                for call in self._calls]
 
     def sendto(self, packet, target):
         before = time.perf_counter_ns()
@@ -48,12 +64,21 @@ class MeasuredSocket:
         after = time.perf_counter_ns()
         require(count == len(packet), "Short UDP send")
         frame, part, size = struct.unpack_from("!HHI", packet)
+        if self.capture is not None:
+            self.capture.record(packet)
         self.packets += 1
         if part == 0:
             self.first_ns = before
         if part * 1392 + count - 8 == size:
+            # Match the Broker observer's monotonic clock in this same test process.
+            self.last_at = time.monotonic()
+            if self.first_at is None:
+                self.first_at = self.last_at
             self.frames.append((frame, size, part + 1, self.first_ns, after))
         return count
+
+    def fileno(self):
+        return self.sock.fileno()
 
     def close(self):
         self.sock.close()
@@ -129,48 +154,85 @@ def recording_frames(path):
     return int(video["nb_frames"])
 
 
-async def verify(path, configuration, evidence, report):
+async def verify(path, configuration, evidence, report, *, check_latency=False, full_latency=False,
+                 with_status=False, measure_resources=False):
+    require(not with_status or full_latency, "Concurrent status checks require full latency evidence")
+    resources = None
     frame_count = recording_frames(path)
     # Keep streaming into the next cycle to include seek/decoder restart stalls.
     target_frames = frame_count + 60
-    with exclusive_udp(0) as reservation:
-        port = reservation.getsockname()[1]
-    broker = Broker({
-        "listeners": {"default": {"type": "tcp", "bind": "127.0.0.1:0"}},
-        "plugins": {"amqtt.plugins.authentication.AnonymousAuthPlugin": {"allow_anonymous": True}},
-    })
+    if full_latency:
+        require_capacity(target_frames)
+    plugins = {"amqtt.plugins.authentication.AnonymousAuthPlugin": {"allow_anonymous": True}}
+    console = None
+    if with_status:
+        from video_status_replay import replay_console
+        plugins["video_status_replay.ReplayPacketLog"] = {}
+    broker = Broker({"listeners": {"default": {"type": "tcp", "bind": "127.0.0.1:0"}}, "plugins": plugins})
     async with AsyncExitStack() as services:
+        if measure_resources:
+            from video_replay_resources import ReplayResources
+            executable = ROOT / "build" / ("local-" + configuration.lower()) / "bin" / "RM27_Client.exe"
+            resources = await services.enter_async_context(ReplayResources(evidence, executable))
+        port = services.enter_context(live_udp_port())
+        if with_status:
+            log = services.enter_context((evidence / "service.log").open("w", encoding="utf-8"))
+            services.enter_context(redirect_stdout(log))
+            services.enter_context(redirect_stderr(log))
+            packets = broker.plugins_manager.get_plugin("ReplayPacketLog").packets
+            services.callback(json_file, evidence / "broker.json", packets)
         await broker.start()
         services.push_async_callback(broker.shutdown)
         mqtt_port = broker._servers["default"].instance.sockets[0].getsockname()[1]
+        if with_status:
+            console = await services.enter_async_context(
+                replay_console(mqtt_port, port, MeasuredStreamer, path, evidence))
         title = "RM27 local video cadence " + uuid.uuid4().hex
         config = evidence / "infantry.json"
         json_file(config, {"mode": "simulation", "seat": "infantry",
                            "window": {"width": 960, "height": 760, "title": title},
                            "mqtt": {"host": "127.0.0.1", "port": mqtt_port, "robotId": 3},
                            "video": {"bindAddress": "127.0.0.1", "port": port}})
-        async with open_window(config, title, configuration, trace_video=True) as window:
+        async with open_window(config, title, configuration, trace_video=not full_latency,
+                               trace_replay=full_latency) as window:
             await window.observe("session ready", connectionValue="^订阅就绪$", videoPreviewStatus="^等待模拟画面$")
             waiting = await window.action("capturePreview")
-            sent_inputs = services.enter_context(observe_sender(video_streamer))
-            streamer = MeasuredStreamer("127.0.0.1", port)
+            if resources:
+                await resources.before(window)
+            sent_inputs = services.enter_context(observe_sender(video_streamer, limit=LIMIT if full_latency else BATCH))
+            streamer = console.streamer if console else MeasuredStreamer("127.0.0.1", port)
             trace = streamer.sock
+            if check_latency or full_latency:
+                trace.capture = ReplayCapture()
             try:
-                streamer.start()
-                require(streamer.set_video_file(str(path)) and streamer.start_streaming(), "Recording did not start")
+                if console:
+                    await console.start(window)
+                else:
+                    streamer.start()
+                    require(streamer.set_video_file(str(path)) and streamer.start_streaming(), "Recording did not start")
                 await window.observe("playing the recording", videoPreviewStatus="^正在播放$")
                 playing = await window.action("capturePreview")
                 require(playing["rgb"] != waiting["rgb"], "The displayed recording still matches the empty surface")
                 shutil.copyfile(evidence / "capture.png", evidence / "playing.png")
                 deadline = time.monotonic() + target_frames / 60 * 2 + 10
+                checks = [(target_frames * i // 4, phase)
+                          for i, phase in enumerate(("quarter", "middle", "three quarters"), 1)]
                 while len(trace.frames) < target_frames:
                     require(streamer.is_streaming, f"Sender stopped early: {streamer.error}")
                     require(time.monotonic() < deadline, "Sender failed to finish one full recording")
+                    if resources:
+                        await resources.sample_if_due(window, streamer)
+                    if console and checks and len(trace.frames) >= checks[0][0]:
+                        await console.sample(window, checks.pop(0)[1])
                     await asyncio.sleep(0.02)
+                if console:
+                    await console.stop()
             finally:
-                streamer.stop()
-            require(not streamer._worker.is_alive() and streamer.ffmpeg_process is None and trace.sock.fileno() == -1,
-                    "Sender still active at timing cutoff")
+                if not console:
+                    streamer.stop()
+            await window.observe("last frame is marked stale", videoPreviewStatus="^画面已过期$")
+            if console:
+                await console.sample(window, "after")
             # The looping sender can finish another picture before stop. Count every datagram it actually sent.
             with (evidence / "frames.csv").open("w", encoding="utf-8", newline="") as file:
                 writer = csv.writer(file)
@@ -178,18 +240,39 @@ async def verify(path, configuration, evidence, report):
                 writer.writerows(trace.frames)
             report.update(sourceFrames=frame_count, sentFrames=len(trace.frames), sentPackets=trace.packets,
                           maxFrameBytes=max(row[1] for row in trace.frames))
-            report.update(save_sender_timing(evidence, trace.frames, trace.calls, frame_count))
-            await window.observe("last frame is marked stale", videoPreviewStatus="^画面已过期$")
+            report.update(save_sender_timing(evidence, trace.frames, trace.calls, frame_count, max_pending=2))
+            # Consecutive first datagrams, on the sender's own clock. Never
+            # subtract a Qt timestamp from this clock to infer network latency.
+            send_span = trace.frames[-1][3] - trace.frames[0][3]
+            require(send_span > 0, "Missing sender duration")
+            report.update(sendElapsedNs=send_span, sendAverageFps=(len(trace.frames) - 1) * 1_000_000_000 / send_span)
+            if full_latency:
+                report["fullLatency"] = unverified(len(trace.frames))
             await window.action("diagnosticsTab")
             view = await window.observe("decoder drained", videoDecodeLabel=r"等待输入.*已解码 [1-9]\d* 帧")
             report["window"] = view
+            if resources:
+                await resources.drained(window)
 
-    with exclusive_udp(port):
-        pass
-    rows = [json.loads(line) for line in next(evidence.glob("client-*.jsonl")).read_text(encoding="utf-8").splitlines()]
+    require(not streamer._worker.is_alive() and streamer.ffmpeg_process is None and trace.sock.fileno() == -1,
+            "Sender still active after shutdown")
+    require(len(trace.frames) == report["sentFrames"] and trace.packets == report["sentPackets"],
+            "Sender changed after the timing cutoff")
+    report["releasedUdpPort"] = port
+    client_log, = evidence.glob("client-*.jsonl")
+    rows = [json.loads(line) for line in client_log.read_text(encoding="utf-8").splitlines()]
+    if resources:
+        try:
+            report["resources"] = resources.finish(trace, client_log)
+        except Exception:
+            report["resourceError"] = traceback.format_exc()
     json_file(evidence / "sent-inputs.json", [sent_inputs])
-    check_inputs(rows, [sent_inputs])
-    check_deliveries(rows)
+    if console:
+        try:
+            report["statusTraffic"] = console.verify(packets, mqtt_port, rows)
+        except Exception:
+            # Still account for the actual video. A failed status check must fail the whole run.
+            report["statusError"] = traceback.format_exc()
     queues = [json.loads(row["detail"]) for row in rows if row["event"] == "video.decode_queue"]
     require(len(queues) == 1, "Expected one decoder queue summary")
     report["decodeQueue"] = queues[0]
@@ -202,27 +285,23 @@ async def verify(path, configuration, evidence, report):
     require(f"已解码 {len(trace.frames)} 帧" in view["videoDecodeLabel"] and
             "输入丢弃 0 帧" in view["videoDecodeLabel"] and "\n" not in view["videoDecodeLabel"],
             "Incomplete or corrupted decode")
-    check_pacing(report)
+    report["assemblyPeaks"] = check_serial_peaks(rows, report["maxFrameBytes"], max(row[2] for row in trace.frames))
     check_decode_queue(report)
+    if full_latency:
+        verify_full_replay(trace.capture, trace.frames, rows, sent_inputs, evidence, report)
+    else:
+        check_inputs(rows, [sent_inputs])
+        pictures, = check_deliveries(rows)
+        if check_latency:
+            verify_replay(trace.capture, trace.frames, rows, sent_inputs, pictures, evidence, report)
+    check_pacing(report)
 
 
 def check_decode_queue(report):
     queue = report["decodeQueue"]
-    counts = {"accepted", "rejected", "peakFrames", "peakBytes", "clearedOnError", "clearedOnStop",
-              "decoded", "delivered", "undelivered"}
-    require(set(queue) == counts | {"firstRejection"} and
-            all(type(queue[key]) is int and queue[key] >= 0 for key in counts),
-            f"Invalid decoder queue summary: {queue}")
-    require(not (queue["rejected"] or queue["clearedOnError"] or queue["clearedOnStop"])
-            and queue["firstRejection"] is None, f"Rejected or cleared decoder input: {queue}")
-    sent = report["sentFrames"]
-    require(queue["accepted"] == queue["decoded"] == sent, f"Incomplete decoder input or output: {queue}")
-    require(0 < queue["peakFrames"] <= min(32, sent)
-            and report["maxFrameBytes"] <= queue["peakBytes"] <= 4 * 1024 * 1024,
-            f"Missing or out-of-budget queue peak: {queue}")
+    check_complete_decode(queue, report["sentFrames"], report["maxFrameBytes"])
     # Delivery counts include drain, while the timing window ends at the last accepted input.
-    require(queue["delivered"] + queue["undelivered"] == sent
-            and queue["delivered"] > report["displayWhileReceiving"]["intervals"],
+    require(queue["delivered"] > report["displayWhileReceiving"]["intervals"],
             f"Inconsistent decoded picture counts: {queue}")
 
 
@@ -238,19 +317,56 @@ def check_pacing(report):
     # Keep the independent coverage check: a short fast burst is insufficient.
     coverage = intervals / sent
     report["displayIntervalCoverage"] = round(coverage, 4)
-    require(coverage >= 0.9, "GUI intervals covered less than 90% of the stream")
-    require(report["sendOver100ms"] == 0, f"Sender stalled: {report['sendMaxGapMs']} ms")
-    require(timing["over100ms"] == 0, f"Display stalled during input: {timing}")
+    # Keep concurrent failures visible in the same run.
+    problems = {}
+    if "resourceError" in report:
+        problems["resources"] = report["resourceError"]
+    elif "resources" in report and report["resources"]["passed"] is not True:
+        problems["resources"] = f"Replay resource limits exceeded: {report['resources']['violations']}"
+    if "statusError" in report:
+        problems["status"] = report["statusError"]
+    elif "statusTraffic" in report:
+        status = report["statusTraffic"]
+        if "resources" in report:
+            resource = report["resources"]
+            if (resource["client"]["pid"] != status["productPid"]
+                    or any(resource[k] != status[k] for k in ("hwnd", "firstFrameAt", "lastFrameAt"))):
+                problems["resourceSession"] = "Resource and status observations cover different windows or streams"
+        if status["clockWithinLimit"] is not True:
+            problems["status"] = (f"Preparation clock drifted by {status['maxClockErrorMs']} ms "
+                                  f"at second {status['maxClockErrorSecond']}")
+        if status["clientDiagnostics"]:
+            problems["clientDiagnostic"] = f"Client reported a session problem: {status['firstDiagnostic']}"
+    if coverage < 0.9:
+        problems["coverage"] = "GUI intervals covered less than 90% of the stream"
+    if report["sendOver100ms"] != 0:
+        problems["sendGap"] = f"Sender stalled: {report['sendMaxGapMs']} ms"
+    if timing["over100ms"] != 0:
+        problems["displayGap"] = f"Display stalled during input: {timing}"
     # Compare before rounding, including when a displayed value rounds up to 55.
-    require(intervals * 1_000_000_000 >= 55 * elapsed_ns,
-            f"Qt sink delivery below 55 fps: {intervals} intervals in {elapsed_ns} ns")
+    if intervals * 1_000_000_000 < 55 * elapsed_ns:
+        problems["displayRate"] = f"Qt sink delivery below 55 fps: {intervals} intervals in {elapsed_ns} ns"
+    if "fullLatency" in report and report["fullLatency"]["passed"] is not True:
+        problems["latency"] = "Fewer than 95% of inputs reached Qt within 100 ms"
+    report["failedChecks"] = list(problems)
+    require(not problems, " | ".join(problems.values()))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--configuration", choices=("Debug", "Release"), default="Debug")
     parser.add_argument("--recording", type=Path, default=ROOT / "simulator/resources/videos/demo-1080p60-hevc.mp4")
+    latency = parser.add_mutually_exclusive_group()
+    latency.add_argument("--check-latency", action="store_true", help="Verify the first 32 replay samples")
+    latency.add_argument("--check-full-latency", action="store_true",
+                         help="Verify every input through the final drain (up to 4096) and check the 100 ms P95")
+    parser.add_argument("--with-status", action="store_true",
+                        help="Run the full replay in the simulator while it publishes infantry status")
+    parser.add_argument("--measure-resources", action="store_true",
+                        help="Sample the Windows client and its own FFmpeg decoder every 5 seconds (requires psutil)")
     args = parser.parse_args()
+    if args.with_status and not args.check_full_latency:
+        parser.error("--with-status requires --check-full-latency")
     directory = ROOT / "logs" / datetime.now().strftime("check-simulated-pacing-%Y%m%d-%H%M%S-%f")
     directory.mkdir(parents=True)
     report = {"passed": False, "recording": str(args.recording.resolve()), "configuration": args.configuration,
@@ -259,7 +375,21 @@ if __name__ == "__main__":
                               "excludes initial startup and the final decoder drain."}
     print(f"Qt recording cadence evidence: {directory}", flush=True)
     try:
-        asyncio.run(verify(args.recording.resolve(), args.configuration, directory, report))
+        asyncio.run(verify(args.recording.resolve(), args.configuration, directory, report,
+                           check_latency=args.check_latency, full_latency=args.check_full_latency,
+                           with_status=args.with_status, measure_resources=args.measure_resources))
+        if args.measure_resources:
+            data = report["resources"]
+            print(f"Resources: {data['samples']} playback samples, combined private memory up to "
+                  f"{data['peakCombinedPrivateBytes'] / 1048576:.2f} MiB, {data['logBytes']} client log bytes.")
+        if args.with_status:
+            live = report["statusTraffic"]
+            print(f"Concurrent status: {live['observations']} checks, {live['deliveries']['GameStatus']} clock "
+                  f"deliveries, {live['clientBusinessPublishes']} business publications.")
+        if args.check_full_latency:
+            stats = report["fullLatency"]
+            print(f"Full replay: {stats['within100ms']}/{stats['inputs']} within 100 ms, "
+                  f"rank {stats['rank']} at {stats['p95Ns'] / 1e6:.4f} ms including startup and drain.")
         report["passed"] = True
         print(f"PASS: {report['sentFrames']} frames, {report['sentPackets']} packets, "
               f"Qt sink {report['displayAverageFps']:.3f} fps, no long gaps.")
