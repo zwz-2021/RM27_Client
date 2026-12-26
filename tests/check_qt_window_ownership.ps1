@@ -138,6 +138,70 @@ function Assert-StopRejected($Reason, $Outcome, $State) {
     if ($Outcome -ne 'timeout' -and $record.attempts.Count -ne 1) { throw "Retried $Reason" }
 }
 
+function Test-LabelQuery {
+    $names = @('connectionValue', 'stopButton')
+    $labels = @{}
+    $initial = Get-ProductLabels $labels $names
+    if (-not $initial.connectionValue -or $initial.labelQuery.lookups -ne 1 -or
+        $initial.labelQuery.productPid -ne $client.Id -or $labels.labels.Count -ne 2) {
+        throw 'Missing initial labels from inner preview'
+    }
+    & {
+        function Get-Controls { throw 'Unexpected full lookup on repeat read' }
+        $again = Get-ProductLabels $labels $names
+        if ($again.labelQuery.lookups -ne 0 -or $again.connectionValue -cne $initial.connectionValue) {
+            throw 'Repeat label query failed'
+        }
+    }
+    function Assert-LabelRejection($Bad, $Reason) {
+        try {
+            $null = Get-ProductLabels $Bad $names
+            throw 'Unexpected labels accepted'
+        } catch {
+            if ($_.Exception.Message -notmatch $Reason) { throw }
+        }
+    }
+    $bad = $labels.Clone()
+    $bad.hwnd = $outerHandle.ToInt64()
+    Assert-LabelRejection $bad 'different product window'
+    $bad = $labels.Clone()
+    $bad.labels = $labels.labels.Clone()
+    $bad.labels.stopButton = $outerButton
+    Assert-LabelRejection $bad 'Unexpected control identity'
+    $bad.labels.stopButton = $labels.labels.connectionValue
+    Assert-LabelRejection $bad 'Unexpected control identity'
+    & {
+        $WindowTitle += ' wrong'
+        Assert-LabelRejection $labels 'no longer matches'
+    }
+    & {
+        $value = (Get-Item Function:Get-ProductLabelValue).ScriptBlock
+        $errors = [Collections.Queue]::new()
+        $errors.Enqueue('gone')
+        $errors.Enqueue('com')
+        function Get-ProductLabelValue($Element, $Name) {
+            if ($errors.Count) {
+                if ($Name -eq 'connectionValue') { return 'discard this partial result' }
+                if ($errors.Dequeue() -eq 'gone') {
+                    throw [System.Windows.Automation.ElementNotAvailableException]::new()
+                }
+                [Runtime.InteropServices.Marshal]::ThrowExceptionForHR(-2147467259)
+            }
+            & $value $Element $Name
+        }
+        $fresh = Get-ProductLabels $labels $names
+        if ($fresh.connectionValue -cne $initial.connectionValue -or $fresh.labelQuery.attempts -ne 3 -or
+            $fresh.labelQuery.lookups -ne 2) { throw 'Failed to refresh the whole group after losing a label' }
+        $report.labelRecovery = $fresh.labelQuery
+    }
+    Test-StopQuery
+    $stopped = Get-ProductLabels $labels $names
+    if (-not $stopped.connectionValue -or $stopped.connectionValue -ceq $initial.connectionValue) {
+        throw 'The cached connection label did not refresh after stop'
+    }
+    $report.labelAfterStop = $stopped.labelQuery
+}
+
 function Test-StopQuery {
     & {
         $productHandle = $outerHandle
@@ -260,7 +324,7 @@ $report.outerClosed = Invoke-ProductWindow $preview $testTitle $Configuration $o
             }
             $report.rejectedPid = $trace.productPid
         }
-        Test-StopQuery
+        Test-LabelQuery
     }
     Assert-PreviewClosed $innerLog $report.inner $report.innerClosed
     # Refreshing Process may select an unrelated input overlay. The driver

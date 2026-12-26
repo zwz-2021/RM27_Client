@@ -137,9 +137,38 @@ function Write-WindowSnapshot {
 $directory = Split-Path -Parent $ConfigFile
 $closed = Invoke-ProductWindow $ConfigFile $WindowTitle $Configuration $directory {
     param($client)
+    $gameLabels = @{}
+    $gameQueries = 0
+    $gameLookups = 0
     [Console]::WriteLine('{"ready":true}')
     while ($null -ne ($action = [Console]::ReadLine())) {
         switch ($action) {
+            'gameSnapshot' {
+                $fields = @('connectionValue', 'seatLabel', 'identityValue', 'gameValue', 'gameSummary')
+                $view = Get-ProductLabels $gameLabels $fields
+                $gameQueries++
+                $gameLookups += $view.labelQuery.lookups
+                $view.labelQuery.totalQueries = $gameQueries
+                $view.labelQuery.totalLookups = $gameLookups
+                [Console]::WriteLine((ConvertTo-Json $view -Depth 3 -Compress))
+            }
+            'processSample' {
+                # No UI Automation read here. Use only the launcher's verified child.
+                $target = Get-ProductWindowHandle
+                $client.Refresh()
+                $sample = @{
+                    productPid = $client.Id
+                    hwnd = $target.ToInt64()
+                    startedUtc = $client.StartTime.ToUniversalTime().ToString('o')
+                    executable = $client.MainModule.FileName
+                    privateBytes = $client.PrivateMemorySize64
+                    workingSetBytes = $client.WorkingSet64
+                    peakWorkingSetBytes = $client.PeakWorkingSet64
+                    handles = $client.HandleCount
+                    threads = $client.Threads.Count
+                }
+                [Console]::WriteLine((ConvertTo-Json $sample -Compress))
+            }
             'actionShortcut' {
                 Invoke-ActionShortcut $directory
                 [Console]::WriteLine('{"invoked":true}')

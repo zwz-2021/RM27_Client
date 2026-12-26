@@ -21,7 +21,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["amqtt>=0.11,<0.12", "requests", "websocket-client"]
+test = [
+    "amqtt>=0.11,<0.12",
+    "requests",
+    "websocket-client",
+    "psutil>=7,<8; sys_platform == 'win32'",
+]
 
 [tool.setuptools]
 packages = [

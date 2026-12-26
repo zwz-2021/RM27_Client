@@ -40,6 +40,64 @@ function Get-Controls {
     }
 }
 
+# Keep only elements from this window. Names, including a changed clock, are
+# read from Current on every call; a failed read invalidates the whole group.
+function Get-ProductLabelValue($Element, [string]$Name) {
+    $current = $Element.Current
+    $id = $current.AutomationId
+    if ($current.ProcessId -ne $client.Id -or -not $id -or $id.Split('.')[-1] -cne $Name) {
+        throw "Unexpected control identity for $Name"
+    }
+    return $current.Name
+}
+
+function Get-ProductLabels([hashtable]$Cache, [string[]]$Names) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $firstFailure = $null
+    $lookups = 0
+    $attempts = 0
+    while ($timer.ElapsedMilliseconds -lt 12000) {
+        $attempts++
+        try {
+            $null = Get-ProductWindow
+            if ($Cache.Count) {
+                if ($Cache.productPid -ne $client.Id -or $Cache.hwnd -ne $productHandle.ToInt64()) {
+                    throw 'Label cache belongs to a different product window'
+                }
+            } else {
+                $lookups++
+                $all = Get-Controls
+                $selected = @{}
+                foreach ($name in $Names) {
+                    if (-not $all[$name]) {
+                        throw [System.Windows.Automation.ElementNotAvailableException]::new("Missing $name")
+                    }
+                    $selected[$name] = $all[$name]
+                }
+                $Cache.productPid = $client.Id
+                $Cache.hwnd = $productHandle.ToInt64()
+                $Cache.labels = $selected
+            }
+            $view = @{}
+            foreach ($name in $Names) {
+                $view[$name] = Get-ProductLabelValue $Cache.labels[$name] $name
+            }
+            $null = Get-ProductWindow
+            if ($timer.ElapsedMilliseconds -ge 12000) { break }
+            $view.labelQuery = @{ productPid = $client.Id; hwnd = $Cache.hwnd; attempts = $attempts
+                                  lookups = $lookups; queryMs = $timer.ElapsedMilliseconds }
+            return $view
+        } catch [System.Windows.Automation.ElementNotAvailableException], [Runtime.InteropServices.COMException] {
+            if (-not $firstFailure) { $firstFailure = $_ }
+            $Cache.Clear()
+            if ($client.HasExited) { throw }
+            Start-Sleep -Milliseconds 50
+        }
+    }
+    if ($firstFailure) { throw $firstFailure }
+    throw 'Late label query'
+}
+
 # Walk just the owned Qt tree, stopping at the requested object. Enumerating
 # every live delegate can fail when another section refreshes during FindAll.
 function Find-ProductElement([string]$Name, $Timer, [int]$LimitMs) {
@@ -191,7 +249,7 @@ function Invoke-ProductWindow([string]$ConfigFile, [string]$WindowTitle, [string
         '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $entry + '"'), '-SkipBuild',
         '-Configuration', $Configuration, '-ConfigFile', ('"' + $ConfigFile + '"'),
         '-LogDirectory', ('"' + $LogDirectory + '"'))
-    if ($TraceSimulatedVideo) { $arguments += '-TraceSimulatedVideo' }
+    elseif ($TraceSimulatedVideo) { $arguments += '-TraceSimulatedVideo' }
     if (-not $WindowTitle) { throw 'The expected product title must not be empty' }
     $launcher = Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList $arguments
     $client = $null
