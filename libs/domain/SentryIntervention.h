@@ -1,6 +1,6 @@
 #pragma once
 
-#include "BasicData.h"
+#include "RemoteHeal.h"
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -18,17 +18,36 @@ constexpr bool validSentryCommand(std::int64_t id)
 }
 
 // Rules §5.7.2. Neither a missing mode nor a result identifies the effective mode.
-// This is only the extra fee, before any cost of the requested operation.
+// Quote both possibilities when the underlying operation has a known cost.
 struct SentryIntervention {
     static constexpr unsigned automaticFee = 50;
     static constexpr unsigned semiAutomaticFee = 0;
     static constexpr unsigned postureCooldownSeconds = 5;
     std::optional<std::uint32_t> balance;
+    RemoteHeal heal;
+
+    struct HealTotals {
+        std::uint32_t base;
+        std::uint32_t automatic;
+        std::uint32_t semiAutomatic;
+    };
+
+    std::optional<HealTotals> healTotals() const
+    {
+        const auto cost = heal.price();
+        if (!cost) return std::nullopt;
+        return HealTotals{*cost, *cost + automaticFee, *cost + semiAutomaticFee};
+    }
+
+    constexpr std::optional<unsigned> shortfall(std::uint32_t amount) const
+    {
+        if (!balance) return std::nullopt;
+        return *balance < amount ? amount - *balance : 0u;
+    }
 
     constexpr std::optional<unsigned> automaticShortfall() const
     {
-        if (!balance) return std::nullopt;
-        return *balance < automaticFee ? automaticFee - *balance : 0u;
+        return shortfall(automaticFee);
     }
 
     static constexpr bool switchesPosture(std::uint32_t id) { return id >= 7 && id <= 12; }

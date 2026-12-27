@@ -1095,10 +1095,26 @@ QVariantList ClientViewModel::sentryCommands() const
     return commands;
 }
 
+static QString sentryHealQuote(const domain::SentryIntervention &policy)
+{
+    const auto totals = policy.healTotals();
+    if (!totals) return QStringLiteral("缺少有效比赛剩余时间，远程回血基本费用与合计未知。");
+    const auto comparison = [&](std::uint32_t amount) {
+        const auto difference = policy.shortfall(amount);
+        if (!difference) return QStringLiteral("余额未知");
+        return *difference ? QStringLiteral("还差 %1").arg(*difference) : QStringLiteral("余额足够");
+    };
+    return QStringLiteral("远程回血基本费用 %1 金币。自动合计 %2（%3），半自动合计 %4（%5）。")
+        .arg(totals->base).arg(totals->automatic).arg(comparison(totals->automatic))
+        .arg(totals->semiAutomatic).arg(comparison(totals->semiAutomatic));
+}
+
 void ClientViewModel::refreshSentryReading()
 {
     QString surcharge;
+    QString healTotal;
     if (const auto policy = session_.sentryIntervention()) {
+        healTotal = sentryHealQuote(*policy);
         const auto shortfall = policy->automaticShortfall();
         const auto comparison = !shortfall ? QStringLiteral("余额未知")
             : *shortfall ? QStringLiteral("还差 %1").arg(*shortfall) : QStringLiteral("附加费已够");
@@ -1106,7 +1122,8 @@ void ClientViewModel::refreshSentryReading()
                         .arg(policy->balance ? QString::number(*policy->balance) : QStringLiteral("未知"))
                         .arg(policy->automaticFee).arg(comparison).arg(policy->semiAutomaticFee);
     }
-    if (surcharge != sentrySurcharge_) {
+    if (surcharge != sentrySurcharge_ || healTotal != sentryHealTotal_) {
+        sentryHealTotal_ = std::move(healTotal);
         sentrySurcharge_ = std::move(surcharge);
         emit sentrySurchargeChanged();
     }

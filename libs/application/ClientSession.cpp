@@ -275,6 +275,8 @@ std::optional<domain::SentryIntervention> ClientSession::sentryIntervention() co
     const auto now = receiveClock_.elapsed();
     if (!freshIdentity(basicState_.robotStatic, robotId_, now)) return std::nullopt;
     domain::SentryIntervention intervention;
+    if (const auto *game = freshGame(basicState_, now); game && game->current_stage == 4)
+        intervention.heal.remainingSeconds = game->stage_countdown_sec;
     if (const auto *logistics = freshSample(basicState_.logistics, now, slowSampleMs))
         intervention.balance = logistics->remaining_economy;
     return intervention;
