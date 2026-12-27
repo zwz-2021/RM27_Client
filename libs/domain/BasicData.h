@@ -157,6 +157,14 @@ struct Elimination {
     RobotIdentity winner;
 };
 
+// Event 9 uses the same five target codes as the selection report.
+enum class DartHitTarget { Outpost = 1, BaseFixed, BaseRandomFixed, BaseRandomMoving, BaseEndMoving };
+
+struct DartHit {
+    Team team;
+    DartHitTarget target;
+};
+
 struct EventData {
     std::optional<std::int32_t> event_id;
     std::optional<std::string> param;
@@ -178,6 +186,21 @@ struct EventData {
             if (param == "111") return Team::Blue;
         }
         return std::nullopt;
+    }
+
+    std::optional<DartHit> dartHit() const
+    {
+        if (event_id != 9 || !param || param->size() != 3) return std::nullopt;
+        const auto &fields = *param;
+        if ((fields[0] != '1' && fields[0] != '2') || fields[1] != ','
+            || fields[2] < '1' || fields[2] > '5') return std::nullopt;
+        return DartHit{fields[0] == '1' ? Team::Red : Team::Blue,
+                       static_cast<DartHitTarget>(fields[2] - '0')};
+    }
+
+    bool isOpponentDartGateOpened() const
+    {
+        return event_id == 10 && (!param || param->empty());
     }
 
     bool isOpponentOutpostStop() const

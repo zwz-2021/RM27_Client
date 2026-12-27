@@ -20,6 +20,17 @@ ColumnLayout {
   }
 
   Label {
+    objectName: "dartNotices"
+    Accessible.id: objectName
+    Accessible.name: text
+    Layout.fillWidth: true
+    Layout.minimumWidth: 0
+    wrapMode: Text.Wrap
+    text: root.viewModel.dartNotices
+    visible: text.length > 0
+    color: "#694510"
+  }
+  Label {
     objectName: "dartActionLimits"
     Accessible.id: objectName
     Layout.fillWidth: true

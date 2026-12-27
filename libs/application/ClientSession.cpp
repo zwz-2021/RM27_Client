@@ -704,6 +704,10 @@ void ClientSession::acceptEvent(const domain::EventData &event, qint64 receivedA
         basicState_.receivedModularLauncherInstalled = true;
     } else if (destroyedTeam) {
         basicState_.lastDestroyedOutpost = destroyedTeam;
+    } else if (const auto hit = event.dartHit()) {
+        basicState_.lastDartHit = hit;
+    } else if (event.isOpponentDartGateOpened()) {
+        basicState_.receivedOpponentDartGateOpened = true;
     } else if (event.isOpponentOutpostStop()) {
         basicState_.receivedOpponentOutpostStop = true;
     } else if (event.isOpponentBaseArmorOpen()) {

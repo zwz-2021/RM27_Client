@@ -554,6 +554,10 @@ QString validateEvent(const domain::EventData &value)
             reason = QStringLiteral("基地阵地事件缺少 param");
         else if (!value.positionControl())
             reason = QStringLiteral("基地阵地事件 param 应为字符串 1 或 2");
+    } else if (value.event_id == 9 && !value.dartHit()) {
+        reason = QStringLiteral("飞镖命中须按命中方（1 或 2）、目标（1 至 5）用英文逗号分隔");
+    } else if (value.event_id == 10 && !value.isOpponentDartGateOpened()) {
+        reason = QStringLiteral("对方飞镖开闸不应携带参数");
     } else if (value.event_id == 12 && !value.isOpponentOutpostStop()) {
         reason = QStringLiteral("对方前哨站停转事件应无参数");
     } else if (value.event_id == 13 && !value.isOpponentBaseArmorOpen()) {
@@ -809,6 +813,12 @@ DecodeResult parse(const QByteArray &payload)
             return {std::nullopt, QStringLiteral("机制编号与时间的数组长度不一致。")};
     } else if constexpr (std::is_same_v<Wire, wire::Event>) {
         const auto id = message.event_id();
+        if (id == 9 || id == 10) {
+            const auto &unknown = message.GetReflection()->GetUnknownFields(message);
+            for (int i = 0; i < unknown.field_count(); ++i)
+                if (unknown.field(i).number() == Wire::kParamFieldNumber)
+                    return {std::nullopt, QStringLiteral("飞镖通知 param 必须是字符串。")};
+        }
         if (id == 12 || id == 13 || id == 14 || id == 15 || id == 16) {
             // Protobuf keeps occurrences with the wrong wire type as unknown fields,
             // even if another occurrence has the expected type.
@@ -833,7 +843,7 @@ DecodeResult parse(const QByteArray &payload)
                 return {std::nullopt, reason};
             }
         }
-        if (id == 14 || id == 15) {
+        if (id == 9 || id == 10 || id == 14 || id == 15) {
             // A value outside int32 can narrow to a valid notification ID during parsing.
             // Check every original ID, including one superseded by a later occurrence.
             const auto error = validateWireFields(payload, *Wire::descriptor(),

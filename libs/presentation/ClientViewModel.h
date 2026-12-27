@@ -109,6 +109,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QVariantMap sentryAmmoTotals READ sentryAmmoTotals NOTIFY sentrySurchargeChanged)
     Q_PROPERTY(QVariantMap dartReading READ dartReading NOTIFY dartReadingChanged)
     Q_PROPERTY(QStringList dartTargets READ dartTargets CONSTANT)
+    Q_PROPERTY(QString dartNotices READ dartNotices NOTIFY basicStateChanged)
     Q_PROPERTY(QString dartLimitsText READ dartLimitsText NOTIFY dartLimitsChanged)
     Q_PROPERTY(QVariantMap sentryResultReading READ sentryResultReading NOTIFY sentryResultReadingChanged)
     Q_PROPERTY(QVariantMap runeReading READ runeReading NOTIFY runeReadingChanged)
@@ -240,6 +241,7 @@ public:
     QVariantMap sentryAmmoTotals() const;
     QVariantMap dartReading() const { return dartReading_; }
     QStringList dartTargets() const;
+    QString dartNotices() const;
     QString dartLimitsText() const { return dartLimitsText_; }
     Q_INVOKABLE QString checkDartTarget(int target) const;
     QVariantMap sentryResultReading() const { return sentryResultReading_; }

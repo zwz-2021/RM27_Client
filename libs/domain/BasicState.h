@@ -93,6 +93,8 @@ struct BasicState {
     bool receivedHeavyBufferEntry = false;
     bool receivedModularLauncherInstalled = false;
     std::optional<Team> lastDestroyedOutpost;
+    std::optional<DartHit> lastDartHit;
+    bool receivedOpponentDartGateOpened = false;
     bool receivedOpponentOutpostStop = false;
     bool receivedOpponentBaseArmorOpen = false;
     std::deque<EventData> eventHistory;
@@ -134,6 +136,8 @@ struct BasicState {
         receivedHeavyBufferEntry = false;
         receivedModularLauncherInstalled = false;
         lastDestroyedOutpost.reset();
+        lastDartHit.reset();
+        receivedOpponentDartGateOpened = false;
         receivedOpponentOutpostStop = false;
         receivedOpponentBaseArmorOpen = false;
         eventHistory.clear();

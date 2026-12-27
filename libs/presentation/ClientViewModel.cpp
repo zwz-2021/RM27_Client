@@ -1300,6 +1300,30 @@ QStringList ClientViewModel::dartTargets() const
     return dartTargetLabels().mid(1);
 }
 
+QString ClientViewModel::dartNotices() const
+{
+    if (!commanderSeat() || !session_.receivesDartStatus() || !session_.draftGeneration()) return {};
+    const auto receiver = domain::identifyRobot(static_cast<std::uint32_t>(session_.robotId()));
+    if (!receiver) return {};
+    const auto &state = session_.basicState();
+    QStringList lines;
+    if (const auto &hit = state.lastDartHit) {
+        const bool own = hit->team == receiver->team;
+        const auto team = hit->team == domain::Team::Red ? QStringLiteral("红方") : QStringLiteral("蓝方");
+        lines.append(QStringLiteral("最近命中 · %1（%2）命中%3")
+            .arg(own ? QStringLiteral("己方") : QStringLiteral("对方"), team,
+                 dartTargetLabels().value(static_cast<int>(hit->target))));
+        // A hit has no opening ID. Never turn it into a target change permission.
+        if (own && hit->target == domain::DartHitTarget::Outpost)
+            lines.last() += QStringLiteral(" · 无法关联本次开闸，改选资格未知");
+    }
+    if (state.receivedOpponentDartGateOpened) {
+        const auto other = receiver->team == domain::Team::Red ? QStringLiteral("蓝方") : QStringLiteral("红方");
+        lines.append(QStringLiteral("曾收到对方（%1）开闸通知，当前门态以各自同步为准").arg(other));
+    }
+    return lines.join(QLatin1Char('\n'));
+}
+
 QString ClientViewModel::checkDartTarget(int target) const
 {
     using Change = domain::DartTargetChange;

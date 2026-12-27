@@ -662,7 +662,7 @@ static void checkEvents()
     require(state.event.value->event_id == 10 && state.lastOutpostEvent->event_id == 6
             && state.lastBaseEvent->event_id == 8 && state.lastActivatedRune == domain::RuneSize::Large
             && state.lastDestroyedOutpost == domain::Team::Blue && state.receivedOpponentOutpostStop
-            && session.diagnostic().contains("尚未展示"), "unimplemented event overwrote a notification");
+            && state.receivedOpponentDartGateOpened, "opponent gate overwrote a notification");
     source.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：缺少参数"));
     require(historyIs({blueDestroyed, blueBase, blueBase, largeRune, largeRune}),
             "other events or a rejected payload changed the five received notifications");
