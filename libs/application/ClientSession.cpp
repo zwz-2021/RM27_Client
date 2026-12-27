@@ -666,6 +666,10 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
             if constexpr (std::is_same_v<T, domain::EventData>) {
                 acceptEvent(data, now);
             }
+            if constexpr (std::is_same_v<T, domain::PenaltyInfo>) {
+                if (domain::receivesOperatorPenalty(seat_, robotId_))
+                    basicState_.penaltyInfo = {data, false, now};
+            }
             if constexpr (std::is_same_v<T, domain::GlobalUnitData>) save(basicState_.units);
             if constexpr (std::is_same_v<T, domain::LogisticsData>) save(basicState_.logistics);
             if constexpr (std::is_same_v<T, domain::GlobalSpecialMechanismData>) save(basicState_.globalSpecialMechanism);

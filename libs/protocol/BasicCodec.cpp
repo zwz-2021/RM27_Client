@@ -21,13 +21,14 @@ namespace rm27::protocol {
 namespace {
 constexpr auto maxLocalPayloadBytes = 1024 * 1024; // Memory guard, not an official packet size.
 
-constexpr std::array<TopicContract, 18> contracts{{
+constexpr std::array<TopicContract, 19> contracts{{
     {"GameStatus", 5, 1}, {"GlobalUnitStatus", 1, 1},
     {"GlobalLogisticsStatus", 1, 1}, {"RobotStaticStatus", 1, 1},
     {"RobotDynamicStatus", 10, 1}, {"RobotModuleStatus", 1, 1}, {"RobotInjuryStat", 1, 1},
     {"RobotRespawnStatus", 1, 1}, {"GlobalSpecialMechanism", 1, 1}, {"Event", 0, 1},
     {"RobotPosition", 1, 1},
     {"Buff", 1, 1}, // On acquisition and then at 1 Hz.
+    {"PenaltyInfo", 0, 1},
     {"RuneStatusSync", 1, 1},
     {"TechCoreMotionStateSync", 1, 1},
     {"RobotPerformanceSelectionSync", 1, 1}, {"SentryStatusSync", 1, 1}, {"SentryCtrlResult", 0, 1},
@@ -436,6 +437,24 @@ wire::Buff toWire(const domain::Buff &buff)
     return message;
 }
 
+domain::PenaltyInfo fromWire(const wire::PenaltyInfo &message)
+{
+    domain::PenaltyInfo notice;
+    if (message.has_penalty_type()) notice.penalty_type = message.penalty_type();
+    if (message.has_penalty_effect_sec()) notice.penalty_effect_sec = message.penalty_effect_sec();
+    if (message.has_total_penalty_num()) notice.total_penalty_num = message.total_penalty_num();
+    return notice;
+}
+
+wire::PenaltyInfo toWire(const domain::PenaltyInfo &notice)
+{
+    wire::PenaltyInfo message;
+    if (notice.penalty_type) message.set_penalty_type(*notice.penalty_type);
+    if (notice.penalty_effect_sec) message.set_penalty_effect_sec(*notice.penalty_effect_sec);
+    if (notice.total_penalty_num) message.set_total_penalty_num(*notice.total_penalty_num);
+    return message;
+}
+
 domain::SentryStatusSync fromWire(const wire::SentryStatusSync &source)
 {
     domain::SentryStatusSync result;
@@ -580,6 +599,9 @@ QString validate(const domain::BasicMessage &message)
                 return QStringLiteral("robot_health 必须为空或为协议规定的 8 项。");
             if (!value.robot_bullets.empty() && value.robot_bullets.size() != 6)
                 return QStringLiteral("robot_bullets 必须为空或为 P-002 指定基准的 6 项。");
+        } else if constexpr (std::is_same_v<T, domain::PenaltyInfo>) {
+            if (value.penalty_type.value_or(0) < 1 || *value.penalty_type > 6)
+                return QStringLiteral("PenaltyInfo 判罚类型须为 1 至 6。");
         } else if constexpr (std::is_same_v<T, domain::EventData>) {
             return validateEvent(value);
         } else if constexpr (std::is_same_v<T, domain::RobotStaticData>) {
@@ -739,6 +761,10 @@ DecodeResult parse(const QByteArray &payload)
     } else if constexpr (std::is_same_v<Wire, wire::Buff>) {
         const auto error = validateWireFields(payload, *Wire::descriptor(),
             Wire::kRobotIdFieldNumber, Wire::kBuffLeftTimeFieldNumber);
+        if (!error.isEmpty()) return {std::nullopt, error};
+    } else if constexpr (std::is_same_v<Wire, wire::PenaltyInfo>) {
+        const auto error = validateWireFields(payload, *Wire::descriptor(),
+            Wire::kPenaltyTypeFieldNumber, Wire::kTotalPenaltyNumFieldNumber);
         if (!error.isEmpty()) return {std::nullopt, error};
     } else if constexpr (std::is_same_v<Wire, wire::SentryStatusSync>) {
         const auto error = validateWireFields(payload, *Wire::descriptor(),
@@ -1058,6 +1084,7 @@ DecodeResult decode(const QString &topic, const QByteArray &payload)
     if (topic == QLatin1String("RobotPerformanceSelectionSync")) return parse<wire::RobotPerformanceSelectionSync>(payload);
     if (topic == QLatin1String("RobotPosition")) return parse<wire::RobotPosition>(payload);
     if (topic == QLatin1String("Buff")) return parse<wire::Buff>(payload);
+    if (topic == QLatin1String("PenaltyInfo")) return parse<wire::PenaltyInfo>(payload);
     if (topic == QLatin1String("SentryStatusSync")) return parse<wire::SentryStatusSync>(payload);
     if (topic == QLatin1String("DartSelectTargetStatusSync")) return parse<wire::DartSelectTargetStatusSync>(payload);
     if (topic == QLatin1String("SentryCtrlResult")) return parse<wire::SentryCtrlResult>(payload);
@@ -1088,6 +1115,7 @@ EncodeResult encode(const domain::BasicMessage &message)
         if constexpr (std::is_same_v<T, domain::RobotRespawnData>) topic = QStringLiteral("RobotRespawnStatus");
         if constexpr (std::is_same_v<T, domain::RobotPosition>) topic = QStringLiteral("RobotPosition");
         if constexpr (std::is_same_v<T, domain::Buff>) topic = QStringLiteral("Buff");
+        if constexpr (std::is_same_v<T, domain::PenaltyInfo>) topic = QStringLiteral("PenaltyInfo");
         if constexpr (std::is_same_v<T, domain::SentryStatusSync>) topic = QStringLiteral("SentryStatusSync");
         if constexpr (std::is_same_v<T, domain::DartSelectTargetStatusSync>) topic = QStringLiteral("DartSelectTargetStatusSync");
         if constexpr (std::is_same_v<T, domain::SentryCtrlResult>) topic = QStringLiteral("SentryCtrlResult");

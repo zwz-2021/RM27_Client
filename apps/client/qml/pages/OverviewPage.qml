@@ -95,6 +95,18 @@ ScrollView {
       wrapMode: Text.Wrap
     }
 
+    Label {
+      objectName: "operatorPenaltyNotice"
+      Accessible.id: objectName
+      Accessible.name: text
+      Layout.fillWidth: true
+      Layout.minimumWidth: 0
+      text: root.viewModel.operatorPenaltyNotice
+      visible: text.length > 0
+      wrapMode: Text.Wrap
+      color: "#8B3B0F"
+    }
+
     Loader {
       Layout.fillWidth: true
       Layout.preferredHeight: Math.min(root.availableWidth * 9 / 16, root.height * 0.52)

@@ -36,6 +36,11 @@ inline bool isCommanderSeat(OperatorSeat seat, int robotId)
     return seat == OperatorSeat::Commander && identity && identity->role == RobotRole::Aerial;
 }
 
+inline bool receivesOperatorPenalty(OperatorSeat seat, int robotId)
+{
+    return isHeavySeat(seat, robotId) || isCommanderSeat(seat, robotId);
+}
+
 inline bool receivesOwnPosition(OperatorSeat seat, int robotId)
 {
     return isHeavySeat(seat, robotId);

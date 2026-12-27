@@ -207,7 +207,7 @@ async def check_seat(executable, folder, tag, robot, seat, wanted):
 
 
 async def verify(executable, folder, result):
-    require(TOPIC not in TOPICS | INFANTRY_TOPICS | HEAVY_TOPICS and COMMANDER_TOPICS == TOPICS | {"RobotPosition", POSTURE, RESULT, TOPIC},
+    require(TOPIC not in TOPICS | INFANTRY_TOPICS | HEAVY_TOPICS and COMMANDER_TOPICS == TOPICS | {"PenaltyInfo", "RobotPosition", POSTURE, RESULT, TOPIC},
             "unexpected commander-only topics")
     for seat, robots, wanted in (("commander", (6, 106), COMMANDER_TOPICS),
                                 ("infantry", (3, 4, 5, 103, 104, 105), INFANTRY_TOPICS),

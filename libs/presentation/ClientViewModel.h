@@ -99,6 +99,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QVariantMap performanceReading READ performanceReading NOTIFY performanceReadingChanged)
     Q_PROPERTY(QVariantMap techCoreReading READ techCoreReading NOTIFY techCoreReadingChanged)
     Q_PROPERTY(QString sentryPositionText READ sentryPositionText NOTIFY basicStateChanged)
+    Q_PROPERTY(QString operatorPenaltyNotice READ operatorPenaltyNotice NOTIFY basicStateChanged)
     Q_PROPERTY(QString heavyPositionText READ heavyPositionText NOTIFY basicStateChanged)
     Q_PROPERTY(QString sentryEffectText READ sentryEffectText NOTIFY sentryReadingChanged)
     Q_PROPERTY(QVariantMap sentryReading READ sentryReading NOTIFY sentryReadingChanged)
@@ -229,6 +230,7 @@ public:
     QVariantMap performanceReading() const { return performanceReading_; }
     QVariantMap techCoreReading() const { return techCoreReading_; }
     QString sentryPositionText() const;
+    QString operatorPenaltyNotice() const;
     QString heavyPositionText() const;
     QString sentryEffectText() const;
     QVariantMap sentryReading() const { return sentryReading_; }

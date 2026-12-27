@@ -1079,6 +1079,26 @@ QString ClientViewModel::sentryPositionText() const
     return positionSummary(title, state.sentryPosition);
 }
 
+QString ClientViewModel::operatorPenaltyNotice() const
+{
+    if (preview() || !domain::receivesOperatorPenalty(session_.seat(), session_.robotId())
+        || !session_.draftGeneration()) return {};
+    const auto &penalty = session_.basicState().penaltyInfo.value;
+    if (!penalty) return {};
+    static const std::array<QString, 6> names{
+        QStringLiteral("黄牌"), QStringLiteral("双方黄牌"), QStringLiteral("红牌"),
+        QStringLiteral("超功率"), QStringLiteral("超热"), QStringLiteral("超射速")};
+    const auto type = penalty->penalty_type.value_or(0);
+    if (!type || type > names.size()) return {};
+    const auto &title = names[type - 1];
+    const auto duration = penalty->penalty_effect_sec
+        ? QStringLiteral("%1 秒").arg(*penalty->penalty_effect_sec) : QStringLiteral("—");
+    const auto summary = QStringLiteral("效果时长 %1 · 当前判罚数量 %2")
+        .arg(duration, number(penalty->total_penalty_num));
+    return QStringLiteral("最近判罚 · %1（%2） · %3 · 对象未知，复活资格以裁判系统同步为准。")
+        .arg(title, number(penalty->penalty_type), summary);
+}
+
 QString ClientViewModel::heavyPositionText() const
 {
     if (!heavySeat() || !session_.receivesOwnPosition() || !session_.draftGeneration()) return {};
@@ -1606,6 +1626,8 @@ QVariantList ClientViewModel::buildTopicRows(bool includeTiming) const
         entries.append(topicEntry(QStringLiteral("Buff"), state.lastBuff));
     if (session_.receivesTechCoreMotionState())
         entries.append(topicEntry(QStringLiteral("TechCoreMotionStateSync"), state.techCoreMotionState));
+    if (domain::receivesOperatorPenalty(session_.seat(), session_.robotId()))
+        entries.append(topicEntry(QStringLiteral("PenaltyInfo"), state.penaltyInfo));
     if (session_.receivesOwnPosition())
         entries.append(topicEntry(QStringLiteral("RobotPosition"), state.robotPosition.sample));
     if (session_.receivesSentryPosition())

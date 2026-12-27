@@ -205,6 +205,13 @@ message Buff {
   optional uint32 buff_left_time = 5;
 }
 
+// §2.2.15. A notification carries neither a recipient ID nor a start time.
+message PenaltyInfo {
+  optional uint32 penalty_type = 1;
+  optional uint32 penalty_effect_sec = 2;
+  optional uint32 total_penalty_num = 3;
+}
+
 // 2.2.27, PDF 72-73. Periodic server report, separate from Event 3 and 4.
 message RuneStatusSync {
   optional uint32 rune_status = 1;  // 1 inactive, 2 activating, 3 activated.

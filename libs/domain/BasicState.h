@@ -87,6 +87,7 @@ struct BasicState {
     BasicSample<DartSelectTargetStatusSync> dartStatus;
     BasicSample<RuneReading> rune;
     BasicSample<EventData> event;
+    BasicSample<PenaltyInfo> penaltyInfo;
     std::optional<Elimination> lastElimination;
     std::optional<AssemblyResult> lastAssemblyResult;
     bool receivedHeavyBufferEntry = false;
@@ -127,6 +128,7 @@ struct BasicState {
     void clearEvents()
     {
         event = {};
+        penaltyInfo = {};
         lastElimination.reset();
         lastAssemblyResult.reset();
         receivedHeavyBufferEntry = false;
