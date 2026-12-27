@@ -215,6 +215,10 @@ private:
         }
     };
 
+    // 合并本次收包变化和此前到期的读数，换连接后丢弃通知。
+    void finishReading(const Reception &reception, bool changed);
+    bool acceptPosition(const domain::RobotPosition &report, const Reception &reception);
+    bool acceptBuff(const domain::Buff &buff, const Reception &reception);
     void acceptByteBlock(const domain::CustomByteBlock &block, const Reception &reception);
     void acceptIdentity(const domain::RobotStaticData &robot, bool previousReady,
                         qint64 receivedAtMs, qint64 nowMs);

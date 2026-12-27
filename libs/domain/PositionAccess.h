@@ -10,6 +10,13 @@ inline bool receivesOwnPosition(OperatorSeat seat, int robotId)
     return isHeavySeat(seat, robotId);
 }
 
+// P-007 指挥席与哨兵同阵营，分别使用空中机器人和哨兵的绝对编号。
+inline std::uint32_t sentryRobotId(Team team)
+{
+    constexpr std::uint32_t sentryNumber = 7;
+    return team == Team::Blue ? sentryNumber + blueRobotIdOffset : sentryNumber;
+}
+
 inline bool receivesSentryPosition(OperatorSeat seat, int robotId)
 {
     return isCommanderSeat(seat, robotId);

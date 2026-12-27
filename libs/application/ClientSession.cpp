@@ -7,23 +7,6 @@
 
 namespace rm27::application {
 
-namespace {
-void acceptPosition(domain::PositionReading &reading, const domain::RobotPosition &report,
-                    std::uint32_t owner, qint64 receivedAt, bool stale)
-{
-    using Reason = domain::PositionReading::Rejection;
-    reading.rejectedOwner = report.robot_id;
-    if (!report.hasFiniteValues()) reading.rejection = Reason::NonFinite;
-    else if (!report.robot_id) reading.rejection = Reason::MissingOwner;
-    else if (*report.robot_id == owner) {
-        reading = {};
-        reading.sample = {report, stale, receivedAt};
-    } else {
-        reading.rejection = domain::identifyRobot(*report.robot_id) ? Reason::OtherRobot : Reason::UnknownOwner;
-    }
-}
-} // namespace
-
 ClientSession::ClientSession(IDataSource &source, QObject *parent)
     : QObject(parent), source_(source)
 {
@@ -474,6 +457,13 @@ void ClientSession::setDiagnostic(const QString &detail)
     emit diagnosticChanged();
 }
 
+void ClientSession::finishReading(const Reception &reception, bool changed)
+{
+    if ((changed || reception.readingsChanged) && reception.generation == dataGeneration_) {
+        emit basicStateChanged();
+    }
+}
+
 void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint64 ageMs)
 {
     if (!active_ || connectionState_ != domain::ConnectionState::Connected) return;
@@ -502,6 +492,15 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
         return;
     }
 
+    if (const auto *positionReport = std::get_if<domain::RobotPosition>(&message)) {
+        finishReading(reception, acceptPosition(*positionReport, reception));
+        return;
+    }
+    if (const auto *buff = std::get_if<domain::Buff>(&message)) {
+        finishReading(reception, acceptBuff(*buff, reception));
+        return;
+    }
+
     // These 1 Hz reports carry no owner. Replace the entire reading, even for
     // a zero-byte packet, and keep the original arrival time across queuing.
     const auto acceptSeatSample = [&](auto &reading, const auto &report, bool applicable) {
@@ -509,34 +508,10 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
         if (accepted) reading = {report, ageMs >= slowSampleMs, now};
         if ((accepted || readingsChanged) && generation == dataGeneration_) emit basicStateChanged();
     };
-    if (const auto *buff = std::get_if<domain::Buff>(&message)) {
-        const bool accepted = identityReady && domain::isHeavySeat(seat_, robotId_)
-            && buff->robot_id == identity.value->robot_id;
-        if (accepted) {
-            basicState_.lastBuff = {*buff, ageMs >= slowSampleMs, now};
-            auto &reading = basicState_.buffs.select(buff->buff_type.value_or(0));
-            reading.sample = basicState_.lastBuff;
-            refreshBuff(reading, elapsed);
-        }
-        if ((accepted || readingsChanged) && generation == dataGeneration_) emit basicStateChanged();
-        return;
-    }
     if (const auto *sample = std::get_if<domain::TechCoreMotionStateSync>(&message))
         return acceptSeatSample(basicState_.techCoreMotionState, *sample, receivesTechCoreMotionState());
     if (const auto *sample = std::get_if<domain::RobotPerformanceSelectionSync>(&message))
         return acceptSeatSample(basicState_.performanceSelection, *sample, receivesPerformanceSelection());
-    if (const auto *report = std::get_if<domain::RobotPosition>(&message)) {
-        const bool sentry = receivesSentryPosition();
-        const bool accepted = identityReady && (sentry || receivesOwnPosition());
-        if (accepted) {
-            // §2.2.13 and P-007. A commander is not the owner of the sentry's coordinates.
-            const auto owner = sentry ? (robotId_ == 6 ? 7u : 107u) : *identity.value->robot_id;
-            auto &reading = sentry ? basicState_.sentryPosition : basicState_.robotPosition;
-            acceptPosition(reading, *report, owner, now, ageMs >= slowSampleMs);
-        }
-        if ((accepted || readingsChanged) && generation == dataGeneration_) emit basicStateChanged();
-        return;
-    }
     if (const auto *sample = std::get_if<domain::SentryStatusSync>(&message))
         return acceptSeatSample(basicState_.sentryStatus, *sample, receivesSentryStatus());
     if (const auto *sample = std::get_if<domain::DartSelectTargetStatusSync>(&message))

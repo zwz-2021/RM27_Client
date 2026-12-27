@@ -2,6 +2,7 @@
 
 #include "BasicData.h"
 #include "BasicSample.h"
+#include "RobotIdentity.h"
 
 #include <array>
 
@@ -13,6 +14,26 @@ struct PositionReading {
     BasicSample<RobotPosition> sample;
     Rejection rejection = Rejection::None;
     std::optional<std::uint32_t> rejectedOwner;
+
+    // 只替换归属匹配且坐标有限的样本。拒绝时保留上次有效值和收到时间，另记原因。
+    void update(const RobotPosition &report, std::uint32_t expectedId, std::int64_t receivedAtMs, bool stale)
+    {
+        if (!report.hasFiniteValues()) {
+            rejection = Rejection::NonFinite;
+        } else if (!report.robot_id) {
+            rejection = Rejection::MissingOwner;
+        } else if (!identifyRobot(*report.robot_id)) {
+            rejection = Rejection::UnknownOwner;
+        } else if (*report.robot_id != expectedId) {
+            rejection = Rejection::OtherRobot;
+        } else {
+            rejection = Rejection::None;
+            rejectedOwner.reset();
+            sample = {report, stale, receivedAtMs};
+            return;
+        }
+        rejectedOwner = report.robot_id;
+    }
 
     bool clear()
     {

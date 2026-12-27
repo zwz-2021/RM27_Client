@@ -13,6 +13,7 @@ add_library(rm27_application STATIC
     MapClickValidation.cpp
     SampleFreshness.cpp
     SampleFreshness.h
+    SessionTarget.cpp
     SessionByteBlock.cpp
     SessionEvents.cpp
     SessionIdentity.cpp
