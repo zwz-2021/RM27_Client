@@ -48,6 +48,7 @@ ScrollView {
       showBusinessAction: root.showBusinessAction
       editingMark: markEditor.editing
       onToggleMark: markEditor.editing = !markEditor.editing
+      onShowBuffs: buffs.showReadings()
     }
 
     Notice {
@@ -136,6 +137,14 @@ ScrollView {
       text: root.viewModel.diagnosticText
       color: "#b42318"
       wrapMode: Text.WrapAnywhere
+    }
+
+    BuffPanel {
+      id: buffs
+      Layout.fillWidth: true
+      visible: root.viewModel.infantrySeat
+      rows: root.viewModel.buffRows
+      viewport: root.contentItem
     }
 
     Notice {

@@ -83,6 +83,47 @@ void appendHeavyBuff(QStringList &lines, const domain::BuffReading &reading)
     lines.append(sample.stale ? QStringLiteral("同步超时 · ") + row : row + estimatedTime(reading));
 }
 
+void appendBuffRow(QVariantList &rows, const domain::BuffReading &reading, const QString &key)
+{
+    if (!reading.sample.value) {
+        return;
+    }
+    const auto &buff = *reading.sample.value;
+    auto display = describeBuff(buff);
+    if (display.label.isEmpty()) {
+        display.label = buff.buff_type ? QStringLiteral("未知类型 %1").arg(*buff.buff_type)
+                                       : QStringLiteral("类型未提供");
+    }
+
+    const auto report = QStringLiteral("上报剩余 %1  ·  最大 %2")
+        .arg(reportedSeconds(buff.buff_left_time), reportedSeconds(buff.buff_max_time));
+    QString estimate = QStringLiteral("未估算");
+    if (reading.remainingSeconds) {
+        estimate = *reading.remainingSeconds == 0 ? QStringLiteral("估算已用尽")
+            : QStringLiteral("估算剩余 %1").arg(reportedSeconds(reading.remainingSeconds));
+    }
+    const bool stale = reading.sample.stale;
+    QVariantMap row{
+        {QStringLiteral("key"), key}, {QStringLiteral("label"), display.label},
+        {QStringLiteral("level"), display.level}, {QStringLiteral("report"), report},
+        {QStringLiteral("estimate"), estimate}, {QStringLiteral("stale"), stale},
+        {QStringLiteral("status"), stale ? QStringLiteral("同步超时") : QStringLiteral("已收到")}
+    };
+
+    // 自绘界面直接读数字。省略的字段不加入字典，保留负等级和显式零。
+    const auto put = [&row](const QString &name, const auto &value) {
+        if (value) {
+            row.insert(name, QVariant::fromValue(*value));
+        }
+    };
+    put(QStringLiteral("type"), buff.buff_type);
+    put(QStringLiteral("levelValue"), buff.buff_level);
+    put(QStringLiteral("maxSeconds"), buff.buff_max_time);
+    put(QStringLiteral("reportedSeconds"), buff.buff_left_time);
+    put(QStringLiteral("estimatedSeconds"), reading.remainingSeconds);
+    rows.append(std::move(row));
+}
+
 } // namespace
 
 QString ClientViewModel::heavyBuffText() const
@@ -117,6 +158,23 @@ QString ClientViewModel::exchangeBuffText() const
     return title + QStringLiteral("上报值 %1，剩余 %2，最大剩余 %3")
         .arg(describeBuff(buff).level, reportedSeconds(buff.buff_left_time), reportedSeconds(buff.buff_max_time))
         + estimatedTime(reading);
+}
+
+void ClientViewModel::refreshBuffRows()
+{
+    QVariantList rows;
+    if (infantrySeat()) {
+        const auto &readings = session_.basicState().buffs;
+        for (std::size_t i = 0; i < readings.byType.size(); ++i) {
+            appendBuffRow(rows, readings.byType[i], QString::number(i + 1));
+        }
+        appendBuffRow(rows, readings.other, QStringLiteral("other"));
+    }
+    // 高频遥测未改变增益时，保留界面上已有的行。
+    if (rows != buffRows_) {
+        buffRows_ = std::move(rows);
+        emit buffRowsChanged();
+    }
 }
 
 } // namespace rm27::presentation

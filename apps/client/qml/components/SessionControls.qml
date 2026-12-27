@@ -9,6 +9,7 @@ ColumnLayout {
   required property bool showBusinessAction
   required property bool editingMark
   signal toggleMark()
+  signal showBuffs()
 
   spacing: 16
 
@@ -62,6 +63,13 @@ ColumnLayout {
       enabled: root.viewModel.draftContext.length > 0
       text: root.editingMark ? "收起并清空标记" : "标记草稿"
       onClicked: root.toggleMark()
+    }
+    Button {
+      objectName: "buffDetailsButton"
+      Accessible.id: objectName
+      text: "查看增益"
+      visible: root.viewModel.infantrySeat
+      onClicked: root.showBuffs()
     }
     Label {
       objectName: "heavyControlLabel"

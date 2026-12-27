@@ -143,6 +143,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString moduleSummary READ moduleSummary NOTIFY basicStateChanged)
     Q_PROPERTY(QVariantList moduleRows READ moduleRows NOTIFY moduleRowsChanged)
     Q_PROPERTY(QVariantList visibleTopicRows READ visibleTopicRows NOTIFY visibleTopicRowsChanged)
+    Q_PROPERTY(QVariantList buffRows READ buffRows NOTIFY buffRowsChanged)
     Q_PROPERTY(QVariantList topicStates READ topicStates NOTIFY topicStatesChanged)
     Q_PROPERTY(QVariantList selfCheckRows READ selfCheckRows NOTIFY selfCheckChanged)
     Q_PROPERTY(QString selfCheckSummary READ selfCheckSummary NOTIFY selfCheckChanged)
@@ -451,6 +452,13 @@ public:
         return visibleTopicRows_;
     }
 
+    // UI 线程取步兵增益副本。type、levelValue 为原值，三个 Seconds 字段分别为最大、上报和估算秒数。
+    // 过期保留上次读数并标 stale，身份失效或换局清空。
+    QVariantList buffRows() const
+    {
+        return buffRows_;
+    }
+
     // 诊断每次读取最新样本。receivedAtMs 为本次会话单调时钟毫秒，received 为真时才有意义。
     QVariantList topicStates() const;
     // UI 线程读取独立列表。id、label、state、reason、text 分别为行键、标签、状态码、依据和显示文字。
@@ -478,6 +486,7 @@ public:
 signals:
     void stateChanged();
     void snapshotChanged();
+    void buffRowsChanged();
     void performanceReadingChanged();
     void techCoreReadingChanged();
     void sentryReadingChanged();
@@ -531,6 +540,7 @@ private:
     QVariantList buildSelfCheckRows() const;
     QString currentVideoLogistics() const;
     void appendVideoChecks(QVariantList &rows) const;
+    void refreshBuffRows();
     void refreshOverviewRows();
     enum class TopicDetail { Overview, Diagnostics };
     QVariantList buildTopicRows(TopicDetail detail) const;
@@ -566,6 +576,7 @@ private:
     QString configFeedback_;
     video::UdpVideoStatus udpStatus_;
     video::VideoReceiveHealth videoReceiveHealth_;
+    QVariantList buffRows_;
     QVariantList moduleRows_;
     QVariantList visibleTopicRows_;
     QString videoLogisticsText_;

@@ -67,6 +67,7 @@ void ClientViewModel::bindSeatReadings()
         connect(this, &ClientViewModel::identityChanged, this, refresh);
         (this->*refresh)();
     };
+    bindReading(&ClientViewModel::refreshBuffRows);
     bindReading(&ClientViewModel::refreshPerformanceReading);
     bindReading(&ClientViewModel::refreshTechCoreReading);
     bindReading(&ClientViewModel::refreshSentryReading);
