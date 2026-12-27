@@ -68,7 +68,7 @@ void acceptPosition(domain::PositionReading &reading, const domain::RobotPositio
     }
 }
 
-bool refreshExchangeBuff(domain::BuffReading &reading, qint64 elapsed)
+bool refreshBuff(domain::BuffReading &reading, qint64 elapsed)
 {
     const bool changed = refreshAge(reading.sample, elapsed, slowSampleMs);
     std::optional<std::uint32_t> estimate;
@@ -88,7 +88,8 @@ bool refreshSeatReadings(domain::BasicState &state, qint64 elapsed)
     changed |= refreshAge(state.techCoreMotionState, elapsed, slowSampleMs);
     changed |= refreshAge(state.performanceSelection, elapsed, slowSampleMs);
     changed |= refreshAge(state.lastBuff, elapsed, slowSampleMs);
-    changed |= refreshExchangeBuff(state.ammoBuff, elapsed);
+    for (auto &reading : state.buffs.byType) changed |= refreshBuff(reading, elapsed);
+    changed |= refreshBuff(state.buffs.other, elapsed);
     changed |= refreshAge(state.robotPosition.sample, elapsed, slowSampleMs);
     changed |= refreshAge(state.sentryPosition.sample, elapsed, slowSampleMs);
     changed |= refreshAge(state.sentryStatus, elapsed, slowSampleMs);
@@ -521,10 +522,9 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
             && buff->robot_id == identity.value->robot_id;
         if (accepted) {
             basicState_.lastBuff = {*buff, ageMs >= slowSampleMs, now};
-            if (buff->buff_type == 6u) {
-                basicState_.ammoBuff.sample = basicState_.lastBuff;
-                refreshExchangeBuff(basicState_.ammoBuff, elapsed);
-            }
+            auto &reading = basicState_.buffs.select(buff->buff_type.value_or(0));
+            reading.sample = basicState_.lastBuff;
+            refreshBuff(reading, elapsed);
         }
         if ((accepted || readingsChanged) && generation == dataGeneration_) emit basicStateChanged();
         return;

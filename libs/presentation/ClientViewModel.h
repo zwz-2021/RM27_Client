@@ -43,6 +43,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString heavyControlText READ heavyControlText NOTIFY heavyControlChanged)
     Q_PROPERTY(QString heavyBalance READ heavyBalance NOTIFY heavyBalanceChanged)
     Q_PROPERTY(QString exchangeBuffText READ exchangeBuffText NOTIFY basicStateChanged)
+    Q_PROPERTY(QString heavyBuffText READ heavyBuffText NOTIFY basicStateChanged)
     Q_PROPERTY(QString launcherCondition READ launcherCondition NOTIFY basicStateChanged)
     Q_PROPERTY(QString freeRespawnText READ freeRespawnText NOTIFY freeRespawnChanged)
     Q_PROPERTY(QString paidRespawnText READ paidRespawnText NOTIFY paidRespawnChanged)
@@ -169,6 +170,7 @@ public:
     QString heavyControlText() const { return heavyControlText_; }
     QString heavyBalance() const { return heavyBalance_; }
     QString exchangeBuffText() const;
+    QString heavyBuffText() const;
     QString launcherCondition() const;
     QString freeRespawnText() const { return freeRespawnText_; }
     QString paidRespawnText() const { return paidRespawnText_; }

@@ -25,6 +25,17 @@ struct BuffReading {
     std::optional<std::uint32_t> remainingSeconds;
 };
 
+// §2.2.14. Bound storage even when senders use arbitrary type codes.
+struct BuffReadings {
+    std::array<BuffReading, 7> byType{};
+    BuffReading other;
+
+    BuffReading &select(std::uint32_t code)
+    {
+        return code >= 1 && code <= byType.size() ? byType[code - 1] : other;
+    }
+};
+
 struct PositionReading {
     enum class Rejection { None, MissingOwner, UnknownOwner, OtherRobot, NonFinite };
     BasicSample<RobotPosition> sample;
@@ -77,8 +88,8 @@ struct BasicState {
     BasicSample<TechCoreMotionStateSync> techCoreMotionState;
     BasicSample<RobotPerformanceSelectionSync> performanceSelection;
     BasicSample<Buff> lastBuff;
-    BuffReading ammoBuff;
-    const BuffReading &exchangeBuff() const { return ammoBuff; }
+    BuffReadings buffs;
+    const BuffReading &exchangeBuff() const { return buffs.byType[5]; }
 
     PositionReading robotPosition;
     PositionReading sentryPosition;
@@ -103,15 +114,14 @@ struct BasicState {
     std::optional<RuneSize> lastActivatedRune;
     std::optional<LargeRuneResult> lastLargeRuneResult;
 
-    // These seat-specific reports have neither a robot ID nor a round number.
+    // Seat-specific readings must not survive the identity or round that provided them.
     bool clearSeatReadings()
     {
         bool changed = techCoreMotionState.clear();
         changed |= performanceSelection.clear();
         changed |= rune.clear();
         changed |= lastBuff.clear();
-        changed |= ammoBuff.sample.clear();
-        ammoBuff.remainingSeconds.reset();
+        buffs = {};
         changed |= robotPosition.clear();
         changed |= sentryPosition.clear();
         changed |= sentryStatus.clear();

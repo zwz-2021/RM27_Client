@@ -40,6 +40,17 @@ ColumnLayout {
     text: root.viewModel.heavyPositionText
   }
   Label {
+    objectName: "heavyBuffs"
+    Accessible.id: objectName
+    Accessible.name: text
+    Layout.fillWidth: true
+    Layout.minimumWidth: 0
+    text: root.viewModel.heavyBuffText
+    visible: text.length > 0
+    wrapMode: Text.Wrap
+    textFormat: Text.PlainText
+  }
+  Label {
     objectName: "heavyLauncherCondition"
     Accessible.id: objectName
     Accessible.name: text

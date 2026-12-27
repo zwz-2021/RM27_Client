@@ -152,6 +152,49 @@ QString ClientViewModel::launcherCondition() const
     return text + QStringLiteral("本机安装结果待确认。");
 }
 
+QString ClientViewModel::heavyBuffText() const
+{
+    if (!heavySeat() || !session_.draftGeneration()) return {};
+    const auto &buffs = session_.basicState().buffs;
+    QStringList lines;
+    const auto seconds = [](std::optional<std::uint32_t> value) {
+        return value ? QStringLiteral("%1 秒").arg(*value) : QStringLiteral("未提供");
+    };
+    const auto append = [&](const domain::BuffReading &reading) {
+        if (!reading.sample.value) return;
+        const auto &report = *reading.sample.value;
+        const auto type = report.buff_type.value_or(0);
+        QString label;
+        switch (type) {
+        case 1: label = QStringLiteral("攻击"); break;
+        case 2: label = report.buff_level.value_or(0) < 0 ? QStringLiteral("防御（易伤）") : QStringLiteral("防御"); break;
+        case 3: label = QStringLiteral("热量冷却增量"); break;
+        case 4: label = QStringLiteral("底盘功率"); break;
+        case 5: label = QStringLiteral("回血"); break;
+        case 6: return; // Already listed alongside the exchange calculator.
+        case 7: label = QStringLiteral("地形跨越（预备）"); break;
+        default: label = report.buff_type ? QStringLiteral("未知增益 %1").arg(type) : QStringLiteral("增益类型未提供");
+        }
+        QString value = QStringLiteral("未提供");
+        if (report.buff_level) {
+            value = QString::number(*report.buff_level);
+            if (type == 3) value += QStringLiteral("/s");
+            else if (type == 1 || type == 2 || type == 4 || type == 5) value += QLatin1Char('%');
+        }
+        QString row = QStringLiteral("%1 %2 · 上报剩余 %3，最大 %4")
+            .arg(label, value, seconds(report.buff_left_time), seconds(report.buff_max_time));
+        if (reading.sample.stale) row = QStringLiteral("同步超时 · ") + row;
+        else if (reading.remainingSeconds) {
+            row += *reading.remainingSeconds ? QStringLiteral(" · 预计还剩 %1 秒").arg(*reading.remainingSeconds)
+                                             : QStringLiteral(" · 本地估时已到，等待同步");
+        }
+        lines.append(row);
+    };
+    for (const auto &reading : buffs.byType) append(reading);
+    append(buffs.other);
+    return lines.join(QLatin1Char('\n'));
+}
+
 QString ClientViewModel::exchangeBuffText() const
 {
     if (!heavySeat() || !session_.draftGeneration()) return {};
