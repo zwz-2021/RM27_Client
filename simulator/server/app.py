@@ -19,6 +19,7 @@ from .console_status import ConsoleStatus
 from .mqtt_publisher import TRIGGERED_EVENT_IDS, MQTTPublisher
 from .common_command import parse_common_command_data
 from .respawn_tool import apply_respawn_tool
+from .map_commands import MapCommands
 from .match_commands import apply_match_command
 from .match_simulation_engine import MatchSimulationEngine
 from .referee_commands import register_referee_commands
@@ -143,6 +144,7 @@ def create_app(args):
         except Exception as e:
             return {"error": str(e)}
 
+    map_commands = MapCommands(resources, sio)
     simulation = SimulationControl(resources, sio, console)
     sio.on("simulation_control", handler=simulation.handle)
 
@@ -163,55 +165,11 @@ def create_app(args):
             result = handler(resources, cmd, data)
             if result is not None:
                 return result
+        result = await map_commands.apply(cmd, data)
+        if result is not None:
+            return result
         details = {}
-        if cmd == "set_position":
-            # 设置机器人位置
-            was_simulation_running, simulation_status = (
-                match_simulation_engine.pause_for_manual_override()
-            )
-            robot_index = data.get("robot_id")
-            x = data.get("x")
-            y = data.get("y")
-            angle = data.get("angle")
-
-            # 拖拽位置先写入统一状态，再立即通过 MQTT 发布雷达位置。
-            state_manager.set_robot_position(robot_index, x, y, angle)
-
-            if resources.mqtt_publisher:
-                angle = 0.0
-                # 当前模拟器统一使用左下角为原点，前后端保持同一坐标系。
-                y_for_mqtt = y
-                try:
-                    idx = int(robot_index)
-                    x = float(x)
-                    y = float(y)
-                    y_for_mqtt = y
-                    poses = state_manager.get_positions()
-                    if 0 <= idx < len(poses):
-                        angle = float(poses[idx].get("angle", 0.0))
-                except Exception:
-                    angle = 0.0
-                    y_for_mqtt = y
-
-                ok = resources.mqtt_publisher.publish_radar_info_to_client(
-                    robot_index=robot_index,
-                    x=x,
-                    y=y_for_mqtt,
-                    angle=angle,
-                    is_high_light=0,
-                )
-
-                print(
-                    f"set_position mqtt publish: radar_ok={ok} "
-                    f"pose={{'robot_index': {robot_index}, 'x': {x}, 'y_web': {y}, 'y_mqtt': {y_for_mqtt}, 'angle': {angle}}}"
-                )
-            if was_simulation_running:
-                state_manager.log(
-                    "MatchSimulation",
-                    "Paused because a robot position was changed manually",
-                )
-                await sio.emit("simulation_status", simulation_status)
-        elif cmd == "set_tech_core_motion_state":
+        if cmd == "set_tech_core_motion_state":
             state_manager.set_tech_core_motion_state(
                 maximum_difficulty_level=data.get("maximum_difficulty_level"),
                 basic_state=data.get("basic_state"),
@@ -235,17 +193,6 @@ def create_app(args):
                 data.get("enabled"), data.get("expected_generation")
             )
 
-        elif cmd == "set_robot_path_plan":
-            state_manager.set_robot_path_plan(
-                intention=data.get("intention", 0),
-                start_pos_x=data.get("start_pos_x", 0),
-                start_pos_y=data.get("start_pos_y", 0),
-                offset_x=data.get("offset_x", []),
-                offset_y=data.get("offset_y", []),
-                sender_id=data.get("sender_id", 0),
-            )
-            if resources.mqtt_publisher:
-                resources.mqtt_publisher._publish_robot_path_plan_info(state_manager.get_state())
         elif isinstance(cmd, str) and cmd in sample_commands:
             label, generation_key, save = sample_commands[cmd]
             # Only an explicit null clears the sample. {} is a configured empty report.
