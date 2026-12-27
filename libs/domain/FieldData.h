@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace rm27::domain {
 
@@ -20,6 +21,21 @@ struct RobotPosition {
     // 仅检查已提供的值。绘图还需判断 X、Y 是否同时存在以及归属是否正确。
     bool hasFiniteValues() const;
     bool outsideField() const;
+};
+
+// §2.2.16 和 P-004 起点与增量均为分米。两轴按下标配对，每个点相对同一个起点。
+// 先保留 int32 再校验有符号范围，避免 128 等非法值缩窄为负数。
+struct RobotPathPlanInfo {
+    static constexpr int offsetCount = 49;
+    static constexpr std::int32_t minOffsetDm = -128;
+    static constexpr std::int32_t maxOffsetDm = 127;
+
+    std::optional<std::uint32_t> intention;
+    std::optional<std::uint32_t> start_pos_x;
+    std::optional<std::uint32_t> start_pos_y;
+    std::vector<std::int32_t> offset_x;
+    std::vector<std::int32_t> offset_y;
+    std::optional<std::uint32_t> sender_id;
 };
 
 // §2.2.17 下行同步，不能当作上行请求的逐条回执。

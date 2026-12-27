@@ -33,6 +33,8 @@ add_library(rm27_domain STATIC
     ShotHeat.h
     FieldBounds.h
     FieldPoint.h
+    PathGeometry.cpp
+    PathGeometry.h
     MapClickRules.h
     MapClickReading.cpp
     MapClickReading.h
