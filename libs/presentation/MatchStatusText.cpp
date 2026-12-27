@@ -114,11 +114,10 @@ QString ClientViewModel::gameSummary() const
     if (value->current_stage == domain::finalStage) {
         summary += QStringLiteral("\n结果 %1  ·  结束原因 %2")
             .arg(enumeration(value->game_result, {QStringLiteral("平局"), QStringLiteral("红方胜"), QStringLiteral("蓝方胜")}),
-                 enumeration(value->end_reason, {QStringLiteral("未知值 0"), QStringLiteral("基地"), QStringLiteral("控制度"),
-                   QStringLiteral("总攻击伤害"), QStringLiteral("总剩余血量"), QStringLiteral("平局"),
-                   QStringLiteral("异常终止"), QStringLiteral("主裁判判定")}));
-    } else {
-        summary += QStringLiteral("\n结算结果仅在收到结算阶段时展示；时间与比分按报文显示。");
+                 enumeration(value->end_reason,
+                    {QStringLiteral("基地被摧毁"), QStringLiteral("控制度"),
+                     QStringLiteral("全队总攻击伤害"), QStringLiteral("全队机器人总剩余血量"), QStringLiteral("平局"),
+                     QStringLiteral("异常终止"), QStringLiteral("主裁判手动判定胜负")}, 1));
     }
     return summary;
 }
@@ -153,17 +152,32 @@ QString ClientViewModel::unitsSummary() const
     }
     // P-002 前哨固定按红、蓝列示。血量和发弹量数组按当前席位判断己方。
     const bool blue = identity->team == domain::Team::Blue;
-    return QStringLiteral("己方基地 %1  ·  敌方基地 %2\n固定 R 前哨 %3  ·  固定 B 前哨 %4\n"
-                          "机器人 ID: 血量（前四项己方，后四项敌方）\n%5\n"
-                          "己方 ID: 剩余累计发弹量（P-002 己方 1、3、4、7 号）\n%6\n"
-                          "总伤害 己 %7 / 敌 %8  ·  累计控制度 己 %9 / 敌 %10")
-        .arg(number(value->base_health), number(value->enemy_base_health),
-             number(value->outpost_R_health), number(value->outpost_B_health),
-             formattedSlots(value->robot_health, domain::healthRobotIds(blue)),
-             formattedSlots(value->robot_bullets, domain::bulletRobotIds(blue)),
-             number(value->total_damage_ally), number(value->total_damage_enemy),
-             number(value->total_CP_ally))
-        .arg(number(value->total_CP_enemy));
+    // §2.2.4 的两个 shield 字段表示阵地控制方，不能按护盾数值显示。
+    static const QStringList baseStates{
+        QStringLiteral("有 100% 防御增益"),
+        QStringLiteral("无 100% 防御增益，护甲未展开"),
+        QStringLiteral("无 100% 防御增益，护甲展开")
+    };
+    return QStringList{
+        QStringLiteral("己方基地 %1  ·  敌方基地 %2").arg(number(value->base_health), number(value->enemy_base_health)),
+        QStringLiteral("己方基地状态 %1  ·  敌方基地状态 %2")
+            .arg(enumeration(value->base_status, baseStates), enumeration(value->enemy_base_status, baseStates)),
+        QStringLiteral("己方基地阵地 %1  ·  敌方基地阵地 %2")
+            .arg(enumeration(value->base_shield, {QStringLiteral("己方完全控制"), QStringLiteral("对方临时控制")}, 1),
+                 enumeration(value->enemy_base_shield, {QStringLiteral("对方完全控制"), QStringLiteral("己方临时控制")}, 1)),
+        QStringLiteral("固定 R 前哨 %1  ·  固定 B 前哨 %2")
+            .arg(number(value->outpost_R_health), number(value->outpost_B_health)),
+        QStringLiteral("R 前哨阵地 %1  ·  B 前哨阵地 %2")
+            .arg(outpostControlText(value->outpost_R_status),
+                 outpostControlText(value->outpost_B_status)),
+        QStringLiteral("机器人 ID: 血量（前四项己方，后四项敌方）"),
+        formattedSlots(value->robot_health, domain::healthRobotIds(blue)),
+        QStringLiteral("己方 ID: 剩余累计发弹量（重装、3 号、4 号、哨兵）"),
+        formattedSlots(value->robot_bullets, domain::bulletRobotIds(blue)),
+        QStringLiteral("累计总伤害 己 %1 / 敌 %2  ·  累计控制度 己 %3 / 敌 %4")
+            .arg(number(value->total_damage_ally), number(value->total_damage_enemy),
+                 number(value->total_CP_ally), number(value->total_CP_enemy))
+    }.join(QLatin1Char('\n'));
 }
 
 QString ClientViewModel::mechanismStatusText() const

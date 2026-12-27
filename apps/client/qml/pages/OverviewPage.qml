@@ -217,9 +217,9 @@ ScrollView {
     InfoCard {
       Layout.fillWidth: true
       visible: !root.viewModel.preview
-      heading: "全局血量与剩余累计发弹量"
+      heading: "全局单位与累计数据"
       description: root.viewModel.unitsSummary
-      summaryObjectName: "unitsSummary"
+      descriptionObjectName: "unitsSummary"
     }
 
     Frame {
