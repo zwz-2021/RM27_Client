@@ -3392,118 +3392,145 @@ class StateManager:
             self.logs.pop(0)
         print(f"[{entry['timestamp']}] [{source}] [{type.upper()}] {message}")
 
-    def get_state(self, *, include_rune_action=False):
+    def get_state(self, *, include_rune_action=False) -> dict:
+        """在同一次状态锁内取样，返回 MQTT 和控制台共用的快照。
+
+        可编辑的数组、坐标和样本需要独立副本。机关动作标识只供进程内提交前复核，
+        网页和 Socket.IO 保持默认关闭。
+        """
         with self.lock:
             self._sync_basic_robot_locked()
-            performance = self._performance_samples.get(self.current_robot_id)
-            logistics_payload = self.global_logistics_status.copy()
-            # JSON numbers above 2**53 are lossy in browsers; preserve uint64.
-            for team_name in self.TEAM_NAMES:
-                key = f"{team_name}_total_economy_obtained"
-                logistics_payload[key] = str(logistics_payload[key])
-            game_status_payload = self.game_status.copy()
-            # Web 管理端仍消费 gameStatus.red_economy/blue_economy，先保留兼容导出。
-            game_status_payload.update(logistics_payload)
-            mechanism = self.mechanism_samples_by_team.get(self._current_team_name())
-            selected_rune = self._scenario_team if self._rune_scenario else self.active_rune_team
-            return {
-                "gameStatus": game_status_payload,
-                "globalLogisticsStatus": logistics_payload,
-                # Detach per-robot arrays before releasing the lock. A later edit
-                # must not change the team HP in a snapshot awaiting publication.
-                "globalUnitStatus": {key: value.copy() if isinstance(value, list) else value
-                                     for key, value in self.global_unit_status.items()},
-                "runeScenario": self._rune_scenario_snapshot_locked(),
-                # Keep the in-process publication guard out of HTTP and Socket.IO snapshots.
-                **({"_runeAction": self._rune_actions[self._current_team_name()]} if include_rune_action else {}),
-                "refereeInfo": (self._rune_reading_locked(selected_rune) if self._rune_scenario
-                                else dict(self.referee_info)),
-                "refereeInfoByTeam": {
-                    # The same lock protects the retry value and its pending flag.
-                    team: dict(self._rune_reading_locked(team), result_pending=team in self.pending_rune_results)
-                    for team in self.referee_info_by_team
-                },
-                "selectedRuneTeam": selected_rune,
-                "airSupport": dict(self.air_support),
-                "techCoreMotionState": self.tech_core_motion_state.copy(),
-                "deployModeStatus": int(
-                    self.deploy_mode_status_by_team.get(self._current_team_name(), 0)
-                ),
-                "deployModeStatusByTeam": dict(self.deploy_mode_status_by_team),
-                "globalSpecialMechanism": None if mechanism is None else {
-                    field: values.copy() for field, values in mechanism.items()
-                },
-                "globalSpecialMechanismPublishing": self.mechanism_publishing,
-                "mechanismFormGeneration": self.mechanism_form_generation,
-                "robotRespawnPublishing": self.robot_respawn_publishing,
-                "robotRespawnStatuses": {
-                    rid: dict(sample) for rid, sample in self.robot_respawn_statuses.items()
-                },
-                "robotInjuryPublishing": self.robot_injury_publishing,
-                "injuryFormGeneration": self.life_form_generation,
-                "robotInjuryStats": {
-                    rid: dict(stats) for rid, stats in self.robot_injury_stats.items()
-                },
-                "performanceSample": None if performance is None else performance.copy(),
-                "performanceGeneration": self._performance_generation,
-                **self._sentry_samples.snapshot(self.current_robot_id),
-                **self._dart_samples.snapshot(self.current_robot_id),
-                **self._tech_core_samples.snapshot(self.current_robot_id),
-                "robotPerformanceSelectionSync": dict(
-                    self.robot_performance_selection_sync
-                ),
-                "robotStaticStatus": dict(self.robot_static_status),
-                "robotDynamicStatus": dict(self.robot_dynamic_status),
-                "robotDynamicStatusGeneration": self.life_form_generation,
-                "robotModuleStatus": dict(self.robot_module_status),
-                "robotModulePublishing": self.robot_module_publishing,
-                "sentryStatusSync": dict(self.sentry_status_sync),
-                "sentryCtrlGeneration": self._request_epoch,
-                "lastSentryCtrlResult": dict(self.last_sentry_ctrl_result),
-                "robotPathPlanInfo": {
-                    "intention": int(self.robot_path_plan_info["intention"]),
-                    "start_pos_x": int(self.robot_path_plan_info["start_pos_x"]),
-                    "start_pos_y": int(self.robot_path_plan_info["start_pos_y"]),
-                    "offset_x": list(self.robot_path_plan_info["offset_x"]),
-                    "offset_y": list(self.robot_path_plan_info["offset_y"]),
-                    "sender_id": int(self.robot_path_plan_info["sender_id"]),
-                },
-                "positions": [dict(position) for position in self.positions],
-                "simulationStatus": {
-                    **dict(self.match_simulation_status),
-                    "features": dict(
-                        self.match_simulation_status.get("features", {})
-                    ),
-                    "recent_events": [
-                        dict(event)
-                        for event in self.match_simulation_status.get(
-                            "recent_events", []
-                        )
-                    ],
-                },
-                "logs": list(self.logs),
-                "robotIds": list(self.robot_ids),
-                "respawnInfo": {rid: dict(info) for rid, info in self.respawn_info.items()},
-                "kicked_all": self.kicked_all,
-                "lastGameResult": dict(self.last_game_result),
-                "dartStatus": {
-                    "target_id": int(self.dart_status.get("target_id", 2)),
-                    "open": int(self.dart_status.get("open", 0)),
-                },
-                "dartStatusByTeam": {
-                    team_name: {
-                        "target_id": int(info.get("target_id", 2)),
-                        "open": int(info.get("open", 0)),
-                    }
-                    for team_name, info in self.dart_status_by_team.items()
-                },
-                "selectedDartTeam": str(self.active_dart_team),
-                "lastBuffStatus": dict(self.last_buff_status),
-                "lastEventCommand": dict(self.last_event_command),
-                "customByteBlockForm": dict(self.custom_byte_block_form),
-                "customByteBlockHex": str(self.custom_byte_block_hex),
-                "currentRobotId": int(self.current_robot_id),
-            }
+            snapshot = self._match_snapshot_locked()
+            snapshot.update(self._rune_snapshot_locked(include_rune_action))
+            snapshot.update(self._mechanism_snapshot_locked())
+            snapshot.update(self._life_snapshot_locked())
+            snapshot.update(self._seat_snapshot_locked())
+            snapshot.update(self._map_snapshot_locked())
+            snapshot.update(self._console_snapshot_locked())
+            return snapshot
+
+    def _match_snapshot_locked(self) -> dict:
+        logistics = self.global_logistics_status.copy()
+        for team in self.TEAM_NAMES:
+            # JavaScript 无法精确表示所有 uint64，累计金币以十进制串交给网页。
+            key = f"{team}_total_economy_obtained"
+            logistics[key] = str(logistics[key])
+
+        game = self.game_status.copy()
+        # 旧控制台还从 gameStatus 读取双方经济。
+        game.update(logistics)
+        units = {
+            key: value.copy() if isinstance(value, list) else value
+            for key, value in self.global_unit_status.items()
+        }
+        return {"gameStatus": game, "globalLogisticsStatus": logistics, "globalUnitStatus": units}
+
+    def _rune_snapshot_locked(self, include_action: bool) -> dict:
+        selected = self._scenario_team if self._rune_scenario else self.active_rune_team
+        snapshot = {"runeScenario": self._rune_scenario_snapshot_locked()}
+        if include_action:
+            snapshot["_runeAction"] = self._rune_actions[self._current_team_name()]
+        snapshot["refereeInfo"] = (
+            self._rune_reading_locked(selected) if self._rune_scenario else dict(self.referee_info)
+        )
+        # 成绩与待提交标志同锁读取，重试时才能对应同一次动作。
+        snapshot["refereeInfoByTeam"] = {
+            team: dict(self._rune_reading_locked(team), result_pending=team in self.pending_rune_results)
+            for team in self.referee_info_by_team
+        }
+        snapshot["selectedRuneTeam"] = selected
+        return snapshot
+
+    def _mechanism_snapshot_locked(self) -> dict:
+        team = self._current_team_name()
+        mechanism = self.mechanism_samples_by_team.get(team)
+        if mechanism is not None:
+            mechanism = {field: values.copy() for field, values in mechanism.items()}
+        return {
+            "airSupport": dict(self.air_support),
+            "techCoreMotionState": self.tech_core_motion_state.copy(),
+            "deployModeStatus": int(self.deploy_mode_status_by_team.get(team, 0)),
+            "deployModeStatusByTeam": dict(self.deploy_mode_status_by_team),
+            "globalSpecialMechanism": mechanism,
+            "globalSpecialMechanismPublishing": self.mechanism_publishing,
+            "mechanismFormGeneration": self.mechanism_form_generation,
+        }
+
+    def _life_snapshot_locked(self) -> dict:
+        return {
+            "robotRespawnPublishing": self.robot_respawn_publishing,
+            "robotRespawnStatuses": {
+                rid: dict(sample) for rid, sample in self.robot_respawn_statuses.items()
+            },
+            "robotInjuryPublishing": self.robot_injury_publishing,
+            "injuryFormGeneration": self.life_form_generation,
+            "robotInjuryStats": {
+                rid: dict(stats) for rid, stats in self.robot_injury_stats.items()
+            },
+        }
+
+    def _seat_snapshot_locked(self) -> dict:
+        robot_id = self.current_robot_id
+        performance = self._performance_samples.get(robot_id)
+        return {
+            "performanceSample": None if performance is None else performance.copy(),
+            "performanceGeneration": self._performance_generation,
+            **self._sentry_samples.snapshot(robot_id),
+            **self._dart_samples.snapshot(robot_id),
+            **self._tech_core_samples.snapshot(robot_id),
+            "robotPerformanceSelectionSync": dict(self.robot_performance_selection_sync),
+            "robotStaticStatus": dict(self.robot_static_status),
+            "robotDynamicStatus": dict(self.robot_dynamic_status),
+            "robotDynamicStatusGeneration": self.life_form_generation,
+            "robotModuleStatus": dict(self.robot_module_status),
+            "robotModulePublishing": self.robot_module_publishing,
+            "sentryStatusSync": dict(self.sentry_status_sync),
+            "sentryCtrlGeneration": self._request_epoch,
+            "lastSentryCtrlResult": dict(self.last_sentry_ctrl_result),
+        }
+
+    def _map_snapshot_locked(self) -> dict:
+        path = self.robot_path_plan_info
+        return {
+            "robotPathPlanInfo": {
+                "intention": int(path["intention"]),
+                "start_pos_x": int(path["start_pos_x"]),
+                "start_pos_y": int(path["start_pos_y"]),
+                "offset_x": list(path["offset_x"]),
+                "offset_y": list(path["offset_y"]),
+                "sender_id": int(path["sender_id"]),
+            },
+            "positions": [dict(position) for position in self.positions],
+        }
+
+    @staticmethod
+    def _dart_snapshot(status: dict) -> dict:
+        return {"target_id": int(status.get("target_id", 2)), "open": int(status.get("open", 0))}
+
+    def _console_snapshot_locked(self) -> dict:
+        simulation = self.match_simulation_status
+        return {
+            "simulationStatus": {
+                **simulation,
+                "features": dict(simulation.get("features", {})),
+                "recent_events": [dict(event) for event in simulation.get("recent_events", [])],
+            },
+            "logs": [dict(entry) for entry in self.logs],
+            "robotIds": list(self.robot_ids),
+            "respawnInfo": {robot_id: dict(info) for robot_id, info in self.respawn_info.items()},
+            "kicked_all": self.kicked_all,
+            "lastGameResult": dict(self.last_game_result),
+            "dartStatus": self._dart_snapshot(self.dart_status),
+            "dartStatusByTeam": {
+                team: self._dart_snapshot(info) for team, info in self.dart_status_by_team.items()
+            },
+            "selectedDartTeam": str(self.active_dart_team),
+            "lastBuffStatus": dict(self.last_buff_status),
+            "lastEventCommand": dict(self.last_event_command),
+            "customByteBlockForm": dict(self.custom_byte_block_form),
+            "customByteBlockHex": str(self.custom_byte_block_hex),
+            "currentRobotId": int(self.current_robot_id),
+        }
 
     def _determine_winner(self):
         """返回 0 平局 / 1 红方 / 2 蓝方，遵循官方判定优先级"""
