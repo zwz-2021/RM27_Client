@@ -1,4 +1,4 @@
-"""Energy rune readings (§2.2.27) and Event 3 (§2.2.7, rules tables 5-22/23)."""
+"""能量机关过程读数（§2.2.27）和成功成绩（事件 3，规则表 5-22/23）。"""
 
 import re
 import struct
@@ -9,13 +9,13 @@ LARGE_RUNE = "大能量机关"
 
 
 def _check_ring_precision(score):
-    # Check before converting console decimals, including exponents below binary64.
+    # 用十进制原值判断是否非零，避免极小数在转 float 前就丢失。
     if score and struct.unpack("<f", struct.pack("<f", float(score)))[0] == 0:
         raise ValueError("平均环数过小，转换为 float32 后会变为 0")
 
 
 def rune_sync_fields(rune):
-    """§2.2.27 process readings, never the result saved for an Event 4 retry."""
+    """事件 4 待补发时只同步状态，避免把成功成绩当作过程读数。"""
     if not isinstance(rune, dict):
         raise ValueError("没有对应方的机关记录")
     status = rune.get("rune_status")
@@ -44,21 +44,29 @@ def rune_sync_fields(rune):
     return fields
 
 
+def _ring_score(text: str, minimum: int) -> Decimal:
+    message = f"平均环数须为 {minimum} 到 10 的数值"
+    if not re.fullmatch(r"[+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", text):
+        raise ValueError(message)
+    try:
+        score = Decimal(text)
+    except InvalidOperation as error:
+        raise ValueError(message) from error
+    if not minimum <= score <= 10:
+        raise ValueError(message)
+    return score
+
+
 def rune_metrics(arms, rings, *, completed):
-    arm_text, ring_text = str(arms), str(rings)
+    """过程允许零。大机关成功需至少 5 臂、1 环，返回灯臂数和平均环数。"""
+    arm_text = str(arms)
     minimum_arms, minimum_rings = (5, 1) if completed else (0, 0)
     if not re.fullmatch(r"[0-9]+", arm_text) or not minimum_arms <= Decimal(arm_text) <= 10:
         raise ValueError(f"灯臂数须为 {minimum_arms} 到 10 的整数")
-    if re.fullmatch(r"[+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", ring_text):
-        try:
-            score = Decimal(ring_text)
-            if minimum_rings <= score <= 10:
-                if not completed:
-                    _check_ring_precision(score)
-                return int(Decimal(arm_text)), float(score)
-        except InvalidOperation:
-            pass
-    raise ValueError(f"平均环数须为 {minimum_rings} 到 10 的数值")
+    score = _ring_score(str(rings), minimum_rings)
+    if not completed:
+        _check_ring_precision(score)
+    return int(Decimal(arm_text)), float(score)
 
 
 def validate_rune_result(param):

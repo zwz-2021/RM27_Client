@@ -15,9 +15,9 @@ from ..protocol.sentry_ctrl import checked_sentry_ctrl_command_id, encode_sentry
 from .commander_samples import CommanderSamples
 from .dart_status_sample import checked_dart_status_sample
 from .performance_sync import INFANTRY_IDS, checked_performance_sample
-from .rune_result import rune_metrics
+from .rune_result import LARGE_RUNE, rune_metrics
 from .rune_opportunities import BATTLE_DURATION_SECONDS
-from .rune_scenario import ACTIVATING, INACTIVE, RuneScenario
+from .rune_scenario import ACTIVATING, ACTIVE, INACTIVE, RuneScenario
 from .seat_samples import SeatSamples
 from .sentry_status_sample import checked_sentry_status_sample, console_command_effect
 from .tech_core_motion_state_sample import HEAVY_IDS, checked_tech_core_motion_state_sample
@@ -303,14 +303,14 @@ class StateManager:
     def _normalize_rune_type(rune_type):
         try:
             value = int(rune_type)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             text = str(rune_type or "").strip().lower()
             return 2 if text in {"large", "big", "2"} else 1
         return 2 if value == 2 else 1
 
     @classmethod
     def _rune_type_label(cls, rune_type):
-        return "大能量机关" if cls._normalize_rune_type(rune_type) == 2 else "小能量机关"
+        return LARGE_RUNE if cls._normalize_rune_type(rune_type) == 2 else "小能量机关"
 
     @staticmethod
     def _create_dart_status():
@@ -2219,28 +2219,38 @@ class StateManager:
         return self._rune_generation, self._rune_edits[team]
 
     def _record_rune_action_locked(self, team):
-        # Metric edits belong to the same attempt. Starts, resets and results do not.
+        # 修改灯臂或环数仍是同一次尝试。开始、重置或提交结果才使旧尝试失效。
         self._rune_edits[team] += 1
         self._rune_actions[team] = self._rune_edits[team]
 
+    def _matches_rune_clock_locked(self, team, snapshot, scene) -> bool:
+        if self._rune_scenario is None:
+            return True
+        # 等待回执时可能已经超时或切换了机关类别。
+        readings = snapshot.get("refereeInfoByTeam")
+        reading = readings.get(team) if isinstance(readings, dict) else None
+        return (
+            isinstance(reading, dict)
+            and scene.get("rune_type") == self._rune_scenario.rune_type
+            and reading.get("rune_status") == self._rune_scenario.status(team)
+        )
+
     def submit_rune_sample(self, snapshot, enqueue):
-        """A delayed tick may use its sampled metrics, but never cross a round or scenario."""
+        """允许同次尝试的过程读数稍有延迟。旧局次、席位、场景或尝试返回 False。"""
         with self.lock:
             scene = snapshot.get("runeScenario")
-            if (snapshot["currentRobotId"] != self.current_robot_id
-                    or snapshot["gameStatus"]["current_round"] != self.game_status["current_round"]
-                    or not isinstance(scene, dict) or scene.get("generation") != self._rune_generation):
+            if (
+                snapshot["currentRobotId"] != self.current_robot_id
+                or snapshot["gameStatus"]["current_round"] != self.game_status["current_round"]
+                or not isinstance(scene, dict)
+                or scene.get("generation") != self._rune_generation
+            ):
                 return False
             team = self._current_team_name()
             if snapshot.get("_runeAction") != self._rune_actions[team]:
                 return False
-            if self._rune_scenario is not None:
-                readings = snapshot.get("refereeInfoByTeam")
-                reading = readings.get(team) if isinstance(readings, dict) else None
-                # Time may have crossed a timeout or stage boundary while waiting for PUBACK.
-                if (not isinstance(reading, dict) or scene.get("rune_type") != self._rune_scenario.rune_type
-                        or reading.get("rune_status") != self._rune_scenario.status(team)):
-                    return False
+            if not self._matches_rune_clock_locked(team, snapshot, scene):
+                return False
             return enqueue()
 
     def _clear_rune_scenario_locked(self):
@@ -2338,38 +2348,44 @@ class StateManager:
             raise ValueError("请先退出隔离机关场景，再编辑手动样本")
         if expected_generation is not None and expected_generation != self._rune_generation:
             raise ValueError("机关场景已变化，请重新核对手动样本")
-        if expected_round is not None and (type(expected_round) is not int
-                                          or self.game_status["current_round"] != expected_round):
+        if expected_round is not None and (
+            type(expected_round) is not int or self.game_status["current_round"] != expected_round
+        ):
             raise ValueError("局次已变化，请重新填写机关数据")
 
-    def activate_rune(self, rune_type=None, team="red", *, expected_round=None, expected_generation=None,
-                      expected_request=None):
+    def _change_manual_rune_locked(self, team, label, status) -> None:
+        """切换状态清理过程读数，成功成绩单独通过事件 3 提交。"""
+        action, suffix = {
+            INACTIVE: ("reset", "_reset"),
+            ACTIVATING: ("requested", ""),
+            ACTIVE: ("finished", "_finished"),
+        }[status]
+        reading = self.referee_info_by_team.setdefault(team, self._create_rune_state())
+        previous = int(reading.get("rune_status", INACTIVE))
+        reading.pop("average_rings_text", None)
+        reading.update(
+            rune_status=status,
+            activated_arms=0,
+            average_rings=0,
+            last_rune_activation=label + suffix,
+        )
+        self._record_rune_action_locked(team)
+        self.log("Referee", f"{team.upper()} rune activation {action}: type={label}, status {previous} -> {status}")
+        self.active_rune_team = team
+        self.referee_info = dict(reading)
+
+    def activate_rune(
+        self, rune_type=None, team="red", *, expected_round=None, expected_generation=None, expected_request=None,
+    ) -> None:
+        """手动样本进入正在激活。新请求不能代替显式重置，也不能丢弃待补发通知。"""
         with self.lock:
             self._check_manual_rune_locked(expected_round, expected_generation)
-            team_name = self._normalize_team(team)
-            if expected_request is not None and expected_request != self.rune_request_context(team_name):
+            team = self._normalize_team(team)
+            if expected_request is not None and expected_request != self.rune_request_context(team):
                 raise ValueError("局次、场景或本方样本已变化，忽略旧机关请求")
-            # A new start (including the legacy MQTT sample) is not an explicit reset.
-            if team_name in self.pending_rune_results:
+            if team in self.pending_rune_results:
                 raise ValueError("请先按原值补发机关激活通知，或明确重置该方机关")
-            rune_status = self.referee_info_by_team.setdefault(
-                team_name, self._create_rune_state()
-            )
-            normalized_rune_type = self._normalize_rune_type(rune_type)
-            rune_label = self._rune_type_label(normalized_rune_type)
-            previous_status = int(rune_status.get("rune_status", 1))
-            rune_status["rune_status"] = 2
-            rune_status.pop("average_rings_text", None)
-            rune_status["activated_arms"] = 0
-            rune_status["average_rings"] = 0
-            rune_status["last_rune_activation"] = rune_label
-            self._record_rune_action_locked(team_name)
-            self.log(
-                "Referee",
-                f"{team_name.upper()} rune activation requested: type={rune_label}, status {previous_status} -> 2",
-            )
-            self.active_rune_team = team_name
-            self.referee_info = dict(rune_status)
+            self._change_manual_rune_locked(team, self._rune_type_label(rune_type), ACTIVATING)
 
     def _check_pending_rune_result(self, team_name, result):
         pending = self.pending_rune_results.get(team_name)
@@ -2382,7 +2398,7 @@ class StateManager:
             self._check_manual_rune_locked(expected_round, expected_generation)
             team_name = self._normalize_team(team)
             rune_status = self.referee_info_by_team[team_name]
-            if rune_status["rune_status"] != 2 or rune_status["last_rune_activation"] != self._rune_type_label(2):
+            if rune_status["rune_status"] != ACTIVATING or rune_status["last_rune_activation"] != LARGE_RUNE:
                 raise ValueError("请先开始激活大能量机关")
             arms, rings = rune_metrics(activated_arms, average_rings, completed=False)
             self._check_pending_rune_result(team_name, f"{arms},{average_rings}")
@@ -2399,85 +2415,71 @@ class StateManager:
             self.active_rune_team = team_name
             self.referee_info = dict(rune_status)
 
-    def finish_activate_rune(self, rune_type, team, *, expected_round=None, expected_generation=None,
-                             arms=None, rings=None, publish=None):
-        with self.lock:
-            self._check_manual_rune_locked(expected_round, expected_generation)
-            team_name = self._normalize_team(team)
-            rune_status = self.referee_info_by_team[team_name]
-            raw_type = str(rune_type).strip().lower()
-            param = {"small": "1", "large": "2", "big": "2"}.get(raw_type, raw_type)
-            if param not in ("1", "2"):
-                raise ValueError("请指定小能量机关或大能量机关")
-            rune_label = self._rune_type_label(param)
-            previous_status = int(rune_status.get("rune_status", 1))
-            if previous_status == 3:
-                raise ValueError("机关已处于已激活状态")
-            if previous_status == 2 and rune_status["last_rune_activation"] != rune_label:
-                raise ValueError("选择的机关与正在激活的机关不一致")
-            if param == "2":
-                if previous_status != 2:
-                    raise ValueError("请先开始激活大能量机关")
-                arm_count, average = rune_metrics(arms, rings, completed=True)
-                result = f"{arm_count},{rings}"
-                pending = self._check_pending_rune_result(team_name, result)
-                if publish and pending is None:
-                    try:
-                        publish(3, result)
-                    except ValueError as exc:
-                        raise ValueError(f"成绩未提交（事件 3），激活通知未发送（事件 4），可修改成绩后重试：{exc}") from exc
-                    # If only the second publication fails, a deliberate retry sends just Event 4.
-                    self.pending_rune_results[team_name] = result
-                    self._record_rune_action_locked(team_name)
-                    rune_status.update(activated_arms=arm_count, average_rings=average,
-                                       average_rings_text=str(rings))
-                    if self.active_rune_team == team_name:
-                        self.referee_info = dict(rune_status)
-            if publish:
-                try:
-                    publish(4, param)
-                except ValueError as exc:
-                    if team_name in self.pending_rune_results:
-                        result = self.pending_rune_results[team_name]
-                        raise ValueError(f"事件 3 已提交，事件 4 未提交，请按原值重试（{result}）：{exc}") from exc
-                    raise
-            self.pending_rune_results.pop(team_name, None)
-            rune_status["rune_status"] = 3
-            rune_status.pop("average_rings_text", None)
-            rune_status["activated_arms"] = 0
-            rune_status["average_rings"] = 0
-            rune_status["last_rune_activation"] = f"{rune_label}_finished"
-            self._record_rune_action_locked(team_name)
-            self.log(
-                "Referee",
-                f"{team_name.upper()} rune activation finished: type={rune_label}, status {previous_status} -> 3",
-            )
-            self.active_rune_team = team_name
-            self.referee_info = dict(rune_status)
+    def _checked_rune_finish(self, reading, rune_type) -> str:
+        raw_type = str(rune_type).strip().lower()
+        param = {"small": "1", "large": "2", "big": "2"}.get(raw_type, raw_type)
+        if param not in ("1", "2"):
+            raise ValueError("请指定小能量机关或大能量机关")
+        previous = int(reading.get("rune_status", INACTIVE))
+        if previous == ACTIVE:
+            raise ValueError("机关已处于已激活状态")
+        if previous == ACTIVATING and reading["last_rune_activation"] != self._rune_type_label(param):
+            raise ValueError("选择的机关与正在激活的机关不一致")
+        if param == "2" and previous != ACTIVATING:
+            raise ValueError("请先开始激活大能量机关")
+        return param
 
-    def reset_activate_rune(self, rune_type=None, team="red", *, expected_round=None, expected_generation=None):
+    def _submit_rune_result_locked(self, team, arms, rings, publish) -> None:
+        arm_count, average = rune_metrics(arms, rings, completed=True)
+        result = f"{arm_count},{rings}"
+        pending = self._check_pending_rune_result(team, result)
+        if not publish or pending is not None:
+            return
+        try:
+            publish(3, result)
+        except ValueError as error:
+            raise ValueError(f"成绩未提交（事件 3），激活通知未发送（事件 4），可修改成绩后重试：{error}") from error
+
+        # 先保存原始环数字符串。若下一条失败，只允许按相同成绩补发事件 4。
+        self.pending_rune_results[team] = result
+        self._record_rune_action_locked(team)
+        reading = self.referee_info_by_team[team]
+        reading.update(activated_arms=arm_count, average_rings=average, average_rings_text=str(rings))
+        if self.active_rune_team == team:
+            self.referee_info = dict(reading)
+
+    def _notify_rune_activation_locked(self, team, param, publish) -> None:
+        if not publish:
+            return
+        try:
+            publish(4, param)
+        except ValueError as error:
+            pending = self.pending_rune_results.get(team)
+            if pending is None:
+                raise
+            raise ValueError(f"事件 3 已提交，事件 4 未提交，请按原值重试（{pending}）：{error}") from error
+
+    def finish_activate_rune(
+        self, rune_type, team, *, expected_round=None, expected_generation=None, arms=None, rings=None, publish=None,
+    ) -> None:
+        """大机关先提交成绩，再通知激活。回调抛出 ValueError 时保留已成功的步骤。"""
         with self.lock:
             self._check_manual_rune_locked(expected_round, expected_generation)
-            team_name = self._normalize_team(team)
-            rune_status = self.referee_info_by_team.setdefault(
-                team_name, self._create_rune_state()
-            )
-            normalized_rune_type = self._normalize_rune_type(rune_type)
-            rune_label = self._rune_type_label(normalized_rune_type)
-            previous_status = int(rune_status.get("rune_status", 1))
-            self.pending_rune_results.pop(team_name, None)
-            rune_status["rune_status"] = 1
-            rune_status.pop("average_rings_text", None)
-            rune_status["activated_arms"] = 0
-            rune_status["average_rings"] = 0
-            rune_status["last_rune_activation"] = f"{rune_label}_reset"
-            self._record_rune_action_locked(team_name)
-            self.log(
-                "Referee",
-                f"{team_name.upper()} rune activation reset: type={rune_label}, status {previous_status} -> 1",
-            )
-            self.active_rune_team = team_name
-            self.referee_info = dict(rune_status)
+            team = self._normalize_team(team)
+            param = self._checked_rune_finish(self.referee_info_by_team[team], rune_type)
+            if param == "2":
+                self._submit_rune_result_locked(team, arms, rings, publish)
+            self._notify_rune_activation_locked(team, param, publish)
+            self.pending_rune_results.pop(team, None)
+            self._change_manual_rune_locked(team, self._rune_type_label(param), ACTIVE)
+
+    def reset_activate_rune(self, rune_type=None, team="red", *, expected_round=None, expected_generation=None) -> None:
+        """明确重置一方机关，同时放弃该方待补发通知。"""
+        with self.lock:
+            self._check_manual_rune_locked(expected_round, expected_generation)
+            team = self._normalize_team(team)
+            self.pending_rune_results.pop(team, None)
+            self._change_manual_rune_locked(team, self._rune_type_label(rune_type), INACTIVE)
 
     def get_rune_status(self, team=None):
         with self.lock:
