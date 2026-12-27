@@ -2,7 +2,8 @@ add_library(rm27_domain STATIC
     RunMode.cpp
     RunMode.h
     ClientSnapshot.h
-    BasicData.cpp
+    FieldData.cpp
+    FieldData.h
     BasicData.h
     MatchData.h
     BasicSample.h

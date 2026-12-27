@@ -1,7 +1,7 @@
 #pragma once
 
 #include "EventData.h"
-#include "FieldBounds.h"
+#include "FieldData.h"
 #include "MatchData.h"
 #include "RobotIdentity.h"
 #include "RobotStatusData.h"
@@ -15,15 +15,6 @@
 #include <vector>
 
 namespace rm27::domain {
-
-// §2.2.13. World coordinates (m) and heading (degrees, north = 0).
-struct RobotPosition {
-    std::optional<float> x, y, z, yaw;
-    std::optional<std::uint32_t> robot_id;
-
-    bool hasFiniteValues() const;
-    bool outsideField() const;
-};
 
 struct Buff {
     std::optional<std::uint32_t> robot_id;

@@ -1,5 +1,6 @@
 #include "BasicCodec.h"
 #include "EventValidation.h"
+#include "MapFields.h"
 #include "MatchFields.h"
 #include "RobotFields.h"
 #include "SeatFields.h"
@@ -32,28 +33,6 @@ wire::Event toWire(const domain::EventData &source)
     if (source.event_id) result.set_event_id(*source.event_id);
     if (source.param) result.set_param(*source.param);
     return result;
-}
-
-domain::RobotPosition fromWire(const wire::RobotPosition &wirePosition)
-{
-    domain::RobotPosition position;
-    if (wirePosition.has_x()) position.x = wirePosition.x();
-    if (wirePosition.has_y()) position.y = wirePosition.y();
-    if (wirePosition.has_z()) position.z = wirePosition.z();
-    if (wirePosition.has_yaw()) position.yaw = wirePosition.yaw();
-    if (wirePosition.has_robot_id()) position.robot_id = wirePosition.robot_id();
-    return position;
-}
-
-wire::RobotPosition toWire(const domain::RobotPosition &position)
-{
-    wire::RobotPosition report;
-    if (position.x) report.set_x(*position.x);
-    if (position.y) report.set_y(*position.y);
-    if (position.z) report.set_z(*position.z);
-    if (position.yaw) report.set_yaw(*position.yaw);
-    if (position.robot_id) report.set_robot_id(*position.robot_id);
-    return report;
 }
 
 domain::Buff fromWire(const wire::Buff &message)
