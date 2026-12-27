@@ -1,1 +1,1 @@
-"""RoboMaster 2026 schema and generated Python protocol messages."""
+"""RM27 共享报文、线上字段检查与保留的 RM26 兼容定义。"""
