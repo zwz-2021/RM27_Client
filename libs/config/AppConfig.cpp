@@ -1,4 +1,5 @@
 #include "AppConfig.h"
+#include "domain/BasicData.h"
 #include "domain/VideoAccess.h"
 
 #include <QCryptographicHash>
@@ -12,13 +13,19 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStringList>
-#include "domain/BasicData.h"
 
 #include <algorithm>
 #include <cmath>
 
 namespace rm27::config {
 namespace {
+
+constexpr int MaxPort = 65535;
+constexpr int MaxHostCharacters = 253;
+constexpr int MinConnectTimeoutMs = 100;
+constexpr int MaxConnectTimeoutMs = 60000;
+constexpr int MinHeartbeatIntervalMs = 100;
+constexpr int MaxHeartbeatIntervalMs = 60000;
 
 QString checkKeys(const QJsonObject &object, const QStringList &allowed,
                   const QString &prefix = {})
@@ -70,164 +77,209 @@ QString checkReceiveId(int robotId)
     return {};
 }
 
-ConfigResult readConfig(const QString &source, QJsonObject &object)
+QString readProfile(const QJsonObject &object, AppConfig &config)
 {
-    const auto failure = [&source](const QString &reason) -> ConfigResult {
-        return {std::nullopt, QStringLiteral("%1\n%2").arg(source, reason)};
-    };
-
-    QFile file(source);
-    if (!file.open(QIODevice::ReadOnly)) {
-        return failure(QStringLiteral("无法读取配置：%1").arg(file.errorString()));
-    }
-    const QByteArray contents = file.readAll();
-    if (file.error() != QFileDevice::NoError) {
-        return failure(QStringLiteral("读取配置失败：%1").arg(file.errorString()));
-    }
-
-    QJsonParseError parseError;
-    const QJsonDocument document = QJsonDocument::fromJson(contents, &parseError);
-    if (parseError.error != QJsonParseError::NoError) {
-        return failure(QStringLiteral("JSON 字节偏移 %1：%2")
-                           .arg(parseError.offset).arg(parseError.errorString()));
-    }
-    if (!document.isObject()) {
-        return failure(QStringLiteral("配置根节点必须是 JSON 对象。"));
-    }
-
-    object = document.object();
-    QString error = checkKeys(object, {"mode", "seat", "window", "simulation", "logging", "mqtt", "video"});
+    const auto error = checkKeys(object, {"mode", "seat", "window", "simulation", "logging", "mqtt", "video"});
     if (!error.isEmpty()) {
-        return failure(error);
+        return error;
     }
     if (!object.value("mode").isString()) {
-        return failure(QStringLiteral("字段 mode 必须是字符串：official、simulation 或 preview。"));
+        return QStringLiteral("字段 mode 必须是字符串：official、simulation 或 preview。");
     }
     const auto mode = domain::parseRunMode(object.value("mode").toString().toStdString());
     if (!mode) {
-        return failure(QStringLiteral("字段 mode 仅支持 official、simulation 或 preview；回放尚未实现。"));
+        return QStringLiteral("字段 mode 仅支持 official、simulation 或 preview；回放尚未实现。");
     }
-    AppConfig config;
     config.mode = *mode;
-    if (*mode == domain::RunMode::Simulation) {
+    // 模式只提供默认地址，后续各节允许显式覆盖。
+    if (config.mode == domain::RunMode::Simulation) {
         config.mqtt.host = QStringLiteral("127.0.0.1");
         config.video.bindAddress = QStringLiteral("127.0.0.1");
     }
 
-    if (object.contains("seat")) {
-        const auto seat = object.value("seat").toString();
-        if (seat == QStringLiteral("infantry")) {
-            config.seat = domain::OperatorSeat::Infantry;
-        } else if (seat == QStringLiteral("heavy")) {
-            config.seat = domain::OperatorSeat::Heavy;
-        } else if (seat == QStringLiteral("commander")) {
-            config.seat = domain::OperatorSeat::Commander;
-        } else if (seat != QStringLiteral("unspecified")) {
-            return failure(QStringLiteral("字段 seat 仅支持字符串 infantry、heavy、commander 或 unspecified。"));
-        }
+    if (!object.contains("seat")) {
+        return {};
     }
+    const QString seat = object.value("seat").toString();
+    if (seat == QStringLiteral("infantry")) {
+        config.seat = domain::OperatorSeat::Infantry;
+    } else if (seat == QStringLiteral("heavy")) {
+        config.seat = domain::OperatorSeat::Heavy;
+    } else if (seat == QStringLiteral("commander")) {
+        config.seat = domain::OperatorSeat::Commander;
+    } else if (seat != QStringLiteral("unspecified")) {
+        return QStringLiteral("字段 seat 仅支持字符串 infantry、heavy、commander 或 unspecified。");
+    }
+    return {};
+}
 
+QString readVideo(const QJsonObject &object, AppConfig &config)
+{
     QJsonObject video;
-    error = readSection(object, QStringLiteral("video"), {"bindAddress", "port", "simulationPreview"}, video);
-    if (!error.isEmpty()) return failure(error);
+    const auto error = readSection(object, "video", {"bindAddress", "port", "simulationPreview"}, video);
+    if (!error.isEmpty()) {
+        return error;
+    }
     if (video.contains("simulationPreview")) {
         const auto preview = video.value("simulationPreview");
-        if (!preview.isBool()) return failure(QStringLiteral("字段 video.simulationPreview 必须是布尔值。"));
-        if (*mode != domain::RunMode::Simulation || !domain::canPreviewSimulation(config.seat))
-            return failure(QStringLiteral("video.simulationPreview 仅适用于重装席和指挥席的 simulation 配置。"));
+        if (!preview.isBool()) {
+            return QStringLiteral("字段 video.simulationPreview 必须是布尔值。");
+        }
+        if (config.mode != domain::RunMode::Simulation || !domain::canPreviewSimulation(config.seat)) {
+            return QStringLiteral("video.simulationPreview 仅适用于重装席和指挥席的 simulation 配置。");
+        }
         config.video.simulationPreview = preview.toBool();
     }
     if (video.contains("bindAddress")) {
         const QHostAddress address(video.value("bindAddress").toString());
         if (address.protocol() != QAbstractSocket::IPv4Protocol) {
-            return failure(QStringLiteral("字段 video.bindAddress 必须是本机 IPv4 地址。"));
+            return QStringLiteral("字段 video.bindAddress 必须是本机 IPv4 地址。");
         }
         config.video.bindAddress = address.toString();
     }
-    error = readInteger(video, "port", "video.port", 1, 65535, config.video.port);
-    if (!error.isEmpty()) return failure(error);
+    return readInteger(video, "port", "video.port", 1, MaxPort, config.video.port);
+}
 
-    QJsonObject mqtt;
-    error = readSection(object, QStringLiteral("mqtt"),
-                        {"host", "port", "robotId", "connectTimeoutMs"}, mqtt);
-    if (!error.isEmpty()) return failure(error);
-    if (mqtt.contains("host")) {
-        const auto host = mqtt.value("host");
-        if (!host.isString() || host.toString().isEmpty() || host.toString().size() > 253
-            || host.toString().contains(QRegularExpression(QStringLiteral("[\\s/\\\\]")))) {
-            return failure(QStringLiteral("字段 mqtt.host 必须是无空白、无协议前缀的主机名或 IP。"));
-        }
-        config.mqtt.host = host.toString();
-    }
-    error = readInteger(mqtt, "port", "mqtt.port", 1, 65535, config.mqtt.port);
-    if (!error.isEmpty()) return failure(error);
-    error = readInteger(mqtt, "robotId", "mqtt.robotId", 1, 109, config.mqtt.robotId);
-    if (!error.isEmpty()) return failure(error);
-    error = checkReceiveId(config.mqtt.robotId);
-    if (!error.isEmpty()) return failure(error);
-    if (config.seat == domain::OperatorSeat::Heavy) {
-        const auto identity = domain::identifyRobot(static_cast<std::uint32_t>(config.mqtt.robotId));
-        if (!identity || identity->role != domain::RobotRole::Heavy)
-            return failure(QStringLiteral("重装席位的 mqtt.robotId 必须为红方 1 或蓝方 101。"));
-    }
-    // P-007 uses the aerial MQTT identity even if no aerial robot is fielded.
-    if (config.seat == domain::OperatorSeat::Commander) {
-        const auto identity = domain::identifyRobot(static_cast<std::uint32_t>(config.mqtt.robotId));
-        if (!identity || identity->role != domain::RobotRole::Aerial)
-            return failure(QStringLiteral("指挥席位的 mqtt.robotId 必须为红方 6 或蓝方 106。"));
-    }
-    error = readInteger(mqtt, "connectTimeoutMs", "mqtt.connectTimeoutMs", 100, 60000,
-                        config.mqtt.connectTimeoutMs);
-    if (!error.isEmpty()) return failure(error);
-
-    QJsonObject window;
-    error = readSection(object, QStringLiteral("window"), {"title", "width", "height"}, window);
+QString checkSeatIdentity(domain::OperatorSeat seat, int robotId)
+{
+    const auto error = checkReceiveId(robotId);
     if (!error.isEmpty()) {
-        return failure(error);
+        return error;
+    }
+    const auto identity = domain::identifyRobot(static_cast<std::uint32_t>(robotId));
+    if (seat == domain::OperatorSeat::Heavy && (!identity || identity->role != domain::RobotRole::Heavy)) {
+        return QStringLiteral("重装席位的 mqtt.robotId 必须为红方 1 或蓝方 101。");
+    }
+    // P-007 指挥席始终沿用空中机器人身份，与空中系统是否上场无关。
+    if (seat == domain::OperatorSeat::Commander && (!identity || identity->role != domain::RobotRole::Aerial)) {
+        return QStringLiteral("指挥席位的 mqtt.robotId 必须为红方 6 或蓝方 106。");
+    }
+    return {};
+}
+
+QString readMqtt(const QJsonObject &object, AppConfig &config)
+{
+    QJsonObject mqtt;
+    auto error = readSection(object, "mqtt", {"host", "port", "robotId", "connectTimeoutMs"}, mqtt);
+    if (!error.isEmpty()) {
+        return error;
+    }
+    if (mqtt.contains("host")) {
+        const QString host = mqtt.value("host").toString();
+        if (host.isEmpty() || host.size() > MaxHostCharacters
+            || host.contains(QRegularExpression(QStringLiteral("[\\s/\\\\]")))) {
+            return QStringLiteral("字段 mqtt.host 必须是无空白、无协议前缀的主机名或 IP。");
+        }
+        config.mqtt.host = host;
+    }
+    error = readInteger(mqtt, "port", "mqtt.port", 1, MaxPort, config.mqtt.port);
+    if (!error.isEmpty()) {
+        return error;
+    }
+    error = readInteger(mqtt, "robotId", "mqtt.robotId", domain::mqttRobotIds.front(),
+                        domain::mqttRobotIds.back(), config.mqtt.robotId);
+    if (!error.isEmpty()) {
+        return error;
+    }
+    error = checkSeatIdentity(config.seat, config.mqtt.robotId);
+    if (!error.isEmpty()) {
+        return error;
+    }
+    return readInteger(mqtt, "connectTimeoutMs", "mqtt.connectTimeoutMs",
+                       MinConnectTimeoutMs, MaxConnectTimeoutMs, config.mqtt.connectTimeoutMs);
+}
+
+QString readWindow(const QJsonObject &object, AppConfig &config)
+{
+    QJsonObject window;
+    auto error = readSection(object, "window", {"title", "width", "height"}, window);
+    if (!error.isEmpty()) {
+        return error;
     }
     if (window.contains("title")) {
-        const auto title = window.value("title");
-        if (!title.isString() || title.toString().trimmed().isEmpty()) {
-            return failure(QStringLiteral("字段 window.title 必须是非空字符串。"));
+        const QString title = window.value("title").toString().trimmed();
+        if (title.isEmpty()) {
+            return QStringLiteral("字段 window.title 必须是非空字符串。");
         }
-        config.window.title = title.toString().trimmed();
+        config.window.title = title;
     }
-    error = readInteger(window, QStringLiteral("width"), QStringLiteral("window.width"),
-                        640, 7680, config.window.width);
+    error = readInteger(window, "width", "window.width", 640, 7680, config.window.width);
     if (!error.isEmpty()) {
-        return failure(error);
+        return error;
     }
-    error = readInteger(window, QStringLiteral("height"), QStringLiteral("window.height"),
-                        480, 4320, config.window.height);
-    if (!error.isEmpty()) {
-        return failure(error);
-    }
+    return readInteger(window, "height", "window.height", 480, 4320, config.window.height);
+}
 
+QString readSimulation(const QJsonObject &object, AppConfig &config)
+{
     QJsonObject simulation;
-    error = readSection(object, QStringLiteral("simulation"), {"intervalMs"}, simulation);
+    const auto error = readSection(object, "simulation", {"intervalMs"}, simulation);
     if (!error.isEmpty()) {
-        return failure(error);
+        return error;
     }
-    error = readInteger(simulation, QStringLiteral("intervalMs"),
-                        QStringLiteral("simulation.intervalMs"), 100, 60000,
-                        config.simulation.intervalMs);
-    if (!error.isEmpty()) {
-        return failure(error);
-    }
+    return readInteger(simulation, "intervalMs", "simulation.intervalMs",
+                       MinHeartbeatIntervalMs, MaxHeartbeatIntervalMs, config.simulation.intervalMs);
+}
 
+QString readLogging(const QJsonObject &object, AppConfig &config)
+{
     QJsonObject logging;
-    error = readSection(object, QStringLiteral("logging"), {"directory"}, logging);
+    const auto error = readSection(object, "logging", {"directory"}, logging);
     if (!error.isEmpty()) {
-        return failure(error);
+        return error;
     }
     if (logging.contains("directory")) {
-        if (!logging.value("directory").isString()) {
-            return failure(QStringLiteral("字段 logging.directory 必须是字符串。"));
+        const auto directory = logging.value("directory");
+        if (!directory.isString()) {
+            return QStringLiteral("字段 logging.directory 必须是字符串。");
         }
-        config.logging.directory = logging.value("directory").toString();
+        config.logging.directory = directory.toString();
+    }
+    return {};
+}
+
+ConfigResult configError(const QString &source, const QString &reason)
+{
+    return {std::nullopt, QStringLiteral("%1\n%2").arg(source, reason), {}};
+}
+
+QByteArray configRevision(const QByteArray &contents)
+{
+    // 比较完整文件，连其他客户端修改的无关字段也不能覆盖。
+    return QCryptographicHash::hash(contents, QCryptographicHash::Sha256);
+}
+
+ConfigResult readConfig(const QString &source, QJsonObject &object)
+{
+    QFile file(source);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return configError(source, QStringLiteral("无法读取配置：%1").arg(file.errorString()));
+    }
+    const QByteArray contents = file.readAll();
+    if (file.error() != QFileDevice::NoError) {
+        return configError(source, QStringLiteral("读取配置失败：%1").arg(file.errorString()));
     }
 
-    return {config, {}, QCryptographicHash::hash(contents, QCryptographicHash::Sha256)};
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(contents, &parseError);
+    if (parseError.error != QJsonParseError::NoError) {
+        return configError(source, QStringLiteral("JSON 字节偏移 %1：%2")
+                           .arg(parseError.offset).arg(parseError.errorString()));
+    }
+    if (!document.isObject()) {
+        return configError(source, QStringLiteral("配置根节点必须是 JSON 对象。"));
+    }
+
+    object = document.object();
+    // 先确定席位和默认端点。保持校验顺序，错误只报告第一个无效字段。
+    AppConfig config;
+    for (const auto parse : {readProfile, readVideo, readMqtt, readWindow, readSimulation, readLogging}) {
+        const auto error = parse(object, config);
+        if (!error.isEmpty()) {
+            return configError(source, error);
+        }
+    }
+    return {config, {}, configRevision(contents)};
 }
 
 bool isTemplate(const QString &fileName)
@@ -238,9 +290,14 @@ bool isTemplate(const QString &fileName)
 
 QString editableTarget(const QString &path)
 {
-    if (path.isEmpty() || path.startsWith(":/")) return {};
+    if (path.isEmpty() || path.startsWith(":/")) {
+        return {};
+    }
     const QFileInfo file(path);
-    if (!file.isFile() || isTemplate(file.fileName())) return {};
+    if (!file.isFile() || isTemplate(file.fileName())) {
+        return {};
+    }
+    // 经符号链接打开的模板也必须只读。
     const QString target = file.canonicalFilePath();
     return isTemplate(QFileInfo(target).fileName()) ? QString{} : target;
 }
@@ -260,38 +317,40 @@ bool isEditableConfigPath(const QString &path)
 
 ConfigResult saveInfantryConfig(const QString &path, int robotId, const QByteArray &expectedRevision)
 {
-    const auto failure = [&path](const QString &reason) -> ConfigResult {
-        return {std::nullopt, QStringLiteral("%1\n%2").arg(path, reason), {}};
-    };
     const QString target = editableTarget(path);
     if (target.isEmpty()) {
-        return failure(QStringLiteral("请用个人配置启动。可将示例复制到 configs/local.json 后用 -ConfigFile 打开。"));
+        return configError(path, QStringLiteral("请用个人配置启动。可将示例复制到 configs/local.json 后用 -ConfigFile 打开。"));
     }
     const QString error = checkReceiveId(robotId);
-    if (!error.isEmpty()) return failure(error);
+    if (!error.isEmpty()) {
+        return configError(path, error);
+    }
 
-    // Serialize saves from different clients, then compare with the revision that the user opened.
+    // 拿到写锁后再读当前文件，避免两个客户端用同一版本先后覆盖对方。
     QLockFile lock(target + QStringLiteral(".lock"));
     if (!lock.tryLock(0)) {
-        return failure(lock.error() == QLockFile::LockFailedError
+        return configError(path, lock.error() == QLockFile::LockFailedError
             ? QStringLiteral("其他客户端正在保存此配置，请稍后重试。")
             : QStringLiteral("无法在个人配置目录建立写锁，请检查目录写入权限。"));
     }
     QJsonObject object;
     auto result = readConfig(target, object);
-    if (!result.config) return result;
+    if (!result.config) {
+        return result;
+    }
     if (result.revision != expectedRevision) {
-        return failure(QStringLiteral("个人配置已被修改，请重开客户端载入最新配置。"));
+        return configError(path, QStringLiteral("个人配置已被修改，请重开客户端载入最新配置。"));
     }
     if (result.config->mode == domain::RunMode::Preview) {
-        return failure(QStringLiteral("预览模式没有 MQTT 接收身份。"));
+        return configError(path, QStringLiteral("预览模式没有 MQTT 接收身份。"));
     }
     if (result.config->seat == domain::OperatorSeat::Heavy) {
-        return failure(QStringLiteral("不能用步兵接收设置覆盖重装席位配置。"));
+        return configError(path, QStringLiteral("不能用步兵接收设置覆盖重装席位配置。"));
     }
     if (result.config->seat == domain::OperatorSeat::Commander) {
-        return failure(QStringLiteral("不能用步兵接收设置覆盖指挥席位配置。"));
+        return configError(path, QStringLiteral("不能用步兵接收设置覆盖指挥席位配置。"));
     }
+
     object.insert(QStringLiteral("seat"), QStringLiteral("infantry"));
     auto mqtt = object.value(QStringLiteral("mqtt")).toObject();
     mqtt.insert(QStringLiteral("robotId"), robotId);
@@ -300,11 +359,11 @@ ConfigResult saveInfantryConfig(const QString &path, int robotId, const QByteArr
     QSaveFile file(target);
     file.setDirectWriteFallback(false);
     if (!file.open(QIODevice::WriteOnly) || file.write(contents) != contents.size() || !file.commit()) {
-        return failure(QStringLiteral("无法保存个人配置：%1").arg(file.errorString()));
+        return configError(path, QStringLiteral("无法保存个人配置：%1").arg(file.errorString()));
     }
     result.config->seat = domain::OperatorSeat::Infantry;
     result.config->mqtt.robotId = robotId;
-    result.revision = QCryptographicHash::hash(contents, QCryptographicHash::Sha256);
+    result.revision = configRevision(contents);
     return result;
 }
 

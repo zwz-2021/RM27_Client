@@ -11,8 +11,9 @@ namespace rm27::diagnostics {
 bool JsonlLogger::open(const QString &path)
 {
     file_.setFileName(path);
-    if (!QDir().mkpath(QFileInfo(path).absolutePath())) {
-        error_ = QStringLiteral("无法创建日志目录：%1").arg(QFileInfo(path).absolutePath());
+    const QString directory = QFileInfo(path).absolutePath();
+    if (!QDir().mkpath(directory)) {
+        error_ = QStringLiteral("无法创建日志目录：%1").arg(directory);
         return false;
     }
     if (!file_.open(QIODevice::WriteOnly | QIODevice::Append)) {
@@ -27,7 +28,9 @@ bool JsonlLogger::write(const QString &level, const QString &event, const QStrin
 {
     const QJsonObject record{
         {"timestamp", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
-        {"level", level}, {"event", event}, {"detail", detail}
+        {"level", level},
+        {"event", event},
+        {"detail", detail}
     };
     const QByteArray line = QJsonDocument(record).toJson(QJsonDocument::Compact) + '\n';
     if (!file_.isOpen() || file_.write(line) != line.size() || !file_.flush()) {

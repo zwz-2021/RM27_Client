@@ -1,7 +1,7 @@
 #include "ClientApplication.h"
 #include "HeavyControlFocus.h"
-#include "SimulationVideoDecode.h"
 #include "LinkDiagnostics.h"
+#include "SimulationVideoDecode.h"
 
 #include "application/ClientSession.h"
 #include "config/AppConfig.h"
@@ -18,18 +18,26 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QFutureWatcher>
-#include <QtConcurrentRun>
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QWindow>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
 #include <QStandardPaths>
+#include <QtConcurrentRun>
+#include <QWindow>
+
 #include <memory>
+#include <optional>
 
 namespace rm27::client {
 namespace {
+
+using application::ClientSession;
+using presentation::ClientViewModel;
+using transport::UdpVideoReceiver;
+using video::UdpVideoState;
+using Trace = SimulationVideoDecode::Trace;
 
 QString logDirectory(const QCommandLineParser &parser, const config::AppConfig &settings,
                      const QString &configPath)
@@ -59,31 +67,9 @@ QString assemblyPeaks(const video::VideoFrameAssemblyPeaks &peaks)
     return QString::fromUtf8(QJsonDocument(values).toJson(QJsonDocument::Compact));
 }
 
-void appendError(QString &errors, const QString &message)
+void parseOptions(QCommandLineParser &parser, QGuiApplication &app)
 {
-    if (!errors.isEmpty()) {
-        errors += '\n';
-    }
-    errors += message;
-}
-
-void configureIdentity(application::ClientSession &session, const config::AppConfig &settings)
-{
-    const auto &mqtt = settings.mqtt;
-    const QString source = settings.mode == domain::RunMode::Preview
-        ? QStringLiteral("内置演示心跳（不连接 MQTT）")
-        : QStringLiteral("MQTT %1:%2 · 连接机器人 clientID %3 · 终端 IP 由系统配置")
-              .arg(mqtt.host).arg(mqtt.port).arg(mqtt.robotId);
-    session.configureIdentity(mqtt.robotId, source, settings.seat);
-}
-
-} // namespace
-
-int ClientApplication::run(QGuiApplication &app)
-{
-    QQuickStyle::setStyle(QStringLiteral("Basic"));
-    QCommandLineParser parser;
-    parser.setApplicationDescription(QStringLiteral("RM27 Client development skeleton"));
+    parser.setApplicationDescription(QStringLiteral("RM27 Client"));
     parser.addHelpOption();
     parser.addVersionOption();
     parser.addOption({QStringLiteral("config"), QStringLiteral("JSON configuration file"),
@@ -98,126 +84,253 @@ int ClientApplication::run(QGuiApplication &app)
     parser.addOption({QStringLiteral("trace-simulated-timeline"),
                       QStringLiteral("Record bounded assembly and delivery times with ordered digests for long local replays")});
     parser.process(app);
+}
 
-    const QString configPath = parser.value(QStringLiteral("config"));
-    const auto result = config::loadConfig(configPath);
-    // 读取失败时只使用默认窗口尺寸显示错误，不启动任何数据源。
-    const config::AppConfig settings = result.config.value_or(config::AppConfig{});
-    QString startupError = result.error;
+Trace videoTrace(const QCommandLineParser &parser)
+{
+    if (parser.isSet(QStringLiteral("trace-simulated-timeline"))) {
+        return Trace::Timeline;
+    }
+    if (parser.isSet(QStringLiteral("trace-simulated-replay"))) {
+        return Trace::Replay;
+    }
+    return parser.isSet(QStringLiteral("trace-simulated-video")) ? Trace::Prefix : Trace::Off;
+}
+
+QString clientLogPath(const QCommandLineParser &parser, const config::AppConfig &settings,
+                      const QString &configPath)
+{
     const QString fileName = QStringLiteral("client-%1-%2.jsonl")
         .arg(QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMdd-HHmmss-zzz")))
         .arg(QCoreApplication::applicationPid());
-    const QString logPath = QDir(logDirectory(parser, settings, configPath)).filePath(fileName);
-    diagnostics::JsonlLogger logger;
-    const bool logOpen = logger.open(logPath);
-    if (!logOpen) {
-        appendError(startupError, logger.errorString());
-    } else if (!logger.write(result.config ? QStringLiteral("info") : QStringLiteral("error"),
-                             QStringLiteral("client.start"), result.error)) {
-        appendError(startupError, logger.errorString());
+    return QDir(logDirectory(parser, settings, configPath)).filePath(fileName);
+}
+
+// 打开失败由启动窗口报告。运行期间写入失败走 Qt 警告，避免递归写日志。
+class ClientLog {
+public:
+    QString start(const QString &path, const config::ConfigResult &result)
+    {
+        open_ = logger_.open(path);
+        const QString level = result.config ? QStringLiteral("info") : QStringLiteral("error");
+        if (open_ && logger_.write(level, QStringLiteral("client.start"), result.error)) {
+            return result.error;
+        }
+        return result.error.isEmpty() ? logger_.errorString() : result.error + '\n' + logger_.errorString();
     }
 
-    // 对象按声明顺序构建、逆序销毁：数据源比会话活得更久，QML 最先销毁。
-    std::unique_ptr<application::IDataSource> source;
-    if (result.config && settings.mode == domain::RunMode::Preview) {
-        source = std::make_unique<transport::MockDataSource>(settings.simulation.intervalMs);
-    } else if (result.config) {
-        source = std::make_unique<transport::MqttDataSource>(settings.mqtt.host,
-            settings.mqtt.port, settings.mqtt.robotId, settings.mqtt.connectTimeoutMs, settings.seat);
-    } else {
-        source = std::make_unique<transport::UnavailableDataSource>();
-    }
-    transport::UdpVideoReceiver udp;
-    application::ClientSession session(*source);
-    if (result.config) configureIdentity(session, settings);
-    QObject::connect(&session, &application::ClientSession::stateChanged, &session, [&] {
-        if (logOpen && !logger.write(QStringLiteral("info"), QStringLiteral("session.state"),
-                                     session.connectionDetail())) {
-            qWarning().noquote() << logger.errorString();
+    void write(const QString &level, const QString &event, const QString &detail = {})
+    {
+        if (open_ && !logger_.write(level, event, detail)) {
+            qWarning().noquote() << logger_.errorString();
         }
-    });
-    QObject::connect(&session, &application::ClientSession::diagnosticChanged, &session, [&] {
-        if (logOpen && !logger.write(QStringLiteral("warning"), QStringLiteral("session.diagnostic"),
-                                     session.diagnostic())) qWarning().noquote() << logger.errorString();
-    });
-    presentation::ClientViewModel viewModel(session,
-        result.config ? std::optional<domain::RunMode>(settings.mode) : std::nullopt,
-        startupError, logPath, nullptr, settings.video.simulationPreview);
-    const auto logVideo = [&](const QString &level, const QString &event, const QString &detail) {
-        if (logOpen && !logger.write(level, event, detail)) qWarning().noquote() << logger.errorString();
-    };
-    using video::UdpVideoState;
-    using Trace = SimulationVideoDecode::Trace;
-    const auto trace = parser.isSet(QStringLiteral("trace-simulated-timeline")) ? Trace::Timeline
-                     : parser.isSet(QStringLiteral("trace-simulated-replay")) ? Trace::Replay
-                     : parser.isSet(QStringLiteral("trace-simulated-video")) ? Trace::Prefix : Trace::Off;
-    std::unique_ptr<SimulationVideoDecode> simulationDecode;
-    // The active session checks the seat before binding UDP, including after personal config edits.
-    if (result.config && settings.mode == domain::RunMode::Simulation) {
-        simulationDecode = std::make_unique<SimulationVideoDecode>(udp, trace);
-        QObject::connect(simulationDecode.get(), &SimulationVideoDecode::statusChanged,
-                         &viewModel, &presentation::ClientViewModel::setVideoDecodeText);
-        QObject::connect(simulationDecode.get(), &SimulationVideoDecode::decodeRateChanged,
-                         &viewModel, &presentation::ClientViewModel::setVideoDecodeRateText);
-        QObject::connect(simulationDecode.get(), &SimulationVideoDecode::presentationRateChanged,
-                         &viewModel, &presentation::ClientViewModel::setVideoPresentationRateText);
-        QObject::connect(simulationDecode.get(), &SimulationVideoDecode::receiveHealthChanged,
-                         &viewModel, &presentation::ClientViewModel::setVideoReceiveHealth);
-        QObject::connect(simulationDecode.get(), &SimulationVideoDecode::logRecord, &viewModel, logVideo);
     }
-    QObject::connect(&udp, &transport::UdpVideoReceiver::statusChanged, &viewModel, [&] {
+
+private:
+    diagnostics::JsonlLogger logger_;
+    bool open_ = false;
+};
+
+std::unique_ptr<application::IDataSource> createSource(const config::ConfigResult &result)
+{
+    if (!result.config) {
+        return std::make_unique<transport::UnavailableDataSource>();
+    }
+    const auto &settings = *result.config;
+    if (settings.mode == domain::RunMode::Preview) {
+        return std::make_unique<transport::MockDataSource>(settings.simulation.intervalMs);
+    }
+    const auto &mqtt = settings.mqtt;
+    return std::make_unique<transport::MqttDataSource>(
+        mqtt.host, mqtt.port, mqtt.robotId, mqtt.connectTimeoutMs, settings.seat);
+}
+
+void configureIdentity(ClientSession &session, const config::AppConfig &settings)
+{
+    const auto &mqtt = settings.mqtt;
+    const QString source = settings.mode == domain::RunMode::Preview
+        ? QStringLiteral("内置演示心跳（不连接 MQTT）")
+        : QStringLiteral("MQTT %1:%2 · 连接机器人 clientID %3 · 终端 IP 由系统配置")
+              .arg(mqtt.host).arg(mqtt.port).arg(mqtt.robotId);
+    session.configureIdentity(mqtt.robotId, source, settings.seat);
+}
+
+void bindSessionLog(ClientSession &session, ClientLog &log)
+{
+    QObject::connect(&session, &ClientSession::stateChanged, &session, [&session, &log] {
+        log.write(QStringLiteral("info"), QStringLiteral("session.state"), session.connectionDetail());
+    });
+    QObject::connect(&session, &ClientSession::diagnosticChanged, &session, [&session, &log] {
+        log.write(QStringLiteral("warning"), QStringLiteral("session.diagnostic"), session.diagnostic());
+    });
+}
+
+std::unique_ptr<SimulationVideoDecode> createDecoder(UdpVideoReceiver &udp, ClientViewModel &viewModel,
+                                                     ClientLog &log, Trace trace)
+{
+    auto decoder = std::make_unique<SimulationVideoDecode>(udp, trace);
+    QObject::connect(decoder.get(), &SimulationVideoDecode::statusChanged,
+                     &viewModel, &ClientViewModel::setVideoDecodeText);
+    QObject::connect(decoder.get(), &SimulationVideoDecode::decodeRateChanged,
+                     &viewModel, &ClientViewModel::setVideoDecodeRateText);
+    QObject::connect(decoder.get(), &SimulationVideoDecode::presentationRateChanged,
+                     &viewModel, &ClientViewModel::setVideoPresentationRateText);
+    QObject::connect(decoder.get(), &SimulationVideoDecode::receiveHealthChanged,
+                     &viewModel, &ClientViewModel::setVideoReceiveHealth);
+    QObject::connect(decoder.get(), &SimulationVideoDecode::logRecord, &viewModel,
+                     [&log](const QString &level, const QString &event, const QString &detail) {
+        log.write(level, event, detail);
+    });
+    return decoder;
+}
+
+void bindVideoReception(ClientSession &session, UdpVideoReceiver &udp, ClientViewModel &viewModel,
+                        const config::AppConfig &settings, Trace trace, ClientLog &log)
+{
+    QObject::connect(&udp, &UdpVideoReceiver::statusChanged, &viewModel, [&udp, &viewModel, &log] {
         const auto &status = udp.status();
         viewModel.setUdpStatus(status);
-        if (status.state == UdpVideoState::ReadFailed)
-            logVideo(QStringLiteral("warning"), QStringLiteral("video.read_failed"), viewModel.udpBindingText());
-    });
-    // MQTT 重订阅仍属于同一次操作员会话；UDP 在每次会话开始时只绑定一次。
-    QObject::connect(&session, &application::ClientSession::stateChanged, &viewModel, [&] {
-        const auto &status = udp.status();
-        if (session.active()) {
-            if (!viewModel.videoReception() || status.state != UdpVideoState::Stopped) return;
-            const bool bound = udp.start(settings.video.bindAddress, static_cast<quint16>(settings.video.port),
-                                         settings.mode == domain::RunMode::Simulation);
-            logVideo(bound ? QStringLiteral("info") : QStringLiteral("warning"),
-                     bound ? QStringLiteral("video.bound") : QStringLiteral("video.bind_failed"),
-                     viewModel.udpBindingText());
-        } else if (status.state != UdpVideoState::Stopped) {
-            if (settings.mode == domain::RunMode::Simulation && status.state != UdpVideoState::BindFailed) {
-                // Capture the final counters even when stopping between batched UI notifications.
-                viewModel.setUdpStatus(status);
-                logVideo(QStringLiteral("info"), QStringLiteral("video.assembly_summary"),
-                         viewModel.udpAssemblyText());
-                if (trace != Trace::Off)
-                    logVideo(QStringLiteral("info"), QStringLiteral("video.assembly_peaks"),
-                             assemblyPeaks(status.assembly.peaks));
-            }
-            logVideo(QStringLiteral("info"), QStringLiteral("video.stopped"),
-                     QStringLiteral("有效包 %1 · 丢弃 %2").arg(status.validPackets).arg(status.droppedPackets()));
-            udp.stop();
+        if (status.state == UdpVideoState::ReadFailed) {
+            log.write(QStringLiteral("warning"), QStringLiteral("video.read_failed"), viewModel.udpBindingText());
         }
     });
-    auto *mqttSource = qobject_cast<transport::MqttDataSource *>(source.get());
-    const bool allowInfantryEditor = settings.seat == domain::OperatorSeat::Unspecified
-        || settings.seat == domain::OperatorSeat::Infantry;
-    if (mqttSource && allowInfantryEditor && config::isEditableConfigPath(configPath)) {
-        viewModel.setPersonalConfigEditor(QFileInfo(configPath).absoluteFilePath(),
-            [&, mqttSource, revision = result.revision](int robotId) mutable -> QString {
-                const auto saved = config::saveInfantryConfig(configPath, robotId, revision);
-                if (!saved.config) {
-                    if (logOpen && !logger.write(QStringLiteral("warning"), QStringLiteral("config.save_failed"),
-                                                  saved.error)) qWarning().noquote() << logger.errorString();
-                    return saved.error;
-                }
-                revision = saved.revision;
-                mqttSource->setIdentityWhileStopped(robotId, saved.config->seat);
-                configureIdentity(session, *saved.config);
-                if (logOpen && !logger.write(QStringLiteral("info"), QStringLiteral("config.saved"),
-                        QStringLiteral("步兵只读 · MQTT clientID %1").arg(robotId))) {
-                    qWarning().noquote() << logger.errorString();
-                }
-                return {};
-            });
+
+    // MQTT 重订阅仍属同一次操作员会话。只在会话启动时按当前席位绑定一次 UDP。
+    QObject::connect(&session, &ClientSession::stateChanged, &viewModel, [&, trace] {
+        const auto &status = udp.status();
+        const bool simulation = settings.mode == domain::RunMode::Simulation;
+        if (session.active()) {
+            if (!viewModel.videoReception() || status.state != UdpVideoState::Stopped) {
+                return;
+            }
+            const auto &video = settings.video;
+            const bool bound = udp.start(video.bindAddress, static_cast<quint16>(video.port), simulation);
+            log.write(bound ? QStringLiteral("info") : QStringLiteral("warning"),
+                      bound ? QStringLiteral("video.bound") : QStringLiteral("video.bind_failed"),
+                      viewModel.udpBindingText());
+            return;
+        }
+        if (status.state == UdpVideoState::Stopped) {
+            return;
+        }
+        if (simulation && status.state != UdpVideoState::BindFailed) {
+            // 刷新批次之间也可能停止，最后一次统计从接收器直接读取。
+            viewModel.setUdpStatus(status);
+            log.write(QStringLiteral("info"), QStringLiteral("video.assembly_summary"), viewModel.udpAssemblyText());
+            if (trace != Trace::Off) {
+                log.write(QStringLiteral("info"), QStringLiteral("video.assembly_peaks"),
+                          assemblyPeaks(status.assembly.peaks));
+            }
+        }
+        log.write(QStringLiteral("info"), QStringLiteral("video.stopped"),
+                  QStringLiteral("有效包 %1 · 丢弃 %2").arg(status.validPackets).arg(status.droppedPackets()));
+        udp.stop();
+    });
+}
+
+void bindPersonalConfig(ClientSession &session, ClientViewModel &viewModel, application::IDataSource &source,
+                        const config::ConfigResult &result, const QString &configPath, ClientLog &log)
+{
+    auto *mqtt = qobject_cast<transport::MqttDataSource *>(&source);
+    if (!mqtt || !result.config || !config::isEditableConfigPath(configPath)) {
+        return;
     }
+    const auto seat = result.config->seat;
+    if (seat != domain::OperatorSeat::Unspecified && seat != domain::OperatorSeat::Infantry) {
+        return;
+    }
+
+    viewModel.setPersonalConfigEditor(QFileInfo(configPath).absoluteFilePath(),
+        [&session, &log, configPath, mqtt, revision = result.revision](int robotId) mutable -> QString {
+            const auto saved = config::saveInfantryConfig(configPath, robotId, revision);
+            if (!saved.config) {
+                log.write(QStringLiteral("warning"), QStringLiteral("config.save_failed"), saved.error);
+                return saved.error;
+            }
+            // 保存成功后才替换内存身份，下一次保存必须基于这次写入的版本。
+            revision = saved.revision;
+            mqtt->setIdentityWhileStopped(robotId, saved.config->seat);
+            configureIdentity(session, *saved.config);
+            log.write(QStringLiteral("info"), QStringLiteral("config.saved"),
+                      QStringLiteral("步兵只读 · MQTT clientID %1").arg(robotId));
+            return {};
+        });
+}
+
+bool loadWindow(QQmlApplicationEngine &engine, ClientViewModel &viewModel,
+                SimulationVideoDecode *decoder, const config::WindowConfig &window)
+{
+    qmlRegisterUncreatableType<ClientViewModel>(
+        "RM27.Client", 1, 0, "ClientViewModel", QStringLiteral("由应用组合根创建"));
+    QQmlEngine::setObjectOwnership(&viewModel, QQmlEngine::CppOwnership);
+    if (decoder) {
+        QQmlEngine::setObjectOwnership(decoder, QQmlEngine::CppOwnership);
+    }
+    engine.setInitialProperties({
+        {QStringLiteral("viewModel"), QVariant::fromValue(&viewModel)},
+        {QStringLiteral("simulationVideo"), QVariant::fromValue(static_cast<QObject *>(decoder))},
+        {QStringLiteral("title"), window.title},
+        {QStringLiteral("width"), window.width},
+        {QStringLiteral("height"), window.height}
+    });
+    engine.load(QUrl(QStringLiteral("qrc:/RM27/Client/Main.qml")));
+    return !engine.rootObjects().isEmpty();
+}
+
+void bindWindowFocus(QGuiApplication &app, QObject *root, ClientSession &session, domain::OperatorSeat seat)
+{
+    auto *window = qobject_cast<QWindow *>(root);
+    if (!window || (seat != domain::OperatorSeat::Heavy && seat != domain::OperatorSeat::Commander)) {
+        return;
+    }
+    if (seat == domain::OperatorSeat::Heavy) {
+        bindHeavyControlFocus(app, *window, session);
+    }
+    // 只跟踪顶层窗口。窗口内切换输入框不作废待确认操作。
+    QObject::connect(window, &QWindow::activeChanged, &session, [window, &session] {
+        if (!window->isActive()) {
+            session.discardOperatorDrafts();
+        }
+    });
+    QObject::connect(window, &QWindow::visibilityChanged, &session, [&session](QWindow::Visibility state) {
+        if (state == QWindow::Minimized || state == QWindow::Hidden) {
+            session.discardOperatorDrafts();
+        }
+    });
+}
+
+} // namespace
+
+int ClientApplication::run(QGuiApplication &app)
+{
+    QQuickStyle::setStyle(QStringLiteral("Basic"));
+    QCommandLineParser parser;
+    parseOptions(parser, app);
+    const QString configPath = parser.value(QStringLiteral("config"));
+    const auto result = config::loadConfig(configPath);
+    // 失败时只借用默认窗口尺寸，不能用默认连接替用户启动。
+    const auto settings = result.config.value_or(config::AppConfig{});
+    const auto mode = result.config ? std::optional<domain::RunMode>(settings.mode) : std::nullopt;
+    const QString logPath = clientLogPath(parser, settings, configPath);
+    ClientLog log;
+    const QString startupError = log.start(logPath, result);
+
+    // 逆序销毁。日志和数据源比会话活得久，QML 必须先于它引用的对象释放。
+    auto source = createSource(result);
+    UdpVideoReceiver udp;
+    ClientSession session(*source);
+    if (result.config) {
+        configureIdentity(session, settings);
+    }
+    bindSessionLog(session, log);
+    ClientViewModel viewModel(session, mode, startupError, logPath, nullptr, settings.video.simulationPreview);
+    const auto trace = videoTrace(parser);
+    std::unique_ptr<SimulationVideoDecode> decoder;
+    if (mode == domain::RunMode::Simulation) {
+        decoder = createDecoder(udp, viewModel, log, trace);
+    }
+    bindVideoReception(session, udp, viewModel, settings, trace, log);
+    bindPersonalConfig(session, viewModel, *source, result, configPath, log);
 
     QFutureWatcher<SnapshotSaveResult> snapshotWriter;
     QObject::connect(&snapshotWriter, &QFutureWatcher<SnapshotSaveResult>::finished, &viewModel, [&] {
@@ -225,10 +338,10 @@ int ClientApplication::run(QGuiApplication &app)
         viewModel.finishDiagnosticSnapshotSave(saved.success, saved.success ? saved.path : saved.error);
     });
     viewModel.setDiagnosticSnapshotSaver([&] {
-        // Sample live objects on their owner thread; the worker only owns JSON and a path.
+        // 只在主线程取快照，后台任务仅持有路径和 JSON 副本。
         const auto snapshot = captureLinkDiagnostics(session,
-            result.config ? std::optional<domain::RunMode>(settings.mode) : std::nullopt,
-            udp.diagnosticStatus(), simulationDecode ? simulationDecode->diagnosticSnapshot() : QJsonObject{},
+            mode,
+            udp.diagnosticStatus(), decoder ? decoder->diagnosticSnapshot() : QJsonObject{},
             settings.video.simulationPreview);
         const auto path = QFileInfo(logPath).absoluteDir().filePath(QStringLiteral("link-snapshot.json"));
         snapshotWriter.setFuture(QtConcurrent::run([path, snapshot] {
@@ -236,52 +349,22 @@ int ClientApplication::run(QGuiApplication &app)
         }));
     });
 
-    qmlRegisterUncreatableType<presentation::ClientViewModel>(
-        "RM27.Client", 1, 0, "ClientViewModel", QStringLiteral("由应用组合根创建"));
     QQmlApplicationEngine engine;
-    QQmlEngine::setObjectOwnership(&viewModel, QQmlEngine::CppOwnership);
-    if (simulationDecode)
-        QQmlEngine::setObjectOwnership(simulationDecode.get(), QQmlEngine::CppOwnership);
-    engine.setInitialProperties({
-        {QStringLiteral("viewModel"), QVariant::fromValue(&viewModel)},
-        {QStringLiteral("simulationVideo"), QVariant::fromValue(static_cast<QObject *>(simulationDecode.get()))},
-        {QStringLiteral("title"), settings.window.title},
-        {QStringLiteral("width"), settings.window.width},
-        {QStringLiteral("height"), settings.window.height}
-    });
-    engine.load(QUrl(QStringLiteral("qrc:/RM27/Client/Main.qml")));
-    if (engine.rootObjects().isEmpty()) {
-        if (logOpen) {
-            logger.write(QStringLiteral("error"), QStringLiteral("client.qml_failed"));
-        }
+    if (!loadWindow(engine, viewModel, decoder.get(), settings.window)) {
+        log.write(QStringLiteral("error"), QStringLiteral("client.qml_failed"));
         return 1;
     }
-
-    if (result.config && settings.mode != domain::RunMode::Preview
-        && (settings.seat == domain::OperatorSeat::Heavy || settings.seat == domain::OperatorSeat::Commander)) {
-        if (auto *window = qobject_cast<QWindow *>(engine.rootObjects().constFirst())) {
-            if (settings.seat == domain::OperatorSeat::Heavy)
-                bindHeavyControlFocus(app, *window, session);
-            // Track the top-level window. Moving between editors in it is safe.
-            QObject::connect(window, &QWindow::activeChanged, &session, [window, &session] {
-                if (!window->isActive()) session.discardOperatorDrafts();
-            });
-            QObject::connect(window, &QWindow::visibilityChanged, &session, [&session](QWindow::Visibility state) {
-                if (state == QWindow::Minimized || state == QWindow::Hidden) session.discardOperatorDrafts();
-            });
-        }
+    if (mode && *mode != domain::RunMode::Preview) {
+        bindWindowFocus(app, engine.rootObjects().constFirst(), session, settings.seat);
     }
-    QObject::connect(&app, &QCoreApplication::aboutToQuit,
-                     &session, &application::ClientSession::stop);
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &session, &ClientSession::stop);
     if (result.config) {
         session.start();
     }
     const int exitCode = app.exec();
     session.stop();
     snapshotWriter.waitForFinished();
-    if (logOpen && !logger.write(QStringLiteral("info"), QStringLiteral("client.stop"))) {
-        qWarning().noquote() << logger.errorString();
-    }
+    log.write(QStringLiteral("info"), QStringLiteral("client.stop"));
     return exitCode;
 }
 

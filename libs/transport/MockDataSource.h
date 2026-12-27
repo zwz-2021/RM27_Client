@@ -7,7 +7,7 @@
 
 namespace rm27::transport {
 
-// 仅用于离线预览界面；与独立 simulator/ 进程没有通信关系。
+// 仅用于 preview 离线心跳。外部模拟器和官方设备都通过 MqttDataSource 接收。
 class MockDataSource final : public application::IDataSource {
     Q_OBJECT
 

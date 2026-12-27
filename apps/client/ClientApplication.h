@@ -4,7 +4,7 @@ class QGuiApplication;
 
 namespace rm27::client {
 
-// 应用组合根：配置、对象生命周期、日志与 QML 接线集中在此处。
+// 在 GUI 主线程调用一次，持有会话直到退出。QML 加载失败返回 1，否则返回事件循环退出码。
 class ClientApplication {
 public:
     static int run(QGuiApplication &app);

@@ -5,7 +5,8 @@
 
 namespace rm27::diagnostics {
 
-// 简单的单线程 JSONL 日志；由应用层决定日志文件的位置和生命周期。
+// 由调用方在同一线程打开和追加写入。每条记录使用 UTC 毫秒时间戳并立即刷新。
+// open 或 write 返回 false 时，从 errorString 获取最近的失败原因。
 class JsonlLogger {
 public:
     bool open(const QString &path);
