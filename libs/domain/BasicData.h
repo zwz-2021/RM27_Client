@@ -4,7 +4,7 @@
 #include "FieldBounds.h"
 #include "MatchData.h"
 #include "RobotIdentity.h"
-#include "RobotStaticData.h"
+#include "RobotStatusData.h"
 
 #include <array>
 #include <cstdint>
@@ -14,39 +14,6 @@
 #include <vector>
 
 namespace rm27::domain {
-
-struct RobotDynamicData {
-    std::optional<std::uint32_t> current_health;
-    std::optional<float> current_heat, last_projectile_fire_rate;
-    std::optional<std::uint32_t> reserved, current_buffer_energy, current_experience;
-    std::optional<std::uint32_t> experience_for_upgrade, total_projectiles_fired, remaining_ammo;
-    std::optional<bool> is_out_of_combat;
-    std::optional<std::uint32_t> out_of_combat_countdown;
-    std::optional<bool> can_remote_heal, can_remote_ammo;
-};
-
-// Communication 2.2.12: armor is one aggregate module state, not four plates.
-struct RobotModuleData {
-    std::optional<std::uint32_t> power_manager, rfid, light_strip, small_shooter;
-    std::optional<std::uint32_t> big_shooter, uwb, armor, video_transmission;
-    std::optional<std::uint32_t> capacitor, main_controller, modular_42mm;
-};
-
-// Section 2.2.8: one cumulative snapshot for the current life.
-struct RobotInjuryData {
-    std::optional<std::uint32_t> total_damage, collision_damage;
-    std::optional<std::uint32_t> small_projectile_damage, large_projectile_damage, dart_splash_damage;
-    std::optional<std::uint32_t> module_offline_damage, offline_damage, penalty_damage;
-    std::optional<std::uint32_t> server_kill_damage, killer_id;
-};
-
-struct RobotRespawnData {
-    std::optional<bool> is_pending_respawn;
-    std::optional<std::uint32_t> total_respawn_progress, current_respawn_progress;
-    std::optional<bool> can_free_respawn;
-    std::optional<std::uint32_t> gold_cost_for_respawn;
-    std::optional<bool> can_pay_for_respawn;
-};
 
 // §2.2.22. Presence alone does not establish whether fields 6–8 apply.
 // Preserve all step codes and the two independent durations in seconds.

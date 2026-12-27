@@ -2,6 +2,7 @@
 #include "EventValidation.h"
 #include "MatchFields.h"
 #include "PerformanceFields.h"
+#include "RobotFields.h"
 #include "WireValidation.h"
 #include "rm27_base.pb.h"
 
@@ -30,174 +31,6 @@ wire::Event toWire(const domain::EventData &source)
     wire::Event result;
     if (source.event_id) result.set_event_id(*source.event_id);
     if (source.param) result.set_param(*source.param);
-    return result;
-}
-
-domain::RobotStaticData fromWire(const wire::RobotStaticStatus &source)
-{
-    domain::RobotStaticData result;
-    if (source.has_connection_state()) result.connection_state = source.connection_state();
-    if (source.has_field_state()) result.field_state = source.field_state();
-    if (source.has_alive_state()) result.alive_state = source.alive_state();
-    if (source.has_robot_id()) result.robot_id = source.robot_id();
-    if (source.has_robot_type()) result.robot_type = source.robot_type();
-    if (source.has_performance_system_shooter()) result.performance_system_shooter = source.performance_system_shooter();
-    if (source.has_performance_system_chassis()) result.performance_system_chassis = source.performance_system_chassis();
-    if (source.has_level()) result.level = source.level();
-    if (source.has_max_health()) result.max_health = source.max_health();
-    if (source.has_max_heat()) result.max_heat = source.max_heat();
-    if (source.has_heat_cooldown_rate()) result.heat_cooldown_rate = source.heat_cooldown_rate();
-    if (source.has_max_power()) result.max_power = source.max_power();
-    if (source.has_max_buffer_energy()) result.max_buffer_energy = source.max_buffer_energy();
-    if (source.has_max_chassis_energy()) result.max_chassis_energy = source.max_chassis_energy();
-    return result;
-}
-
-wire::RobotStaticStatus toWire(const domain::RobotStaticData &source)
-{
-    wire::RobotStaticStatus result;
-    if (source.connection_state) result.set_connection_state(*source.connection_state);
-    if (source.field_state) result.set_field_state(*source.field_state);
-    if (source.alive_state) result.set_alive_state(*source.alive_state);
-    if (source.robot_id) result.set_robot_id(*source.robot_id);
-    if (source.robot_type) result.set_robot_type(*source.robot_type);
-    if (source.performance_system_shooter) result.set_performance_system_shooter(*source.performance_system_shooter);
-    if (source.performance_system_chassis) result.set_performance_system_chassis(*source.performance_system_chassis);
-    if (source.level) result.set_level(*source.level);
-    if (source.max_health) result.set_max_health(*source.max_health);
-    if (source.max_heat) result.set_max_heat(*source.max_heat);
-    if (source.heat_cooldown_rate) result.set_heat_cooldown_rate(*source.heat_cooldown_rate);
-    if (source.max_power) result.set_max_power(*source.max_power);
-    if (source.max_buffer_energy) result.set_max_buffer_energy(*source.max_buffer_energy);
-    if (source.max_chassis_energy) result.set_max_chassis_energy(*source.max_chassis_energy);
-    return result;
-}
-
-domain::RobotDynamicData fromWire(const wire::RobotDynamicStatus &source)
-{
-    domain::RobotDynamicData result;
-    if (source.has_current_health()) result.current_health = source.current_health();
-    if (source.has_current_heat()) result.current_heat = source.current_heat();
-    if (source.has_last_projectile_fire_rate()) result.last_projectile_fire_rate = source.last_projectile_fire_rate();
-    if (source.has_reserved()) result.reserved = source.reserved();
-    if (source.has_current_buffer_energy()) result.current_buffer_energy = source.current_buffer_energy();
-    if (source.has_current_experience()) result.current_experience = source.current_experience();
-    if (source.has_experience_for_upgrade()) result.experience_for_upgrade = source.experience_for_upgrade();
-    if (source.has_total_projectiles_fired()) result.total_projectiles_fired = source.total_projectiles_fired();
-    if (source.has_remaining_ammo()) result.remaining_ammo = source.remaining_ammo();
-    if (source.has_is_out_of_combat()) result.is_out_of_combat = source.is_out_of_combat();
-    if (source.has_out_of_combat_countdown()) result.out_of_combat_countdown = source.out_of_combat_countdown();
-    if (source.has_can_remote_heal()) result.can_remote_heal = source.can_remote_heal();
-    if (source.has_can_remote_ammo()) result.can_remote_ammo = source.can_remote_ammo();
-    return result;
-}
-
-wire::RobotDynamicStatus toWire(const domain::RobotDynamicData &source)
-{
-    wire::RobotDynamicStatus result;
-    if (source.current_health) result.set_current_health(*source.current_health);
-    if (source.current_heat) result.set_current_heat(*source.current_heat);
-    if (source.last_projectile_fire_rate) result.set_last_projectile_fire_rate(*source.last_projectile_fire_rate);
-    if (source.reserved) result.set_reserved(*source.reserved);
-    if (source.current_buffer_energy) result.set_current_buffer_energy(*source.current_buffer_energy);
-    if (source.current_experience) result.set_current_experience(*source.current_experience);
-    if (source.experience_for_upgrade) result.set_experience_for_upgrade(*source.experience_for_upgrade);
-    if (source.total_projectiles_fired) result.set_total_projectiles_fired(*source.total_projectiles_fired);
-    if (source.remaining_ammo) result.set_remaining_ammo(*source.remaining_ammo);
-    if (source.is_out_of_combat) result.set_is_out_of_combat(*source.is_out_of_combat);
-    if (source.out_of_combat_countdown) result.set_out_of_combat_countdown(*source.out_of_combat_countdown);
-    if (source.can_remote_heal) result.set_can_remote_heal(*source.can_remote_heal);
-    if (source.can_remote_ammo) result.set_can_remote_ammo(*source.can_remote_ammo);
-    return result;
-}
-
-domain::RobotModuleData fromWire(const wire::RobotModuleStatus &source)
-{
-    domain::RobotModuleData result;
-    if (source.has_power_manager()) result.power_manager = source.power_manager();
-    if (source.has_rfid()) result.rfid = source.rfid();
-    if (source.has_light_strip()) result.light_strip = source.light_strip();
-    if (source.has_small_shooter()) result.small_shooter = source.small_shooter();
-    if (source.has_big_shooter()) result.big_shooter = source.big_shooter();
-    if (source.has_uwb()) result.uwb = source.uwb();
-    if (source.has_armor()) result.armor = source.armor();
-    if (source.has_video_transmission()) result.video_transmission = source.video_transmission();
-    if (source.has_capacitor()) result.capacitor = source.capacitor();
-    if (source.has_main_controller()) result.main_controller = source.main_controller();
-    if (source.has_modular_42mm()) result.modular_42mm = source.modular_42mm();
-    return result;
-}
-
-wire::RobotModuleStatus toWire(const domain::RobotModuleData &source)
-{
-    wire::RobotModuleStatus result;
-    if (source.power_manager) result.set_power_manager(*source.power_manager);
-    if (source.rfid) result.set_rfid(*source.rfid);
-    if (source.light_strip) result.set_light_strip(*source.light_strip);
-    if (source.small_shooter) result.set_small_shooter(*source.small_shooter);
-    if (source.big_shooter) result.set_big_shooter(*source.big_shooter);
-    if (source.uwb) result.set_uwb(*source.uwb);
-    if (source.armor) result.set_armor(*source.armor);
-    if (source.video_transmission) result.set_video_transmission(*source.video_transmission);
-    if (source.capacitor) result.set_capacitor(*source.capacitor);
-    if (source.main_controller) result.set_main_controller(*source.main_controller);
-    if (source.modular_42mm) result.set_modular_42mm(*source.modular_42mm);
-    return result;
-}
-
-domain::RobotInjuryData fromWire(const wire::RobotInjuryStat &source)
-{
-    domain::RobotInjuryData result;
-    if (source.has_total_damage()) result.total_damage = source.total_damage();
-    if (source.has_collision_damage()) result.collision_damage = source.collision_damage();
-    if (source.has_small_projectile_damage()) result.small_projectile_damage = source.small_projectile_damage();
-    if (source.has_large_projectile_damage()) result.large_projectile_damage = source.large_projectile_damage();
-    if (source.has_dart_splash_damage()) result.dart_splash_damage = source.dart_splash_damage();
-    if (source.has_module_offline_damage()) result.module_offline_damage = source.module_offline_damage();
-    if (source.has_offline_damage()) result.offline_damage = source.offline_damage();
-    if (source.has_penalty_damage()) result.penalty_damage = source.penalty_damage();
-    if (source.has_server_kill_damage()) result.server_kill_damage = source.server_kill_damage();
-    if (source.has_killer_id()) result.killer_id = source.killer_id();
-    return result;
-}
-
-wire::RobotInjuryStat toWire(const domain::RobotInjuryData &source)
-{
-    wire::RobotInjuryStat result;
-    if (source.total_damage) result.set_total_damage(*source.total_damage);
-    if (source.collision_damage) result.set_collision_damage(*source.collision_damage);
-    if (source.small_projectile_damage) result.set_small_projectile_damage(*source.small_projectile_damage);
-    if (source.large_projectile_damage) result.set_large_projectile_damage(*source.large_projectile_damage);
-    if (source.dart_splash_damage) result.set_dart_splash_damage(*source.dart_splash_damage);
-    if (source.module_offline_damage) result.set_module_offline_damage(*source.module_offline_damage);
-    if (source.offline_damage) result.set_offline_damage(*source.offline_damage);
-    if (source.penalty_damage) result.set_penalty_damage(*source.penalty_damage);
-    if (source.server_kill_damage) result.set_server_kill_damage(*source.server_kill_damage);
-    if (source.killer_id) result.set_killer_id(*source.killer_id);
-    return result;
-}
-
-domain::RobotRespawnData fromWire(const wire::RobotRespawnStatus &source)
-{
-    domain::RobotRespawnData result;
-    if (source.has_is_pending_respawn()) result.is_pending_respawn = source.is_pending_respawn();
-    if (source.has_total_respawn_progress()) result.total_respawn_progress = source.total_respawn_progress();
-    if (source.has_current_respawn_progress()) result.current_respawn_progress = source.current_respawn_progress();
-    if (source.has_can_free_respawn()) result.can_free_respawn = source.can_free_respawn();
-    if (source.has_gold_cost_for_respawn()) result.gold_cost_for_respawn = source.gold_cost_for_respawn();
-    if (source.has_can_pay_for_respawn()) result.can_pay_for_respawn = source.can_pay_for_respawn();
-    return result;
-}
-
-wire::RobotRespawnStatus toWire(const domain::RobotRespawnData &source)
-{
-    wire::RobotRespawnStatus result;
-    if (source.is_pending_respawn) result.set_is_pending_respawn(*source.is_pending_respawn);
-    if (source.total_respawn_progress) result.set_total_respawn_progress(*source.total_respawn_progress);
-    if (source.current_respawn_progress) result.set_current_respawn_progress(*source.current_respawn_progress);
-    if (source.can_free_respawn) result.set_can_free_respawn(*source.can_free_respawn);
-    if (source.gold_cost_for_respawn) result.set_gold_cost_for_respawn(*source.gold_cost_for_respawn);
-    if (source.can_pay_for_respawn) result.set_can_pay_for_respawn(*source.can_pay_for_respawn);
     return result;
 }
 
@@ -404,12 +237,14 @@ QString validate(const domain::BasicMessage &message)
         } else if constexpr (std::is_same_v<T, domain::EventData>) {
             return detail::validateEvent(value);
         } else if constexpr (std::is_same_v<T, domain::RobotStaticData>) {
-            if (value.heat_cooldown_rate && !std::isfinite(*value.heat_cooldown_rate))
+            if (value.heat_cooldown_rate && !std::isfinite(*value.heat_cooldown_rate)) {
                 return QStringLiteral("heat_cooldown_rate 不是有限数值。");
+            }
         } else if constexpr (std::is_same_v<T, domain::RobotDynamicData>) {
             if ((value.current_heat && !std::isfinite(*value.current_heat))
-                || (value.last_projectile_fire_rate && !std::isfinite(*value.last_projectile_fire_rate)))
+                || (value.last_projectile_fire_rate && !std::isfinite(*value.last_projectile_fire_rate))) {
                 return QStringLiteral("机器人热量或射速不是有限数值。");
+            }
         } else if constexpr (std::is_same_v<T, domain::RobotPosition>) {
             if (!value.hasFiniteValues()) return QStringLiteral("RobotPosition 坐标和朝向须为有限数值。");
         } else if constexpr (std::is_same_v<T, domain::RuneStatusSync>) {
