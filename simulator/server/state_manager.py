@@ -56,7 +56,8 @@ class StateManager:
     SCORE_MIN = 0
     SCORE_MAX = 999
     ECONOMY_MIN = 0
-    ECONOMY_MAX = 4294967295
+    ECONOMY_MAX = robot_readings.UINT32_MAX
+    TOTAL_ECONOMY_MAX = (1 << 64) - 1
     # Appendix 2 IDs; robot_health on MQTT is a separate, documented 8-item view.
     BASIC_ROBOT_IDS = (1, 3, 4, 5, 6, 7, 101, 103, 104, 105, 106, 107)
     # Opening fixtures: heavy, level-1 health-first infantry, automatic sentry.
@@ -1787,43 +1788,45 @@ class StateManager:
             self._send_pending_stop_locked(team, self.game_status["current_round"], notify_stopped)
             return True
 
-    def set_score(self, team, score):
+    def set_score(self, team, score) -> None:
+        self._edit_score(team, score, relative=False)
+
+    def adjust_score(self, team, delta) -> None:
+        self._edit_score(team, delta, relative=True)
+
+    def _edit_score(self, team, value, *, relative) -> None:
         with self.lock:
             team_name = self._normalize_team(team)
             key = f"{team_name}_score"
-            old_value = self.game_status.get(key, 0)
-            new_value = self._clamp(score, self.SCORE_MIN, self.SCORE_MAX)
-            self.game_status[key] = new_value
-            self.log("Referee", f"Set {team_name.capitalize()} Score: {old_value} -> {new_value}")
+            before = self.game_status.get(key, 0)
+            requested = before + int(value) if relative else value
+            after = self._clamp(requested, self.SCORE_MIN, self.SCORE_MAX)
+            self.game_status[key] = after
+            action = "Adjust" if relative else "Set"
+            detail = f" (delta={value})" if relative else ""
+            self.log("Referee", f"{action} {team_name.capitalize()} Score: {before} -> {after}{detail}")
 
-    def adjust_score(self, team, delta):
-        with self.lock:
-            team_name = self._normalize_team(team)
-            key = f"{team_name}_score"
-            current = self.game_status.get(key, 0)
-            next_score = self._clamp(current + int(delta), self.SCORE_MIN, self.SCORE_MAX)
-            self.game_status[key] = next_score
-            self.log("Referee", f"Adjust {team_name.capitalize()} Score: {current} -> {next_score} (delta={delta})")
-
-    def set_economy(self, team, economy):
+    def set_economy(self, team, economy) -> None:
+        """只设置当前金币，不通过累计金币推算消费，也不回写累计值。"""
         value = int(economy)
-        if value != economy or not 0 <= value <= 4294967295:
+        if value != economy or not self.ECONOMY_MIN <= value <= self.ECONOMY_MAX:
             raise ValueError("当前经济必须是 uint32 范围内的整数")
-        with self.lock:
-            team_name = self._normalize_team(team)
-            key = f"{team_name}_economy"
-            old_value = self.global_logistics_status.get(key, 0)
-            # Manual fixtures preserve protocol fields independently. They do not
-            # infer spending or rewrite this value from the cumulative counter.
-            self.global_logistics_status[key] = value
-            self.log("Referee", f"Set {team_name.capitalize()} Economy: {old_value} -> {value}")
+        self._edit_economy(team, value, relative=False)
 
-    def adjust_economy(self, team, delta):
+    def adjust_economy(self, team, delta) -> None:
+        """按整数增减当前金币，结果限制在 uint32 范围内。"""
+        self._edit_economy(team, delta, relative=True)
+
+    def _edit_economy(self, team, value, *, relative) -> None:
         with self.lock:
             team_name = self._normalize_team(team)
             key = f"{team_name}_economy"
-            current = self.global_logistics_status.get(key, 0)
-            self.global_logistics_status[key] = self._clamp(current + int(delta), 0, 4294967295)
+            before = self.global_logistics_status.get(key, 0)
+            if relative:
+                value = self._clamp(before + int(value), self.ECONOMY_MIN, self.ECONOMY_MAX)
+            self.global_logistics_status[key] = value
+            if not relative:
+                self.log("Referee", f"Set {team_name.capitalize()} Economy: {before} -> {value}")
 
     def _clear_edited_round_locked(self) -> None:
         """手动改局只清本局样本，保留比分和经济。旧装甲开启状态不能抑制下局首条通知。"""
@@ -1971,6 +1974,22 @@ class StateManager:
                 self.global_unit_status["robot_heat_manual_hold"][index] = True
             self._sync_basic_robot_locked()
 
+    def _logistics_fields(self, team, total_economy_obtained, total_damage, tech_level, encryption_level) -> dict:
+        updates = {}
+        if total_economy_obtained is not None:
+            updates["total_economy_obtained"] = self._check_basic_uint(
+                total_economy_obtained, "累计总经济", self.TOTAL_ECONOMY_MAX,
+            )
+        for key, name, value in (
+            ("tech_level", "科技等级", tech_level),
+            ("encryption_level", "加密等级", encryption_level),
+        ):
+            if value is not None:
+                updates[key] = self._check_basic_uint(value, name)
+        if total_damage is not None:
+            updates["total_damage"] = max(0, int(total_damage))
+        return updates
+
     def set_logistics_protocol_state(
         self,
         team="red",
@@ -1978,46 +1997,19 @@ class StateManager:
         total_damage=None,
         tech_level=None,
         encryption_level=None,
-    ):
-        # The migrated logistics fields have independent wire types. Validate
-        # the whole request first so a later bad field cannot partly apply it.
-        if total_economy_obtained is not None:
-            self._check_basic_uint(total_economy_obtained, "累计总经济", 18446744073709551615)
-        for name, value in (("科技等级", tech_level), ("加密等级", encryption_level)):
-            if value is not None:
-                self._check_basic_uint(value, name)
+    ) -> None:
+        """先校验所有输入再按阵营写入。未指定的后勤读数保持原值。"""
+        updates = self._logistics_fields(team, total_economy_obtained, total_damage, tech_level, encryption_level)
         with self.lock:
             team_name = self._normalize_team(team)
-            updates = []
-            if total_economy_obtained is not None:
-                key = f"{team_name}_total_economy_obtained"
-                value = int(total_economy_obtained)
-                if not 0 <= value <= 18446744073709551615:
-                    raise ValueError("累计总经济必须是 uint64 范围内的十进制整数")
-                self.global_logistics_status[key] = value
-                updates.append(f"total_economy_obtained={value}")
-            if total_damage is not None:
-                logistics_key = f"{team_name}_total_damage"
-                unit_key = f"total_damage_{team_name}"
-                value = max(0, int(total_damage))
-                self.global_logistics_status[logistics_key] = value
-                self.global_unit_status[unit_key] = value
-                updates.append(f"total_damage={value}")
-            if tech_level is not None:
-                key = f"{team_name}_tech_level"
-                value = max(0, int(tech_level))
-                self.global_logistics_status[key] = value
-                updates.append(f"tech_level={value}")
-            if encryption_level is not None:
-                key = f"{team_name}_encryption_level"
-                value = max(0, int(encryption_level))
-                self.global_logistics_status[key] = value
-                updates.append(f"encryption_level={value}")
+            for key, value in updates.items():
+                self.global_logistics_status[f"{team_name}_{key}"] = value
+            if "total_damage" in updates:
+                # 旧工具的结算从单位表读取累计伤害。
+                self.global_unit_status[f"total_damage_{team_name}"] = updates["total_damage"]
             if updates:
-                self.log(
-                    "Referee",
-                    f"Set {team_name.upper()} logistics protocol fields: {', '.join(updates)}",
-                )
+                details = ", ".join(f"{key}={value}" for key, value in updates.items())
+                self.log("Referee", f"Set {team_name.upper()} logistics protocol fields: {details}")
 
     def set_stage_countdown(self, seconds) -> None:
         with self.lock:
