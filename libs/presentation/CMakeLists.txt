@@ -1,6 +1,7 @@
 add_library(rm27_presentation STATIC
     ClientViewModel.cpp
     ClientViewModel.h
+    BuffText.cpp
     AssemblyReading.cpp
     InfantryReadings.cpp
     ModuleStatusText.cpp

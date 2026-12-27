@@ -174,4 +174,31 @@ void ClientViewModel::refreshTechCoreReading()
     emit techCoreReadingChanged();
 }
 
+QString ClientViewModel::launcherCondition() const
+{
+    const auto progress = session_.assemblyProgress();
+    if (!progress) {
+        return {};
+    }
+    const auto &check = progress->launcher;
+    const auto level = !check.levelThree ? QStringLiteral("完成情况未知")
+        : *check.levelThree ? QStringLiteral("已完成") : QStringLiteral("尚未完成");
+    const auto moduleStatus = check.moduleStale ? QStringLiteral("已过期") : QStringLiteral("未收到");
+    const auto permission = !check.permission ? moduleStatus
+        : *check.permission ? QStringLiteral("已获得") : QStringLiteral("未获得");
+    const auto speed = check.speedMonitor
+        ? enumeration(check.speedMonitor, {QStringLiteral("离线"), QStringLiteral("在线"),
+                                           QStringLiteral("安装不规范，视为离线")})
+        : moduleStatus;
+    auto text = QStringLiteral("42 mm 发射机构 · 三级装配%1，安装权限%2，测速模块%3。")
+                    .arg(level, permission, speed);
+    if (check.permissionMismatch()) {
+        text += QStringLiteral("装配条件与实收权限不一致，请核对裁判系统。");
+    }
+    // §5.7.1 安装许可只说明可以安装。事件 16 未注明归属，不能替本机确认结果。
+    text += check.installationNotice ? QStringLiteral("本局收到安装成功通知，归属未知。")
+                                     : QStringLiteral("本局未收到安装成功通知。");
+    return text + QStringLiteral("本机安装结果待确认。");
+}
+
 } // namespace rm27::presentation

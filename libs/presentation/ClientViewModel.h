@@ -196,8 +196,10 @@ public:
         return heavyBalance_;
     }
 
+    // 上报余时和本地估时分别展示，类型 6 单列在兑换报价旁。
     QString exchangeBuffText() const;
     QString heavyBuffText() const;
+    // 同时展示许可、测速和本局通知。缺少有效重装身份时返回空串。
     QString launcherCondition() const;
     QString freeRespawnText() const
     {
