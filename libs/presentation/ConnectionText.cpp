@@ -1,0 +1,188 @@
+#include "ClientViewModel.h"
+
+#include "DisplayText.h"
+#include "domain/VideoAccess.h"
+
+#include <utility>
+
+namespace rm27::presentation {
+
+QString ClientViewModel::modeText() const
+{
+    if (!mode_) {
+        return QStringLiteral("未确定（配置错误）");
+    }
+    switch (*mode_) {
+    case domain::RunMode::Official: return QStringLiteral("官方接入 · 设备未验证");
+    case domain::RunMode::Simulation: return QStringLiteral("外部模拟器 · MQTT");
+    case domain::RunMode::Preview: return QStringLiteral("内置心跳预览");
+    }
+    return QStringLiteral("未知模式");
+}
+
+QString ClientViewModel::connectionText() const
+{
+    switch (session_.connectionState()) {
+    case domain::ConnectionState::Disconnected: return QStringLiteral("已停止");
+    case domain::ConnectionState::Connecting: return QStringLiteral("连接中");
+    case domain::ConnectionState::Subscribing: return QStringLiteral("Broker 已连接 · 正在订阅");
+    case domain::ConnectionState::Connected:
+        return preview() ? QStringLiteral("预览运行中") : QStringLiteral("订阅就绪");
+    case domain::ConnectionState::RetryWaiting: return QStringLiteral("等待重连");
+    case domain::ConnectionState::Unavailable: return QStringLiteral("连接不可用");
+    }
+    return QStringLiteral("未知状态");
+}
+
+QString ClientViewModel::connectionDetail() const
+{
+    return session_.connectionDetail();
+}
+
+bool ClientViewModel::active() const
+{
+    return session_.active();
+}
+
+bool ClientViewModel::canStart() const
+{
+    return mode_.has_value() && !active();
+}
+
+bool ClientViewModel::hasSnapshot() const
+{
+    return session_.hasSnapshot();
+}
+
+bool ClientViewModel::preview() const
+{
+    return mode_ == domain::RunMode::Preview;
+}
+
+QString ClientViewModel::sourceText() const
+{
+    return mode_ ? session_.sourceDescription() : QStringLiteral("连接配置未加载");
+}
+
+QString ClientViewModel::seatText() const
+{
+    if (!mode_ || preview()) {
+        return {};
+    }
+    if (heavySeat()) {
+        return QStringLiteral("本地席位 · 重装（只读）");
+    }
+    if (commanderSeat()) {
+        return QStringLiteral("本地席位 · 指挥（只读）");
+    }
+    return infantrySeat() ? QStringLiteral("本地席位 · 步兵（只读）")
+                          : QStringLiteral("本地席位 · 未指定（只读）");
+}
+
+bool ClientViewModel::heavySeat() const
+{
+    return mode_.has_value() && !preview() && session_.seat() == domain::OperatorSeat::Heavy;
+}
+
+bool ClientViewModel::commanderSeat() const
+{
+    return mode_.has_value() && !preview() && session_.seat() == domain::OperatorSeat::Commander;
+}
+
+bool ClientViewModel::videoReception() const
+{
+    return domain::receivesVideo(session_.seat(), mode_, simulationPreview_);
+}
+
+bool ClientViewModel::infantrySeat() const
+{
+    return mode_.has_value() && !preview() && session_.seat() == domain::OperatorSeat::Infantry;
+}
+
+QVariantList ClientViewModel::receiverChoices() const
+{
+    QVariantList choices;
+    for (const int id : domain::mqttRobotIds) {
+        const auto identity = domain::identifyRobot(id).value();
+        const QString team = identity.team == domain::Team::Red ? QStringLiteral("红方") : QStringLiteral("蓝方");
+        const QString label = QStringLiteral("%1 · ID %2 · %3").arg(team).arg(id).arg(roleName(identity.role));
+        choices.append(QVariantMap{{"id", id}, {"label", label}});
+    }
+    return choices;
+}
+
+void ClientViewModel::setPersonalConfigEditor(QString path, std::function<QString(int)> save)
+{
+    personalConfigPath_ = std::move(path);
+    saveConfig_ = std::move(save);
+    emit personalConfigPathChanged();
+}
+
+void ClientViewModel::saveInfantryConfig(int robotId)
+{
+    if (heavySeat()) {
+        configFeedback_ = QStringLiteral("不能用步兵接收设置覆盖重装席位配置。");
+    } else if (commanderSeat()) {
+        configFeedback_ = QStringLiteral("不能用步兵接收设置覆盖指挥席位配置。");
+    } else if (active()) {
+        configFeedback_ = QStringLiteral("请先停止数据源，再保存接收配置。");
+    } else if (!saveConfig_) {
+        configFeedback_ = QStringLiteral("请通过 --config 打开个人接收配置。");
+    } else {
+        // 回调负责写个人文件并在成功后更新停机身份，保存失败仍提示当前有效编号。
+        const auto error = saveConfig_(robotId);
+        configFeedback_ = error.isEmpty()
+            ? QStringLiteral("已保存步兵只读配置。下次连接使用 clientID %1。").arg(robotId)
+            : QStringLiteral("保存失败，仍使用 clientID %1。\n%2").arg(configuredRobotId()).arg(error);
+    }
+    emit configFeedbackChanged();
+}
+
+QString ClientViewModel::actionFeedback() const
+{
+    return session_.actionFeedback();
+}
+
+QString ClientViewModel::diagnosticText() const
+{
+    return session_.diagnostic();
+}
+
+QString ClientViewModel::sequenceText() const
+{
+    return hasSnapshot() ? QString::number(session_.snapshot().sequence) : missing;
+}
+
+QString ClientViewModel::elapsedText() const
+{
+    return hasSnapshot() ? QStringLiteral("%1 s").arg(session_.snapshot().elapsedSeconds) : missing;
+}
+
+QString ClientViewModel::startupError() const
+{
+    return startupError_;
+}
+
+QString ClientViewModel::logPath() const
+{
+    return logPath_;
+}
+
+void ClientViewModel::start()
+{
+    if (canStart()) {
+        session_.start();
+    }
+}
+
+void ClientViewModel::stop()
+{
+    session_.stop();
+}
+
+void ClientViewModel::requestBusinessAction()
+{
+    session_.requestBusinessAction();
+}
+
+} // namespace rm27::presentation

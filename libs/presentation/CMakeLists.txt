@@ -1,6 +1,8 @@
 add_library(rm27_presentation STATIC
     ClientViewModel.cpp
     ClientViewModel.h
+    DisplayText.cpp
+    ConnectionText.cpp
     VideoSelfCheck.cpp
     ReceiveCheck.h
     VideoStatusText.cpp

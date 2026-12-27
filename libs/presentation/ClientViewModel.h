@@ -140,6 +140,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString selfCheckSummary READ selfCheckSummary NOTIFY selfCheckChanged)
 
 public:
+    // 在 UI 线程使用。session 须比本对象存活更久，mode 缺失时只显示配置错误。
     ClientViewModel(application::ClientSession &session,
                     std::optional<domain::RunMode> mode,
                     QString startupError, QString logPath, QObject *parent = nullptr,
@@ -195,10 +196,24 @@ public:
     QString remoteAmmoText() const { return remoteAmmoText_; }
     QString remoteHealText() const { return remoteHealText_; }
     Q_INVOKABLE QString checkAmmoExchange(int calibre, const QString &rounds) const;
-    int configuredRobotId() const { return session_.robotId(); }
+    // 当前连接配置的 MQTT 编号，和静态报文中收到的编号分开显示。
+    int configuredRobotId() const
+    {
+        return session_.robotId();
+    }
+
     QVariantList receiverChoices() const;
-    QString personalConfigPath() const { return personalConfigPath_; }
-    QString configFeedback() const { return configFeedback_; }
+    QString personalConfigPath() const
+    {
+        return personalConfigPath_;
+    }
+
+    QString configFeedback() const
+    {
+        return configFeedback_;
+    }
+
+    // UI 线程持有保存回调。传入机器人编号，返回空串表示成功，否则返回失败说明。
     void setPersonalConfigEditor(QString path, std::function<QString(int)> save);
     QString actionFeedback() const;
     QString diagnosticText() const;
@@ -318,6 +333,7 @@ public:
     Q_INVOKABLE void start();
     Q_INVOKABLE void stop();
     Q_INVOKABLE void requestBusinessAction();
+    // 只在停止后保存步兵接收配置，结果由 configFeedbackChanged 通知。
     Q_INVOKABLE void saveInfantryConfig(int robotId);
     Q_INVOKABLE void saveDiagnosticSnapshot();
 
