@@ -10,7 +10,7 @@ import time
 from datetime import datetime
 from uuid import uuid4
 
-from . import respawn_tool, robot_readings, simulation_frame, simulation_tick
+from . import match_result, respawn_tool, robot_readings, simulation_frame, simulation_tick
 from ..protocol.sentry_ctrl import checked_sentry_ctrl_command_id, encode_sentry_ctrl_result
 from .commander_samples import CommanderSamples
 from .dart_status_sample import checked_dart_status_sample
@@ -516,7 +516,7 @@ class StateManager:
         }
         try:
             return labels.get(int(winner), "未知")
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             return "未知"
 
     @staticmethod
@@ -1559,21 +1559,21 @@ class StateManager:
             self.log("Referee", f"Set CustomByteBlock: {len(normalized)} bytes")
         return normalized
 
-    def pause_match(self):
-        with self.lock:
-            self.game_status["is_paused"] = True
-            self.log("Referee", "比赛暂停")
+    def pause_match(self) -> None:
+        self._set_paused(True)
 
-    def resume_match(self):
-        with self.lock:
-            self.game_status["is_paused"] = False
-            self.log("Referee", "比赛恢复")
+    def resume_match(self) -> None:
+        self._set_paused(False)
 
-    def end_match(self):
+    def _set_paused(self, paused: bool) -> None:
         with self.lock:
-            self.game_status["current_stage"] = 5  # 结算阶段
-            self.game_status["stage_countdown_sec"] = 0
-            self.game_status["stage_elapsed_sec"] = 0
+            self.game_status["is_paused"] = paused
+            self.log("Referee", "比赛暂停" if paused else "比赛恢复")
+
+    def end_match(self) -> None:
+        """旧工具结束当前演示，胜者按旧结果队列的比较顺序产生。"""
+        with self.lock:
+            self._enter_stage_locked(self.SETTLEMENT_STAGE)
             self.game_status["is_paused"] = False
             self._sync_rune_clock_locked()
             self.pending_game_result_reason = "裁判手动结束比赛"
@@ -3153,82 +3153,29 @@ class StateManager:
             "currentRobotId": int(self.current_robot_id),
         }
 
-    def _determine_winner(self):
-        """返回 0 平局 / 1 红方 / 2 蓝方，遵循官方判定优先级"""
-        gs = self.game_status
-        gu = self.global_unit_status
-
-        # --- 基地血量优先 ---
-        red_base = int(gu.get("red_base_health", gu.get("base_health", 0)))
-        blue_base = int(gu.get("blue_base_health", gu.get("base_health", 0)))
-        if red_base != blue_base:
-            return 1 if red_base > blue_base else 2
-
-        # --- 前哨站判定 ---
-        red_outpost_hp = int(gu.get("red_outpost_health", gu.get("outpost_health", 0)))
-        blue_outpost_hp = int(gu.get("blue_outpost_health", gu.get("outpost_health", 0)))
-        red_outpost_dead = bool(gu.get("red_outpost_destroyed", red_outpost_hp <= 0))
-        blue_outpost_dead = bool(gu.get("blue_outpost_destroyed", blue_outpost_hp <= 0))
-
-        # 规则2：双方前哨未被击毁，比较前哨剩余血量
-        if not red_outpost_dead and not blue_outpost_dead and red_outpost_hp != blue_outpost_hp:
-            return 1 if red_outpost_hp > blue_outpost_hp else 2
-
-        # 规则3：仅一方前哨被击毁
-        if red_outpost_dead != blue_outpost_dead:
-            return 2 if red_outpost_dead else 1
-
-        # --- 总伤害判定 ---
-        total_dmg_red = int(gu.get("total_damage_red", 0))
-        total_dmg_blue = int(gu.get("total_damage_blue", 0))
-        if total_dmg_red != total_dmg_blue:
-            return 1 if total_dmg_red > total_dmg_blue else 2
-
-        # --- 全队总剩余血量 ---
-        robot_hp = list(gu.get("robot_health", []))
-        if len(robot_hp) >= 6:
-            red_hp_sum = sum(robot_hp[:3])
-            blue_hp_sum = sum(robot_hp[3:6])
-        else:
-            half = len(robot_hp) // 2
-            red_hp_sum = sum(robot_hp[:half])
-            blue_hp_sum = sum(robot_hp[half:])
-        if red_hp_sum != blue_hp_sum:
-            return 1 if red_hp_sum > blue_hp_sum else 2
-
-        # --- 平局 ---
-        return 0
-
-    def _enqueue_game_result(self):
-        if self._game_result_enqueued:
-            return
-        winner = self._determine_winner()
-        if winner == 1:
-            self.game_status["red_score"] = self._clamp(
-                self.game_status.get("red_score", 0) + 1,
-                self.SCORE_MIN,
-                self.SCORE_MAX,
-            )
-        elif winner == 2:
-            self.game_status["blue_score"] = self._clamp(
-                self.game_status.get("blue_score", 0) + 1,
-                self.SCORE_MIN,
-                self.SCORE_MAX,
-            )
-
-        self.game_result_queue.append({
-            "type": "game_result",
-            "winner": winner,
+    def _record_game_result_locked(self, winner: int) -> dict:
+        field = match_result.SCORE_FIELDS.get(winner)
+        if field is not None:
+            score = self.game_status.get(field, 0) + 1
+            self.game_status[field] = self._clamp(score, self.SCORE_MIN, self.SCORE_MAX)
+        scores = {
             "red_score": int(self.game_status.get("red_score", 0)),
             "blue_score": int(self.game_status.get("blue_score", 0)),
-        })
+        }
+        self.game_result_queue.append({"type": "game_result", "winner": winner, **scores})
+        return scores
+
+    def _enqueue_game_result(self) -> None:
+        if self._game_result_enqueued:
+            return
+        winner = match_result.console_winner(self.global_unit_status)
+        scores = self._record_game_result_locked(winner)
         self.last_game_result = {
-            "winner": int(winner),
+            "winner": winner,
             "winner_label": self._winner_label(winner),
             "reason": str(self.pending_game_result_reason or "结算完成"),
             "end_reason": int(self.pending_game_result_end_reason),
-            "red_score": int(self.game_status.get("red_score", 0)),
-            "blue_score": int(self.game_status.get("blue_score", 0)),
+            **scores,
         }
         self.log("Referee", f"0x0002 enqueue game_result: winner={winner}, queue_size={len(self.game_result_queue)}")
         self._game_result_enqueued = True
