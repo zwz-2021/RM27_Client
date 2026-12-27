@@ -40,7 +40,7 @@ QString checkDownlinkFields(const QByteArray &payload, FieldRange fields)
     if constexpr (std::is_same_v<Wire, wire::RobotDynamicStatus>) {
         // 动态状态包含保留字段，编号不连续，单独指定前面的已核对字段。
         return detail::validateWireFields(payload, *Wire::descriptor(), fields.first, fields.last,
-            {Wire::kCurrentHealthFieldNumber, Wire::kLastProjectileFireRateFieldNumber});
+            {Wire::kCurrentHealthFieldNumber, Wire::kCurrentHeatFieldNumber, Wire::kLastProjectileFireRateFieldNumber});
     }
     return detail::validateWireFields(payload, *Wire::descriptor(), fields.first, fields.last);
 }
@@ -105,25 +105,30 @@ const Downlink *findDownlink(const QString &topic)
     static const std::array entries{
         downlink<GameStatus>(5, {FieldCheck::AfterParse,
             GameStatus::kCurrentRoundFieldNumber, GameStatus::kEndReasonFieldNumber}),
-        downlink<GlobalUnitStatus>(1, {FieldCheck::BeforeParse,
-            GlobalUnitStatus::kBaseHealthFieldNumber, GlobalUnitStatus::kRobotBulletsFieldNumber}),
+        downlink<GlobalUnitStatus>(1, {FieldCheck::AfterParse,
+            GlobalUnitStatus::kBaseHealthFieldNumber, GlobalUnitStatus::kTotalCPEnemyFieldNumber}),
         downlink<GlobalLogisticsStatus>(1, {FieldCheck::AfterParse,
             GlobalLogisticsStatus::kRemainingEconomyFieldNumber, GlobalLogisticsStatus::kEncryptionLevelFieldNumber}),
         downlink<RobotStaticStatus>(1, {FieldCheck::AfterParse,
             RobotStaticStatus::kConnectionStateFieldNumber, RobotStaticStatus::kMaxChassisEnergyFieldNumber}),
         downlink<RobotDynamicStatus>(10, {FieldCheck::AfterParse,
             RobotDynamicStatus::kCurrentBufferEnergyFieldNumber, RobotDynamicStatus::kCanRemoteAmmoFieldNumber}),
-        downlink<RobotModuleStatus>(1),
-        downlink<RobotInjuryStat>(1),
-        downlink<RobotRespawnStatus>(1),
-        downlink<GlobalSpecialMechanism>(1),
+        // 生成解析器会把越界整数截窄，也可能用后值覆盖错码。业务判断前逐次核对线上值。
+        downlink<RobotModuleStatus>(1, {FieldCheck::AfterParse,
+            RobotModuleStatus::kPowerManagerFieldNumber, RobotModuleStatus::kModular42MmFieldNumber}),
+        downlink<RobotInjuryStat>(1, {FieldCheck::AfterParse,
+            RobotInjuryStat::kTotalDamageFieldNumber, RobotInjuryStat::kKillerIdFieldNumber}),
+        downlink<RobotRespawnStatus>(1, {FieldCheck::AfterParse,
+            RobotRespawnStatus::kIsPendingRespawnFieldNumber, RobotRespawnStatus::kCanPayForRespawnFieldNumber}),
+        downlink<GlobalSpecialMechanism>(1, {FieldCheck::AfterParse,
+            GlobalSpecialMechanism::kMechanismIdFieldNumber, GlobalSpecialMechanism::kMechanismTimeSecFieldNumber}),
         downlink<Event>(0),
-        downlink<RobotPosition>(1, {FieldCheck::BeforeParse,
+        downlink<RobotPosition>(1, {FieldCheck::AfterParse,
             RobotPosition::kXFieldNumber, RobotPosition::kRobotIdFieldNumber}),
         // 增益获得时立即触发，持续期间按 1 Hz 更新。
-        downlink<Buff>(1, {FieldCheck::BeforeParse,
+        downlink<Buff>(1, {FieldCheck::AfterParse,
             Buff::kRobotIdFieldNumber, Buff::kBuffLeftTimeFieldNumber}),
-        downlink<PenaltyInfo>(0, {FieldCheck::BeforeParse,
+        downlink<PenaltyInfo>(0, {FieldCheck::AfterParse,
             PenaltyInfo::kPenaltyTypeFieldNumber, PenaltyInfo::kTotalPenaltyNumFieldNumber}),
         downlink<RobotPathPlanInfo>(0, {FieldCheck::BeforeParse,
             RobotPathPlanInfo::kIntentionFieldNumber, RobotPathPlanInfo::kSenderIdFieldNumber}),
@@ -167,7 +172,7 @@ DecodeResult decode(const QString &topic, const QByteArray &payload)
 {
     const auto *entry = findDownlink(topic);
     if (!entry) {
-        return {std::nullopt, QStringLiteral("本批尚不支持该 topic：%1").arg(topic)};
+        return {std::nullopt, QStringLiteral("不支持的下行主题：%1").arg(topic)};
     }
     if (payload.size() > detail::maxLocalPayloadBytes) {
         return {std::nullopt, QStringLiteral("负载超过本地 1 MiB 防护上限。")};

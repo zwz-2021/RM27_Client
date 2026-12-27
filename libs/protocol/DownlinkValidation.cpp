@@ -23,7 +23,7 @@ QString checkValue(const domain::GlobalUnitData &value)
         return QStringLiteral("robot_health 必须为空或为协议规定的 %1 项。").arg(domain::healthSlots.size());
     }
     if (!value.robot_bullets.empty() && value.robot_bullets.size() != domain::bulletSlots.size()) {
-        return QStringLiteral("robot_bullets 必须为空或为 P-002 规定的己方四项。");
+        return QStringLiteral("robot_bullets 必须为空或为 P-002 指定的己方 %1 项。").arg(domain::bulletSlots.size());
     }
     return {};
 }
@@ -46,7 +46,7 @@ QString checkValue(const domain::PenaltyInfo &value)
     constexpr std::uint32_t firstPenaltyType = 1;
     constexpr std::uint32_t lastPenaltyType = 6;
     if (!value.penalty_type || *value.penalty_type < firstPenaltyType || *value.penalty_type > lastPenaltyType) {
-        return QStringLiteral("PenaltyInfo 判罚类型须为 1 至 6。");
+        return QStringLiteral("penalty_type 应为 1 至 6 的判罚类型。");
     }
     return {};
 }
@@ -71,7 +71,7 @@ QString checkValue(const domain::RobotDynamicData &value)
 QString checkValue(const domain::RobotPosition &value)
 {
     // 有限但超出场地的坐标仍是有效原值，能否落图另行判断。
-    return value.hasFiniteValues() ? QString{} : QStringLiteral("RobotPosition 坐标和朝向须为有限数值。");
+    return value.hasFiniteValues() ? QString{} : QStringLiteral("RobotPosition 的坐标和朝向必须是有限数值。");
 }
 
 QString checkValue(const domain::MapClickInfo &value)
