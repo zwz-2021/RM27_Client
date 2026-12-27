@@ -124,6 +124,7 @@ private:
     quint64 dynamicLifeGeneration_ = 0;
     domain::BasicState basicState_;
     std::optional<std::uint32_t> lastKnownRound_;
+    bool inControlCountdown_ = false;
     bool observedDead_ = false;
     bool identityRejected_ = false;
     std::optional<std::uint32_t> rejectedRobotId_;

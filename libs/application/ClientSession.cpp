@@ -199,6 +199,7 @@ quint64 ClientSession::clearSessionData()
     snapshot_ = {};
     basicState_ = {};
     lastKnownRound_.reset();
+    inControlCountdown_ = false;
     observedDead_ = false;
     identityRejected_ = false;
     rejectedRobotId_.reset();
@@ -675,6 +676,15 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
                     observedDead_ = false;
                 }
                 lastKnownRound_ = data.current_round;
+            }
+            // Rule §6.5. Invalidate trial inputs on both edges of the control
+            // restriction. Neither a partial report nor an unknown stage ends it.
+            if (roundChanged) inControlCountdown_ = false;
+            if (data.current_stage && *data.current_stage <= 5) {
+                const bool countdown = *data.current_stage == 3;
+                if (!roundChanged && countdown != inControlCountdown_
+                    && domain::isOperatorSeat(seat_, robotId_)) ++draftGeneration_;
+                inControlCountdown_ = countdown;
             }
             save(basicState_.game);
             heavyControlInput_.revalidate();
