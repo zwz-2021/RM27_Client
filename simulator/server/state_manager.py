@@ -1,43 +1,35 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # SPDX-License-Identifier: MIT
-"""
-比赛状态管理器
+# Copyright (c) 2025 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
+"""RM27 模拟器共享状态。原 RM26 状态管理器由复旦大学星云 EGA 机器人战队提供。"""
 
-@file state_manager.py
-@brief 管理比赛全局状态，包括阶段、比分、血量等
-@author Fudan EGA Team
-@date 2025-12-07
-@copyright Copyright (c) 2025 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
-
-功能说明:
-    - 管理比赛阶段（准备/比赛/结算）
-    - 管理红蓝方比分和机器人血量
-    - 提供状态读写的线程安全访问
-"""
-
-import time
-import threading
 import math
 import re
 import struct
+import threading
+import time
 from datetime import datetime
 from uuid import uuid4
-from .performance_sync import INFANTRY_IDS, checked_performance_sample
+
+from . import simulation_frame, simulation_tick
 from ..protocol.sentry_ctrl import checked_sentry_ctrl_command_id, encode_sentry_ctrl_result
 from .commander_samples import CommanderSamples
 from .dart_status_sample import checked_dart_status_sample
+from .performance_sync import INFANTRY_IDS, checked_performance_sample
+from .rune_result import rune_metrics
+from .rune_scenario import RuneScenario
 from .seat_samples import SeatSamples
 from .sentry_status_sample import checked_sentry_status_sample
 from .tech_core_motion_state_sample import HEAVY_IDS, checked_tech_core_motion_state_sample
-from .rune_scenario import RuneScenario
-from . import simulation_frame, simulation_tick
-from .rune_result import rune_metrics
+
 
 _NOT_PROVIDED = object()
 
 
 class StateManager:
+    """按局次和机器人保存读数。公开读写入口自行加锁，带 locked 的方法仅供持锁或初始化时调用。"""
+
     # 重装收到自身位置，指挥席 P-007 收到同方哨兵位置。
     SEAT_POSITION_OWNERS = {1: 1, 101: 101, 6: 7, 106: 107}
     GAME_SECONDS_MIN = -2147483648
@@ -94,8 +86,19 @@ class StateManager:
         self._worker = None
         self._stop_event = threading.Event()
 
-        # 按协议消息分组维护后端状态；红蓝方数据仍保留在服务端，
-        # 发送 MQTT/UDP 时再根据客户端视角转换成己方/敌方字段。
+        self.logs = []
+        self.robot_ids = list(self.BASIC_ROBOT_IDS)
+        self.current_robot_id = self.robot_ids[0]
+        self._init_match_state()
+        self._init_role_samples()
+        self._init_robot_readings()
+        self._init_referee_queues()
+        self._init_demo_state()
+        self._init_console_state()
+        self.log("System", "Server Initialized")
+
+    def _init_match_state(self) -> None:
+        # 内部按红蓝保存，在报文边界再转换成己方和敌方。
         self.game_status = self._create_game_status_state()
         self.global_logistics_status = self._create_global_logistics_status_state()
         self.global_unit_status = self._create_global_unit_status_state()
@@ -103,13 +106,12 @@ class StateManager:
         self._base_notice_due = {}
         self.pending_outpost_stops = {}
 
+    def _init_role_samples(self) -> None:
         self._reset_rune_states()
         self._reset_request_context_locked()
         self._reset_performance_samples_locked()
         self._reset_seat_samples_locked()
-
         self.air_support = self._new_air_support()
-
         self.tech_core_motion_state = {
             "maximum_difficulty_level": 1,
             "basic_state": 1,
@@ -124,8 +126,6 @@ class StateManager:
 
         self.deploy_mode_status_by_team = self._create_deploy_mode_status_by_team()
         self.deploy_mode_status = 0
-        self.current_robot_id = 1
-        # Fortress IDs and signed progress use the receiving team's viewpoint.
         self.mechanism_samples_by_team = {}
         self.mechanism_publishing = True
         self.mechanism_form_generation = 0
@@ -134,10 +134,6 @@ class StateManager:
             "chassis": 1,
             "sentry_control": 0,
         }
-        self.robot_static_status = self._create_robot_static_status_state()
-        self.robot_dynamic_status = self._create_robot_dynamic_status_state()
-        self.robot_module_status = self._create_robot_module_status_state()
-        self.robot_module_publishing = True
         self.sentry_status_sync = {
             "posture_id": 0,
             "is_weakened": False,
@@ -162,21 +158,55 @@ class StateManager:
         self.pending_game_result_reason = ""
         self.pending_game_result_end_reason = 255
 
-        self.event_queue = []        # 0x0101 EVENT_DATA 专用队列
-        self.warning_queue = []      # 0x0104 REFEREE_WARNING 专用队列
-        self.game_result_queue = []  # 0x0002 GAME_RESULT 专用队列
-        self._game_result_enqueued = False
-        self.kicked_all = False # 踢出全员标记（用于裁判系统“踢出所有”）
-        self.penalty_counts = {} # 判罚计数字典: key=(level, offending_robot_id), value=次数
+    def _init_robot_readings(self) -> None:
+        self.robot_static_by_id = {}
+        self.robot_dynamic_by_id = {}
+        self._restore_robot_readings_locked()
+        self.robot_module_by_id = {
+            robot_id: self._create_robot_module_status_state() for robot_id in self.robot_ids
+        }
+        self.robot_module_publishing = True
+        self.robot_static_status = self.robot_static_by_id[self.current_robot_id]
+        self.robot_dynamic_status = self.robot_dynamic_by_id[self.current_robot_id]
+        self.robot_module_status = self.robot_module_by_id[self.current_robot_id]
 
-        # 机器人位置 (x, y, 角度) - 归一化 0.0 到 1.0 还是米?
-        # 协议使用米。地图通常为 28m x 15m。
-        self.positions = [
-            {"x": 2.0 + (index % 6) * 2.0, "y": 2.0 if rid < 100 else 10.0,
-             "angle": 0.0 if rid < 100 else 180.0}
-            for index, rid in enumerate(self.BASIC_ROBOT_IDS)
+        # 样本表里没有编号表示未提供，显式保存的空字典仍表示一条空报文。
+        self.robot_respawn_statuses = {}
+        self.robot_respawn_publishing = True
+        self.robot_injury_stats = {}
+        self.robot_injury_publishing = True
+        self.dead_fixture_robots = set()
+        self.life_form_generation = 0
+        self._default_respawn_gold_cost = 100
+        self.respawn_info = {robot_id: self._new_respawn_info() for robot_id in self.robot_ids}
+        self._last_respawn_tick = time.time()
+
+    def _restore_robot_readings_locked(self) -> None:
+        # 逐个编号生成独立字典，换局时无须临时切换当前席位。
+        for robot_id in self.robot_ids:
+            self.robot_static_by_id[robot_id] = self._create_robot_static_status_state(robot_id)
+            self.robot_dynamic_by_id[robot_id] = self._create_robot_dynamic_status_state(robot_id)
+
+    def _init_referee_queues(self) -> None:
+        self.event_queue = []  # 0x0101
+        self.warning_queue = []  # 0x0104
+        self.game_result_queue = []  # 0x0002
+        self._game_result_enqueued = False
+        self.kicked_all = False
+        self._reset_penalties_locked()
+
+    def _init_demo_state(self) -> None:
+        # 固定场地坐标以米计，未随选席旋转。两个阵营各自从第一个槽位开始。
+        slots_per_team = len(self.robot_ids) // len(self.TEAM_NAMES)
+        self._initial_positions = [
+            {
+                "x": 2.0 + (index % slots_per_team) * 2.0,
+                "y": 2.0 if robot_id < 100 else 10.0,
+                "angle": 0.0 if robot_id < 100 else 180.0,
+            }
+            for index, robot_id in enumerate(self.robot_ids)
         ]
-        self._initial_positions = [dict(position) for position in self.positions]
+        self.positions = [dict(position) for position in self._initial_positions]
         self._match_simulation_clock_active = False
         self.match_simulation_status = {
             "state": "idle",
@@ -196,48 +226,8 @@ class StateManager:
             "recent_events": [],
         }
 
-        self.logs = []
-
-        # --- 复活相关 ---
-        # 机器人 ID 顺序与 robot_health 列表索引保持一致
-        self.robot_ids = list(self.BASIC_ROBOT_IDS)
-        self.robot_static_by_id = {}
-        self.robot_dynamic_by_id = {}
-        self.robot_module_by_id = {}
-        for rid in self.robot_ids:
-            self.current_robot_id = rid
-            self.robot_static_by_id[rid] = self._create_robot_static_status_state()
-            self.robot_dynamic_by_id[rid] = self._create_robot_dynamic_status_state()
-            self.robot_module_by_id[rid] = self._create_robot_module_status_state()
-        self.current_robot_id = 1
-        self.robot_static_status = self.robot_static_by_id[1]
-        self.robot_dynamic_status = self.robot_dynamic_by_id[1]
-        self.robot_module_status = self.robot_module_by_id[1]
-
-        # Absent robot = no fixture yet. An explicitly saved {} is an empty packet.
-        self.robot_respawn_statuses = {}
-        self.robot_respawn_publishing = True
-        self.robot_injury_stats = {}
-        self.robot_injury_publishing = True
-        self.dead_fixture_robots = set()
-        self.life_form_generation = 0  # Local console draft guard, never sent on MQTT.
-
-        # 黄牌统计状态
-        self.last_yellow_ts = {rid: 0.0 for rid in self.robot_ids}
-        self.yellow_streak = {rid: 0 for rid in self.robot_ids}
-        self.yellow_count = {rid: 0 for rid in self.robot_ids}
-        self.double_yellow_count = 0
-
-        # 复活信息以 robot_id 为键保存
-        self._default_respawn_gold_cost = 100
-        self.respawn_info = {robot_id: self._new_respawn_info() for robot_id in self.robot_ids}
-        self._last_respawn_tick = time.time()
-
-        # --- 飞镖相关 ---
-        self.dart_status_by_team = {
-            "red": self._create_dart_status(),
-            "blue": self._create_dart_status(),
-        }
+    def _init_console_state(self) -> None:
+        self.dart_status_by_team = {team: self._create_dart_status() for team in self.TEAM_NAMES}
         self.active_dart_team = "red"
         self.dart_status = dict(self.dart_status_by_team[self.active_dart_team])
         self.last_buff_status = self._create_buff_status_state()
@@ -245,17 +235,15 @@ class StateManager:
         self.custom_byte_block_form = self._create_custom_byte_block_form_state()
         self.custom_byte_block_hex = ""
 
-        self.log("System", "Server Initialized")
-
-    @staticmethod
-    def _create_game_status_state():
+    @classmethod
+    def _create_game_status_state(cls):
         return {
             "current_round": 1,
             "total_rounds": 3,
             "red_score": 0,
             "blue_score": 0,
-            "current_stage": 0, # 0: 未开始
-            "stage_countdown_sec": 300,
+            "current_stage": 0,
+            "stage_countdown_sec": cls._stage_default_countdown(0),
             "stage_elapsed_sec": 0,
             "is_paused": False,
             "game_result": 255,
@@ -338,60 +326,57 @@ class StateManager:
     def _opening_hp(cls, robot_id):
         return cls.OPENING_MAX_HEALTH.get(robot_id % 100, cls._default_robot_max_hp)
 
-    def _create_robot_static_status_state(self):
+    def _create_robot_static_status_state(self, robot_id=None) -> dict:
+        selected = int(self.current_robot_id or 1) if robot_id is None else robot_id
+        role = selected % 100  # 静态类型遵循 P-003，蓝方去掉百位偏移。
         state = {
             "connection_state": 1,
             "field_state": 0,
             "alive_state": 1,
-            "robot_id": int(self.current_robot_id or 1),
-            # P-003 user-designated RM26 simulator convention, renamed by RM27 IDs.
-            "robot_type": int(self.current_robot_id or 1) % 100,
+            "robot_id": selected,
+            "robot_type": role,
             "performance_system_shooter": 1,
             "performance_system_chassis": 1,
             "level": 1,
         }
-        # §2.2.10 gives no opening max_chassis_energy for any role.
-        if state["robot_type"] in self.OPENING_MAX_HEALTH:
-            state["max_health"] = self.OPENING_MAX_HEALTH[state["robot_type"]]
-        if state["robot_type"] in self.OPENING_HEAT:
-            state["max_heat"], state["heat_cooldown_rate"] = self.OPENING_HEAT[state["robot_type"]]
-        if state["robot_type"] in self.OPENING_MAX_POWER:
-            state["max_power"] = self.OPENING_MAX_POWER[state["robot_type"]]
-        if state["robot_type"] in self.OPENING_BUFFER_ENERGY:
-            state["max_buffer_energy"] = self.OPENING_BUFFER_ENERGY[state["robot_type"]]
+        # §2.2.10 未给出底盘能量上限的开局值，未定义的上限一律省略。
+        if role in self.OPENING_MAX_HEALTH:
+            state["max_health"] = self.OPENING_MAX_HEALTH[role]
+        if role in self.OPENING_HEAT:
+            state["max_heat"], state["heat_cooldown_rate"] = self.OPENING_HEAT[role]
+        if role in self.OPENING_MAX_POWER:
+            state["max_power"] = self.OPENING_MAX_POWER[role]
+        if role in self.OPENING_BUFFER_ENERGY:
+            state["max_buffer_energy"] = self.OPENING_BUFFER_ENERGY[role]
         return state
 
-    def _create_robot_dynamic_status_state(self):
+    def _create_robot_dynamic_status_state(self, robot_id=None) -> dict:
+        selected = self.current_robot_id if robot_id is None else robot_id
+        role = selected % 100
         state = {
             "current_heat": 0.0,
             "last_projectile_fire_rate": 0.0,
             "reserved": 0,
-            # Rules table 2-1 defines the opening flag, not an initial countdown.
+            # 规则表 2-1 给出开局脱战标志，未给出倒计时。两个许可样本相互独立。
             "is_out_of_combat": True,
-            # The two permissions are independent simulator fixtures.
             "can_remote_heal": True,
             "can_remote_ammo": True,
         }
-        # Only ground robots have a defined opening value (rules §5.1.4).
-        role = self.current_robot_id % 100
         if role in self.OPENING_MAX_HEALTH:
-            state["current_health"] = self._opening_hp(self.current_robot_id)
+            state["current_health"] = self._opening_hp(selected)
         if role in self.OPENING_REMAINING_AMMO:
-            # A fresh ground-robot sample starts at zero, independent of its allowance.
             state["total_projectiles_fired"] = 0
             state["remaining_ammo"] = self.OPENING_REMAINING_AMMO[role]
         if role in self.OPENING_BUFFER_ENERGY:
             state["current_buffer_energy"] = self.OPENING_BUFFER_ENERGY[role]
-        # Rules §5.5.1, table 5-15. Only infantry uses experience. The two
-        # opening fixtures are independent once the operator starts editing.
-        if role in (3, 4, 5):
+        # 规则表 5-15。步兵经验和升级所需经验可独立编辑。
+        if selected in INFANTRY_IDS:
             state.update(current_experience=0, experience_for_upgrade=550)
         return state
 
     @classmethod
     def _create_robot_module_status_state(cls):
-        # None means omitted, not an online module. The console supplies
-        # explicit fixtures instead of silently creating "all healthy" data.
+        # None 表示未提供，模拟器不能据此宣布模块在线。
         return dict.fromkeys(cls.MODULE_STATUS_FIELDS)
 
     @staticmethod
@@ -453,7 +438,8 @@ class StateManager:
         }
 
     def _create_global_unit_status_state(self):
-        opening_hp = [self._opening_hp(rid) for rid in self.BASIC_ROBOT_IDS]
+        opening_hp = [self._opening_hp(robot_id) for robot_id in self.robot_ids]
+        count = len(opening_hp)
         return {
             "base_max_health": self.BASE_HP_MAX,
             "base_health": self.BASE_HP_MAX,
@@ -462,7 +448,6 @@ class StateManager:
             "outpost_max_health": self.OUTPOST_HP_MAX,
             "outpost_health": self.OUTPOST_HP_MAX,
             "outpost_status": 1,
-            # --- 分队伍数据 ---
             "red_base_health": self.BASE_HP_MAX,
             "blue_base_health": self.BASE_HP_MAX,
             "red_base_status": 0,
@@ -477,14 +462,14 @@ class StateManager:
             "blue_outpost_destroyed": False,
             "robot_health": opening_hp.copy(),
             "robot_max_hp": opening_hp,
-            "robot_bullets": [0] * 12,
-            "robot_heat": [0.0] * 12,
-            "robot_heat_manual_hold": [True] * 12,
-            "robot_fire_rate": [0.0] * 12,
-            "robot_speed_over_limit": [False] * 12,
-            "robot_power_over_limit": [False] * 12,
-            "robot_level": [1] * 12,
-            "robot_power": [0] * 12,
+            "robot_bullets": [0] * count,
+            "robot_heat": [0.0] * count,
+            "robot_heat_manual_hold": [True] * count,
+            "robot_fire_rate": [0.0] * count,
+            "robot_speed_over_limit": [False] * count,
+            "robot_power_over_limit": [False] * count,
+            "robot_level": [1] * count,
+            "robot_power": [0] * count,
             "total_damage_red": 0,
             "total_damage_blue": 0,
             "total_CP_red": 0,
@@ -965,15 +950,7 @@ class StateManager:
         self.game_status["end_reason"] = 255
 
     def _reset_round_robots_locked(self) -> None:
-        # 初始读数依赖当前编号，遍历后必须恢复操作者原先选中的席位。
-        selected_id = self.current_robot_id
-        try:
-            for robot_id in self.robot_ids:
-                self.current_robot_id = robot_id
-                self.robot_static_by_id[robot_id] = self._create_robot_static_status_state()
-                self.robot_dynamic_by_id[robot_id] = self._create_robot_dynamic_status_state()
-        finally:
-            self.current_robot_id = selected_id
+        self._restore_robot_readings_locked()
         self._sync_basic_robot_locked()
         for info in self.respawn_info.values():
             info.update(self._new_respawn_info())
