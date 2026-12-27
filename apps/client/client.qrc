@@ -24,6 +24,10 @@
     <file alias="components/ReadingValue.qml">qml/components/ReadingValue.qml</file>
     <file alias="components/InfoCard.qml">qml/components/InfoCard.qml</file>
     <file alias="components/SimulationVideoPreview.qml">qml/components/SimulationVideoPreview.qml</file>
+    <file alias="images/field.png">../../simulator/server/static/minimap_bg.png</file>
+    <file alias="pages/FieldPage.qml">qml/pages/FieldPage.qml</file>
+    <file alias="components/FieldToolbar.qml">qml/components/FieldToolbar.qml</file>
+    <file alias="components/FieldSurface.qml">qml/components/FieldSurface.qml</file>
     <file alias="components/SelfCheckPanel.qml">qml/components/SelfCheckPanel.qml</file>
     <file alias="components/VideoDiagnostics.qml">qml/components/VideoDiagnostics.qml</file>
     <file alias="components/SessionControls.qml">qml/components/SessionControls.qml</file>
