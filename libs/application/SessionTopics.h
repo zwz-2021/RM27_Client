@@ -26,6 +26,18 @@ void visitSessionTopics(const ClientSession &session, TopicScope scope, Visitor 
     if (scope == TopicScope::Common) {
         return;
     }
+    if (session.receivesOwnPosition()) {
+        visit(QStringLiteral("RobotPosition"), state.robotPosition.sample);
+    }
+    if (session.receivesPathPlan()) {
+        visit(QStringLiteral("RobotPathPlanInfo"), state.robotPath);
+    }
+    if (session.receivesMapClick()) {
+        visit(QStringLiteral("MapClickInfo"), state.mapClick);
+    }
+    if (session.receivesRadar()) {
+        visit(QStringLiteral("RadarInfoToClient"), state.radar);
+    }
     if (session.receivesRuneStatus()) {
         visit(QStringLiteral("RuneStatusSync"), state.rune);
     }
@@ -41,9 +53,6 @@ void visitSessionTopics(const ClientSession &session, TopicScope scope, Visitor 
     if (domain::isOperatorSeat(session.seat(), session.robotId())) {
         visit(QStringLiteral("PenaltyInfo"), state.penaltyInfo);
         visit(QStringLiteral("CustomByteBlock"), state.customByteBlock);
-    }
-    if (session.receivesOwnPosition()) {
-        visit(QStringLiteral("RobotPosition"), state.robotPosition.sample);
     }
     if (session.receivesSentryPosition()) {
         visit(QStringLiteral("RobotPosition"), state.sentryPosition.sample);

@@ -2,6 +2,7 @@
 
 #include "BasicData.h"
 #include "BasicSample.h"
+#include "PathGeometry.h"
 #include "RobotIdentity.h"
 
 #include <array>
@@ -41,6 +42,12 @@ struct PositionReading {
         *this = {};
         return populated;
     }
+};
+
+// 规划路径仅代表一次上报。几何结果或错误原因必须与本次原始报文配对。
+struct PathReading {
+    RobotPathPlanInfo raw;
+    std::variant<PathGeometry, PathProblem> geometry;
 };
 
 struct BuffReading {

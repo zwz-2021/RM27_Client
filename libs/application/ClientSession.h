@@ -111,6 +111,26 @@ public:
     }
 
     // 这里只判断配置对应的接收范围。数据可用性另看订阅、实收身份和各样本时效。
+    bool receivesOwnPosition() const
+    {
+        return domain::receivesOwnPosition(seat_, robotId_);
+    }
+
+    bool receivesPathPlan() const
+    {
+        return domain::receivesPathPlan(seat_, robotId_);
+    }
+
+    bool receivesMapClick() const
+    {
+        return domain::receivesMapClick(seat_, robotId_);
+    }
+
+    bool receivesRadar() const
+    {
+        return domain::receivesRadar(seat_, robotId_);
+    }
+
     bool receivesTechCoreMotionState() const
     {
         return domain::receivesTechCoreMotionState(seat_, robotId_);
@@ -119,11 +139,6 @@ public:
     bool receivesPerformanceSelection() const
     {
         return domain::receivesPerformanceSelection(seat_, robotId_);
-    }
-
-    bool receivesOwnPosition() const
-    {
-        return domain::receivesOwnPosition(seat_, robotId_);
     }
 
     bool receivesSentryPosition() const
@@ -234,6 +249,9 @@ private:
     bool updateBasicReading(const domain::BasicMessage &message, const Reception &reception);
     void updatePeriodicReading(const domain::BasicMessage &message, const Reception &reception);
     bool acceptDynamic(const domain::RobotDynamicData &report, const Reception &reception);
+    bool acceptRadar(const domain::RadarInfoToClient &report, const Reception &reception);
+    bool acceptMapClick(const domain::MapClickInfo &report, const Reception &reception);
+    bool acceptPath(const domain::RobotPathPlanInfo &report, const Reception &reception);
     bool acceptPosition(const domain::RobotPosition &report, const Reception &reception);
     bool acceptBuff(const domain::Buff &buff, const Reception &reception);
     void acceptByteBlock(const domain::CustomByteBlock &block, const Reception &reception);

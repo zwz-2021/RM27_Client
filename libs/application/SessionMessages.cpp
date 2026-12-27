@@ -3,6 +3,7 @@
 #include "SampleFreshness.h"
 
 #include <cmath>
+#include <utility>
 #include <variant>
 
 namespace rm27::application {
@@ -55,6 +56,12 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
         changed = acceptPosition(*position, reception);
     } else if (const auto *buff = std::get_if<domain::Buff>(&message)) {
         changed = acceptBuff(*buff, reception);
+    } else if (const auto *radar = std::get_if<domain::RadarInfoToClient>(&message)) {
+        changed = acceptRadar(*radar, reception);
+    } else if (const auto *marker = std::get_if<domain::MapClickInfo>(&message)) {
+        changed = acceptMapClick(*marker, reception);
+    } else if (const auto *path = std::get_if<domain::RobotPathPlanInfo>(&message)) {
+        changed = acceptPath(*path, reception);
     } else {
         changed = updateBasicReading(message, reception);
     }
@@ -128,6 +135,62 @@ bool ClientSession::acceptDynamic(const domain::RobotDynamicData &report, const 
     basicState_.robotDynamic = {report, reception.expired(fastSampleMs), reception.receivedAtMs};
     // 保留独立读数，只有当前存活期收到的样本才参与上限对照和资源许可判断。
     dynamicLifeGeneration_ = basicState_.robotStatic.value->activeOnField() ? lifeGeneration_ : 0;
+    return true;
+}
+
+bool ClientSession::acceptRadar(const domain::RadarInfoToClient &report, const Reception &reception)
+{
+    if (!reception.identityReady || !receivesRadar()) {
+        return false;
+    }
+    const auto receiver = basicState_.robotStatic.value->identity();
+    if (!receiver) {
+        return false;
+    }
+
+    auto result = domain::readRadar(report, receiver->team);
+    auto *reading = std::get_if<domain::RadarReading>(&result);
+    if (!reading) {
+        setDiagnostic(QStringLiteral("已丢弃 RadarInfoToClient 坏包，机器人位置必须为 %1 项。")
+                          .arg(domain::RadarInfoToClient::robotCount));
+        return false;
+    }
+    // 触发快照整条替换。所有槽位为零也要清掉上次的位置。
+    basicState_.radar = {std::move(*reading), false, reception.receivedAtMs};
+    return true;
+}
+
+bool ClientSession::acceptMapClick(const domain::MapClickInfo &report, const Reception &reception)
+{
+    if (!reception.identityReady || !receivesMapClick()) {
+        return false;
+    }
+    if (const auto issue = domain::mapClickProblem(report)) {
+        setDiagnostic(issue == domain::MarkerDataIssue::RecipientSize
+            ? QStringLiteral("已丢弃 MapClickInfo 坏包，接收编号列表必须为 %1 字节。")
+                .arg(domain::MapClickInfo::recipientBytes)
+            : QStringLiteral("已丢弃 MapClickInfo 坏包，地图坐标必须为有限数值。"));
+        return false;
+    }
+    basicState_.mapClick = {domain::MapClickReading{report}, false, reception.receivedAtMs};
+    return true;
+}
+
+bool ClientSession::acceptPath(const domain::RobotPathPlanInfo &report, const Reception &reception)
+{
+    if (!reception.identityReady || !receivesPathPlan()) {
+        return false;
+    }
+    auto geometry = domain::restorePath(report);
+    const auto *problem = std::get_if<domain::PathProblem>(&geometry);
+    using Issue = domain::PathIssue;
+    // 直接数据源也要校验增量列。起点缺失或越界仍保留原包，供界面解释无法绘制的原因。
+    if (problem && (problem->issue == Issue::OffsetCount || problem->issue == Issue::OffsetX
+                    || problem->issue == Issue::OffsetY)) {
+        setDiagnostic(QStringLiteral("已丢弃 RobotPathPlanInfo 坏包，增量列长度或取值错误。"));
+        return false;
+    }
+    basicState_.robotPath = {domain::PathReading{report, std::move(geometry)}, false, reception.receivedAtMs};
     return true;
 }
 

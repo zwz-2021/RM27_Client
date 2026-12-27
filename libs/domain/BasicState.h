@@ -2,6 +2,8 @@
 
 #include "BasicData.h"
 #include "BasicSample.h"
+#include "MapClickReading.h"
+#include "RadarReading.h"
 #include "RuneReading.h"
 #include "SeatReadings.h"
 
@@ -26,6 +28,9 @@ struct BasicState {
     BasicSample<Buff> lastBuff;
     BuffReadings buffs;
 
+    BasicSample<PathReading> robotPath;
+    BasicSample<MapClickReading> mapClick;
+    BasicSample<RadarReading> radar;
     PositionReading robotPosition;
     PositionReading sentryPosition;
     BasicSample<SentryStatusSync> sentryStatus;
@@ -67,6 +72,7 @@ struct BasicState {
         changed |= lastBuff.clear();
         buffs = {};
         changed |= robotPosition.clear();
+        changed |= clearTriggeredFieldReports();
         changed |= sentryPosition.clear();
         changed |= sentryStatus.clear();
         changed |= sentryResults.clear();
@@ -82,6 +88,16 @@ struct BasicState {
     {
         detail::appendRecent(eventHistory, notification);
     }
+
+    // 地图触发报文可以因身份过期提前失效，不能一并删掉此前的事件历史。
+    bool clearTriggeredFieldReports()
+    {
+        bool changed = robotPath.clear();
+        changed |= mapClick.clear();
+        changed |= radar.clear();
+        return changed;
+    }
+
 
     // 清除当前局次的事件与判罚，保留独立更新的周期报文。
     void clearEvents()

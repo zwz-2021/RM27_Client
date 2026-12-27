@@ -7,7 +7,7 @@ namespace rm27::domain {
 // 位置报文另含对象编号，接收席位与坐标所属机器人须分别核对。
 inline bool receivesOwnPosition(OperatorSeat seat, int robotId)
 {
-    return isHeavySeat(seat, robotId);
+    return isInfantryFieldSeat(seat, robotId) || isHeavySeat(seat, robotId);
 }
 
 // P-007 指挥席与哨兵同阵营，分别使用空中机器人和哨兵的绝对编号。
@@ -28,6 +28,21 @@ inline bool receivesPosition(OperatorSeat seat, int robotId)
 }
 
 // 步兵扩展数据只读。会话还需核实新鲜静态身份，不能把订阅成功当成数据有效。
+inline bool receivesPathPlan(OperatorSeat seat, int robotId)
+{
+    return isInfantryFieldSeat(seat, robotId);
+}
+
+inline bool receivesMapClick(OperatorSeat seat, int robotId)
+{
+    return isInfantryFieldSeat(seat, robotId);
+}
+
+inline bool receivesRadar(OperatorSeat seat, int robotId)
+{
+    return isInfantryFieldSeat(seat, robotId);
+}
+
 inline bool receivesPerformanceSelection(OperatorSeat seat, int robotId)
 {
     return isInfantryFieldSeat(seat, robotId);

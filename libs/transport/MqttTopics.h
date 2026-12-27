@@ -27,7 +27,7 @@ struct ReceiveTopic {
 };
 
 // 订阅资格来自领域层。下列容量只限制本机暂存量，不代表协议频率。
-inline constexpr std::array<ReceiveTopic, 20> topics{{
+inline constexpr std::array<ReceiveTopic, 23> topics{{
     {"GameStatus", Storage::Ordered, 32, "比赛状态", nullptr, true},
     {"GlobalUnitStatus"},
     {"GlobalLogisticsStatus", Storage::LatestValid},
@@ -38,13 +38,16 @@ inline constexpr std::array<ReceiveTopic, 20> topics{{
     {"RobotRespawnStatus", Storage::Ordered, 8, "复活状态"},
     {"GlobalSpecialMechanism", Storage::Ordered, 8, "全局特殊机制"},
     {"Event", Storage::Ordered, 32, "比赛事件"},
+    {"RobotPosition", Storage::OrderedValid, 8, "位置", domain::receivesPosition},
+    {"RobotPathPlanInfo", Storage::OrderedValid, 32, "路径", domain::receivesPathPlan},
+    {"MapClickInfo", Storage::OrderedValid, 32, "地图标记", domain::receivesMapClick},
+    {"RadarInfoToClient", Storage::OrderedValid, 32, "雷达", domain::receivesRadar},
     {"RuneStatusSync", Storage::OrderedValid, 8, "能量机关", domain::receivesRuneStatus},
     {"RobotPerformanceSelectionSync", Storage::OrderedValid, 8, "性能选择", domain::receivesPerformanceSelection},
     {"Buff", Storage::OrderedValid, 32, "增益", domain::isHeavySeat},
     {"PenaltyInfo", Storage::OrderedValid, 32, "判罚", domain::isOperatorSeat},
     {"CustomByteBlock", Storage::RecentBlocks, 16, "自定义下行", domain::isOperatorSeat},
     {"TechCoreMotionStateSync", Storage::OrderedValid, 8, "科技核心运动状态", domain::receivesTechCoreMotionState},
-    {"RobotPosition", Storage::OrderedValid, 8, "位置", domain::receivesPosition},
     {"SentryStatusSync", Storage::OrderedValid, 8, "哨兵姿态", domain::receivesSentryStatus},
     {"SentryCtrlResult", Storage::OrderedValid, 32, "哨兵干预结果", domain::receivesSentryCtrlResult},
     {"DartSelectTargetStatusSync", Storage::OrderedValid, 8, "飞镖状态", domain::receivesDartStatus},
