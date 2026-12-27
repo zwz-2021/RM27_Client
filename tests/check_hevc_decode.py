@@ -191,13 +191,13 @@ def check_recovery(probe, env, evidence, ffmpeg, ffprobe, clip, expected):
     }
 
 
-def probe_environment(configuration, probe=None):
+def probe_environment(configuration, probe=None, *, target="RM27_HevcDecodeProbe.exe"):
     env = os.environ.copy()
     if probe:
         probe = probe.resolve(strict=True)
     else:
         preset = "local-" + configuration.lower()
-        probe = (ROOT / "build" / preset / "bin" / "RM27_HevcDecodeProbe.exe").resolve(strict=True)
+        probe = (ROOT / "build" / preset / "bin" / target).resolve(strict=True)
         presets = json.loads((ROOT / "CMakeUserPresets.json").read_text(encoding="utf-8-sig"))
         paths = next(item["environment"] for item in presets["configurePresets"] if item["name"] == preset)
         env["PATH"] = os.pathsep.join((str(Path(paths["RM27_QT_ROOT"]) / "bin"),

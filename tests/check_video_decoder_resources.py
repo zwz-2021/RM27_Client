@@ -76,7 +76,9 @@ def receive(pipe, count, expected, activity=None):
     return pictures
 
 
-def sample_report(rows, start, last, seconds, ffmpeg, parent, identity):
+def sample_report(rows, start, last, seconds, executable, parent, identity, *, role="decoder"):
+    """Use the ordinary ceilings for a single process with no external window driver."""
+    check(role in resources.LIMITS, "Unknown process role")
     check(type(seconds) is int and seconds in (30, stability.DURATION)
           and len(rows) == seconds // INTERVAL and seconds <= last - start < seconds + INTERVAL,
           "Incomplete decoder measurement")
@@ -85,21 +87,21 @@ def sample_report(rows, start, last, seconds, ffmpeg, parent, identity):
         check(type(row["offset"]) is int and row["offset"] == offset
               and start + offset <= row["requestedAt"] <= row["at"] <= min(last, start + offset + 1),
               f"Missing or late sample at {offset}s")
-        check(resources.check_process(row["decoder"], ffmpeg, parent) == identity
-              and identity[0] != parent, "Decoder changed during observation")
-    high = resources.usage(rows, "decoder")
-    limits = resources.LIMITS["decoder"]
+        check(resources.check_process(row[role], executable, parent) == identity
+              and identity[0] != parent, f"{role} changed during observation")
+    high = resources.usage(rows, role, include_driver=False)
+    limits = resources.LIMITS[role]
     violations = [k for k, limit in limits.items() if high[k] > limit]
     metrics = {}
     if seconds == stability.DURATION:
         active = rows[stability.WARMUP // INTERVAL:]
         for key in stability.LIMITS:
-            item = stability.inspect_metric([r["decoder"][key] for r in active], key)
+            item = stability.inspect_metric([r[role][key] for r in active], key)
             metrics[key] = item
             violations.extend(key + "." + reason for reason in item["failures"])
-    first, final = rows[0]["decoder"], rows[-1]["decoder"]
+    first, final = rows[0][role], rows[-1][role]
     cpu = final["cpuUs"] - first["cpuUs"]
-    check(cpu > 0, "No CPU progress for decoder")
+    check(cpu > 0, f"No CPU progress for {role}")
     return dict(pid=identity[0], startedUs=identity[1], samples=len(rows), maxima=high, limits=limits,
                 pageFaults=final["pageFaults"] - first["pageFaults"],
                 meanCores=cpu / ((rows[-1]["at"] - rows[0]["at"]) * 1e6),

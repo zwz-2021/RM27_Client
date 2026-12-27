@@ -191,10 +191,10 @@ def check_process(row, path, parent_pid):
     return row["pid"], row["startedUs"]
 
 
-def usage(rows, role):
+def usage(rows, role, *, include_driver=True):
     samples = []
     for row in rows:
-        if role == "client":
+        if role == "client" and include_driver:
             # The Windows driver and psutil read at slightly different instants.
             # Count both observations in the maxima without requiring exact agreement.
             samples.append(row["driver"])

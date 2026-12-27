@@ -30,6 +30,12 @@ if(BUILD_TESTING)
         target_link_libraries(RM27_HevcStreamDecoderCheck PRIVATE rm27_video Qt6::Test)
         set_target_properties(RM27_HevcStreamDecoderCheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
         add_test(NAME hevc_stream_decoder COMMAND RM27_HevcStreamDecoderCheck)
+        if(WIN32)
+            # The Python resource check supplies a measured recording and samples both processes.
+            add_executable(RM27_HevcStreamResourceProbe ../../tests/HevcStreamResourceProbe.cpp)
+            target_link_libraries(RM27_HevcStreamResourceProbe PRIVATE rm27_video bcrypt)
+            set_target_properties(RM27_HevcStreamResourceProbe PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+        endif()
         set_tests_properties(hevc_file_decoder_lifecycle hevc_stream_decoder PROPERTIES
             TIMEOUT 30 ENVIRONMENT "RM27_TEST_FFMPEG_DIR=${ffmpeg_dir}")
     endif()
