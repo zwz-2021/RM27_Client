@@ -2,9 +2,6 @@
 
 #include "SampleFreshness.h"
 
-#include <cmath>
-#include <type_traits>
-
 namespace rm27::application {
 
 ClientSession::ClientSession(IDataSource &source, QObject *parent)
@@ -455,99 +452,6 @@ void ClientSession::setDiagnostic(const QString &detail)
     if (diagnostic_ == detail) return;
     diagnostic_ = detail;
     emit diagnosticChanged();
-}
-
-void ClientSession::finishReading(const Reception &reception, bool changed)
-{
-    if ((changed || reception.readingsChanged) && reception.generation == dataGeneration_) {
-        emit basicStateChanged();
-    }
-}
-
-void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint64 ageMs)
-{
-    if (!active_ || connectionState_ != domain::ConnectionState::Connected) return;
-    const auto generation = dataGeneration_;
-    ageMs = qMax<qint64>(0, ageMs);
-    const auto elapsed = receiveClock_.elapsed();
-    const auto now = elapsed - ageMs;
-    const auto &identity = basicState_.robotStatic;
-    const bool identityReady = freshIdentity(identity, robotId_, elapsed);
-    bool readingsChanged = identityReady ? refreshSeatReadings(basicState_, elapsed)
-                                         : basicState_.clearSeatReadings();
-    if (!identityReady && domain::isHeavySeat(seat_, robotId_))
-        readingsChanged |= basicState_.robotModule.clear();
-    // The allied base is receiver-relative for all seats.
-    if (!identityReady) readingsChanged |= basicState_.units.clear();
-    // A queued message can detect the expired identity before the timer.
-    // Report that reason in the same update that drops the readings.
-    if (!identityReady && (domain::isCommanderSeat(seat_, robotId_) || domain::isHeavySeat(seat_, robotId_)))
-        readingsChanged |= refreshAge(basicState_.robotStatic, elapsed, slowSampleMs);
-
-    const Reception reception{generation, elapsed, now, identityReady, readingsChanged};
-    if (const auto *bytes = std::get_if<domain::CustomByteBlock>(&message)) {
-        acceptByteBlock(*bytes, reception);
-        return;
-    }
-
-    if (const auto *positionReport = std::get_if<domain::RobotPosition>(&message)) {
-        finishReading(reception, acceptPosition(*positionReport, reception));
-        return;
-    }
-    if (const auto *buff = std::get_if<domain::Buff>(&message)) {
-        finishReading(reception, acceptBuff(*buff, reception));
-        return;
-    }
-
-    if (dispatchSeatMessage(message, reception)) {
-        return;
-    }
-    // A typed source can bypass the wire decoder. Reject the whole sample here too.
-    if (const auto *dynamic = std::get_if<domain::RobotDynamicData>(&message);
-        identityReady && dynamic && dynamic->last_projectile_fire_rate
-        && !std::isfinite(*dynamic->last_projectile_fire_rate)) {
-        setDiagnostic(QStringLiteral("已丢弃 RobotDynamicStatus 坏包，上一次弹丸射速必须为有限数值。"));
-        if (readingsChanged && generation == dataGeneration_) emit basicStateChanged();
-        return;
-    }
-    std::visit([&](const auto &data) {
-        using T = std::decay_t<decltype(data)>;
-        const qint64 threshold = std::is_same_v<T, domain::RobotDynamicData> ? fastSampleMs : slowSampleMs;
-        const auto save = [&](auto &sample) { sample = {data, ageMs >= threshold, now}; };
-        // A replacement must not bridge a stale gap while the refresh timer
-        // is delayed. Check the old samples before overwriting either one.
-        if constexpr (std::is_same_v<T, domain::GameData> || std::is_same_v<T, domain::RobotStaticData>) {
-            // The focus probe can synchronously stop or replace this connection.
-            // Never write the previous connection's report into its successor.
-            heavyControlInput_.revalidate();
-            if (generation != dataGeneration_) return;
-        }
-        if constexpr (std::is_same_v<T, domain::GameData>) {
-            acceptGame(data, now, elapsed);
-        } else if constexpr (std::is_same_v<T, domain::RobotStaticData>) {
-            acceptIdentity(data, identityReady, now, elapsed);
-        } else if (identityReady) {
-            if constexpr (std::is_same_v<T, domain::EventData>) {
-                acceptEvent(data, now);
-            }
-            if constexpr (std::is_same_v<T, domain::PenaltyInfo>) {
-                if (domain::isOperatorSeat(seat_, robotId_))
-                    basicState_.penaltyInfo = {data, false, now};
-            }
-            if constexpr (std::is_same_v<T, domain::GlobalUnitData>) save(basicState_.units);
-            if constexpr (std::is_same_v<T, domain::LogisticsData>) save(basicState_.logistics);
-            if constexpr (std::is_same_v<T, domain::GlobalSpecialMechanismData>) save(basicState_.globalSpecialMechanism);
-            if constexpr (std::is_same_v<T, domain::RobotDynamicData>) {
-                save(basicState_.robotDynamic);
-                // 保留独立读数，只有当前存活期收到的样本才参与上限对照和资源许可判断。
-                dynamicLifeGeneration_ = identity.value->activeOnField() ? lifeGeneration_ : 0;
-            }
-            if constexpr (std::is_same_v<T, domain::RobotModuleData>) save(basicState_.robotModule);
-            if constexpr (std::is_same_v<T, domain::RobotInjuryData>) save(basicState_.robotInjury);
-            if constexpr (std::is_same_v<T, domain::RobotRespawnData>) save(basicState_.robotRespawn);
-        }
-    }, message);
-    if (generation == dataGeneration_) emit basicStateChanged();
 }
 
 } // namespace rm27::application
