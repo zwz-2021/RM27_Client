@@ -28,7 +28,11 @@ target_include_directories(rm27_protocol PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/.."
 target_link_libraries(rm27_protocol PUBLIC rm27_domain Qt6::Core PRIVATE protobuf::libprotobuf)
 
 if(BUILD_TESTING)
-    add_executable(RM27_ProtocolCheck tests/BasicCodecCheck.cpp)
+    add_executable(RM27_ProtocolCheck
+        tests/BasicCodecCheck.cpp
+        tests/BasicMessageJson.cpp
+        tests/BasicMessageJson.h
+    )
     target_link_libraries(RM27_ProtocolCheck PRIVATE rm27_protocol)
     set_target_properties(RM27_ProtocolCheck PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

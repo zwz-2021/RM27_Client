@@ -1,3 +1,4 @@
+#include "BasicMessageJson.h"
 #include "protocol/BasicCodec.h"
 #include <QCoreApplication>
 #include <QDir>
@@ -9,195 +10,28 @@
 #include <cmath>
 #include <limits>
 #include <stdexcept>
-#include <type_traits>
 
 using namespace rm27;
+
 namespace {
+
 void check(bool condition, const char *description)
 {
-    if (!condition) throw std::runtime_error(description);
+    if (!condition) {
+        throw std::runtime_error(description);
+    }
 }
 
-template<class T> T decoded(const char *topic, const char *hex)
+template<typename T>
+T decoded(const char *topic, const char *hex)
 {
     auto result = protocol::decode(QString::fromLatin1(topic), QByteArray::fromHex(hex));
     check(result.message.has_value(), "fixed payload must parse");
     return std::get<T>(*result.message);
 }
 
-QJsonObject toJson(const domain::BasicMessage &message)
+void checkEliminationEvents(const QString &topic)
 {
-    return std::visit([](const auto &value) -> QJsonObject {
-        QJsonObject result;
-        using T = std::decay_t<decltype(value)>;
-        if constexpr (std::is_same_v<T, domain::GameData>) {
-            if (value.current_round) result.insert(QStringLiteral("current_round"), static_cast<double>(*value.current_round));
-            if (value.total_rounds) result.insert(QStringLiteral("total_rounds"), static_cast<double>(*value.total_rounds));
-            if (value.red_score) result.insert(QStringLiteral("red_score"), static_cast<double>(*value.red_score));
-            if (value.blue_score) result.insert(QStringLiteral("blue_score"), static_cast<double>(*value.blue_score));
-            if (value.current_stage) result.insert(QStringLiteral("current_stage"), static_cast<double>(*value.current_stage));
-            if (value.stage_countdown_sec) result.insert(QStringLiteral("stage_countdown_sec"), static_cast<double>(*value.stage_countdown_sec));
-            if (value.stage_elapsed_sec) result.insert(QStringLiteral("stage_elapsed_sec"), static_cast<double>(*value.stage_elapsed_sec));
-            if (value.is_paused) result.insert(QStringLiteral("is_paused"), *value.is_paused);
-            if (value.game_result) result.insert(QStringLiteral("game_result"), static_cast<double>(*value.game_result));
-            if (value.end_reason) result.insert(QStringLiteral("end_reason"), static_cast<double>(*value.end_reason));
-        }
-        if constexpr (std::is_same_v<T, domain::GlobalUnitData>) {
-            if (value.base_health) result.insert(QStringLiteral("base_health"), static_cast<double>(*value.base_health));
-            if (value.base_status) result.insert(QStringLiteral("base_status"), static_cast<double>(*value.base_status));
-            if (value.base_shield) result.insert(QStringLiteral("base_shield"), static_cast<double>(*value.base_shield));
-            if (value.outpost_R_health) result.insert(QStringLiteral("outpost_R_health"), static_cast<double>(*value.outpost_R_health));
-            if (value.outpost_R_status) result.insert(QStringLiteral("outpost_R_status"), static_cast<double>(*value.outpost_R_status));
-            if (value.enemy_base_health) result.insert(QStringLiteral("enemy_base_health"), static_cast<double>(*value.enemy_base_health));
-            if (value.enemy_base_status) result.insert(QStringLiteral("enemy_base_status"), static_cast<double>(*value.enemy_base_status));
-            if (value.enemy_base_shield) result.insert(QStringLiteral("enemy_base_shield"), static_cast<double>(*value.enemy_base_shield));
-            if (value.outpost_B_health) result.insert(QStringLiteral("outpost_B_health"), static_cast<double>(*value.outpost_B_health));
-            if (value.outpost_B_status) result.insert(QStringLiteral("outpost_B_status"), static_cast<double>(*value.outpost_B_status));
-            if (value.total_damage_ally) result.insert(QStringLiteral("total_damage_ally"), static_cast<double>(*value.total_damage_ally));
-            if (value.total_damage_enemy) result.insert(QStringLiteral("total_damage_enemy"), static_cast<double>(*value.total_damage_enemy));
-            if (value.total_CP_ally) result.insert(QStringLiteral("total_CP_ally"), static_cast<double>(*value.total_CP_ally));
-            if (value.total_CP_enemy) result.insert(QStringLiteral("total_CP_enemy"), static_cast<double>(*value.total_CP_enemy));
-            QJsonArray robot_health;
-            for (auto item : value.robot_health) robot_health.append(static_cast<double>(item));
-            result.insert(QStringLiteral("robot_health"), robot_health);
-            QJsonArray robot_bullets;
-            for (auto item : value.robot_bullets) robot_bullets.append(static_cast<double>(item));
-            result.insert(QStringLiteral("robot_bullets"), robot_bullets);
-        }
-        if constexpr (std::is_same_v<T, domain::LogisticsData>) {
-            if (value.remaining_economy) result.insert(QStringLiteral("remaining_economy"), static_cast<double>(*value.remaining_economy));
-            if (value.total_economy_obtained) result.insert(QStringLiteral("total_economy_obtained"), QString::number(*value.total_economy_obtained));
-            if (value.tech_level) result.insert(QStringLiteral("tech_level"), static_cast<double>(*value.tech_level));
-            if (value.encryption_level) result.insert(QStringLiteral("encryption_level"), static_cast<double>(*value.encryption_level));
-        }
-        if constexpr (std::is_same_v<T, domain::RobotStaticData>) {
-            if (value.connection_state) result.insert(QStringLiteral("connection_state"), static_cast<double>(*value.connection_state));
-            if (value.field_state) result.insert(QStringLiteral("field_state"), static_cast<double>(*value.field_state));
-            if (value.alive_state) result.insert(QStringLiteral("alive_state"), static_cast<double>(*value.alive_state));
-            if (value.robot_id) result.insert(QStringLiteral("robot_id"), static_cast<double>(*value.robot_id));
-            if (value.robot_type) result.insert(QStringLiteral("robot_type"), static_cast<double>(*value.robot_type));
-            if (value.performance_system_shooter) result.insert(QStringLiteral("performance_system_shooter"), static_cast<double>(*value.performance_system_shooter));
-            if (value.performance_system_chassis) result.insert(QStringLiteral("performance_system_chassis"), static_cast<double>(*value.performance_system_chassis));
-            if (value.level) result.insert(QStringLiteral("level"), static_cast<double>(*value.level));
-            if (value.max_health) result.insert(QStringLiteral("max_health"), static_cast<double>(*value.max_health));
-            if (value.max_heat) result.insert(QStringLiteral("max_heat"), static_cast<double>(*value.max_heat));
-            if (value.heat_cooldown_rate) result.insert(QStringLiteral("heat_cooldown_rate"), static_cast<double>(*value.heat_cooldown_rate));
-            if (value.max_power) result.insert(QStringLiteral("max_power"), static_cast<double>(*value.max_power));
-            if (value.max_buffer_energy) result.insert(QStringLiteral("max_buffer_energy"), static_cast<double>(*value.max_buffer_energy));
-            if (value.max_chassis_energy) result.insert(QStringLiteral("max_chassis_energy"), static_cast<double>(*value.max_chassis_energy));
-        }
-        if constexpr (std::is_same_v<T, domain::RobotDynamicData>) {
-            if (value.current_health) result.insert(QStringLiteral("current_health"), static_cast<double>(*value.current_health));
-            if (value.current_heat) result.insert(QStringLiteral("current_heat"), static_cast<double>(*value.current_heat));
-            if (value.last_projectile_fire_rate) result.insert(QStringLiteral("last_projectile_fire_rate"), static_cast<double>(*value.last_projectile_fire_rate));
-            if (value.reserved) result.insert(QStringLiteral("reserved"), static_cast<double>(*value.reserved));
-            if (value.current_buffer_energy) result.insert(QStringLiteral("current_buffer_energy"), static_cast<double>(*value.current_buffer_energy));
-            if (value.current_experience) result.insert(QStringLiteral("current_experience"), static_cast<double>(*value.current_experience));
-            if (value.experience_for_upgrade) result.insert(QStringLiteral("experience_for_upgrade"), static_cast<double>(*value.experience_for_upgrade));
-            if (value.total_projectiles_fired) result.insert(QStringLiteral("total_projectiles_fired"), static_cast<double>(*value.total_projectiles_fired));
-            if (value.remaining_ammo) result.insert(QStringLiteral("remaining_ammo"), static_cast<double>(*value.remaining_ammo));
-            if (value.is_out_of_combat) result.insert(QStringLiteral("is_out_of_combat"), *value.is_out_of_combat);
-            if (value.out_of_combat_countdown) result.insert(QStringLiteral("out_of_combat_countdown"), static_cast<double>(*value.out_of_combat_countdown));
-            if (value.can_remote_heal) result.insert(QStringLiteral("can_remote_heal"), *value.can_remote_heal);
-            if (value.can_remote_ammo) result.insert(QStringLiteral("can_remote_ammo"), *value.can_remote_ammo);
-        }
-        if constexpr (std::is_same_v<T, domain::RobotInjuryData>) {
-            if (value.total_damage) result.insert(QStringLiteral("total_damage"), static_cast<double>(*value.total_damage));
-            if (value.collision_damage) result.insert(QStringLiteral("collision_damage"), static_cast<double>(*value.collision_damage));
-            if (value.small_projectile_damage) result.insert(QStringLiteral("small_projectile_damage"), static_cast<double>(*value.small_projectile_damage));
-            if (value.large_projectile_damage) result.insert(QStringLiteral("large_projectile_damage"), static_cast<double>(*value.large_projectile_damage));
-            if (value.dart_splash_damage) result.insert(QStringLiteral("dart_splash_damage"), static_cast<double>(*value.dart_splash_damage));
-            if (value.module_offline_damage) result.insert(QStringLiteral("module_offline_damage"), static_cast<double>(*value.module_offline_damage));
-            if (value.offline_damage) result.insert(QStringLiteral("offline_damage"), static_cast<double>(*value.offline_damage));
-            if (value.penalty_damage) result.insert(QStringLiteral("penalty_damage"), static_cast<double>(*value.penalty_damage));
-            if (value.server_kill_damage) result.insert(QStringLiteral("server_kill_damage"), static_cast<double>(*value.server_kill_damage));
-            if (value.killer_id) result.insert(QStringLiteral("killer_id"), static_cast<double>(*value.killer_id));
-        }
-        if constexpr (std::is_same_v<T, domain::RobotModuleData>) {
-            if (value.power_manager) result.insert(QStringLiteral("power_manager"), static_cast<double>(*value.power_manager));
-            if (value.rfid) result.insert(QStringLiteral("rfid"), static_cast<double>(*value.rfid));
-            if (value.light_strip) result.insert(QStringLiteral("light_strip"), static_cast<double>(*value.light_strip));
-            if (value.small_shooter) result.insert(QStringLiteral("small_shooter"), static_cast<double>(*value.small_shooter));
-            if (value.big_shooter) result.insert(QStringLiteral("big_shooter"), static_cast<double>(*value.big_shooter));
-            if (value.uwb) result.insert(QStringLiteral("uwb"), static_cast<double>(*value.uwb));
-            if (value.armor) result.insert(QStringLiteral("armor"), static_cast<double>(*value.armor));
-            if (value.video_transmission) result.insert(QStringLiteral("video_transmission"), static_cast<double>(*value.video_transmission));
-            if (value.capacitor) result.insert(QStringLiteral("capacitor"), static_cast<double>(*value.capacitor));
-            if (value.main_controller) result.insert(QStringLiteral("main_controller"), static_cast<double>(*value.main_controller));
-            if (value.modular_42mm) result.insert(QStringLiteral("modular_42mm"), static_cast<double>(*value.modular_42mm));
-        }
-        if constexpr (std::is_same_v<T, domain::RobotRespawnData>) {
-            if (value.is_pending_respawn) result.insert(QStringLiteral("is_pending_respawn"), *value.is_pending_respawn);
-            if (value.total_respawn_progress) result.insert(QStringLiteral("total_respawn_progress"), qint64(*value.total_respawn_progress));
-            if (value.current_respawn_progress) result.insert(QStringLiteral("current_respawn_progress"), qint64(*value.current_respawn_progress));
-            if (value.can_free_respawn) result.insert(QStringLiteral("can_free_respawn"), *value.can_free_respawn);
-            if (value.gold_cost_for_respawn) result.insert(QStringLiteral("gold_cost_for_respawn"), qint64(*value.gold_cost_for_respawn));
-            if (value.can_pay_for_respawn) result.insert(QStringLiteral("can_pay_for_respawn"), *value.can_pay_for_respawn);
-        }
-        if constexpr (std::is_same_v<T, domain::GlobalSpecialMechanismData>) {
-            QJsonArray ids, seconds;
-            for (const auto &timer : value.timers) {
-                ids.append(qint64(timer.id));
-                seconds.append(timer.seconds);
-            }
-            result.insert(QStringLiteral("mechanism_id"), ids);
-            result.insert(QStringLiteral("mechanism_time_sec"), seconds);
-        }
-        if constexpr (std::is_same_v<T, domain::EventData>) {
-            if (value.event_id) result.insert(QStringLiteral("event_id"), *value.event_id);
-            if (value.param) result.insert(QStringLiteral("param"), QString::fromStdString(*value.param));
-        }
-        if constexpr (std::is_same_v<T, domain::SentryStatusSync>) {
-            if (value.posture_id) result.insert(QStringLiteral("posture_id"), qint64(*value.posture_id));
-            if (value.is_weakened) result.insert(QStringLiteral("is_weakened"), *value.is_weakened);
-            if (value.is_powered) result.insert(QStringLiteral("is_powered"), *value.is_powered);
-        }
-        if constexpr (std::is_same_v<T, domain::DartSelectTargetStatusSync>) {
-            if (value.target_id) result.insert(QStringLiteral("target_id"), qint64(*value.target_id));
-            if (value.open) result.insert(QStringLiteral("open"), qint64(*value.open));
-        }
-        if constexpr (std::is_same_v<T, domain::SentryCtrlResult>) {
-            if (value.command_id) result.insert(QStringLiteral("command_id"), qint64(*value.command_id));
-            if (value.result_code) result.insert(QStringLiteral("result_code"), qint64(*value.result_code));
-        }
-        if constexpr (std::is_same_v<T, domain::RobotPerformanceSelectionSync>) {
-            if (value.shooter) result.insert(QStringLiteral("shooter"), qint64(*value.shooter));
-            if (value.chassis) result.insert(QStringLiteral("chassis"), qint64(*value.chassis));
-            if (value.sentry_control) result.insert(QStringLiteral("sentry_control"), qint64(*value.sentry_control));
-        }
-        if constexpr (std::is_same_v<T, domain::RuneStatusSync>) {
-            if (value.rune_status) result.insert(QStringLiteral("rune_status"), qint64(*value.rune_status));
-            if (value.activated_arms) result.insert(QStringLiteral("activated_arms"), qint64(*value.activated_arms));
-            if (value.average_rings) result.insert(QStringLiteral("average_rings"), static_cast<double>(*value.average_rings));
-        }
-        return result;
-    }, message);
-}
-
-QString staticRoleName(const domain::RobotStaticData &message)
-{
-    const auto role = message.role();
-    if (!role) return QStringLiteral("未知");
-    switch (*role) {
-    case domain::RobotRole::Heavy: return QStringLiteral("重装");
-    case domain::RobotRole::Reserved: return QStringLiteral("保留");
-    case domain::RobotRole::Infantry: return QStringLiteral("步兵");
-    case domain::RobotRole::Aerial: return QStringLiteral("空中");
-    case domain::RobotRole::Sentry: return QStringLiteral("哨兵");
-    case domain::RobotRole::Dart: return QStringLiteral("飞镖");
-    case domain::RobotRole::Radar: return QStringLiteral("雷达");
-    case domain::RobotRole::Base: return QStringLiteral("基地");
-    case domain::RobotRole::Outpost: return QStringLiteral("前哨");
-    }
-    return QStringLiteral("未知");
-}
-
-void checkEvents()
-{
-    const auto topic = QStringLiteral("Event");
-    const auto *contract = protocol::contractFor(topic);
-    check(contract && contract->frequencyHz == 0 && contract->maximumQos == 1, "Event is triggered, QoS <= 1");
-
     // §2.2.7 puts the eliminated robot first, including in the "1,101" example.
     const struct EliminationFixture { const char *hex; unsigned victim; unsigned winner; } eliminations[] = {
         {"08011205312c313031", 1, 101}, {"080112053130312c31", 101, 1},
@@ -229,7 +63,10 @@ void checkEvents()
         check(encoded.topic == topic && encoded.payload == QByteArray::fromHex(fixture.hex),
               "outpost destruction encoding matches fixed bytes");
     }
+}
 
+void checkSystemNotices()
+{
     // §2.2.7: event 12 has no argument. Preserve the optional string's presence.
     for (auto hex : {"080c", "080c1200"}) {
         const auto event = decoded<domain::EventData>("Event", hex);
@@ -267,7 +104,10 @@ void checkEvents()
           "buffer entry cannot invent a countdown parameter");
     check(decoded<domain::EventData>("Event", "080e1801").isHeavyBufferEntry(),
           "unrelated future fields do not change a valid buffer-entry notification");
+}
 
+void checkAssemblyEvents()
+{
     // §2.2.7: each assembly outcome is a single decimal digit in string field 2.
     using Assembly = domain::AssemblyResult;
     const struct AssemblyFixture { const char *hex; Assembly result; } assemblyResults[] = {
@@ -297,7 +137,10 @@ void checkEvents()
           "installation notification cannot carry an invented robot ID");
     check(decoded<domain::EventData>("Event", "08101801").isModularLauncherInstalled(),
           "unrelated future fields do not change a valid installation notification");
+}
 
+void checkScoreEvents()
+{
     // §2.2.7 supplies "10,9.6"; the remaining fixed bytes exercise scoring boundaries.
     const struct ResultFixture { const char *hex; const char *param; unsigned arms; const char *rings; } results[] = {
         {"0803120631302c392e36", "10,9.6", 10, "9.6"},
@@ -324,6 +167,10 @@ void checkEvents()
         const auto bad = protocol::encode(domain::EventData{3, param});
         check(!bad.error.isEmpty(), "reject malformed or out-of-range scoring pair");
     }
+}
+
+void checkRuneEvents(const QString &topic)
+{
     // Independent §2.2.7 wire samples. For event 4 field 2 carries one digit as text.
     const struct RuneFixture { const char *hex; const char *param; domain::RuneSize size; } runes[] = {
         {"0804120131", "1", domain::RuneSize::Small},
@@ -337,6 +184,10 @@ void checkEvents()
         check(encoded.topic == topic && encoded.payload == QByteArray::fromHex(fixture.hex),
               "rune activation encoding matches fixed bytes");
     }
+}
+
+void checkPositionEvents(const QString &topic)
+{
     using Control = domain::PositionControl;
     const struct Fixture { const char *hex; int id; const char *param; Control control; } fixtures[] = {
         {"0805120131", 5, "1", Control::RedTemporary}, {"0806120131", 6, "1", Control::RedTemporary},
@@ -387,6 +238,20 @@ void checkEvents()
     check(unknown.event_id == -1 && unknown.param == "1,2" && !unknown.positionControl(), "retain signed unknown event and original parameter");
     const auto noParam = decoded<domain::EventData>("Event", "080a");
     check(!noParam.param && !noParam.positionControl(), "another event may omit its parameter");
+}
+
+void checkEvents()
+{
+    const auto topic = QStringLiteral("Event");
+    const auto *contract = protocol::contractFor(topic);
+    check(contract && contract->frequencyHz == 0 && contract->maximumQos == 1, "Event is triggered, QoS <= 1");
+
+    checkEliminationEvents(topic);
+    checkSystemNotices();
+    checkAssemblyEvents();
+    checkScoreEvents();
+    checkRuneEvents(topic);
+    checkPositionEvents(topic);
 }
 
 void checkStaticMaxHealth()
@@ -757,22 +622,9 @@ void checkRuneStatusSync()
     }
 }
 
-void selfTest()
+void checkBasicWireExamples()
 {
-    checkRuneStatusSync();
-    checkEvents();
-    checkStaticMaxHealth();
-    checkStaticMaxHeat();
-    checkStaticCooldownRate();
-    checkStaticMaxPower();
-    checkStaticEnergyLimits();
-    checkCurrentHealth();
-    checkLastProjectileFireRate();
-    checkCurrentBufferEnergy();
-    checkExperience();
-    checkDynamicCounts();
-    checkOutOfCombat();
-    // Hand-calculated wire bytes, independently checked against the PDF.
+    // 手算字节独立于编码器，用于核对原文中的字段号和有符号值。
     const auto game = decoded<domain::GameData>("GameStatus", "280430c1023806400048ff0150ff01");
     check(game.current_stage == 4 && game.stage_countdown_sec == 321, "stage/countdown field numbers");
     check(game.stage_elapsed_sec == 6 && game.is_paused && !*game.is_paused, "elapsed/false presence");
@@ -806,8 +658,11 @@ void selfTest()
     check(!protocol::decode(QStringLiteral("RobotDynamicStatus"), QByteArray::fromHex("150000c07f")).message, "reject NaN heat");
     const auto future = decoded<domain::GameData>("GameStatus", "288407980607");
     check(future.current_stage == 900, "preserve unknown stage, accept unknown protobuf fields");
+}
 
-    // PDF §2.2.6. Field 2 uses int32 (sign-extended varints).
+void checkMechanismTimers()
+{
+    // §2.2.6 的字段 2 为 int32，负数按符号扩展后编码。
     const char timerBytes[] = "0a03050403120c07feffffffffffffffff0100";
     const auto mechanisms = decoded<domain::GlobalSpecialMechanismData>("GlobalSpecialMechanism", timerBytes);
     const auto &timers = mechanisms.timers;
@@ -827,7 +682,10 @@ void selfTest()
     }
     check(protocol::contractFor(QStringLiteral("GlobalSpecialMechanism"))->frequencyHz == 1,
           "global mechanism at 1 Hz");
+}
 
+void checkInjuryFields()
+{
     // PDF §2.2.8. The server's single-life sample carries all ten independent fields.
     const char injuryBytes[] = "08ac02100118022003280430053806400748085000";
     const auto injury = decoded<domain::RobotInjuryData>("RobotInjuryStat", injuryBytes);
@@ -844,7 +702,10 @@ void selfTest()
     check(!protocol::decode(QStringLiteral("RobotInjuryStat"), QByteArray::fromHex("08075080")).message,
           "incomplete killer varint rejects the entire injury sample");
     check(protocol::contractFor(QStringLiteral("RobotInjuryStat"))->frequencyHz == 1, "injury statistics at 1 Hz");
+}
 
+void checkRespawnFields()
+{
     // §2.2.9. Independently calculated bytes include a present false and a multi-byte gold cost.
     const char respawnBytes[] = "0801100a1803200028ac023001";
     const auto respawn = decoded<domain::RobotRespawnData>("RobotRespawnStatus", respawnBytes);
@@ -862,7 +723,10 @@ void selfTest()
     check(!protocol::decode(QStringLiteral("RobotRespawnStatus"), QByteArray::fromHex("08012880")).message,
           "truncated respawn discarded as a whole");
     check(protocol::contractFor(QStringLiteral("RobotRespawnStatus"))->frequencyHz == 1, "respawn at 1 Hz");
+}
 
+void checkModuleFields()
+{
     const auto module = decoded<domain::RobotModuleData>("RobotModuleStatus", "08001001180220002801300238004001480250005801");
     check(module.power_manager == 0 && module.rfid == 1 && module.light_strip == 2
           && module.small_shooter == 0 && module.big_shooter == 1 && module.uwb == 2
@@ -890,7 +754,10 @@ void selfTest()
     check(moduleFuture.armor == 1, "unknown protobuf fields do not create extra armor states");
     check(protocol::contractFor(QStringLiteral("RobotModuleStatus"))->frequencyHz == 1,
           "module frequency is 1 Hz");
+}
 
+void checkSignedValues()
+{
     domain::GameData signedTime;
     signedTime.stage_countdown_sec = -1;
     signedTime.stage_elapsed_sec = std::numeric_limits<std::int32_t>::min();
@@ -906,10 +773,14 @@ void selfTest()
     result = protocol::decode(encoded.topic, encoded.payload);
     check(result.message && std::get<domain::GlobalUnitData>(*result.message).robot_bullets == signedAmmo.robot_bullets,
           "signed cumulative ammo preserved");
+}
+
+void checkIdentityPriority()
+{
     domain::RobotStaticData unknownType;
     unknownType.robot_type = 900;
-    encoded = protocol::encode(unknownType);
-    result = protocol::decode(encoded.topic, encoded.payload);
+    auto encoded = protocol::encode(unknownType);
+    auto result = protocol::decode(encoded.topic, encoded.payload);
     check(result.message && std::get<domain::RobotStaticData>(*result.message).robot_type == 900, "P-003 raw type preserved");
     check(!std::get<domain::RobotStaticData>(*result.message).role(), "unknown type remains unknown");
 
@@ -936,6 +807,10 @@ void selfTest()
             check(identified.robot_type == 900, "P-003 precedence does not rewrite raw type");
         }
     }
+}
+
+void checkIdentityFallback()
+{
     auto fallback = decoded<domain::RobotStaticData>("RobotStaticStatus", "20e7072806");
     check(fallback.robot_id == 999 && fallback.robot_type == 6
           && fallback.role() == domain::RobotRole::Aerial, "unknown ID uses known type 6");
@@ -947,7 +822,10 @@ void selfTest()
     check(!domain::RobotStaticData{}.role(), "empty static message has no role");
     check(!domain::robotRoleFromStaticType(10) && !domain::robotRoleFromStaticType(11),
           "appendix object IDs do not invent static types 10 or 11");
+}
 
+void checkRosterAndFrequency()
+{
     check(domain::healthRobotIds(false) == std::array<int,8>{1,3,4,7,101,103,104,107}, "red health IDs");
     check(domain::healthRobotIds(true) == std::array<int,8>{101,103,104,107,1,3,4,7}, "blue health IDs");
     check(domain::bulletRobotIds(true) == std::array<int,4>{101,103,104,107}, "blue P-002 IDs");
@@ -960,6 +838,32 @@ void selfTest()
     check(protocol::contractFor(QStringLiteral("GameStatus"))->frequencyHz == 5, "game frequency");
     check(protocol::contractFor(QStringLiteral("RobotDynamicStatus"))->frequencyHz == 10, "dynamic frequency");
     check(protocol::contractFor(QStringLiteral("RobotStaticStatus"))->frequencyHz == 1, "static frequency");
+}
+
+void selfTest()
+{
+    checkRuneStatusSync();
+    checkEvents();
+    checkStaticMaxHealth();
+    checkStaticMaxHeat();
+    checkStaticCooldownRate();
+    checkStaticMaxPower();
+    checkStaticEnergyLimits();
+    checkCurrentHealth();
+    checkLastProjectileFireRate();
+    checkCurrentBufferEnergy();
+    checkExperience();
+    checkDynamicCounts();
+    checkOutOfCombat();
+    checkBasicWireExamples();
+    checkMechanismTimers();
+    checkInjuryFields();
+    checkRespawnFields();
+    checkModuleFields();
+    checkSignedValues();
+    checkIdentityPriority();
+    checkIdentityFallback();
+    checkRosterAndFrequency();
 }
 
 void emitFixtures(const QString &directory)
@@ -1023,12 +927,12 @@ int main(int argc, char **argv)
                 QTextStream(stderr) << decoded.error << Qt::endl;
                 return 1;
             }
-            auto json = toJson(*decoded.message);
+            auto json = protocol::test::basicMessageJson(*decoded.message);
             if (args[1] == QStringLiteral("--decode-role")) {
                 check(std::holds_alternative<domain::RobotStaticData>(*decoded.message),
                       "--decode-role requires RobotStaticStatus");
                 // Diagnostic output only. No extra field is added to the wire.
-                json.insert(QStringLiteral("role"), staticRoleName(std::get<domain::RobotStaticData>(*decoded.message)));
+                json.insert(QStringLiteral("role"), protocol::test::staticRoleName(std::get<domain::RobotStaticData>(*decoded.message)));
             }
             QTextStream(stdout) << QJsonDocument(json).toJson(QJsonDocument::Compact) << Qt::endl;
         } else if (args.size() == 3 && args[1] == QStringLiteral("--emit-fixtures")) {
