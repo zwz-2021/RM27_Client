@@ -25,7 +25,8 @@ const consoleEditors = [
     ['/console_session.js', window.consoleSession],
     ['/console_snapshot.js', window.consoleSnapshot],
     ['/console_simulation.js', window.consoleSimulation],
-    ['/console_robots.js', window.consoleRobots]
+    ['/console_robots.js', window.consoleRobots],
+    ['/console_minimap.js', window.consoleMinimap]
 ];
 
 function reportMissingScripts(paths) {
@@ -463,13 +464,7 @@ const consoleOptions = socket && {
             { value: 12, label: '12 · 强化移动姿态' }
         ],
         isEditingBuffCommand: false,
-        isMapFullscreen: false,
-        fullscreenChangeHandler: null,
-        windowResizeHandler: null,
         logs: [],
-        draggingRobot: -1,
-        canvas: null,
-        ctx: null,
         robotPathPlanPoints: [
             { x: 56, y: 88 },
             { x: 104, y: 88 },
@@ -482,8 +477,6 @@ const consoleOptions = socket && {
         pathPlanWidth: 280,
         pathPlanHeight: 150,
         pathPlanPadding: 10,
-        mapWidth: 28.0,
-        mapHeight: 15.0,
         videos: [],
         selectedVideo: '',
         customVideoUrl: '',
@@ -539,31 +532,6 @@ const consoleOptions = socket && {
                     this.baseInputError = reply.error || '基础输入未应用';
                 }
             });
-        },
-        async toggleMapFullscreen() {
-            const stage = document.getElementById('simulationStage');
-            if (!stage) {
-                return;
-            }
-
-            try {
-                const fullscreenElement = document.fullscreenElement || document.webkitFullscreenElement;
-                if (fullscreenElement === stage) {
-                    if (document.exitFullscreen) {
-                        await document.exitFullscreen();
-                    } else if (document.webkitExitFullscreen) {
-                        document.webkitExitFullscreen();
-                    }
-                } else if (stage.requestFullscreen) {
-                    await stage.requestFullscreen();
-                } else if (stage.webkitRequestFullscreen) {
-                    stage.webkitRequestFullscreen();
-                } else {
-                    this.simulationUiMessage = '当前浏览器不支持地图全屏功能';
-                }
-            } catch (error) {
-                this.simulationUiMessage = `无法切换全屏：${error && error.message ? error.message : '浏览器拒绝了请求'}`;
-            }
         },
         startEditRobotDetail(index) {
             this.$set(this.editingRobotDetailIndices, index, true);
@@ -2019,233 +1987,6 @@ const consoleOptions = socket && {
                 power: this.globalUnitStatus.robot_power[index],
                 bullets: this.globalUnitStatus.robot_bullets[index]
             });
-        },
-        syncRobotPose(index) {
-            const pose = this.positions[index];
-            if (!pose) return;
-
-            this.sendCommand('set_position', {
-                robot_id: index,
-                x: Number(pose.x),
-                y: Number(pose.y),
-                angle: Number(pose.angle || 0)
-            });
-        },
-        getMinimapRobotVisual(index) {
-            const robotId = Number(this.robotIds[index] ?? 0);
-            const isBlue = robotId >= 100;
-            const isActive = index === this.draggingRobot;
-            const roleMap = {
-                1: { icon: 'R', label: '重装' },
-                3: { icon: 'I', label: 'Infantry' },
-                6: { icon: 'A', label: '空中' },
-                7: { icon: 'T', label: 'Sentry' }
-            };
-            const role = roleMap[robotId % 100] || { icon: 'R', label: 'Robot' };
-            return {
-                fill: isBlue ? '#2f7bff' : '#ff4d4d',
-                ring: isBlue ? 'rgba(115, 172, 255, 0.9)' : 'rgba(255, 166, 166, 0.9)',
-                shadow: isBlue ? 'rgba(46, 123, 255, 0.38)' : 'rgba(255, 77, 77, 0.38)',
-                labelBg: isBlue ? 'rgba(18, 49, 110, 0.92)' : 'rgba(96, 18, 18, 0.92)',
-                activeStroke: isActive ? '#ffe082' : 'rgba(255,255,255,0.75)',
-                icon: role.icon,
-                label: role.label
-            };
-        },
-        drawMinimapRobot(x, y, angle, visual, robotId) {
-            const ctx = this.ctx;
-            if (!ctx) return;
-
-            const scale = Math.max(0.75, Math.min(this.canvas.width / 800, this.canvas.height / 450));
-            const radius = 11 * scale;
-            const drawRoundedRect = (left, top, width, height, cornerRadius) => {
-                const r = Math.min(cornerRadius, width / 2, height / 2);
-                ctx.beginPath();
-                ctx.moveTo(left + r, top);
-                ctx.lineTo(left + width - r, top);
-                ctx.quadraticCurveTo(left + width, top, left + width, top + r);
-                ctx.lineTo(left + width, top + height - r);
-                ctx.quadraticCurveTo(left + width, top + height, left + width - r, top + height);
-                ctx.lineTo(left + r, top + height);
-                ctx.quadraticCurveTo(left, top + height, left, top + height - r);
-                ctx.lineTo(left, top + r);
-                ctx.quadraticCurveTo(left, top, left + r, top);
-                ctx.closePath();
-            };
-            ctx.save();
-            ctx.shadowColor = visual.shadow;
-            ctx.shadowBlur = 14 * scale;
-            ctx.fillStyle = visual.fill;
-            ctx.beginPath();
-            ctx.arc(x, y, radius, 0, Math.PI * 2);
-            ctx.fill();
-
-            ctx.shadowBlur = 0;
-            ctx.lineWidth = 2.5 * scale;
-            ctx.strokeStyle = visual.ring;
-            ctx.beginPath();
-            ctx.arc(x, y, radius + 3 * scale, 0, Math.PI * 2);
-            ctx.stroke();
-
-            const radians = (Number(angle || 0) - 90) * Math.PI / 180;
-            const noseX = x + Math.cos(radians) * 18 * scale;
-            const noseY = y + Math.sin(radians) * 18 * scale;
-            ctx.strokeStyle = visual.activeStroke;
-            ctx.lineWidth = 3 * scale;
-            ctx.beginPath();
-            ctx.moveTo(x, y);
-            ctx.lineTo(noseX, noseY);
-            ctx.stroke();
-
-            ctx.fillStyle = '#ffffff';
-            ctx.font = `bold ${10 * scale}px "Segoe UI"`;
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText(visual.icon, x, y + 0.5);
-
-            const idText = String(robotId || 0);
-            const pillWidth = Math.max(26, idText.length * 8 + 10) * scale;
-            const pillX = x - pillWidth / 2;
-            const pillY = y - 29 * scale;
-            ctx.fillStyle = visual.labelBg;
-            drawRoundedRect(pillX, pillY, pillWidth, 16 * scale, 8 * scale);
-            ctx.fill();
-            ctx.strokeStyle = visual.activeStroke;
-            ctx.lineWidth = 1 * scale;
-            ctx.stroke();
-
-            ctx.fillStyle = '#ffffff';
-            ctx.font = `bold ${11 * scale}px "Segoe UI"`;
-            ctx.fillText(idText, x, pillY + 8 * scale);
-            ctx.restore();
-        },
-
-        // 小地图逻辑
-        initCanvas() {
-            this.canvas = document.getElementById('minimapCanvas');
-            if (!this.canvas) {
-                return;
-            }
-            this.ctx = this.canvas.getContext('2d');
-            this.resizeMinimapCanvas();
-        },
-        resizeMinimapCanvas() {
-            if (!this.canvas || !this.ctx) {
-                return;
-            }
-
-            const rect = this.canvas.getBoundingClientRect();
-            if (rect.width <= 0 || rect.height <= 0) {
-                return;
-            }
-            const pixelRatio = Math.max(1, Math.min(2, Number(window.devicePixelRatio) || 1));
-            const targetWidth = Math.max(800, Math.round(rect.width * pixelRatio));
-            const targetHeight = Math.max(450, Math.round(rect.height * pixelRatio));
-            if (this.canvas.width !== targetWidth || this.canvas.height !== targetHeight) {
-                this.canvas.width = targetWidth;
-                this.canvas.height = targetHeight;
-            }
-            this.drawMinimap();
-        },
-        drawMinimap() {
-            if (!this.ctx) return;
-            const w = this.canvas.width;
-            const h = this.canvas.height;
-            const ctx = this.ctx;
-
-            // 背景图由 CSS canvas background-image 提供，这里只清空前景绘制层
-            ctx.clearRect(0, 0, w, h);
-
-            ctx.save();
-            ctx.fillStyle = 'rgba(5, 10, 18, 0.18)';
-            ctx.fillRect(0, 0, w, h);
-            ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
-            const drawingScale = Math.max(0.75, Math.min(w / 800, h / 450));
-            ctx.lineWidth = drawingScale;
-            for (let i = 0; i <= 7; i++) {
-                const gridX = (i / 7) * w;
-                ctx.beginPath();
-                ctx.moveTo(gridX, 0);
-                ctx.lineTo(gridX, h);
-                ctx.stroke();
-            }
-            for (let i = 0; i <= 5; i++) {
-                const gridY = (i / 5) * h;
-                ctx.beginPath();
-                ctx.moveTo(0, gridY);
-                ctx.lineTo(w, gridY);
-                ctx.stroke();
-            }
-            ctx.restore();
-
-            this.positions.forEach((pos, index) => {
-                const x = (pos.x / this.mapWidth) * w;
-                // 地图数据以左下角为原点，渲染到 canvas 时需要翻转 Y。
-                const y = (1 - pos.y / this.mapHeight) * h;
-                const robotId = Number(this.robotIds[index] ?? index + 1);
-                const visual = this.getMinimapRobotVisual(index);
-                this.drawMinimapRobot(x, y, Number(pos.angle || 0), visual, robotId);
-            });
-        },
-        getMousePos(evt) {
-            const rect = this.canvas.getBoundingClientRect();
-            return mapGeometry.clientPointToCanvas(
-                evt.clientX,
-                evt.clientY,
-                rect,
-                this.canvas.width,
-                this.canvas.height
-            );
-        },
-        startDrag(evt) {
-            const pos = this.getMousePos(evt);
-            const w = this.canvas.width;
-            const h = this.canvas.height;
-            const drawingScale = Math.max(0.75, Math.min(w / 800, h / 450));
-
-            // 查找点击位置命中的机器人
-            this.draggingRobot = -1;
-            this.positions.forEach((p, index) => {
-                let px = (p.x / this.mapWidth) * w;
-                let py = (1 - p.y / this.mapHeight) * h;
-                let dist = Math.sqrt((pos.x - px) ** 2 + (pos.y - py) ** 2);
-                if (dist < 18 * drawingScale) {
-                    this.draggingRobot = index;
-                }
-            });
-            if (this.draggingRobot !== -1 && this.simulationState === 'running') {
-                this.simulationManualOverride = true;
-            }
-        },
-        onDrag(evt) {
-            if (this.draggingRobot !== -1) {
-                const pos = this.getMousePos(evt);
-                const w = this.canvas.width;
-                const h = this.canvas.height;
-
-                let mapX = (pos.x / w) * this.mapWidth;
-                let mapY = (1 - pos.y / h) * this.mapHeight;
-
-                // 限制到地图有效范围
-                mapX = Math.max(0, Math.min(this.mapWidth, mapX));
-                mapY = Math.max(0, Math.min(this.mapHeight, mapY));
-
-                // 先更新本地位置，保证拖拽流畅
-                this.positions[this.draggingRobot].x = mapX;
-                this.positions[this.draggingRobot].y = mapY;
-                this.drawMinimap();
-
-                // 同步到服务端
-                this.sendCommand('set_position', {
-                    robot_id: this.draggingRobot,
-                    x: mapX,
-                    y: mapY,
-                    angle: Number(this.positions[this.draggingRobot].angle || 0)
-                });
-            }
-        },
-        stopDrag() {
-            this.draggingRobot = -1;
         },
         getStageName(stage) {
             const stages = {
