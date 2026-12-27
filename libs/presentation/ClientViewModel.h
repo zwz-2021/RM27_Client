@@ -293,7 +293,13 @@ public:
         return performanceReading_;
     }
 
-    QVariantMap techCoreReading() const { return techCoreReading_; }
+    // 重装只读副本。total、step 均按秒显示，timeLimit 为按比赛时间计算的难度上限。
+    // prerequisites 和 limits 分别按 1～4 级排列，不表示已获操作许可。
+    QVariantMap techCoreReading() const
+    {
+        return techCoreReading_;
+    }
+
     QString sentryPositionText() const;
     // 缺少同一次存活的热量或上限时返回空，不以低于上限推断发射许可。
     QString groundHeatText() const;

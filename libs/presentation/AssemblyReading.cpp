@@ -1,0 +1,177 @@
+#include "ClientViewModel.h"
+
+#include "DisplayText.h"
+
+#include <utility>
+
+namespace rm27::presentation {
+
+namespace {
+
+using AssemblyProgress = application::ClientSession::AssemblyProgress;
+
+QString prerequisiteLabel(domain::AssemblyPrerequisite state)
+{
+    using State = domain::AssemblyPrerequisite;
+    switch (state) {
+    case State::NotRequired: return QStringLiteral("无前置");
+    case State::Met: return QStringLiteral("已满足");
+    case State::NotMet: return QStringLiteral("未达到");
+    case State::Unknown: return QStringLiteral("未知");
+    }
+    Q_UNREACHABLE();
+}
+
+QString restrictionLabel(const domain::AssemblyRestrictions &limits)
+{
+    QStringList reasons;
+    if (limits.tooEarly) {
+        reasons << QStringLiteral("时间未到");
+    }
+    if (limits.needsPrevious) {
+        reasons << QStringLiteral("上一级未完成");
+    }
+    if (limits.alreadyCompleted) {
+        reasons << QStringLiteral("本局已完成，不能重复");
+    }
+    if (limits.timeUnknown) {
+        reasons << QStringLiteral("时间未知");
+    }
+    if (limits.historyUnknown) {
+        reasons << QStringLiteral("成功记录未知");
+    }
+    return reasons.isEmpty() ? QStringLiteral("已满足") : reasons.join(QStringLiteral("、"));
+}
+
+void addDifficultyChecks(QVariantMap &reading, const std::optional<AssemblyProgress> &progress)
+{
+    // 无身份时保留各档占位，便于界面按难度编号取值。限时、前置和本局限次各自独立。
+    QStringList prerequisites;
+    QStringList restrictions;
+    for (unsigned level = 1; level <= domain::maxAssemblyDifficulty; ++level) {
+        prerequisites << (progress ? prerequisiteLabel(progress->prerequisites[level - 1]) : missing);
+        const auto limits = progress ? progress->restrictionsFor(level) : std::nullopt;
+        restrictions << (limits ? restrictionLabel(*limits) : missing);
+    }
+    reading.insert(QStringLiteral("prerequisites"), prerequisites);
+    reading.insert(QStringLiteral("limits"), restrictions);
+}
+
+QString assemblyUpgradeLabel(const std::optional<AssemblyProgress> &progress)
+{
+    if (!progress) {
+        return {};
+    }
+    if (!progress->upgrade) {
+        return QStringLiteral("最高成功难度未知，暂不能核对升级。");
+    }
+    const auto &upgrade = *progress->upgrade;
+    auto text = QStringLiteral("最高成功 %1 级 · 重装应为 %2 级 · 全队等级上限 %3 级。")
+                    .arg(upgrade.completed).arg(upgrade.heavyLevel).arg(upgrade.teamLevelCap);
+    if (!upgrade.reportedLevel) {
+        return text + QStringLiteral("等待本局实收等级。");
+    }
+    text += QStringLiteral("重装实收 %1 级，").arg(*upgrade.reportedLevel);
+    return text + (*upgrade.reportedLevel == upgrade.heavyLevel
+        ? QStringLiteral("与规则相符。") : QStringLiteral("与规则不符，请核对两项同步。"));
+}
+
+QString assemblyChangeLabel(const std::optional<AssemblyProgress> &progress)
+{
+    if (!progress || !progress->change) {
+        return missing;
+    }
+    const auto &change = *progress->change;
+    const auto maximum = change.maximum ? QStringLiteral("不得超过 %1 级").arg(*change.maximum)
+                                        : QStringLiteral("可选上限未知");
+    using Lock = domain::AssemblyChangeLimits::Lock;
+    switch (change.lock) {
+    case Lock::Locked: return maximum + QStringLiteral("。能量单元已放入，已选难度不得更改。");
+    case Lock::NoUnit: return maximum + QStringLiteral("。尚未放入，仍需核对其他条件。");
+    case Lock::Unknown: return maximum + QStringLiteral("。放入状态未知，无法确认能否改档。");
+    }
+    Q_UNREACHABLE();
+}
+
+QString levelFourCompletionLabel(const std::optional<AssemblyProgress> &progress)
+{
+    if (!progress) {
+        return missing;
+    }
+    using State = domain::AssemblyLevelFourCompletion;
+    switch (progress->levelFourCompletion) {
+    case State::Completed: return QStringLiteral("已完成");
+    case State::NotCompleted: return QStringLiteral("未完成");
+    case State::Unknown: return QStringLiteral("未知");
+    }
+    Q_UNREACHABLE();
+}
+
+QString remainingTimeText(std::optional<std::uint32_t> seconds)
+{
+    return seconds ? QStringLiteral("%1 秒").arg(*seconds) : QStringLiteral("未提供");
+}
+
+void addCoreStatus(QVariantMap &reading, const domain::TechCoreMotionStateSync *core)
+{
+    static const QStringList difficulties{QStringLiteral("未知值 0"), QStringLiteral("1 级"), QStringLiteral("2 级"),
+                                          QStringLiteral("3 级"), QStringLiteral("4 级")};
+    static const QStringList positions{QStringLiteral("未知值 0"), QStringLiteral("1 · 初始位置"),
+                                       QStringLiteral("2 · 运动中"), QStringLiteral("3 · 已到达对应位姿")};
+    static const QStringList putin{QStringLiteral("0 · 未放入"), QStringLiteral("1 · 已放入")};
+    static const QStringList move{QStringLiteral("0 · 未平移"), QStringLiteral("1 · 已平移")};
+    static const QStringList rotate{QStringLiteral("0 · 未旋转"), QStringLiteral("1 · 已旋转")};
+    static const QStringList enemy{QStringLiteral("0 · 当前未在装配"), QStringLiteral("1 · 正在装配非四级"),
+                                   QStringLiteral("2 · 正在装配四级")};
+
+    // §2.2.22 两个时长只列实收秒数，最高可选难度不能证明正在进行四级装配。
+    reading.insert(QStringLiteral("difficulty"), core ? reportedName(core->maximum_difficulty_level, difficulties) : missing);
+    reading.insert(QStringLiteral("position"), core ? reportedName(core->basic_state, positions) : missing);
+    reading.insert(QStringLiteral("putin"), core ? reportedName(core->putin_state, putin) : missing);
+    reading.insert(QStringLiteral("move"), core ? reportedName(core->move_state, move) : missing);
+    reading.insert(QStringLiteral("rotate"), core ? reportedName(core->rotate_state, rotate) : missing);
+    reading.insert(QStringLiteral("enemy"), core ? reportedName(core->enemy_core_status, enemy) : missing);
+    reading.insert(QStringLiteral("total"), core ? remainingTimeText(core->remain_time_all) : missing);
+    reading.insert(QStringLiteral("step"), core ? remainingTimeText(core->remain_time_step) : missing);
+}
+
+void addAssemblyProgress(QVariantMap &reading, const std::optional<AssemblyProgress> &progress,
+                         const domain::BasicState &state)
+{
+    addDifficultyChecks(reading, progress);
+    const auto timeLimit = progress ? progress->timeLimit : std::nullopt;
+    reading.insert(QStringLiteral("timeLimit"), timeLimit ? QStringLiteral("%1 级").arg(*timeLimit) : missing);
+    reading.insert(QStringLiteral("changeLimits"), assemblyChangeLabel(progress));
+    reading.insert(QStringLiteral("upgrade"), assemblyUpgradeLabel(progress));
+    reading.insert(QStringLiteral("levelFourCompletion"), levelFourCompletionLabel(progress));
+
+    // 装配结果和进入缓冲区是两类独立事件。收到进入通知本身不启动本地倒计时。
+    const auto result = state.lastAssemblyResult;
+    const auto notice = result ? assemblyResultDescription(*result) : QStringLiteral("未收到");
+    const auto entry = state.receivedHeavyBufferEntry ? QStringLiteral("已收到") : QStringLiteral("未收到");
+    reading.insert(QStringLiteral("assemblyResult"), progress ? notice : missing);
+    reading.insert(QStringLiteral("bufferEntry"), progress ? entry : missing);
+}
+
+} // namespace
+
+void ClientViewModel::refreshTechCoreReading()
+{
+    QVariantMap next;
+    if (heavySeat() && session_.receivesTechCoreMotionState()) {
+        const auto &state = session_.basicState();
+        const auto &sample = state.techCoreMotionState;
+        const auto issue = seatIdentityIssue();
+        next.insert(QStringLiteral("freshness"), issue.isEmpty() ? status(sample) : issue);
+        next.insert(QStringLiteral("attention"), !issue.isEmpty() || sample.stale);
+        addCoreStatus(next, issue.isEmpty() ? fresh(sample) : nullptr);
+        addAssemblyProgress(next, session_.assemblyProgress(), state);
+    }
+    if (next == techCoreReading_) {
+        return;
+    }
+    techCoreReading_ = std::move(next);
+    emit techCoreReadingChanged();
+}
+
+} // namespace rm27::presentation
