@@ -32,7 +32,8 @@ const consoleEditors = [
     ['/console_match.js', window.consoleMatch],
     ['/console_logistics.js', window.consoleLogistics],
     ['/console_structures.js', window.consoleStructures],
-    ['/console_events.js', window.consoleEvents]
+    ['/console_events.js', window.consoleEvents],
+    ['/console_modules.js', window.consoleModules]
 ];
 
 function reportMissingScripts(paths) {
@@ -268,26 +269,6 @@ const consoleOptions = socket && {
         robotDynamicGeneration: null,
         robotDynamicBusy: false,
         robotDynamicFeedback: '',
-        robotModuleStatus: {},
-        robotModuleStatusForm: {},
-        robotModuleFields: [
-            { key: 'power_manager', label: '电源管理', roles: [1, 3, 4, 5, 6, 7, 8, 9] },
-            { key: 'rfid', label: 'RFID / 场地交互', roles: [1, 3, 4, 5, 7] },
-            { key: 'light_strip', label: '灯条', roles: [1, 3, 4, 5, 7] },
-            { key: 'small_shooter', label: '17mm 测速', roles: [3, 4, 5, 7] },
-            { key: 'big_shooter', label: '42mm 测速', roles: [1] },
-            { key: 'uwb', label: '定位', roles: [1, 3, 4, 5, 7] },
-            { key: 'armor', label: '装甲（协议单项）', roles: [1, 3, 4, 5, 7] },
-            { key: 'video_transmission', label: '图传', roles: [1, 3, 4, 5, 6, 7] },
-            { key: 'capacitor', label: '电容', roles: [1, 3, 4, 5, 7] },
-            { key: 'main_controller', label: '主控', roles: [1, 3, 4, 5, 6, 7, 8, 9] },
-            { key: 'modular_42mm', label: '42mm 模块安装权限', roles: [1] }
-        ],
-        robotModulePublishing: true,
-        robotModuleFeedback: '',
-        robotModuleBusy: false,
-        robotModuleStatusDirty: false,
-        isSyncingRobotModuleStatusForm: false,
         sentryStatusSync: {
             posture_id: 0,
             is_weakened: false,
@@ -584,14 +565,6 @@ const consoleOptions = socket && {
             this.$set(this.robotDynamicEdits, key, value);
             this.robotDynamicFeedback = '';
         },
-        syncRobotModuleStatusFormFromState(state = {}) {
-            this.isSyncingRobotModuleStatusForm = true;
-            this.robotModuleStatusForm = Object.fromEntries(this.robotModuleFields.map(field =>
-                [field.key, state[field.key] == null ? '' : String(state[field.key])]));
-            // Vue's deep watcher runs on the next tick. Keep the guard set
-            // until that watcher has observed this programmatic synchronization.
-            this.$nextTick(() => { this.isSyncingRobotModuleStatusForm = false; });
-        },
         isRobotStaticStatusFormEqual(state = {}) {
             return Number(state.connection_state ?? 1) === Number(this.robotStaticStatusForm.connection_state)
                 && Number(state.field_state ?? 0) === Number(this.robotStaticStatusForm.field_state)
@@ -601,13 +574,6 @@ const consoleOptions = socket && {
                 && Number(state.performance_system_shooter ?? 1) === Number(this.robotStaticStatusForm.performance_system_shooter)
                 && Number(state.performance_system_chassis ?? 1) === Number(this.robotStaticStatusForm.performance_system_chassis)
                 && Number(state.level ?? 1) === Number(this.robotStaticStatusForm.level);
-        },
-        isRobotModuleStatusFormEqual(state = {}) {
-            return this.robotModuleFields.every(field =>
-                (state[field.key] == null ? '' : String(state[field.key])) === this.robotModuleStatusForm[field.key]);
-        },
-        isRobotModuleApplicable(field) {
-            return field.roles.includes(Number(this.statusRobotId) % 100);
         },
         activateRune() {
             if (!this.runeManualEnabled) return;
@@ -954,35 +920,6 @@ const consoleOptions = socket && {
                     if (this.robotDynamicEdits[key] === value) this.$delete(this.robotDynamicEdits, key);
                 }
                 this.robotDynamicFeedback = '已保存，按 10 Hz 发布';
-            });
-        },
-        sendRobotModuleStatus() {
-            const payload = Object.fromEntries(this.robotModuleFields.map(field => {
-                const value = this.robotModuleStatusForm[field.key];
-                return [field.key, value == null || value === '' ? null : Number(value)];
-            }));
-            this.sendModuleCommand('send_robot_module_status', { ...payload, expected_robot_id: this.statusRobotId });
-        },
-        setRobotModulePublishing(enabled) {
-            this.sendModuleCommand('set_robot_module_publishing', { enabled });
-        },
-        sendModuleCommand(command, payload) {
-            if (!this.connected || this.robotModuleBusy) {
-                this.robotModuleFeedback = this.connected ? '正在保存，请稍候' : '与模拟器断开，模块修改暂不可保存';
-                return;
-            }
-            this.robotModuleBusy = true;
-            this.robotModuleFeedback = '正在保存…';
-            const robotId = this.statusRobotId;
-            socket.timeout(5000).emit('referee_command', { command, ...payload }, (error, reply) => {
-                this.robotModuleBusy = false;
-                if (robotId !== this.statusRobotId) return;
-                if (error || !reply || reply.ok !== true) {
-                    this.robotModuleFeedback = error ? '保存超时，请检查连接后重试' : (reply && reply.error) || '保存失败';
-                    return;
-                }
-                const publishing = command === 'set_robot_module_publishing' ? payload.enabled : this.robotModulePublishing;
-                this.robotModuleFeedback = publishing ? '已保存；按 1 Hz 周期发布，客户端应在下一周期更新' : '已保存；模块周期发布已暂停，其他消息继续';
             });
         },
         sendSentryStatusSync() {
@@ -1364,14 +1301,6 @@ const consoleOptions = socket && {
             },
             deep: true
         },
-        robotModuleStatusForm: {
-            handler() {
-                if (!this.isSyncingRobotModuleStatusForm) {
-                    this.robotModuleStatusDirty = true;
-                }
-            },
-            deep: true
-        }
     },
     computed: {
         seatEditors() {
