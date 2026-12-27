@@ -19,6 +19,7 @@ from .performance_sync import INFANTRY_IDS, checked_performance_sample
 from .rune_result import LARGE_RUNE, rune_metrics
 from .rune_opportunities import BATTLE_DURATION_SECONDS
 from .rune_scenario import ACTIVATING, ACTIVE, INACTIVE, RuneScenario
+from .roster import BASIC_ROBOT_IDS as ROSTER_IDS
 from .seat_samples import SeatSamples
 from .sentry_status_sample import checked_sentry_status_sample, console_command_effect
 from .tech_core_motion_state_sample import HEAVY_IDS, checked_tech_core_motion_state_sample
@@ -65,7 +66,7 @@ class StateManager:
     ECONOMY_MAX = robot_readings.UINT32_MAX
     TOTAL_ECONOMY_MAX = (1 << 64) - 1
     # 附录 2 的完整编号。MQTT 的八项血量另按协议顺序提取。
-    BASIC_ROBOT_IDS = (1, 3, 4, 5, 6, 7, 101, 103, 104, 105, 106, 107)
+    BASIC_ROBOT_IDS = ROSTER_IDS
     # 保留既有工具使用的表名，数值和单位统一在 robot_opening 维护。
     OPENING_MAX_HEALTH = robot_opening.MAX_HEALTH
     OPENING_HEAT = robot_opening.HEAT_LIMIT_AND_COOLING_PER_SECOND

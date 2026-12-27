@@ -1,4 +1,4 @@
-"""Independent RM27 basic-data simulator entry; legacy role tools retained."""
+"""开发用 RM27 模拟服务器入口。解析参数和检查依赖时不创建监听器或后台任务。"""
 
 from __future__ import annotations
 
@@ -6,89 +6,145 @@ import argparse
 import importlib
 import json
 import os
-from pathlib import Path
 import shutil
 import socket
 import struct
 import sys
 import uuid
+from pathlib import Path
+
+if __package__:
+    from .roster import BASIC_ROBOT_IDS
+else:
+    # 兼容直接运行此文件进行 MQTT 探测。
+    from roster import BASIC_ROBOT_IDS
 
 
-def port(value):
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_MQTT_PORT = 3333
+DEFAULT_WEB_PORT = 8000
+CHECK_MODULES = (
+    "fastapi", "socketio", "uvicorn", "multipart", "cv2", "numpy", "paho.mqtt.client",
+    "simulator.protocol.robomaster_pb2", "simulator.protocol.rm27_base_pb2", "simulator.server.app",
+)
+CHECK_ASSETS = (
+    "protocol/robomaster.proto",
+    "server/config.json",
+    "tools/video_sender.py",
+    "server/static/index.html",
+    "server/static/app.js",
+    "server/static/style.css",
+    "server/static/seat_sample.js",
+    "server/static/performance_sample.js",
+    "server/static/sentry_status_sample.js",
+    "server/static/dart_status_sample.js",
+    "server/static/tech_core_motion_state_sample.js",
+    "server/static/minimap_bg.png",
+    "server/static/map_geometry.js",
+    "server/static/vendor/vue.min.js",
+    "server/static/vendor/socket.io.min.js",
+)
+
+
+def port(value) -> int:
     number = int(value)
     if not 1 <= number <= 65535:
         raise argparse.ArgumentTypeError("port must be in 1..65535")
     return number
 
 
-def robot_id(value):
+def robot_id(value) -> int:
     number = int(value)
-    if number not in (1, 3, 4, 5, 6, 7, 101, 103, 104, 105, 106, 107):
+    if number not in BASIC_ROBOT_IDS:
         raise argparse.ArgumentTypeError("basic robot ID must be 1/3/4/5/6/7 or blue +100; 2/102 are reserved")
     return number
 
 
-def probe_mqtt(host, mqtt_port, timeout=2):
-    """Require an accepted MQTT 3.1.1 CONNECT, rather than just an open TCP port."""
+def _probe_connect_packet() -> bytes:
+    # 仅连接、不订阅。MQTT 3.1.1，清洁会话，保活 10 秒。固定长度的临时 ID 使剩余长度只占一字节。
     client_id = ("rm27_probe_" + uuid.uuid4().hex[:12]).encode("ascii")
-    body = b"\x00\x04MQTT\x04\x02\x00\x0a" + struct.pack("!H", len(client_id)) + client_id
-    packet = b"\x10" + bytes([len(body)]) + body
+    header = b"\x00\x04MQTT\x04\x02\x00\x0a"
+    body = header + struct.pack("!H", len(client_id)) + client_id
+    return b"\x10" + bytes([len(body)]) + body
+
+
+def _accepted_connection(connection: socket.socket) -> bool:
+    expected = b"\x20\x02\x00\x00"
+    response = bytearray()
+    while len(response) < len(expected):
+        chunk = connection.recv(len(expected) - len(response))
+        if not chunk:
+            return False
+        response.extend(chunk)
+    return response == expected
+
+
+def probe_mqtt(host, mqtt_port, timeout=2) -> bool:
+    """timeout 为单次套接字超时秒数。只有收到接受连接的 CONNACK 并正常发送断开包才返回 True。"""
+    packet = _probe_connect_packet()
     try:
         with socket.create_connection((host, int(mqtt_port)), timeout=timeout) as connection:
             connection.settimeout(timeout)
             connection.sendall(packet)
-            response = b""
-            while len(response) < 4:
-                chunk = connection.recv(4 - len(response))
-                if not chunk:
-                    return False
-                response += chunk
-            accepted = response == b"\x20\x02\x00\x00"
-            if accepted:
-                connection.sendall(b"\xe0\x00")
-            return accepted
+            if not _accepted_connection(connection):
+                return False
+            connection.sendall(b"\xe0\x00")
+            return True
     except (OSError, ValueError):
         return False
 
 
-def build_parser():
-    parser = argparse.ArgumentParser(description="RM27 basic-data simulator with retained legacy role/video tools")
-    parser.add_argument("--check", action="store_true", help="check Python dependencies and simulator assets without starting I/O")
-    parser.add_argument("--probe-mqtt", nargs=2, metavar=("HOST", "PORT"), help="probe an existing broker using MQTT CONNECT and exit")
-    parser.add_argument("--target-ip", default=os.getenv("RM_SIM_TARGET_IP", "127.0.0.1"))
-    parser.add_argument("--mqtt-host", default=os.getenv("RM_SIM_MQTT_HOST", "127.0.0.1"))
-    parser.add_argument("--mqtt-port", type=port, default=os.getenv("RM_SIM_MQTT_PORT", "3333"))
-    parser.add_argument("--web-host", default=os.getenv("RM_SIM_WEB_HOST", "127.0.0.1"))
-    parser.add_argument("--web-port", type=port, default=os.getenv("RM_SIM_WEB_PORT", "8000"))
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="RM27 开发模拟器，保留旧角色和视频工具")
+    parser.add_argument("--check", action="store_true", help="只检查 Python 依赖和模拟器资源")
+    parser.add_argument("--probe-mqtt", nargs=2, metavar=("HOST", "PORT"), help="检查 MQTT 连接后退出")
+    parser.add_argument("--target-ip", default=os.getenv("RM_SIM_TARGET_IP", DEFAULT_HOST))
+    parser.add_argument("--mqtt-host", default=os.getenv("RM_SIM_MQTT_HOST", DEFAULT_HOST))
+    parser.add_argument("--mqtt-port", type=port, default=os.getenv("RM_SIM_MQTT_PORT", str(DEFAULT_MQTT_PORT)))
+    parser.add_argument("--web-host", default=os.getenv("RM_SIM_WEB_HOST", DEFAULT_HOST))
+    parser.add_argument("--web-port", type=port, default=os.getenv("RM_SIM_WEB_PORT", str(DEFAULT_WEB_PORT)))
     parser.add_argument("--current-robot-id", type=robot_id, default=os.getenv("RM_SIM_CURRENT_ROBOT_ID", "1"))
-    parser.add_argument("--enable-receiver", action="store_true", help="receive CRC-framed legacy UDP commands on 3333")
-    parser.add_argument("--enable-udp-sender", action="store_true", help="also send legacy UDP status frames to target-ip:3333")
+    parser.add_argument("--enable-receiver", action="store_true", help="在 UDP 3333 接收旧格式指令")
+    parser.add_argument("--enable-udp-sender", action="store_true", help="向目标地址 UDP 3333 发送旧状态帧")
     return parser
 
 
-def check_environment():
+def check_environment() -> None:
+    """先核对依赖，再按模拟器目录查找资源。与调用时的工作目录无关。"""
     if sys.version_info < (3, 11):
         raise RuntimeError("Python 3.11 or newer is required")
-    for name in ("fastapi", "socketio", "uvicorn", "multipart", "cv2", "numpy",
-                 "paho.mqtt.client", "simulator.protocol.robomaster_pb2",
-                 "simulator.protocol.rm27_base_pb2", "simulator.server.app"):
+    for name in CHECK_MODULES:
         importlib.import_module(name)
     root = Path(__file__).resolve().parents[1]
-    for relative in ("protocol/robomaster.proto", "server/config.json", "tools/video_sender.py",
-                     "server/static/index.html", "server/static/app.js", "server/static/style.css",
-                     "server/static/seat_sample.js",
-                     "server/static/performance_sample.js",
-                     "server/static/sentry_status_sample.js",
-                     "server/static/dart_status_sample.js",
-                     "server/static/tech_core_motion_state_sample.js",
-                     "server/static/minimap_bg.png", "server/static/map_geometry.js",
-                     "server/static/vendor/vue.min.js", "server/static/vendor/socket.io.min.js"):
+    for relative in CHECK_ASSETS:
         if not (root / relative).is_file():
             raise RuntimeError(f"Missing simulator asset: {relative}")
     json.loads((root / "server/config.json").read_text(encoding="utf-8"))
 
 
-def main(argv=None):
+def _print_capabilities() -> None:
+    from .mqtt_publisher import TRIGGERED_EVENT_IDS
+
+    print("RM27 MQTT 默认周期发布六类基础消息。保存样本后，受伤统计、复活状态和全局机制计时按 1 Hz 发布。")
+    print("模拟器网页已接入的 RM27 全局事件编号：" + "、".join(map(str, TRIGGERED_EVENT_IDS)) + "。")
+
+
+def _serve(args) -> None:
+    # 先检查网页端口。只有进入服务生命周期后才启动 MQTT、视频和状态线程。
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind((args.web_host, args.web_port))
+
+    import uvicorn
+    from .app import create_app
+
+    application = create_app(args)
+    server = uvicorn.Server(uvicorn.Config(application, host=args.web_host, port=args.web_port))
+    application.fastapi_app.state.request_exit = lambda: setattr(server, "should_exit", True)
+    print(f"Web: http://{args.web_host}:{args.web_port}; MQTT: {args.mqtt_host}:{args.mqtt_port}")
+    server.run()
+
+
+def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     if args.probe_mqtt:
         accepted = probe_mqtt(*args.probe_mqtt)
@@ -96,24 +152,13 @@ def main(argv=None):
         return 0 if accepted else 1
     try:
         check_environment()
-        from .mqtt_publisher import TRIGGERED_EVENT_IDS
-
-        print("RM27 MQTT 默认周期发布六类基础消息。保存样本后，受伤统计、复活状态和全局机制计时按 1 Hz 发布。")
-        print("模拟器网页已接入的 RM27 全局事件编号：" + "、".join(map(str, TRIGGERED_EVENT_IDS)) + "。")
+        _print_capabilities()
         if args.check:
             print("Simulator dependency and asset check passed; no listeners or workers started.")
             print(f"FFmpeg: {shutil.which('ffmpeg') or 'not found (required for video)'}")
             print(f"Docker: {shutil.which('docker') or 'not found (required for Compose Broker deployment)'}")
             return 0
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-            probe.bind((args.web_host, args.web_port))
-        import uvicorn
-        from .app import create_app
-        application = create_app(args)
-        server = uvicorn.Server(uvicorn.Config(application, host=args.web_host, port=args.web_port))
-        application.fastapi_app.state.request_exit = lambda: setattr(server, "should_exit", True)
-        print(f"Web: http://{args.web_host}:{args.web_port}; MQTT: {args.mqtt_host}:{args.mqtt_port}")
-        server.run()
+        _serve(args)
         return 0
     except (ImportError, RuntimeError, OSError, ValueError) as error:
         print(f"Simulator failed: {error}", file=sys.stderr)
