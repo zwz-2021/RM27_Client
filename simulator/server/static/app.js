@@ -37,7 +37,8 @@ const consoleEditors = [
     ['/console_robot_static.js', window.consoleRobotStatic],
     ['/console_status_fields.js', window.consoleStatusFields],
     ['/console_robot_dynamic.js', window.consoleRobotDynamic],
-    ['/console_injury.js', window.consoleInjury]
+    ['/console_injury.js', window.consoleInjury],
+    ['/console_mechanism.js', window.consoleMechanism]
 ];
 
 function reportMissingScripts(paths) {
@@ -175,16 +176,6 @@ const consoleOptions = socket && {
         deployModeStatus: 0,
         // 每队的英雄部署状态（0 未部署 / 1 已部署）
         deployStatusByTeam: { red: 0, blue: 0 },
-        globalSpecialMechanism: null,
-        mechanismIds: '',
-        mechanismTimes: '',
-        mechanismGeneration: null,
-        mechanismDirty: false,
-        mechanismBusy: false,
-        mechanismRequestId: 0,
-        mechanismPublishing: true,
-        mechanismRequestedPublishing: null,
-        mechanismFeedback: '',
         runeFinishFeedback: '',
         runeEditRevision: 0,
         teamFireRateEdits: {},
@@ -522,62 +513,6 @@ const consoleOptions = socket && {
                 team: teamName,
                 target_id: Number(targetId)
             });
-        },
-        resetMechanismForm(generation, feedback) {
-            this.mechanismGeneration = generation;
-            this.mechanismRequestId++;
-            this.mechanismBusy = false;
-            this.mechanismDirty = false;
-            this.mechanismRequestedPublishing = null;
-            this.globalSpecialMechanism = null;
-            this.mechanismIds = '';
-            this.mechanismTimes = '';
-            this.mechanismFeedback = feedback;
-        },
-        saveMechanism() {
-            const parseList = (text, min, max, label) => {
-                if (!text.trim()) return [];
-                return text.split(/[,，]/).map(token => {
-                    const value = Number(token.trim());
-                    if (!/^[+-]?\d+$/.test(token.trim()) || value < min || value > max) {
-                        throw new Error(`${label}请填 ${min} 到 ${max} 的整数，多项用逗号分隔`);
-                    }
-                    return value;
-                });
-            };
-            try {
-                const ids = parseList(this.mechanismIds, 0, 4294967295, '机制编号');
-                const times = parseList(this.mechanismTimes, -2147483648, 2147483647, '对应秒数');
-                if (ids.length !== times.length) throw new Error('机制编号与对应秒数的个数必须相同');
-                this.sendMechanismCommand('set_global_special_mechanism', { mechanism_id: ids, mechanism_time_sec: times });
-            } catch (error) {
-                this.mechanismFeedback = error.message;
-            }
-        },
-        sendMechanismCommand(command, payload) {
-            if (!this.connected || this.mechanismBusy || this.mechanismGeneration == null) return;
-            this.mechanismBusy = true;
-            this.mechanismFeedback = '正在保存…';
-            if (command === 'set_global_special_mechanism_publishing') this.mechanismRequestedPublishing = payload.enabled;
-            const requestId = ++this.mechanismRequestId;
-            socket.timeout(5000).emit('referee_command',
-                { command, ...payload, expected_generation: this.mechanismGeneration }, (error, reply) => {
-                    if (requestId !== this.mechanismRequestId) return;
-                    this.mechanismBusy = false;
-                    this.mechanismRequestedPublishing = null;
-                    if (error || !reply || !reply.ok) {
-                        this.mechanismFeedback = error ? '保存超时，请检查连接后重试' : reply?.error || '保存失败';
-                        return;
-                    }
-                    // A success ACK can arrive before the next console-state broadcast.
-                    if (command === 'set_global_special_mechanism') {
-                        this.globalSpecialMechanism = payload;
-                        this.mechanismDirty = false;
-                    } else {
-                        this.mechanismPublishing = payload.enabled;
-                    }
-                    this.mechanismFeedback = this.mechanismPublishing ? '已保存，有样本时按 1 Hz 发布' : '已保存，机制计时周期发布已暂停';
-                });
         },
         sendSentryStatusSync() {
             if (!this.connected || !socket.connected) return;
