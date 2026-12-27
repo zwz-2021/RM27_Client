@@ -1013,43 +1013,41 @@ class StateManager:
             self.robot_injury_publishing = enabled
 
     def set_robot_path_plan(
-        self,
-        intention=1,
-        start_pos_x=0,
-        start_pos_y=0,
-        offset_x=None,
-        offset_y=None,
-        sender_id=7,
-    ):
+        self, intention=1, start_pos_x=0, start_pos_y=0, offset_x=None, offset_y=None, sender_id=7,
+    ) -> None:
+        """旧工具预览使用分米起点与有符号增量。这里不构造或补齐线上 49 对增量。"""
         with self.lock:
-            next_offset_x = [int(v) for v in (offset_x or [])]
-            next_offset_y = [int(v) for v in (offset_y or [])]
-            self.robot_path_plan_info = {
+            path = {
                 "intention": max(1, min(3, int(intention or 1))),
                 "start_pos_x": max(0, int(start_pos_x or 0)),
                 "start_pos_y": max(0, int(start_pos_y or 0)),
-                "offset_x": next_offset_x,
-                "offset_y": next_offset_y,
+                "offset_x": [int(value) for value in (offset_x or [])],
+                "offset_y": [int(value) for value in (offset_y or [])],
                 "sender_id": max(1, int(sender_id or 7)),
             }
+            self.robot_path_plan_info = path
+            pair_count = min(len(path["offset_x"]), len(path["offset_y"]))
             self.log(
                 "Referee",
-                "Set RobotPathPlanInfo: "
-                f"intention={self.robot_path_plan_info['intention']}, "
-                f"sender_id={self.robot_path_plan_info['sender_id']}, "
-                f"points={min(len(next_offset_x), len(next_offset_y))}",
+                f"Set RobotPathPlanInfo: intention={path['intention']}, "
+                f"sender_id={path['sender_id']}, points={pair_count}",
             )
 
-    def get_robot_path_plan_info(self):
+    def _path_snapshot_locked(self) -> dict:
+        path = self.robot_path_plan_info
+        return {
+            "intention": int(path["intention"]),
+            "start_pos_x": int(path["start_pos_x"]),
+            "start_pos_y": int(path["start_pos_y"]),
+            "offset_x": list(path["offset_x"]),
+            "offset_y": list(path["offset_y"]),
+            "sender_id": int(path["sender_id"]),
+        }
+
+    def get_robot_path_plan_info(self) -> dict:
+        """返回路径副本，修改增量列不会回写状态。"""
         with self.lock:
-            return {
-                "intention": int(self.robot_path_plan_info["intention"]),
-                "start_pos_x": int(self.robot_path_plan_info["start_pos_x"]),
-                "start_pos_y": int(self.robot_path_plan_info["start_pos_y"]),
-                "offset_x": list(self.robot_path_plan_info["offset_x"]),
-                "offset_y": list(self.robot_path_plan_info["offset_y"]),
-                "sender_id": int(self.robot_path_plan_info["sender_id"]),
-            }
+            return self._path_snapshot_locked()
 
     def _reset_request_context_locked(self):
         self._request_epoch = uuid4().hex
@@ -1122,8 +1120,19 @@ class StateManager:
         with self.lock:
             return self._submit_commander_sample_locked(self._dart_samples, snapshot, enqueue)
 
+    def _position_sample_locked(self, snapshot, owner):
+        ids = snapshot.get("robotIds")
+        positions = snapshot.get("positions")
+        if ids != self.robot_ids or ids.count(owner) != 1:
+            return None
+        if not isinstance(positions, list) or len(positions) != len(ids) or len(self.positions) != len(ids):
+            return None
+        index = ids.index(owner)
+        pose = positions[index]
+        return pose if isinstance(pose, dict) and pose == self.positions[index] else None
+
     def submit_seat_position(self, snapshot, enqueue) -> None:
-        """等待回执期间若切席、换局或坐标被编辑，跳过旧快照。锁内回调只负责入队。"""
+        """在锁内核对席位、局次和场地坐标。回调只入队，过期或无归属的样本跳过。"""
         with self.lock:
             owner = self.SEAT_POSITION_OWNERS.get(self.current_robot_id)
             if owner is None or snapshot.get("currentRobotId") != self.current_robot_id:
@@ -1132,16 +1141,9 @@ class StateManager:
                 return
             if snapshot.get("gameStatus", {}).get("current_round") != self.game_status["current_round"]:
                 return
-
-            ids = snapshot.get("robotIds")
-            positions = snapshot.get("positions")
-            if ids != self.robot_ids or ids.count(owner) != 1:
-                return
-            if not isinstance(positions, list) or len(positions) != len(ids) or len(self.positions) != len(ids):
-                return
-            index = ids.index(owner)
-            pose = positions[index]
-            if isinstance(pose, dict) and pose == self.positions[index]:
+            # P-007 的 6/106 是指挥席连接编号，位置仍属于 7/107。
+            pose = self._position_sample_locked(snapshot, owner)
+            if pose is not None:
                 enqueue(owner, pose)
 
     def _reset_performance_samples_locked(self):
@@ -2662,13 +2664,15 @@ class StateManager:
         self._match_simulation_clock_active = engine_state in ("running", "paused")
         self.game_status["is_paused"] = engine_state == "paused"
 
-    def set_robot_position(self, robot_index, x, y, angle=None):
+    def set_robot_position(self, robot_index, x, y, angle=None) -> None:
+        """按工具下标编辑场地位置，单位米。省略朝向时保留原角度，正北为 0 度。"""
         with self.lock:
-            if 0 <= robot_index < len(self.positions):
-                self.positions[robot_index]["x"] = x
-                self.positions[robot_index]["y"] = y
-                if angle is not None:
-                    self.positions[robot_index]["angle"] = float(angle)
+            if not 0 <= robot_index < len(self.positions):
+                return
+            pose = self.positions[robot_index]
+            pose.update(x=x, y=y)
+            if angle is not None:
+                pose["angle"] = float(angle)
 
     def _record_yellow_locked(self, robot_id) -> int:
         now_seconds = time.time()
@@ -2929,16 +2933,8 @@ class StateManager:
         }
 
     def _map_snapshot_locked(self) -> dict:
-        path = self.robot_path_plan_info
         return {
-            "robotPathPlanInfo": {
-                "intention": int(path["intention"]),
-                "start_pos_x": int(path["start_pos_x"]),
-                "start_pos_y": int(path["start_pos_y"]),
-                "offset_x": list(path["offset_x"]),
-                "offset_y": list(path["offset_y"]),
-                "sender_id": int(path["sender_id"]),
-            },
+            "robotPathPlanInfo": self._path_snapshot_locked(),
             "positions": [dict(position) for position in self.positions],
         }
 
