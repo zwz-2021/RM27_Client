@@ -212,6 +212,13 @@ std::optional<domain::HeavyResources> ClientSession::heavyResources() const
     if (!freshIdentity(basicState_.robotStatic, robotId_, now)) return std::nullopt;
 
     domain::HeavyResources resources;
+    const auto &robot = *basicState_.robotStatic.value;
+    resources.common = domain::resourceBlock(freshGame(basicState_, now), robot);
+    resources.life = robot.alive_state;
+    if (const auto *respawn = freshSample(basicState_.robotRespawn, now, slowSampleMs))
+        resources.respawn = *respawn;
+    else
+        resources.staleRespawn = basicState_.robotRespawn.value.has_value();
     if (const auto *logistics = freshSample(basicState_.logistics, now, slowSampleMs))
         resources.balance = logistics->remaining_economy;
     return resources;

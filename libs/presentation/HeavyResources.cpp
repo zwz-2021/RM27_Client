@@ -3,6 +3,31 @@
 namespace rm27::presentation {
 namespace {
 
+QString blockReason(domain::ResourceBlock reason)
+{
+    using Block = domain::ResourceBlock;
+    switch (reason) {
+    case Block::None: return {};
+    case Block::UnknownMatch: return QStringLiteral("比赛状态缺失、过期或不完整");
+    case Block::OutsideMatch: return QStringLiteral("当前不在比赛阶段");
+    case Block::Paused: return QStringLiteral("比赛已暂停");
+    case Block::UnknownRobot: return QStringLiteral("机器人连接或上场状态未知");
+    case Block::Disconnected: return QStringLiteral("机器人未连接");
+    case Block::OffField: return QStringLiteral("机器人未上场");
+    case Block::UnknownLife: return QStringLiteral("存活状态未知");
+    case Block::Alive: return QStringLiteral("已存活，无需复活");
+    case Block::NoRespawn: return QStringLiteral("未收到本机复活状态");
+    case Block::StaleRespawn: return QStringLiteral("复活状态已过期");
+    case Block::UnknownPending: return QStringLiteral("未提供待复活状态");
+    case Block::NotPending: return QStringLiteral("当前不处于待复活状态");
+    case Block::UnknownProgress: return QStringLiteral("复活读条数据不完整或总值无效");
+    case Block::Incomplete: return QStringLiteral("复活读条未完成");
+    case Block::UnknownPermission: return QStringLiteral("未提供本项许可");
+    case Block::Denied: return QStringLiteral("裁判系统未许可");
+    }
+    return QStringLiteral("条件未知");
+}
+
 QString funding(const domain::HeavyResources &resources, std::uint32_t cost)
 {
     const auto difference = resources.shortfall(cost);
@@ -16,6 +41,16 @@ QString funding(const domain::HeavyResources &resources, std::uint32_t cost)
 void ClientViewModel::refreshHeavyResources()
 {
     const auto resources = heavySeat() ? session_.heavyResources() : std::nullopt;
+    QString freeText;
+    if (resources) {
+        const auto block = resources->freeRespawnBlock();
+        freeText = block == domain::ResourceBlock::None
+            ? QStringLiteral("同步条件满足，未发送，仍待静态存活确认") : blockReason(block);
+    }
+    if (freeText != freeRespawnText_) {
+        freeRespawnText_ = freeText;
+        emit freeRespawnChanged();
+    }
     const auto balance = resources && resources->balance ? QString::number(*resources->balance) : QStringLiteral("未知");
     if (balance != heavyBalance_) {
         heavyBalance_ = balance;

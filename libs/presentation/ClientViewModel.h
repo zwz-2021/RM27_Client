@@ -40,6 +40,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QVariantMap draftField READ draftField NOTIFY draftContextChanged)
     Q_PROPERTY(QString heavyControlText READ heavyControlText NOTIFY heavyControlChanged)
     Q_PROPERTY(QString heavyBalance READ heavyBalance NOTIFY heavyBalanceChanged)
+    Q_PROPERTY(QString freeRespawnText READ freeRespawnText NOTIFY freeRespawnChanged)
     Q_PROPERTY(int configuredRobotId READ configuredRobotId NOTIFY identityChanged)
     Q_PROPERTY(QVariantList receiverChoices READ receiverChoices CONSTANT)
     Q_PROPERTY(QString personalConfigPath READ personalConfigPath NOTIFY personalConfigPathChanged)
@@ -150,6 +151,7 @@ public:
                                       const QString &y, const QString &opponent) const;
     QString heavyControlText() const { return heavyControlText_; }
     QString heavyBalance() const { return heavyBalance_; }
+    QString freeRespawnText() const { return freeRespawnText_; }
     Q_INVOKABLE QString checkAmmoExchange(int calibre, const QString &rounds) const;
     int configuredRobotId() const { return session_.robotId(); }
     QVariantList receiverChoices() const;
@@ -267,6 +269,7 @@ signals:
     void identityChanged();
     void heavyControlChanged();
     void heavyBalanceChanged();
+    void freeRespawnChanged();
     void actionFeedbackChanged();
     void draftContextChanged();
     void personalConfigPathChanged();
@@ -303,6 +306,7 @@ private:
     std::optional<domain::RunMode> mode_;
     QString heavyControlText_;
     QString heavyBalance_;
+    QString freeRespawnText_;
     void refreshHeavyResources();
     QString startupError_;
     QString logPath_;

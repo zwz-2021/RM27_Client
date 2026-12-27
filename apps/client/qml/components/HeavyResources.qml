@@ -30,6 +30,14 @@ ColumnLayout {
     Layout.fillWidth: true
     wrapMode: Text.Wrap
   }
+  Label {
+    objectName: "heavyFreeRespawn"
+    Accessible.id: objectName
+    Layout.fillWidth: true
+    Layout.minimumWidth: 0
+    wrapMode: Text.Wrap
+    text: "免费复活 · " + root.viewModel.freeRespawnText
+  }
   Flow {
     Layout.fillWidth: true
     Layout.minimumWidth: 0

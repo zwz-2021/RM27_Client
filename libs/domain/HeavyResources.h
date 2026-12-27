@@ -1,12 +1,63 @@
 #pragma once
 
+#include "BasicData.h"
 #include <cstdint>
 #include <optional>
 
 namespace rm27::domain {
 
+// Only the synchronized prerequisites. This never grants control of a seat.
+enum class ResourceBlock {
+    None, UnknownMatch, OutsideMatch, Paused, UnknownRobot, Disconnected, OffField,
+    UnknownLife, Alive, NoRespawn, StaleRespawn, UnknownPending, NotPending,
+    UnknownProgress, Incomplete, UnknownPermission, Denied
+};
+
+inline ResourceBlock resourceBlock(const GameData *game, const RobotStaticData &robot)
+{
+    using Block = ResourceBlock;
+    if (robot.connection_state == 0) return Block::Disconnected;
+    if (robot.field_state == 1) return Block::OffField;
+    if (robot.connection_state != 1 || robot.field_state != 0) return Block::UnknownRobot;
+    if (!game || !game->current_stage || *game->current_stage > 5) return Block::UnknownMatch;
+    if (*game->current_stage != 4) return Block::OutsideMatch;
+    if (game->is_paused == true) return Block::Paused;
+    if (!game->is_paused || !game->current_round.value_or(0)) return Block::UnknownMatch;
+    return Block::None;
+}
+
 struct HeavyResources {
+    ResourceBlock common = ResourceBlock::UnknownMatch;
+    std::optional<std::uint32_t> life;
+    std::optional<RobotRespawnData> respawn;
+    bool staleRespawn = false;
     std::optional<std::uint32_t> balance;
+
+    ResourceBlock respawnBlock() const
+    {
+        using Block = ResourceBlock;
+        if (life == 1) return Block::Alive;
+        if (life != 2) return Block::UnknownLife;
+        if (common != Block::None) return common;
+        if (!respawn) return staleRespawn ? Block::StaleRespawn : Block::NoRespawn;
+        if (!respawn->is_pending_respawn) return Block::UnknownPending;
+        if (!*respawn->is_pending_respawn) return Block::NotPending;
+        if (!respawn->total_respawn_progress.value_or(0) || !respawn->current_respawn_progress)
+            return Block::UnknownProgress;
+        return Block::None;
+    }
+
+    // Rules §5.3.2. Never advance progress from a local timer or infer
+    // permission from a full bar. A new static life state confirms revival.
+    ResourceBlock freeRespawnBlock() const
+    {
+        using Block = ResourceBlock;
+        const auto block = respawnBlock();
+        if (block != Block::None) return block;
+        if (*respawn->current_respawn_progress < *respawn->total_respawn_progress) return Block::Incomplete;
+        if (!respawn->can_free_respawn) return Block::UnknownPermission;
+        return *respawn->can_free_respawn ? Block::None : Block::Denied;
+    }
 
     std::optional<std::uint32_t> shortfall(std::uint32_t cost) const
     {
