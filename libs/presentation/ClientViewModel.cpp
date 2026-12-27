@@ -6,8 +6,6 @@
 
 #include <QStringList>
 #include <algorithm>
-#include <charconv>
-#include <type_traits>
 #include <utility>
 
 namespace rm27::presentation {
@@ -56,9 +54,6 @@ QString outpostControlText(std::optional<std::uint32_t> code)
     }
     return QStringLiteral("未知值 %1").arg(*code);
 }
-
-const QStringList shooterNames{QStringLiteral("未知值 0"), QStringLiteral("冷却优先"), QStringLiteral("爆发优先")};
-const QStringList chassisNames{QStringLiteral("未知值 0"), QStringLiteral("血量优先"), QStringLiteral("功率优先")};
 
 using AssemblyProgress = application::ClientSession::AssemblyProgress;
 
@@ -136,20 +131,6 @@ QString levelFourCompletionLabel(const std::optional<AssemblyProgress> &progress
     Q_UNREACHABLE();
 }
 
-template<class T> QString number(const std::optional<T> &value)
-{
-    if (!value) return missing;
-    if constexpr (std::is_same_v<T, bool>) {
-        return *value ? QStringLiteral("是") : QStringLiteral("否");
-    } else if constexpr (std::is_floating_point_v<T>) {
-        return QString::number(*value, 'g', 9);
-    } else if constexpr (std::is_signed_v<T>) {
-        return QString::number(static_cast<qlonglong>(*value));
-    } else {
-        return QString::number(static_cast<qulonglong>(*value));
-    }
-}
-
 QString sentryCommandLabel(std::uint32_t id)
 {
     static const QStringList names{
@@ -177,55 +158,9 @@ QVariantMap sentryResultItem(const domain::SentryCtrlResult &report)
             {QStringLiteral("outcome"), outcome}};
 }
 
-QString bufferEnergyText(const std::optional<std::uint32_t> &value)
-{
-    return value ? number(value) + QStringLiteral(" J") : missing;
-}
-
-QString float32Text(const std::optional<float> &value, bool preserveSignedZero = false)
-{
-    if (!value) return missing;
-    if (*value == 0 && !preserveSignedZero) return QStringLiteral("0");
-    // Shortest decimal that round-trips to this float, without widening to double.
-    char buffer[32];
-    const auto result = std::to_chars(buffer, buffer + sizeof buffer, *value, std::chars_format::general);
-    return QString::fromLatin1(buffer, result.ptr - buffer);
-}
-
-template<class T> QString status(const domain::BasicSample<T> &sample)
-{
-    if (!sample.value) return QStringLiteral("未收到");
-    return sample.stale ? QStringLiteral("已过期") : QStringLiteral("已收到");
-}
-
-template<class T> const T *fresh(const domain::BasicSample<T> &sample)
-{
-    return sample.value && !sample.stale ? &*sample.value : nullptr;
-}
-
 const domain::RobotRespawnData *freshRespawn(const domain::BasicState &state)
 {
     return fresh(state.robotStatic) ? fresh(state.robotRespawn) : nullptr;
-}
-
-template<class T> QString robotSampleStatus(const domain::BasicState &state, const domain::BasicSample<T> &sample)
-{
-    if (!sample.stale && !fresh(state.robotStatic)) return QStringLiteral("等待本机器人身份");
-    return status(sample);
-}
-
-template<class T> QString unavailable(const domain::BasicSample<T> &sample)
-{
-    return sample.stale ? QStringLiteral("数据已过期，等待新的报文。")
-                        : QStringLiteral("尚未收到本会话的数据。缺失值显示为 —。");
-}
-
-QString enumeration(const std::optional<std::uint32_t> &value, const QStringList &names)
-{
-    if (!value) return missing;
-    return *value < static_cast<std::uint32_t>(names.size())
-        ? names.at(static_cast<int>(*value))
-        : QStringLiteral("未知值 %1").arg(*value);
 }
 
 template<class T, std::size_t N>
@@ -346,67 +281,6 @@ void ClientViewModel::refreshHeavyControl()
     emit heavyControlChanged();
 }
 
-QString ClientViewModel::healthText() const
-{
-    const auto *value = fresh(session_.basicState().robotDynamic);
-    return value ? number(value->current_health) : missing;
-}
-
-QString ClientViewModel::dynamicStatusText() const
-{
-    return status(session_.basicState().robotDynamic);
-}
-
-QString ClientViewModel::dynamicSummary() const
-{
-    const auto &sample = session_.basicState().robotDynamic;
-    const auto *value = fresh(sample);
-    if (!value) return unavailable(sample);
-    return QStringLiteral("当前热量 %1  ·  剩余允许发弹量 %2\n"
-                          "上次弹丸射速 %3  ·  当前缓冲能量 %4\n"
-                          "当前经验 %5  ·  距下级仍需 %6  ·  累计发弹 %7\n"
-                          "脱战 %8  ·  脱战倒计时 %9\n"
-                          "可远程回血 %10  ·  可远程补弹 %11")
-        .arg(number(value->current_heat), number(value->remaining_ammo),
-             float32Text(value->last_projectile_fire_rate), bufferEnergyText(value->current_buffer_energy),
-             number(value->current_experience), number(value->experience_for_upgrade),
-             number(value->total_projectiles_fired), number(value->is_out_of_combat),
-             value->out_of_combat_countdown ? number(value->out_of_combat_countdown) + QStringLiteral(" 秒") : missing)
-        .arg(number(value->can_remote_heal), number(value->can_remote_ammo));
-}
-
-QString ClientViewModel::robotIdentityText() const
-{
-    const auto *value = fresh(session_.basicState().robotStatic);
-    if (!value) return missing;
-    return QStringLiteral("ID %1 · %2").arg(number(value->robot_id), roleName(value->role()));
-}
-
-QString ClientViewModel::staticSummary() const
-{
-    const auto &sample = session_.basicState().robotStatic;
-    const auto *value = fresh(sample);
-    if (!value) return unavailable(sample);
-    const auto identity = value->robot_id ? domain::identifyRobot(*value->robot_id) : std::nullopt;
-    const bool typeMismatch = identity && value->robot_type && *value->robot_type != identity->id % 100;
-    return QStringLiteral("机器人连接 %1  ·  在场 %2  ·  存活 %3\n"
-                          "血量上限 %4  ·  等级 %5  ·  类型原值 %6\n"
-                          "热量上限 %7  ·  每秒冷却 %8\n"
-                          "最大功率 %9  ·  最大缓冲能量 %10  ·  最大底盘能量 %11\n"
-                          "发射性能 %12  ·  底盘性能 %13")
-        .arg(enumeration(value->connection_state, {QStringLiteral("未连接"), QStringLiteral("连接")}),
-             enumeration(value->field_state, {QStringLiteral("上场"), QStringLiteral("未上场")}),
-             enumeration(value->alive_state, {QStringLiteral("未知"), QStringLiteral("存活"), QStringLiteral("战亡")}),
-             value->max_health ? number(value->max_health) + QStringLiteral(" 点") : missing,
-             number(value->level), number(value->robot_type),
-             number(value->max_heat), float32Text(value->heat_cooldown_rate),
-             value->max_power ? number(value->max_power) + QStringLiteral(" W") : missing)
-        .arg(bufferEnergyText(value->max_buffer_energy), number(value->max_chassis_energy),
-             enumeration(value->performance_system_shooter, {QStringLiteral("未知值 0"), QStringLiteral("冷却"), QStringLiteral("爆发")}),
-             enumeration(value->performance_system_chassis, {QStringLiteral("未知值 0"), QStringLiteral("血量"), QStringLiteral("功率")}))
-        + (typeMismatch ? QStringLiteral("\nID 与类型不一致，按报文 ID 解释。") : QString{});
-}
-
 QString ClientViewModel::gameText() const
 {
     const auto *value = fresh(session_.basicState().game);
@@ -473,7 +347,6 @@ QString ClientViewModel::unitsSummary() const
              number(value->total_CP_ally))
         .arg(number(value->total_CP_enemy));
 }
-
 
 QString ClientViewModel::mechanismStatusText() const
 {
@@ -873,28 +746,6 @@ QString ClientViewModel::sentryPositionText() const
     if (!issue.isEmpty()) return title + issue;
     if (!state.robotStatic.value) return title + QStringLiteral("等待指挥席身份");
     return positionSummary(title, state.sentryPosition);
-}
-
-QString ClientViewModel::groundHeatText() const
-{
-    const auto heat = session_.groundHeat();
-    if (!heat) {
-        return {};
-    }
-    const auto values = QStringLiteral("射击热量 %1 / 上限 %2 · ")
-        .arg(float32Text(heat->current)).arg(heat->limit);
-    using Relation = domain::ShotHeat::Relation;
-    switch (heat->relation()) {
-    case Relation::AboveLimit:
-        return values + QStringLiteral("高于上限，判罚和图传以实际接收为准");
-    case Relation::PositiveWithinLimit:
-        return values + QStringLiteral("未超上限，尚未回零");
-    case Relation::Zero:
-        return values + QStringLiteral("当前为零，解锁以裁判系统为准");
-    case Relation::Unknown:
-        return values + QStringLiteral("暂不判定是否超限");
-    }
-    return {};
 }
 
 QString ClientViewModel::customByteSummary() const

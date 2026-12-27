@@ -1,6 +1,7 @@
 add_library(rm27_presentation STATIC
     ClientViewModel.cpp
     ClientViewModel.h
+    RobotStatusText.cpp
     DisplayText.cpp
     ConnectionText.cpp
     VideoSelfCheck.cpp

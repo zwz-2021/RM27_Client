@@ -246,6 +246,8 @@ public:
     }
 
     void setVideoPresentationRateText(const QString &text);
+
+    // 以下文本只读实收报文。零值正常显示，未提供的字段显示占位，身份和动态数据独立刷新。
     QString healthText() const;
     QString dynamicStatusText() const;
     QString dynamicSummary() const;
@@ -281,6 +283,7 @@ public:
     QVariantMap performanceReading() const { return performanceReading_; }
     QVariantMap techCoreReading() const { return techCoreReading_; }
     QString sentryPositionText() const;
+    // 缺少同一次存活的热量或上限时返回空，不以低于上限推断发射许可。
     QString groundHeatText() const;
     QString customByteSummary() const;
     QString operatorPenaltyNotice() const;

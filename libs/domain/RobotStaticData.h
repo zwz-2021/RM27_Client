@@ -54,6 +54,13 @@ struct RobotStaticData {
         }
         return robot_type ? robotRoleFromStaticType(*robot_type) : std::nullopt;
     }
+
+    // P-003 比较阵营内编号。即使 104 与类型 3 都是步兵，编号仍不一致。
+    bool hasTypeMismatch() const
+    {
+        const auto robot = identity();
+        return robot && robot_type && *robot_type != robot->teamNumber();
+    }
 };
 
 } // namespace rm27::domain
