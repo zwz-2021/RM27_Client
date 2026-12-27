@@ -4,7 +4,6 @@
 
 import os
 import subprocess
-import time
 
 from . import camera_encoder
 from .stream_worker import StreamWorker
@@ -13,6 +12,11 @@ from .stream_worker import StreamWorker
 _PROBE_TIMEOUT_SEC = 8
 _PROBE_EXIT_TIMEOUT_SEC = 2
 _PIPE_BUFFER_BYTES = 1_000_000
+_READ_BYTES = 4096
+_IDLE_WAIT_SEC = 0.1
+_ERROR_WAIT_SEC = 1
+_PACKET_ID_MODULUS = 1 << 8
+_LOG_INTERVAL_FRAGMENTS = 200
 
 
 class IndustrialCameraStreamer(StreamWorker):
@@ -45,8 +49,8 @@ class IndustrialCameraStreamer(StreamWorker):
             value = cls.FRAGMENT_SIZE
         return max(1, value)
 
-    def start_streaming(self):
-        """开始推流 (由 Web 界面手动触发)"""
+    def start_streaming(self) -> bool:
+        """文件和发布器就绪时请求后台推流，失败返回 False 并记录原因。"""
         if not self.current_video:
             self._log("错误: 未设置视频源")
             return False
@@ -64,29 +68,29 @@ class IndustrialCameraStreamer(StreamWorker):
         self._log(f"开始推流: {self.current_video}")
         return True
 
-    def stop_streaming(self):
+    def stop_streaming(self) -> None:
         """停止推流"""
         self.is_streaming = False
         self._stop_ffmpeg()
         self._log("推流已停止")
 
-    def pause(self):
+    def pause(self) -> None:
         """暂停推流"""
         self.paused = True
         self._log("推流已暂停")
 
-    def resume(self):
+    def resume(self) -> None:
         """恢复推流"""
         self.paused = False
         self._log("推流已恢复")
 
-    def get_status(self):
+    def get_status(self) -> dict:
         """获取当前状态。frame_id 用 packet_id (0..255) 供 UI 显示递增计数。"""
         return {
             "is_streaming": self.is_streaming,
             "paused": self.paused,
             "current_video": os.path.basename(self.current_video) if self.current_video else "",
-            "frame_id": self.packet_id
+            "frame_id": self.packet_id,
         }
 
     def _probe_encoder(self, encoder, options) -> bool | None:
@@ -165,94 +169,75 @@ class IndustrialCameraStreamer(StreamWorker):
             self._log(f"启动 FFmpeg 失败: {error}")
         return False
 
-    def _stream_loop(self):
-        """推流主循环：读 ffmpeg stdout，切成协议分片，追加 packetId 发 MQTT"""
+    def _stream_loop(self) -> None:
+        """暂停保留不满一片的尾部，重新启动编码器时丢弃上一个进程的尾部。"""
         buffer = bytearray()
-        fragments_sent = 0  # 本次推流已发分片数 (用于周期日志)
-
+        fragments = 0
         while self.running:
-            # 等待开始推流
             if not self.is_streaming:
-                self._stop_event.wait(0.1)
+                self._stop_event.wait(_IDLE_WAIT_SEC)
                 buffer.clear()
-                fragments_sent = 0
+                fragments = 0
                 continue
-
-            # 暂停状态 (不停 ffmpeg，与 VideoStreamer 行为一致)
             if self.paused:
-                self._stop_event.wait(0.1)
+                self._stop_event.wait(_IDLE_WAIT_SEC)
                 continue
-
-            # 启动 FFmpeg (如果尚未启动)
             if not self.ffmpeg_process:
                 if not self._start_ffmpeg():
                     self.is_streaming = False
                     continue
                 buffer.clear()
-                fragments_sent = 0
+                fragments = 0
 
             try:
                 process = self.ffmpeg_process
                 if process is None:
                     continue
-                data = process.stdout.read(4096)
+                data = process.stdout.read(_READ_BYTES)
                 if not self.running or not self.is_streaming:
                     continue
-
                 if not data:
-                    self._log("FFmpeg 输出结束，重启...")
-                    # 发送缓存中的剩余数据
-                    if buffer:
-                        self._send_fragment(bytes(buffer))
-                        fragments_sent += 1
-                        buffer.clear()
-                    self._stop_ffmpeg()
+                    self._finish_input(buffer)
                     continue
 
                 buffer.extend(data)
-                fragments_sent += self._drain_ready_fragments(buffer)
-                if fragments_sent > 0 and fragments_sent % 200 == 0:
+                submitted = self._drain_ready_fragments(buffer)
+                fragments += submitted
+                if fragments > 0 and fragments % _LOG_INTERVAL_FRAGMENTS == 0:
                     self._log(
-                        f"已发送分片 {fragments_sent}, packetId={self.packet_id}, "
-                        f"fragment_size={self.fragment_size}"
+                        f"已发送分片 {fragments}, packetId={self.packet_id}, fragment_size={self.fragment_size}"
                     )
-
-            except Exception as e:
+            except Exception as error:
                 if self.running and self.is_streaming:
-                    self._log(f"推流错误: {e}")
+                    self._log(f"推流错误: {error}")
                 self._stop_ffmpeg()
-                self._stop_event.wait(1)
+                self._stop_event.wait(_ERROR_WAIT_SEC)
+
+    def _finish_input(self, buffer: bytearray) -> None:
+        self._log("FFmpeg 输出结束，重启...")
+        if buffer:
+            self._send_fragment(bytes(buffer))
+            buffer.clear()
+        self._stop_ffmpeg()
 
     def _drain_ready_fragments(self, buffer: bytearray) -> int:
-        """
-        按当前 fragment_size 从缓存中切出可发送分片。
-
-        返回值为本轮实际发送的分片数，便于状态统计与单元测试。
-        """
-        sent = 0
+        """就地消费完整分片，仅保留不足一片的尾部，返回切出的片数。"""
+        count = 0
         while len(buffer) >= self.fragment_size:
             chunk = bytes(buffer[:self.fragment_size])
             del buffer[:self.fragment_size]
             self._send_fragment(chunk)
-            sent += 1
-        return sent
+            count += 1
+        return count
 
     def _build_custom_byte_payload(self, h264_chunk: bytes) -> bytes:
-        """
-        将 H.264 裸片段反向封装成客户端解码链期望的 CustomByteBlock.data。
+        """片尾一个字节为旧相机演示序号，不属于 RM27 通用消息头。"""
+        data = h264_chunk + bytes([self.packet_id])
+        return data
 
-        格式:
-            [H.264 Annex-B 分片字节] + [1 字节 packetId]
-        """
-        return h264_chunk + bytes([self.packet_id])
-
-    def _send_fragment(self, h264_chunk: bytes):
-        """
-        发送一个分片: [h264_chunk] + [packetId 字节]
-
-        客户端 feedH264Frame 取 data.back() 当 packetId，data.left(size-1) 交 H264Decoder。
-        """
+    def _send_fragment(self, h264_chunk: bytes) -> None:
+        """旧工具仅按切出的片数递增序号，计数不说明客户端已经收到。"""
         data = self._build_custom_byte_payload(h264_chunk)
         if self.mqtt_publisher:
             self.mqtt_publisher.publish_custom_byte_block(data)
-        self.packet_id = (self.packet_id + 1) % 256
+        self.packet_id = (self.packet_id + 1) % _PACKET_ID_MODULUS
