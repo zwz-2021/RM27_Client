@@ -1248,10 +1248,16 @@ QString ClientViewModel::sentryStockText() const
     const auto policy = session_.sentryIntervention();
     if (!policy) return {};
     const auto title = QStringLiteral("己方哨兵 %1 · ").arg(session_.robotId() == 6 ? 7 : 107);
-    if (!policy->stock)
-        return title + (policy->stockStale ? QStringLiteral("全局单位数据已过期") : QStringLiteral("等待全局单位数据"));
-    return title + QStringLiteral("血量 %1 · 剩余累计发弹量 %2")
-        .arg(number(policy->stock->health), number(policy->stock->cumulativeAmmo));
+    auto text = title;
+    if (policy->stock)
+        text += QStringLiteral("血量 %1 · 剩余累计发弹量 %2")
+                    .arg(number(policy->stock->health), number(policy->stock->cumulativeAmmo));
+    else
+        text += policy->stockStale ? QStringLiteral("全局单位数据已过期") : QStringLiteral("等待全局单位数据");
+    if (policy->supplyIfUnclaimed)
+        text += QStringLiteral("。己方补给区若从未领取，已累积 %1 发。实际未领量未知，与付费补弹分开。")
+                    .arg(*policy->supplyIfUnclaimed);
+    return text;
 }
 
 QVariantMap ClientViewModel::sentryPostureChecks() const

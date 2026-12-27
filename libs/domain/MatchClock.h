@@ -26,6 +26,15 @@ inline std::optional<unsigned> assemblyDifficultyTimeLimit(const GameData *fresh
     return 1u + static_cast<unsigned>(*elapsed) / 60u;
 }
 
+// Rules §5.4.2. Total potential supply from the allied supply zone only.
+// No report tells us which batches have already been picked up.
+inline std::optional<unsigned> sentrySupplyIfUnclaimed(const GameData *freshGame)
+{
+    const auto elapsed = matchElapsedSeconds(freshGame);
+    if (!elapsed || !freshGame->current_round.value_or(0)) return std::nullopt;
+    return static_cast<unsigned>(*elapsed / 60) * 100u;
+}
+
 enum class SentrySelectionWindow { Unknown, NotStarted, Preparation, Closed };
 
 // Rules §5.7.2. The stage alone describes the window, never the effective

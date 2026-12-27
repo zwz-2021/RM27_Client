@@ -48,6 +48,7 @@ struct SentryIntervention {
     };
     std::optional<Stock> stock;
     bool stockStale = false;
+    std::optional<unsigned> supplyIfUnclaimed;
 
     struct Totals {
         std::uint32_t base;

@@ -345,7 +345,9 @@ std::optional<domain::SentryIntervention> ClientSession::sentryIntervention() co
         intervention.stock = domain::SentryIntervention::Stock::fromReport(*report);
     else
         intervention.stockStale = units.value.has_value();
-    if (const auto *game = freshGame(basicState_, now); game && game->current_stage == 4)
+    const auto *game = freshGame(basicState_, now);
+    intervention.supplyIfUnclaimed = domain::sentrySupplyIfUnclaimed(game);
+    if (game && game->current_stage == 4)
         intervention.heal.remainingSeconds = game->stage_countdown_sec;
     if (const auto *logistics = freshSample(basicState_.logistics, now, slowSampleMs))
         intervention.balance = logistics->remaining_economy;
