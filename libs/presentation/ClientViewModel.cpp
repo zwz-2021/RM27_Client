@@ -1079,6 +1079,26 @@ QString ClientViewModel::sentryPositionText() const
     return positionSummary(title, state.sentryPosition);
 }
 
+QString ClientViewModel::groundHeatText() const
+{
+    const auto heat = session_.groundHeat();
+    if (!heat) return {};
+    const auto values = QStringLiteral("射击热量 %1 / 上限 %2 · ")
+        .arg(float32Text(heat->current)).arg(heat->limit);
+    using Relation = domain::ShotHeat::Relation;
+    switch (heat->relation()) {
+    case Relation::AboveLimit:
+        return values + QStringLiteral("高于上限，判罚和图传以实际接收为准");
+    case Relation::PositiveWithinLimit:
+        return values + QStringLiteral("未超上限，尚未回零");
+    case Relation::Zero:
+        return values + QStringLiteral("当前为零，解锁以裁判系统为准");
+    case Relation::Unknown:
+        return values + QStringLiteral("暂不判定是否超限");
+    }
+    return {};
+}
+
 QString ClientViewModel::operatorPenaltyNotice() const
 {
     if (preview() || !domain::receivesOperatorPenalty(session_.seat(), session_.robotId())

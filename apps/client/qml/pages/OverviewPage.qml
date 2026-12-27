@@ -96,6 +96,17 @@ ScrollView {
     }
 
     Label {
+      objectName: "groundHeat"
+      Accessible.id: objectName
+      Accessible.name: text
+      Layout.fillWidth: true
+      Layout.minimumWidth: 0
+      text: root.viewModel.groundHeatText
+      visible: text.length > 0
+      wrapMode: Text.Wrap
+    }
+
+    Label {
       objectName: "operatorPenaltyNotice"
       Accessible.id: objectName
       Accessible.name: text

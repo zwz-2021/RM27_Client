@@ -238,6 +238,19 @@ std::optional<unsigned> ClientSession::assemblyDifficultyTimeLimit() const
     return domain::assemblyDifficultyTimeLimit(freshGameForIdentity());
 }
 
+std::optional<domain::ShotHeat> ClientSession::groundHeat() const
+{
+    if (!active_ || connectionState_ != domain::ConnectionState::Connected
+        || (!domain::isInfantryFieldSeat(seat_, robotId_) && !domain::isHeavySeat(seat_, robotId_))
+        || !dynamicLifeGeneration_ || dynamicLifeGeneration_ != draftGeneration_) return std::nullopt;
+    const auto now = receiveClock_.elapsed();
+    if (!freshIdentity(basicState_.robotStatic, robotId_, now)) return std::nullopt;
+    const auto &limit = basicState_.robotStatic.value->max_heat;
+    const auto *dynamic = freshSample(basicState_.robotDynamic, now, fastSampleMs);
+    if (!limit || !dynamic || !dynamic->current_heat) return std::nullopt;
+    return domain::ShotHeat{*dynamic->current_heat, *limit};
+}
+
 std::optional<domain::HeavyResources> ClientSession::heavyResources() const
 {
     if (!active_ || connectionState_ != domain::ConnectionState::Connected
