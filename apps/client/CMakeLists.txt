@@ -6,6 +6,8 @@ qt_add_executable(RM27_Client WIN32
     HeavyControlFocus.h
     SimulationVideoDecode.cpp
     SimulationVideoDecode.h
+    SimulationVideoTrace.cpp
+    SimulationVideoTrace.h
     SimulationVideoTimeline.cpp
     SimulationVideoTimeline.h
     LinkDiagnostics.cpp
@@ -186,6 +188,7 @@ if(BUILD_TESTING)
         function(add_simulation_video_check name source)
             set(target RM27_${source})
             add_executable(${target} ../../tests/${source}.cpp SimulationVideoDecode.cpp SimulationVideoDecode.h
+                SimulationVideoTrace.cpp SimulationVideoTrace.h
                 SimulationVideoTimeline.cpp SimulationVideoTimeline.h)
             target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
             target_link_libraries(${target} PRIVATE rm27_transport Qt6::Multimedia Qt6::Test)

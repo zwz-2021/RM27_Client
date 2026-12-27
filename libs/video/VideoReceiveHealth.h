@@ -4,11 +4,11 @@
 
 namespace rm27::video {
 
-// Owner-thread view of actual local decoder output. No display text is parsed
-// to determine readiness, and historical decoded-frame counters are not used.
+// 本地诊断时效。UDP、组帧、输入、解码和控件分别计时，不能用累计帧数代替。
+inline constexpr qint64 VideoFreshnessMs = 1000;
 enum class VideoReceiveState { Stopped, Waiting, Playing, Stale, Error };
 
-// First delivery of a new picture to the attached sink, never physical display timing.
+// 只计新画面首次交给当前控件的时刻，物理屏幕刷新另行核对。
 enum class VideoDeliveryState { Detached, Waiting, Fresh, Stale };
 
 struct VideoReceiveHealth {

@@ -4,10 +4,6 @@
 namespace rm27::presentation {
 namespace {
 
-// Local engineering freshness threshold, matching the existing picture timeout.
-// This is not an official frame-rate or competition qualification threshold.
-constexpr qint64 VideoFreshnessMs = 1000;
-
 QString stateLabel(const QString &state)
 {
     if (state == "ready") return QStringLiteral("就绪");
@@ -233,7 +229,7 @@ void ClientViewModel::appendVideoChecks(QVariantList &rows) const
     } else if (!udpStatus_.lastValidPacketAt.isValid()) {
         udpState = QStringLiteral("missing");
         udpReason = QStringLiteral("已绑定，尚未收到有效视频包；坏包不计作就绪。");
-    } else if (udpStatus_.lastValidPacketAt.elapsed() >= VideoFreshnessMs) {
+    } else if (udpStatus_.lastValidPacketAt.elapsed() >= video::VideoFreshnessMs) {
         udpState = QStringLiteral("stale"); udpReason = QStringLiteral("超过本机 1 秒未收到有效视频包。");
     } else {
         udpState = QStringLiteral("ready"); udpReason = QStringLiteral("最近 1 秒收到有效视频包；不代表已组成或解码画面。");
@@ -252,7 +248,7 @@ void ClientViewModel::appendVideoChecks(QVariantList &rows) const
         assemblyReason = udpState == "ready"
             ? QStringLiteral("已有有效包，尚无完整帧；等待全部分片，缺片不能进入解码。")
             : QStringLiteral("本会话尚未组出完整帧；先检查 UDP 收包及分片。");
-    } else if (udpStatus_.lastCompletedFrameAt.elapsed() >= VideoFreshnessMs) {
+    } else if (udpStatus_.lastCompletedFrameAt.elapsed() >= video::VideoFreshnessMs) {
         assemblyState = QStringLiteral("stale");
         assemblyReason = QStringLiteral("超过本机 1 秒未组出完整帧；检查停流、缺片或冲突。");
     } else {

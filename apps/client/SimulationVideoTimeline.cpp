@@ -12,11 +12,11 @@ SimulationVideoTimeline::SimulationVideoTimeline() : inputs_(Limit), pictures_(L
     static_assert(2 * sizeof(Sample) * Limit <= 12 * 1024 * 1024);
 }
 
-void SimulationVideoTimeline::Sample::setContent(quint32 a, quint32 b, const QByteArray &sha256)
+void SimulationVideoTimeline::Sample::setContent(quint32 firstValue, quint32 secondValue, const QByteArray &sha256)
 {
     if (sha256.size() == qsizetype(digest.size())) {
-        first = a;
-        second = b;
+        first = firstValue;
+        second = secondValue;
         std::copy_n(sha256.constData(), digest.size(), digest.begin());
     }
 }
@@ -31,67 +31,84 @@ SimulationVideoTimeline::Sample *SimulationVideoTimeline::picture(qint64 index)
     return index > 0 && index <= Limit ? &pictures_[index - 1] : nullptr;
 }
 
+namespace {
+
+// 5 字节大端偏移量可控制日志大小。全 1 表示未交付，不能当成零延迟。
+constexpr int OffsetBytes = 5;
+constexpr qint64 MissingOffset = (qint64(1) << (8 * OffsetBytes)) - 1;
+
+qint64 timeOffset(qint64 timeNs, qint64 &originNs, qint64 &previousNs, bool input, bool &valid)
+{
+    if (timeNs < 0) {
+        if (input || timeNs != -1)
+            valid = false;
+        return MissingOffset;
+    }
+    if (originNs < 0)
+        originNs = timeNs;
+    const qint64 deltaNs = timeNs - originNs;
+    const bool ordered = timeNs >= previousNs && deltaNs >= 0 && deltaNs < MissingOffset;
+    previousNs = timeNs;
+    if (!ordered)
+        valid = false;
+    return ordered ? deltaNs : MissingOffset;
+}
+
+void appendDigest(QCryptographicHash &hash, quint32 index, const SimulationVideoTimeline::Sample &sample)
+{
+    // 序号、两个元数据字段和完整时刻按大端写入，避免依赖本机结构体布局。
+    char fields[20];
+    qToBigEndian(index, fields);
+    qToBigEndian(sample.first, fields + 4);
+    qToBigEndian(sample.second, fields + 8);
+    qToBigEndian(sample.timeNs, fields + 12);
+    hash.addData(QByteArrayView(fields, sizeof(fields)));
+    hash.addData(QByteArrayView(sample.digest.data(), sample.digest.size()));
+}
+
+int writeBatches(std::vector<SimulationVideoTimeline::Sample> &samples, qint64 total, bool input,
+                 const SimulationVideoTimeline::Log &log, bool &valid)
+{
+    constexpr int Batch = SimulationVideoTimeline::Batch;
+    const int count = int(std::min<qint64>(total, SimulationVideoTimeline::Limit));
+    qint64 previousNs = 0;
+    for (int base = 0; base < count; base += Batch) {
+        const int end = std::min(base + Batch, count);
+        QByteArray offsets;
+        offsets.reserve(OffsetBytes * (end - base));
+        QCryptographicHash hash(QCryptographicHash::Sha256);
+        hash.addData(input ? "I" : "P");
+        qint64 originNs = -1;
+        for (int i = base; i < end; ++i) {
+            auto &sample = samples[i];
+            const auto offset = timeOffset(sample.timeNs, originNs, previousNs, input, valid);
+            if (!sample.second || (!input && !sample.first))
+                valid = false;
+            char bytes[sizeof(offset)];
+            qToBigEndian(offset, bytes);
+            offsets.append(bytes + sizeof(bytes) - OffsetBytes, OffsetBytes);
+            appendDigest(hash, quint32(i + 1), sample);
+            sample = {};
+        }
+        const QJsonObject block{{"first", base + 1}, {"baseNs", qMax<qint64>(originNs, 0)},
+            {"offsets", QString::fromLatin1(offsets.toBase64())},
+            {"sha256", QString::fromLatin1(hash.result().toHex())}};
+        log(input ? QStringLiteral("video.timeline_inputs") : QStringLiteral("video.timeline_frames"),
+            QJsonDocument(block));
+    }
+    return count;
+}
+
+} // namespace
+
 void SimulationVideoTimeline::writeAndClear(qint64 inputs, qint64 pictures, const Log &log)
 {
-    // Five big-endian bytes per offset keep both sequences under the log
-    // budget. An all-ones offset denotes no delivery, never a zero delay.
-    constexpr qint64 missing = (qint64(1) << 40) - 1;
     bool valid = true;
-    const auto write = [&](std::vector<Sample> &samples, qint64 total, bool input) {
-        const int count = int(std::min<qint64>(total, Limit));
-        qint64 previous = 0;
-        for (int base = 0; base < count; base += Batch) {
-            const int end = std::min(base + Batch, count);
-            QByteArray offsets;
-            offsets.reserve(5 * (end - base));
-            QCryptographicHash hash(QCryptographicHash::Sha256);
-            hash.addData(input ? "I" : "P");
-            qint64 origin = -1;
-            for (int i = base; i < end; ++i) {
-                auto &sample = samples[i];
-                const qint64 time = sample.timeNs;
-                qint64 delta = missing;
-                if (time >= 0) {
-                    if (origin < 0)
-                        origin = time;
-                    delta = time - origin;
-                    if (time < previous || delta >= missing || delta < 0) {
-                        valid = false;
-                        delta = missing;
-                    }
-                    previous = time;
-                } else if (input || time != -1) {
-                    valid = false;
-                }
-                if (!sample.second || (!input && !sample.first))
-                    valid = false;
-                char bytes[8];
-                qToBigEndian(delta, bytes);
-                offsets.append(bytes + 3, 5);
-                // Bind order, metadata and the full timestamp to the content.
-                // No native struct layout or host endianness enters the hash.
-                char fields[20];
-                qToBigEndian(quint32(i + 1), fields);
-                qToBigEndian(sample.first, fields + 4);
-                qToBigEndian(sample.second, fields + 8);
-                qToBigEndian(time, fields + 12);
-                hash.addData(QByteArrayView(fields, sizeof(fields)));
-                hash.addData(QByteArrayView(sample.digest.data(), sample.digest.size()));
-                sample = {};
-            }
-            const QJsonObject block{{"first", base + 1}, {"baseNs", qMax<qint64>(origin, 0)},
-                {"offsets", QString::fromLatin1(offsets.toBase64())},
-                {"sha256", QString::fromLatin1(hash.result().toHex())}};
-            log(input ? QStringLiteral("video.timeline_inputs") : QStringLiteral("video.timeline_frames"),
-                QJsonDocument(block));
-        }
-        return count;
-    };
-    const int ni = write(inputs_, inputs, true);
-    const int nf = write(pictures_, pictures, false);
-    const QJsonObject summary{{"limit", Limit}, {"batch", Batch}, {"inputs", ni}, {"pictures", nf},
-        {"omittedInputs", inputs - ni}, {"omittedPictures", pictures - nf},
-        {"complete", valid && ni == inputs && nf == pictures}};
+    const int inputCount = writeBatches(inputs_, inputs, true, log, valid);
+    const int pictureCount = writeBatches(pictures_, pictures, false, log, valid);
+    const QJsonObject summary{{"limit", Limit}, {"batch", Batch}, {"inputs", inputCount}, {"pictures", pictureCount},
+        {"omittedInputs", inputs - inputCount}, {"omittedPictures", pictures - pictureCount},
+        {"complete", valid && inputCount == inputs && pictureCount == pictures}};
     log(QStringLiteral("video.timeline_trace"), QJsonDocument(summary));
 }
 
