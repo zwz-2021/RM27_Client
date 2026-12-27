@@ -8,6 +8,8 @@ ApplicationWindow {
   id: root
   required property ClientViewModel viewModel
   property QtObject simulationVideo: null
+  readonly property bool hasStartupError: viewModel.startupError.length > 0
+
   width: 1280
   height: 800
   minimumWidth: 640
@@ -49,7 +51,7 @@ ApplicationWindow {
     Label {
       Layout.fillWidth: true
       objectName: "startupErrorLabel"
-      visible: root.viewModel.startupError.length > 0
+      visible: root.hasStartupError
       text: "启动配置或日志错误：\n" + root.viewModel.startupError
       color: "#b42318"
       wrapMode: Text.WrapAnywhere
@@ -58,20 +60,34 @@ ApplicationWindow {
       elide: Text.ElideRight
       ToolTip.visible: errorMouse.containsMouse && visible
       ToolTip.text: root.viewModel.startupError
-      MouseArea { id: errorMouse; anchors.fill: parent; hoverEnabled: true }
+      MouseArea {
+        id: errorMouse
+        anchors.fill: parent
+        hoverEnabled: true
+      }
     }
 
     TabBar {
       id: tabs
       Layout.fillWidth: true
-      TabButton { objectName: "overviewTab"; text: "工作台" }
-      TabButton { objectName: "diagnosticsTab"; text: "运行信息" }
+      TabButton {
+        objectName: "overviewTab"
+        text: "工作台"
+      }
+      TabButton {
+        objectName: "diagnosticsTab"
+        text: "运行信息"
+      }
     }
     StackLayout {
       Layout.fillWidth: true
       Layout.fillHeight: true
       currentIndex: tabs.currentIndex
-      OverviewPage { viewModel: root.viewModel; simulationVideo: root.simulationVideo }
+      // 切到运行信息时仍保留视频控件，确保交付统计连续。
+      OverviewPage {
+        viewModel: root.viewModel
+        simulationVideo: root.simulationVideo
+      }
       DiagnosticsPage { viewModel: root.viewModel }
     }
     Label {

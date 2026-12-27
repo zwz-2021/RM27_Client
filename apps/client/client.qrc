@@ -14,6 +14,8 @@
     <file alias="components/ReadingValue.qml">qml/components/ReadingValue.qml</file>
     <file alias="components/InfoCard.qml">qml/components/InfoCard.qml</file>
     <file alias="components/SimulationVideoPreview.qml">qml/components/SimulationVideoPreview.qml</file>
+    <file alias="components/SelfCheckPanel.qml">qml/components/SelfCheckPanel.qml</file>
+    <file alias="components/VideoDiagnostics.qml">qml/components/VideoDiagnostics.qml</file>
     <file alias="pages/OverviewPage.qml">qml/pages/OverviewPage.qml</file>
     <file alias="pages/DiagnosticsPage.qml">qml/pages/DiagnosticsPage.qml</file>
     <file alias="defaults.json">../../configs/defaults.json</file>
