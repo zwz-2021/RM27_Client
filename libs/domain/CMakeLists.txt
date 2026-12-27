@@ -17,6 +17,7 @@ add_library(rm27_domain STATIC
     RobotStatusData.h
     SeatStatusData.h
     AssemblyCommand.h
+    AssemblyLevels.h
     AssemblyPrerequisite.h
     CustomControl.h
     DartCommand.h

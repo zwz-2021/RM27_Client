@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AssemblyLevels.h"
 #include "BasicData.h"
 
 #include <cstdint>
@@ -41,9 +42,8 @@ inline std::optional<unsigned> assemblyDifficultyTimeLimit(const GameData *fresh
     if (!elapsed) {
         return std::nullopt;
     }
-    constexpr unsigned maxDifficulty = 4;
     const auto minutes = static_cast<unsigned>(*elapsed / secondsPerMinute);
-    return minutes >= maxDifficulty - 1 ? maxDifficulty : minutes + 1;
+    return minutes >= maxAssemblyDifficulty - 1 ? maxAssemblyDifficulty : minutes + 1;
 }
 
 // §5.4.2 仅计算己方补给区自开局累积的理论总量，无法据此推断已经领取的发数。

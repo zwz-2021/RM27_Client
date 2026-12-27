@@ -302,40 +302,46 @@ std::optional<domain::HeavyResources> ClientSession::heavyResources() const
 std::optional<ClientSession::AssemblyProgress> ClientSession::assemblyProgress() const
 {
     if (!active_ || connectionState_ != domain::ConnectionState::Connected
-        || !domain::isHeavySeat(seat_, robotId_)) return std::nullopt;
+        || !domain::isHeavySeat(seat_, robotId_)) {
+        return std::nullopt;
+    }
 
-    // Check identity, clock and logistics at the same instant, even between timer ticks.
-    const auto now = receiveClock_.elapsed();
-    if (!freshIdentity(basicState_.robotStatic, robotId_, now)) return std::nullopt;
-    const auto *logistics = freshSample(basicState_.logistics, now, slowSampleMs);
-    AssemblyProgress progress{};
-    progress.timeLimit = domain::assemblyDifficultyTimeLimit(freshGame(basicState_, now));
-    if (const auto *core = freshSample(basicState_.techCoreMotionState, now, slowSampleMs))
-        progress.change = domain::assemblyChangeLimits(*core);
-    for (std::uint32_t i = 0; i < progress.prerequisites.size(); ++i)
-        progress.prerequisites[i] = domain::assemblyPrerequisite(i + 1, logistics);
-    progress.levelFourCompletion = domain::assemblyLevelFourCompletion(logistics);
-    progress.upgrade = domain::assemblyUpgrade(logistics,
-        staticFromCurrentRound_ ? basicState_.robotStatic.value->level : std::nullopt);
-    const auto &modules = basicState_.robotModule;
-    const auto *freshModules = freshSample(modules, now, slowSampleMs);
-    progress.launcher = domain::launcherCheck(logistics, freshModules, modules.value && !freshModules,
-                                              basicState_.receivedModularLauncherInstalled);
-    return progress;
+    // 只采一次时钟。即使定时器暂未触发，各项也按此时刻核对身份和时效。
+    const auto nowMs = receiveClock_.elapsed();
+    if (!freshIdentity(basicState_.robotStatic, robotId_, nowMs)) {
+        return std::nullopt;
+    }
+    domain::AssemblyInputs inputs;
+    inputs.game = freshGame(basicState_, nowMs);
+    inputs.logistics = freshSample(basicState_.logistics, nowMs, slowSampleMs);
+    inputs.core = freshSample(basicState_.techCoreMotionState, nowMs, slowSampleMs);
+    inputs.modules = freshSample(basicState_.robotModule, nowMs, slowSampleMs);
+    inputs.moduleStale = basicState_.robotModule.value && !inputs.modules;
+    inputs.installationNotice = basicState_.receivedModularLauncherInstalled;
+    if (staticFromCurrentRound_) {
+        inputs.reportedLevel = basicState_.robotStatic.value->level;
+    }
+    return domain::readAssemblyProgress(inputs);
 }
 
 std::optional<ClientSession::AssemblyPrerequisites> ClientSession::assemblyPrerequisites() const
 {
     const auto progress = assemblyProgress();
-    if (!progress) return std::nullopt;
+    if (!progress) {
+        return std::nullopt;
+    }
     return progress->prerequisites;
 }
 
 std::optional<domain::AssemblyPrerequisite> ClientSession::assemblyPrerequisite(std::uint32_t targetDifficulty) const
 {
     const auto levels = assemblyPrerequisites();
-    if (!levels) return std::nullopt;
-    if (targetDifficulty < 1 || targetDifficulty > levels->size()) return domain::AssemblyPrerequisite::Unknown;
+    if (!levels) {
+        return std::nullopt;
+    }
+    if (!domain::validAssemblyDifficulty(targetDifficulty)) {
+        return domain::AssemblyPrerequisite::Unknown;
+    }
     return (*levels)[targetDifficulty - 1];
 }
 

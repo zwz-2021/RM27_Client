@@ -1,5 +1,6 @@
 #include "HeavyResources.h"
 
+#include "AssemblyLevels.h"
 #include "MatchClock.h"
 
 namespace rm27::domain {
@@ -62,7 +63,7 @@ std::optional<std::uint32_t> heavyRespawnPrice(const GameData *game, std::option
         return std::nullopt;
     }
     // §5.5.1 表 5-12 只接受重装实际等级。绝不能拿其他席位的等级估价。
-    if (level != 1 && level != 5 && level != 7 && level != 10) {
+    if (!level || !validHeavyLevel(*level)) {
         return std::nullopt;
     }
     const auto elapsed = pricingElapsedSeconds(game->stage_countdown_sec);
