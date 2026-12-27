@@ -17,10 +17,11 @@ namespace rm27::protocol {
 
 struct TopicContract {
     const char *name;
-    int frequencyHz; // Zero denotes a triggered event with no periodic deadline.
+    int frequencyHz; // 周期频率或上行频率上限。0 表示没有周期时限的触发事件。
     int maximumQos;
 };
 
+// 只查询下行主题，精确区分大小写。未知返回空指针，成功结果由静态主题表持有。
 const TopicContract *contractFor(const QString &topic);
 
 struct DecodeResult {
@@ -34,7 +35,8 @@ struct EncodeResult {
     QString error;
 };
 
-// No network connection or state merging. Empty optional messages stay empty.
+// 同步完成下行消息与字节的转换。结果按值返回，error 非空时不交付部分数据。
+// 可选字段的缺失与显式零分别保留，解码不合并旧状态。
 DecodeResult decode(const QString &topic, const QByteArray &payload);
 EncodeResult encode(const domain::BasicMessage &message);
 

@@ -10,28 +10,14 @@
 #include <QJsonObject>
 #include <algorithm>
 #include <initializer_list>
+#include <iterator>
 #include <array>
 #include <cmath>
 #include <type_traits>
 
 namespace rm27::protocol {
 namespace {
-constexpr auto maxLocalPayloadBytes = 1024 * 1024; // Memory guard, not an official packet size.
-
-constexpr std::array<TopicContract, 20> contracts{{
-    {"GameStatus", 5, 1}, {"GlobalUnitStatus", 1, 1},
-    {"GlobalLogisticsStatus", 1, 1}, {"RobotStaticStatus", 1, 1},
-    {"RobotDynamicStatus", 10, 1}, {"RobotModuleStatus", 1, 1}, {"RobotInjuryStat", 1, 1},
-    {"RobotRespawnStatus", 1, 1}, {"GlobalSpecialMechanism", 1, 1}, {"Event", 0, 1},
-    {"RobotPosition", 1, 1},
-    {"Buff", 1, 1}, // On acquisition and then at 1 Hz.
-    {"PenaltyInfo", 0, 1},
-    {"CustomByteBlock", 50, 1},
-    {"RuneStatusSync", 1, 1},
-    {"TechCoreMotionStateSync", 1, 1},
-    {"RobotPerformanceSelectionSync", 1, 1}, {"SentryStatusSync", 1, 1}, {"SentryCtrlResult", 0, 1},
-    {"DartSelectTargetStatusSync", 1, 1}
-}};
+constexpr auto maxLocalPayloadBytes = 1024 * 1024; // 本地内存保护，不代表官方单包上限。
 
 domain::GameData fromWire(const wire::GameStatus &source)
 {
@@ -739,123 +725,186 @@ QString validateWireFields(QByteArrayView payload, const google::protobuf::Descr
     return reader.insideGroup() ? malformed() : QString{};
 }
 
-template<class Wire>
-DecodeResult parse(const QByteArray &payload)
+// 生成解析器会把线型不符的已知字段放进未知字段集。
+// 即使后面又出现合法值，也要保留原有事件诊断和逐次编号校验。
+struct EventFieldRule {
+    int id;
+    const char *name;
+    bool checkIdType;
+    bool checkRawId;
+    bool parameterRequired;
+};
+
+QString checkEventFields(const wire::Event &event, const QByteArray &payload)
 {
-    if constexpr (std::is_same_v<Wire, wire::RobotPerformanceSelectionSync>) {
-        const auto error = validateWireFields(payload, *Wire::descriptor(),
-            Wire::kShooterFieldNumber, Wire::kSentryControlFieldNumber);
-        if (!error.isEmpty()) return {std::nullopt, error};
-    } else if constexpr (std::is_same_v<Wire, wire::GlobalUnitStatus>) {
-        const auto error = validateWireFields(payload, *Wire::descriptor(),
-            Wire::kBaseHealthFieldNumber, Wire::kRobotBulletsFieldNumber);
-        if (!error.isEmpty()) return {std::nullopt, error};
-    } else if constexpr (std::is_same_v<Wire, wire::TechCoreMotionStateSync>) {
-        const auto error = validateWireFields(payload, *Wire::descriptor(),
-            Wire::kMaximumDifficultyLevelFieldNumber, Wire::kRemainTimeStepFieldNumber);
-        if (!error.isEmpty()) return {std::nullopt, error};
-    } else if constexpr (std::is_same_v<Wire, wire::RobotPosition>) {
-        const auto error = validateWireFields(payload, *Wire::descriptor(),
-            Wire::kXFieldNumber, Wire::kRobotIdFieldNumber);
-        if (!error.isEmpty()) return {std::nullopt, error};
-    } else if constexpr (std::is_same_v<Wire, wire::Buff>) {
-        const auto error = validateWireFields(payload, *Wire::descriptor(),
-            Wire::kRobotIdFieldNumber, Wire::kBuffLeftTimeFieldNumber);
-        if (!error.isEmpty()) return {std::nullopt, error};
-    } else if constexpr (std::is_same_v<Wire, wire::PenaltyInfo>) {
-        const auto error = validateWireFields(payload, *Wire::descriptor(),
-            Wire::kPenaltyTypeFieldNumber, Wire::kTotalPenaltyNumFieldNumber);
-        if (!error.isEmpty()) return {std::nullopt, error};
-    } else if constexpr (std::is_same_v<Wire, wire::CustomByteBlock>) {
-        const auto error = validateWireFields(payload, *Wire::descriptor(),
-            Wire::kDataFieldNumber, Wire::kDataFieldNumber);
-        if (!error.isEmpty()) return {std::nullopt, error};
-    } else if constexpr (std::is_same_v<Wire, wire::SentryStatusSync>) {
-        const auto error = validateWireFields(payload, *Wire::descriptor(),
-            Wire::kPostureIdFieldNumber, Wire::kIsPoweredFieldNumber);
-        if (!error.isEmpty()) return {std::nullopt, error};
-    } else if constexpr (std::is_same_v<Wire, wire::DartSelectTargetStatusSync>) {
-        const auto error = validateWireFields(payload, *Wire::descriptor(),
-            Wire::kTargetIdFieldNumber, Wire::kOpenFieldNumber);
-        if (!error.isEmpty()) return {std::nullopt, error};
-    } else if constexpr (std::is_same_v<Wire, wire::SentryCtrlResult>) {
-        const auto error = validateWireFields(payload, *Wire::descriptor(),
-            Wire::kCommandIdFieldNumber, Wire::kResultCodeFieldNumber);
-        if (!error.isEmpty()) return {std::nullopt, error};
-    } else if constexpr (std::is_same_v<Wire, wire::RuneStatusSync>) {
-        const auto error = validateWireFields(payload, *Wire::descriptor(),
-            Wire::kRuneStatusFieldNumber, Wire::kAverageRingsFieldNumber);
-        if (!error.isEmpty()) return {std::nullopt, error};
+    static constexpr EventFieldRule rules[] = {
+        {9, "飞镖命中", false, true, true},
+        {10, "对方飞镖闸门开启", false, true, false},
+        {12, "对方前哨站停转", false, false, false},
+        {13, "对方基地护甲展开", false, false, false},
+        {14, "重装进入强制退出缓冲期", true, true, false},
+        {15, "装配结果", true, true, true},
+        {16, "重装安装 42 mm 模块", false, false, false},
+    };
+    const auto rule = std::find_if(std::begin(rules), std::end(rules), [&event](const EventFieldRule &item) {
+        return item.id == event.event_id();
+    });
+    if (rule == std::end(rules)) {
+        return {};
+    }
+    const auto &unknown = event.GetReflection()->GetUnknownFields(event);
+    for (int i = 0; i < unknown.field_count(); ++i) {
+        const int field = unknown.field(i).number();
+        if (field == wire::Event::kEventIdFieldNumber && rule->checkIdType) {
+            return QStringLiteral("%1事件 event_id 类型错误，应为整数。").arg(QString::fromUtf8(rule->name));
+        }
+        if (field == wire::Event::kParamFieldNumber) {
+            if (rule->id == 9 || rule->id == 10) {
+                return QStringLiteral("飞镖通知 param 必须是字符串。");
+            }
+            const auto reason = rule->parameterRequired
+                ? QStringLiteral("%1事件 param 类型错误，应为字符串。")
+                : QStringLiteral("%1事件 param 类型错误，应为可省略的字符串。");
+            return reason.arg(QString::fromUtf8(rule->name));
+        }
+    }
+    if (!rule->checkRawId) {
+        return {};
+    }
+    return validateWireFields(payload, *wire::Event::descriptor(),
+                              wire::Event::kEventIdFieldNumber, wire::Event::kEventIdFieldNumber);
+}
+
+// 先校验可避免为过长数组或字节串分配内存。其余保持原先的首条报错顺序。
+enum class FieldCheck { GeneratedOnly, BeforeParse, AfterParse };
+
+struct FieldRange {
+    FieldCheck order = FieldCheck::GeneratedOnly;
+    int first = 0;
+    int last = 0;
+};
+
+struct Downlink {
+    TopicContract contract;
+    FieldRange fields;
+    DecodeResult (*parse)(const QByteArray &, FieldRange);
+};
+
+template<class Wire>
+QString checkDownlinkFields(const QByteArray &payload, FieldRange fields)
+{
+    if constexpr (std::is_same_v<Wire, wire::RobotDynamicStatus>) {
+        // 动态状态包含保留字段，编号不连续，单独指定前面的已核对字段。
+        return validateWireFields(payload, *Wire::descriptor(), fields.first, fields.last,
+            {Wire::kCurrentHealthFieldNumber, Wire::kLastProjectileFireRateFieldNumber});
+    }
+    return validateWireFields(payload, *Wire::descriptor(), fields.first, fields.last);
+}
+
+template<class Wire>
+QString checkParsedMessage(const Wire &message, const QByteArray &payload)
+{
+    if constexpr (std::is_same_v<Wire, wire::Event>) {
+        return checkEventFields(message, payload);
+    } else if constexpr (std::is_same_v<Wire, wire::GlobalSpecialMechanism>) {
+        // 领域模型逐项配对，转换前先保证两组下标都有效。
+        if (message.mechanism_id_size() != message.mechanism_time_sec_size()) {
+            return QStringLiteral("机制编号与时间的数组长度不一致。");
+        }
+    }
+    return {};
+}
+
+template<class Wire>
+DecodeResult parseDownlink(const QByteArray &payload, FieldRange fields)
+{
+    if (fields.order == FieldCheck::BeforeParse) {
+        const auto error = checkDownlinkFields<Wire>(payload, fields);
+        if (!error.isEmpty()) {
+            return {std::nullopt, error};
+        }
     }
     Wire message;
-    if (!message.ParseFromArray(payload.constData(), static_cast<int>(payload.size())))
+    if (!message.ParseFromArray(payload.constData(), static_cast<int>(payload.size()))) {
         return {std::nullopt, QStringLiteral("Protobuf 负载不完整或格式错误。")};
-    if constexpr (std::is_same_v<Wire, wire::GameStatus>) {
-        const auto error = validateWireFields(payload, *Wire::descriptor(),
-            Wire::kCurrentRoundFieldNumber, Wire::kEndReasonFieldNumber);
-        if (!error.isEmpty()) return {std::nullopt, error};
-    } else if constexpr (std::is_same_v<Wire, wire::GlobalLogisticsStatus>) {
-        // Check all occurrences, including fields that Protobuf skips or narrows.
-        const auto error = validateWireFields(payload, *Wire::descriptor(),
-            Wire::kRemainingEconomyFieldNumber, Wire::kEncryptionLevelFieldNumber);
-        if (!error.isEmpty()) return {std::nullopt, error};
-    } else if constexpr (std::is_same_v<Wire, wire::RobotStaticStatus>) {
-        const auto error = validateWireFields(payload, *Wire::descriptor(),
-            Wire::kConnectionStateFieldNumber, Wire::kMaxChassisEnergyFieldNumber);
-        if (!error.isEmpty()) return {std::nullopt, error};
-    } else if constexpr (std::is_same_v<Wire, wire::RobotDynamicStatus>) {
-        const auto error = validateWireFields(payload, *Wire::descriptor(),
-            Wire::kCurrentBufferEnergyFieldNumber, Wire::kCanRemoteAmmoFieldNumber,
-            {Wire::kCurrentHealthFieldNumber, Wire::kLastProjectileFireRateFieldNumber});
-        if (!error.isEmpty()) return {std::nullopt, error};
-    } else if constexpr (std::is_same_v<Wire, wire::GlobalSpecialMechanism>) {
-        if (message.mechanism_id_size() != message.mechanism_time_sec_size())
-            return {std::nullopt, QStringLiteral("机制编号与时间的数组长度不一致。")};
-    } else if constexpr (std::is_same_v<Wire, wire::Event>) {
-        const auto id = message.event_id();
-        if (id == 9 || id == 10) {
-            const auto &unknown = message.GetReflection()->GetUnknownFields(message);
-            for (int i = 0; i < unknown.field_count(); ++i)
-                if (unknown.field(i).number() == Wire::kParamFieldNumber)
-                    return {std::nullopt, QStringLiteral("飞镖通知 param 必须是字符串。")};
+    }
+    if (fields.order == FieldCheck::AfterParse) {
+        const auto error = checkDownlinkFields<Wire>(payload, fields);
+        if (!error.isEmpty()) {
+            return {std::nullopt, error};
         }
-        if (id == 12 || id == 13 || id == 14 || id == 15 || id == 16) {
-            // Protobuf keeps occurrences with the wrong wire type as unknown fields,
-            // even if another occurrence has the expected type.
-            const auto &unknown = message.GetReflection()->GetUnknownFields(message);
-            for (int i = 0; i < unknown.field_count(); ++i) {
-                if ((id == 14 || id == 15) && unknown.field(i).number() == wire::Event::kEventIdFieldNumber) {
-                    const auto reason = id == 14
-                        ? QStringLiteral("重装进入强制退出缓冲期事件 event_id 类型错误，应为整数。")
-                        : QStringLiteral("装配结果事件 event_id 类型错误，应为整数。");
-                    return {std::nullopt, reason};
-                }
-                if (unknown.field(i).number() != wire::Event::kParamFieldNumber) continue;
-                const auto reason = id == 12
-                    ? QStringLiteral("对方前哨站停转事件 param 类型错误，应为可省略的字符串。")
-                    : id == 13
-                    ? QStringLiteral("对方基地护甲展开事件 param 类型错误，应为可省略的字符串。")
-                    : id == 14
-                    ? QStringLiteral("重装进入强制退出缓冲期事件 param 类型错误，应为可省略的字符串。")
-                    : id == 15
-                    ? QStringLiteral("装配结果事件 param 类型错误，应为字符串。")
-                    : QStringLiteral("重装安装 42 mm 模块事件 param 类型错误，应为可省略的字符串。");
-                return {std::nullopt, reason};
-            }
-        }
-        if (id == 9 || id == 10 || id == 14 || id == 15) {
-            // A value outside int32 can narrow to a valid notification ID during parsing.
-            // Check every original ID, including one superseded by a later occurrence.
-            const auto error = validateWireFields(payload, *Wire::descriptor(),
-                Wire::kEventIdFieldNumber, Wire::kEventIdFieldNumber);
-            if (!error.isEmpty()) return {std::nullopt, error};
-        }
+    }
+    const auto fieldError = checkParsedMessage(message, payload);
+    if (!fieldError.isEmpty()) {
+        return {std::nullopt, fieldError};
     }
     domain::BasicMessage result = fromWire(message);
     const auto error = validate(result);
-    if (!error.isEmpty()) return {std::nullopt, error};
+    if (!error.isEmpty()) {
+        return {std::nullopt, error};
+    }
     return {std::move(result), {}};
 }
+
+template<class Wire>
+Downlink downlink(int frequencyHz, FieldRange fields = {})
+{
+    // 表 2-1 下行主题等于消息短名。持有名称副本，避免依赖描述符视图的存活期。
+    constexpr int maximumQos = 1;
+    static const std::string name(Wire::descriptor()->name());
+    return {{name.c_str(), frequencyHz, maximumQos}, fields, &parseDownlink<Wire>};
+}
+
+const Downlink *findDownlink(const QString &topic)
+{
+    using namespace wire;
+    static const std::array entries{
+        downlink<GameStatus>(5, {FieldCheck::AfterParse,
+            GameStatus::kCurrentRoundFieldNumber, GameStatus::kEndReasonFieldNumber}),
+        downlink<GlobalUnitStatus>(1, {FieldCheck::BeforeParse,
+            GlobalUnitStatus::kBaseHealthFieldNumber, GlobalUnitStatus::kRobotBulletsFieldNumber}),
+        downlink<GlobalLogisticsStatus>(1, {FieldCheck::AfterParse,
+            GlobalLogisticsStatus::kRemainingEconomyFieldNumber, GlobalLogisticsStatus::kEncryptionLevelFieldNumber}),
+        downlink<RobotStaticStatus>(1, {FieldCheck::AfterParse,
+            RobotStaticStatus::kConnectionStateFieldNumber, RobotStaticStatus::kMaxChassisEnergyFieldNumber}),
+        downlink<RobotDynamicStatus>(10, {FieldCheck::AfterParse,
+            RobotDynamicStatus::kCurrentBufferEnergyFieldNumber, RobotDynamicStatus::kCanRemoteAmmoFieldNumber}),
+        downlink<RobotModuleStatus>(1),
+        downlink<RobotInjuryStat>(1),
+        downlink<RobotRespawnStatus>(1),
+        downlink<GlobalSpecialMechanism>(1),
+        downlink<Event>(0),
+        downlink<RobotPosition>(1, {FieldCheck::BeforeParse,
+            RobotPosition::kXFieldNumber, RobotPosition::kRobotIdFieldNumber}),
+        // 增益获得时立即触发，持续期间按 1 Hz 更新。
+        downlink<Buff>(1, {FieldCheck::BeforeParse,
+            Buff::kRobotIdFieldNumber, Buff::kBuffLeftTimeFieldNumber}),
+        downlink<PenaltyInfo>(0, {FieldCheck::BeforeParse,
+            PenaltyInfo::kPenaltyTypeFieldNumber, PenaltyInfo::kTotalPenaltyNumFieldNumber}),
+        downlink<CustomByteBlock>(50, {FieldCheck::BeforeParse,
+            CustomByteBlock::kDataFieldNumber, CustomByteBlock::kDataFieldNumber}),
+        downlink<RuneStatusSync>(1, {FieldCheck::BeforeParse,
+            RuneStatusSync::kRuneStatusFieldNumber, RuneStatusSync::kAverageRingsFieldNumber}),
+        downlink<TechCoreMotionStateSync>(1, {FieldCheck::BeforeParse,
+            TechCoreMotionStateSync::kMaximumDifficultyLevelFieldNumber, TechCoreMotionStateSync::kRemainTimeStepFieldNumber}),
+        downlink<RobotPerformanceSelectionSync>(1, {FieldCheck::BeforeParse,
+            RobotPerformanceSelectionSync::kShooterFieldNumber, RobotPerformanceSelectionSync::kSentryControlFieldNumber}),
+        downlink<SentryStatusSync>(1, {FieldCheck::BeforeParse,
+            SentryStatusSync::kPostureIdFieldNumber, SentryStatusSync::kIsPoweredFieldNumber}),
+        downlink<SentryCtrlResult>(0, {FieldCheck::BeforeParse,
+            SentryCtrlResult::kCommandIdFieldNumber, SentryCtrlResult::kResultCodeFieldNumber}),
+        downlink<DartSelectTargetStatusSync>(1, {FieldCheck::BeforeParse,
+            DartSelectTargetStatusSync::kTargetIdFieldNumber, DartSelectTargetStatusSync::kOpenFieldNumber}),
+    };
+    static_assert(entries.size() == std::variant_size_v<domain::BasicMessage>);
+    for (const auto &entry : entries) {
+        if (topic == QLatin1String(entry.contract.name)) {
+            return &entry;
+        }
+    }
+    return nullptr;
+}
+
 } // namespace
 
 EncodeResult encodeCustomControl(const std::optional<QByteArray> &data)
@@ -1069,74 +1118,37 @@ SentryCtrlCommandDecodeResult decodeSentryCtrlCommand(const QByteArray &payload)
 
 const TopicContract *contractFor(const QString &topic)
 {
-    for (const auto &contract : contracts)
-        if (topic == QLatin1String(contract.name)) return &contract;
-    return nullptr;
+    const auto *entry = findDownlink(topic);
+    return entry ? &entry->contract : nullptr;
 }
 
 DecodeResult decode(const QString &topic, const QByteArray &payload)
 {
-    if (!contractFor(topic))
+    const auto *entry = findDownlink(topic);
+    if (!entry) {
         return {std::nullopt, QStringLiteral("本批尚不支持该 topic：%1").arg(topic)};
-    if (payload.size() > maxLocalPayloadBytes)
+    }
+    if (payload.size() > maxLocalPayloadBytes) {
         return {std::nullopt, QStringLiteral("负载超过本地 1 MiB 防护上限。")};
-    if (topic == QLatin1String("GameStatus")) return parse<wire::GameStatus>(payload);
-    if (topic == QLatin1String("GlobalUnitStatus")) return parse<wire::GlobalUnitStatus>(payload);
-    if (topic == QLatin1String("GlobalLogisticsStatus")) return parse<wire::GlobalLogisticsStatus>(payload);
-    if (topic == QLatin1String("GlobalSpecialMechanism")) return parse<wire::GlobalSpecialMechanism>(payload);
-    if (topic == QLatin1String("Event")) return parse<wire::Event>(payload);
-    if (topic == QLatin1String("RobotStaticStatus")) return parse<wire::RobotStaticStatus>(payload);
-    if (topic == QLatin1String("RobotDynamicStatus")) return parse<wire::RobotDynamicStatus>(payload);
-    if (topic == QLatin1String("RobotModuleStatus")) return parse<wire::RobotModuleStatus>(payload);
-    if (topic == QLatin1String("RobotInjuryStat")) return parse<wire::RobotInjuryStat>(payload);
-    if (topic == QLatin1String("RobotRespawnStatus")) return parse<wire::RobotRespawnStatus>(payload);
-    if (topic == QLatin1String("TechCoreMotionStateSync")) return parse<wire::TechCoreMotionStateSync>(payload);
-    if (topic == QLatin1String("RobotPerformanceSelectionSync")) return parse<wire::RobotPerformanceSelectionSync>(payload);
-    if (topic == QLatin1String("RobotPosition")) return parse<wire::RobotPosition>(payload);
-    if (topic == QLatin1String("Buff")) return parse<wire::Buff>(payload);
-    if (topic == QLatin1String("PenaltyInfo")) return parse<wire::PenaltyInfo>(payload);
-    if (topic == QLatin1String("CustomByteBlock")) return parse<wire::CustomByteBlock>(payload);
-    if (topic == QLatin1String("SentryStatusSync")) return parse<wire::SentryStatusSync>(payload);
-    if (topic == QLatin1String("DartSelectTargetStatusSync")) return parse<wire::DartSelectTargetStatusSync>(payload);
-    if (topic == QLatin1String("SentryCtrlResult")) return parse<wire::SentryCtrlResult>(payload);
-    if (topic == QLatin1String("RuneStatusSync")) return parse<wire::RuneStatusSync>(payload);
-    return {std::nullopt, QStringLiteral("未找到解析器。")};
+    }
+    return entry->parse(payload, entry->fields);
 }
 
 EncodeResult encode(const domain::BasicMessage &message)
 {
     const auto error = validate(message);
-    if (!error.isEmpty()) return {{}, {}, error};
+    if (!error.isEmpty()) {
+        return {{}, {}, error};
+    }
     return std::visit([](const auto &value) -> EncodeResult {
-        const auto wire = toWire(value);
+        const auto packet = toWire(value);
         std::string bytes;
-        if (!wire.SerializeToString(&bytes))
+        if (!packet.SerializeToString(&bytes)) {
             return {{}, {}, QStringLiteral("Protobuf 编码失败。")};
-        QString topic;
-        using T = std::decay_t<decltype(value)>;
-        if constexpr (std::is_same_v<T, domain::GameData>) topic = QStringLiteral("GameStatus");
-        if constexpr (std::is_same_v<T, domain::GlobalUnitData>) topic = QStringLiteral("GlobalUnitStatus");
-        if constexpr (std::is_same_v<T, domain::LogisticsData>) topic = QStringLiteral("GlobalLogisticsStatus");
-        if constexpr (std::is_same_v<T, domain::GlobalSpecialMechanismData>) topic = QStringLiteral("GlobalSpecialMechanism");
-        if constexpr (std::is_same_v<T, domain::EventData>) topic = QStringLiteral("Event");
-        if constexpr (std::is_same_v<T, domain::RobotStaticData>) topic = QStringLiteral("RobotStaticStatus");
-        if constexpr (std::is_same_v<T, domain::RobotDynamicData>) topic = QStringLiteral("RobotDynamicStatus");
-        if constexpr (std::is_same_v<T, domain::RobotModuleData>) topic = QStringLiteral("RobotModuleStatus");
-        if constexpr (std::is_same_v<T, domain::RobotInjuryData>) topic = QStringLiteral("RobotInjuryStat");
-        if constexpr (std::is_same_v<T, domain::RobotRespawnData>) topic = QStringLiteral("RobotRespawnStatus");
-        if constexpr (std::is_same_v<T, domain::RobotPosition>) topic = QStringLiteral("RobotPosition");
-        if constexpr (std::is_same_v<T, domain::Buff>) topic = QStringLiteral("Buff");
-        if constexpr (std::is_same_v<T, domain::PenaltyInfo>) topic = QStringLiteral("PenaltyInfo");
-        if constexpr (std::is_same_v<T, domain::CustomByteBlock>) topic = QStringLiteral("CustomByteBlock");
-        if constexpr (std::is_same_v<T, domain::SentryStatusSync>) topic = QStringLiteral("SentryStatusSync");
-        if constexpr (std::is_same_v<T, domain::DartSelectTargetStatusSync>) topic = QStringLiteral("DartSelectTargetStatusSync");
-        if constexpr (std::is_same_v<T, domain::SentryCtrlResult>) topic = QStringLiteral("SentryCtrlResult");
-        if constexpr (std::is_same_v<T, domain::TechCoreMotionStateSync>) topic = QStringLiteral("TechCoreMotionStateSync");
-        if constexpr (std::is_same_v<T, domain::RobotPerformanceSelectionSync>)
-            topic = QStringLiteral("RobotPerformanceSelectionSync");
-        if constexpr (std::is_same_v<T, domain::RuneStatusSync>) topic = QStringLiteral("RuneStatusSync");
-        return {topic, QByteArray(bytes.data(), static_cast<qsizetype>(bytes.size())), {}};
+        }
+        const auto topic = QString::fromStdString(packet.GetDescriptor()->name());
+        return {topic, QByteArray::fromStdString(bytes), {}};
     }, message);
 }
-} // namespace rm27::protocol
 
+} // namespace rm27::protocol
