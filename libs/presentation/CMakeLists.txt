@@ -1,6 +1,7 @@
 add_library(rm27_presentation STATIC
     ClientViewModel.cpp
     ClientViewModel.h
+    PositionText.cpp
     DartReading.cpp
     SentryQuotes.cpp
     SentryCommandText.cpp

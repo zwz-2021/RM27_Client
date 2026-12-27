@@ -331,12 +331,13 @@ public:
         return techCoreReading_;
     }
 
+    // 指挥席只看己方哨兵，重装席只看本机。XYZ 为米，朝向为度，不随界面视角旋转。
     QString sentryPositionText() const;
+    QString heavyPositionText() const;
     // 缺少同一次存活的热量或上限时返回空，不以低于上限推断发射许可。
     QString groundHeatText() const;
     QString customByteSummary() const;
     QString operatorPenaltyNotice() const;
-    QString heavyPositionText() const;
     // 指挥席读取本次姿态效果。身份失效、未收或过期时返回空串。
     QString sentryEffectText() const;
     // 按命令编号对照实收姿态，不将相符视为操作回执。

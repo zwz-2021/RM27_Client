@@ -82,37 +82,6 @@ ClientViewModel::ClientViewModel(application::ClientSession &session,
     refreshSelfCheck();
 }
 
-static QString positionSummary(const QString &title, const domain::PositionReading &reading)
-{
-    using Reason = domain::PositionReading::Rejection;
-    auto text = title + status(reading.sample);
-    if (const auto *raw = fresh(reading.sample)) {
-        text += QStringLiteral(" · X %1 m  Y %2 m  Z %3 m  朝向 %4")
-                    .arg(float32Text(raw->x), float32Text(raw->y), float32Text(raw->z),
-                         raw->yaw ? float32Text(raw->yaw) + QStringLiteral("°") : missing);
-        if (raw->outsideField()) text += QStringLiteral(" · 超出场地");
-    }
-    switch (reading.rejection) {
-    case Reason::None: break;
-    case Reason::MissingOwner: text += QStringLiteral(" · 已忽略缺少归属的位置"); break;
-    case Reason::UnknownOwner: text += QStringLiteral(" · 已忽略未知编号 %1").arg(number(reading.rejectedOwner)); break;
-    case Reason::OtherRobot: text += QStringLiteral(" · 已忽略其他机器人 %1").arg(number(reading.rejectedOwner)); break;
-    case Reason::NonFinite: text += QStringLiteral(" · 已忽略非有限坐标或朝向"); break;
-    }
-    return text;
-}
-
-QString ClientViewModel::sentryPositionText() const
-{
-    if (!session_.receivesSentryPosition()) return {};
-    const auto &state = session_.basicState();
-    const auto issue = seatIdentityIssue();
-    const auto title = QStringLiteral("己方哨兵 %1 · ").arg(session_.robotId() == 6 ? 7 : 107);
-    if (!issue.isEmpty()) return title + issue;
-    if (!state.robotStatic.value) return title + QStringLiteral("等待指挥席身份");
-    return positionSummary(title, state.sentryPosition);
-}
-
 QString ClientViewModel::customByteSummary() const
 {
     const auto &slot = session_.basicState().customByteBlock;
@@ -121,13 +90,6 @@ QString ClientViewModel::customByteSummary() const
     if (!data) return QStringLiteral("未提供数据字段");
     if (data->empty()) return QStringLiteral("0 字节（空）");
     return QStringLiteral("%1 字节").arg(data->size());
-}
-
-QString ClientViewModel::heavyPositionText() const
-{
-    if (!heavySeat() || !session_.receivesOwnPosition() || !session_.draftGeneration()) return {};
-    return positionSummary(QStringLiteral("重装 %1 本机位置 · ").arg(session_.robotId()),
-                           session_.basicState().robotPosition);
 }
 
 void ClientViewModel::refreshOverviewRows()
