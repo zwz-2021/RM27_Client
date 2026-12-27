@@ -84,6 +84,8 @@ private:
     const domain::GameData *freshGameForIdentity() const;
     void refreshFreshness();
     void setDiagnostic(const QString &detail);
+    // Empty only means the common prerequisites hold. Each operation still needs permission.
+    QString businessActionPrerequisiteError() const;
     void setActionFeedback(const QString &detail);
 
     IDataSource &source_;
