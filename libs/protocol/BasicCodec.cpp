@@ -1,11 +1,10 @@
 #include "BasicCodec.h"
+#include "ProtobufFieldReader.h"
 #include "domain/SentryIntervention.h"
 #include "rm27_base.pb.h"
 
 #include <google/protobuf/descriptor.h>
-#include <google/protobuf/io/coded_stream.h>
 #include <google/protobuf/unknown_field_set.h>
-#include <google/protobuf/wire_format_lite.h>
 #include <QByteArrayView>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -13,9 +12,7 @@
 #include <initializer_list>
 #include <array>
 #include <cmath>
-#include <limits>
 #include <type_traits>
-#include <vector>
 
 namespace rm27::protocol {
 namespace {
@@ -666,121 +663,80 @@ QString customControlLengthError()
     return QStringLiteral("CustomControl.data 不得超过 %1 字节。").arg(customControlMaxDataBytes);
 }
 
-bool fitsVarintField(std::uint64_t value, google::protobuf::FieldDescriptor::Type type)
+QString checkByteLength(const google::protobuf::Descriptor &message, qsizetype sizeBytes)
 {
-    using Field = google::protobuf::FieldDescriptor;
-    switch (type) {
-    case Field::TYPE_UINT32: return value <= std::numeric_limits<std::uint32_t>::max();
-    case Field::TYPE_UINT64: return true;
-    case Field::TYPE_INT32:
-        // Negative int32 values are sign extended on the wire.
-        return value <= std::numeric_limits<std::int32_t>::max()
-            || value >= static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::min());
-    case Field::TYPE_BOOL: return value <= 1;
-    default: return false;
+    if (&message == wire::MapClickCmd::descriptor() && sizeBytes != domain::MapClickCmd::recipientBytes) {
+        return mapClickCmdLengthError();
     }
+    if (&message == wire::CustomControl::descriptor() && sizeBytes > customControlMaxDataBytes) {
+        return customControlLengthError();
+    }
+    if (&message == wire::CustomByteBlock::descriptor() && sizeBytes > domain::CustomByteBlock::maxDataBytes) {
+        return QStringLiteral("CustomByteBlock.data 不得超过 %1 字节。").arg(domain::CustomByteBlock::maxDataBytes);
+    }
+    return {};
 }
 
 QString validateWireFields(QByteArrayView payload, const google::protobuf::Descriptor &message,
                            int firstField, int lastField, std::initializer_list<int> extras = {})
 {
-    using google::protobuf::internal::WireFormatLite;
-    google::protobuf::io::CodedInputStream input(
-        reinterpret_cast<const std::uint8_t *>(payload.constData()), static_cast<int>(payload.size()));
-    constexpr auto uint32Max = std::numeric_limits<std::uint32_t>::max();
-    const auto malformed = [&] {
+    using Field = google::protobuf::FieldDescriptor;
+    using IntegerResult = ProtobufFieldReader::IntegerResult;
+    const auto malformed = [&message] {
         return QStringLiteral("%1 负载不完整或格式错误。").arg(QString::fromStdString(message.name()));
     };
-    const auto readLength = [&](int &size) {
-        const auto start = input.CurrentPosition();
-        return input.ReadVarintSizeAsInt(&size) && input.CurrentPosition() - start <= 5
-            && size <= input.BytesUntilLimit();
-    };
-    const auto readInteger = [&](google::protobuf::FieldDescriptor::Type type) {
-        const auto start = input.CurrentPosition();
-        std::uint64_t value = 0;
-        // The protobuf reader can discard bits past bit 63 in the tenth byte.
-        return input.ReadVarint64(&value) && fitsVarintField(value, type)
-            && (input.CurrentPosition() - start < 10
-                || static_cast<unsigned char>(payload.at(input.CurrentPosition() - 1)) <= 1);
-    };
-    std::vector<int> groups;
-    while (input.CurrentPosition() < payload.size()) {
-        const auto tagStart = input.CurrentPosition();
-        std::uint64_t rawTag = 0;
-        if (!input.ReadVarint64(&rawTag) || rawTag > uint32Max || input.CurrentPosition() - tagStart > 5)
+    ProtobufFieldReader reader(payload);
+    while (!reader.atEnd()) {
+        int number = 0;
+        if (!reader.nextField(number)) {
             return malformed();
-        const auto tag = static_cast<std::uint32_t>(rawTag);
-        const auto field = WireFormatLite::GetTagFieldNumber(tag);
-        if (field == 0) return malformed();
-        const bool checked = (field >= firstField && field <= lastField)
-            || std::find(extras.begin(), extras.end(), field) != extras.end();
-        const auto *descriptor = checked && groups.empty() ? message.FindFieldByNumber(field) : nullptr;
-        const auto wireType = WireFormatLite::GetTagWireType(tag);
-        if (!descriptor) {
-            // Unknown values still have to fit their wire type. A group contains
-            // nested tags, but a length-delimited extension is opaque.
-            if (wireType == WireFormatLite::WIRETYPE_VARINT) {
-                if (!readInteger(google::protobuf::FieldDescriptor::TYPE_UINT64)) return malformed();
-            } else if (wireType == WireFormatLite::WIRETYPE_LENGTH_DELIMITED) {
-                int size = 0;
-                if (!readLength(size) || !input.Skip(size)) return malformed();
-            } else if (wireType == WireFormatLite::WIRETYPE_START_GROUP) {
-                if (!input.IncrementRecursionDepth()) return malformed();
-                groups.push_back(field);
-            } else if (wireType == WireFormatLite::WIRETYPE_END_GROUP) {
-                if (groups.empty() || groups.back() != field) return malformed();
-                groups.pop_back();
-                input.DecrementRecursionDepth();
-            } else if (!WireFormatLite::SkipField(&input, tag)) {
+        }
+        const bool checked = (number >= firstField && number <= lastField)
+            || std::find(extras.begin(), extras.end(), number) != extras.end();
+        const auto *field = checked && !reader.insideGroup() ? message.FindFieldByNumber(number) : nullptr;
+        if (!field) {
+            if (!reader.skipUnknown()) {
                 return malformed();
             }
             continue;
         }
-        // Check each occurrence, including values that a later field replaces.
-        if (descriptor->type() == google::protobuf::FieldDescriptor::TYPE_BYTES) {
-            if (wireType != WireFormatLite::WIRETYPE_LENGTH_DELIMITED)
+        if (field->type() == Field::TYPE_BYTES) {
+            if (!reader.isLengthDelimited()) {
                 return QStringLiteral("%1.%2 应为字节字段。")
-                    .arg(QString::fromStdString(message.name()), QString::fromStdString(descriptor->name()));
-            int size = 0;
-            if (!readLength(size)) return malformed();
-            if (&message == wire::MapClickCmd::descriptor() && size != domain::MapClickCmd::recipientBytes)
-                return mapClickCmdLengthError();
-            if (&message == wire::CustomByteBlock::descriptor() && size > domain::CustomByteBlock::maxDataBytes)
-                return QStringLiteral("CustomByteBlock.data 不得超过 300 字节。");
-            if (&message == wire::CustomControl::descriptor() && size > customControlMaxDataBytes)
-                return customControlLengthError();
-            if (!input.Skip(size)) return malformed();
-            continue;
-        }
-        if (descriptor->type() == google::protobuf::FieldDescriptor::TYPE_FLOAT) {
-            std::uint32_t bits = 0;
-            if (wireType != WireFormatLite::WIRETYPE_FIXED32
-                || !input.ReadLittleEndian32(&bits) || !std::isfinite(WireFormatLite::DecodeFloat(bits)))
-                return QStringLiteral("%1 第 %2 字段应为有限的 float。")
-                    .arg(QString::fromStdString(message.name())).arg(field);
-            continue;
-        }
-        if (descriptor->is_repeated() && wireType == WireFormatLite::WIRETYPE_LENGTH_DELIMITED) {
-            // Packed and individual values may be interleaved. A value cannot
-            // extend past its packed segment, even when the next segment exists.
-            int size = 0;
-            if (!readLength(size)) return malformed();
-            const auto previous = input.PushLimit(size);
-            while (input.BytesUntilLimit() > 0) {
-                if (!readInteger(descriptor->type()))
-                    return QStringLiteral("%1 中的 %2 含无效整数。")
-                        .arg(QString::fromStdString(message.name()), QString::fromStdString(descriptor->name()));
+                    .arg(QString::fromStdString(message.name()), QString::fromStdString(field->name()));
             }
-            input.PopLimit(previous);
+            const auto bytes = reader.readBytes();
+            if (!bytes) {
+                return malformed();
+            }
+            const auto error = checkByteLength(message, bytes->size());
+            if (!error.isEmpty()) {
+                return error;
+            }
             continue;
         }
-        if (wireType != WireFormatLite::WIRETYPE_VARINT || !readInteger(descriptor->type()))
+        if (field->type() == Field::TYPE_FLOAT) {
+            if (!reader.readFiniteFloat()) {
+                return QStringLiteral("%1 第 %2 字段应为有限的 float。")
+                    .arg(QString::fromStdString(message.name())).arg(number);
+            }
+            continue;
+        }
+
+        const auto result = reader.readIntegers(*field);
+        if (result == IntegerResult::BadPackedValue) {
+            return QStringLiteral("%1 中的 %2 含无效整数。")
+                .arg(QString::fromStdString(message.name()), QString::fromStdString(field->name()));
+        }
+        if (result == IntegerResult::BadLength) {
+            return malformed();
+        }
+        if (result != IntegerResult::Valid) {
             return QStringLiteral("%1 第 %2 字段应为有效的 %3。")
-                .arg(QString::fromStdString(message.name())).arg(field).arg(QString::fromLatin1(descriptor->type_name()));
+                .arg(QString::fromStdString(message.name())).arg(number).arg(QString::fromLatin1(field->type_name()));
+        }
     }
-    if (!groups.empty()) return malformed();
-    return {};
+    return reader.insideGroup() ? malformed() : QString{};
 }
 
 template<class Wire>

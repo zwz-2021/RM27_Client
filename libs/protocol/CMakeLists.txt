@@ -9,7 +9,9 @@ add_custom_command(
     DEPENDS "${base_schema}" protobuf::protoc
     VERBATIM
 )
-add_library(rm27_protocol STATIC BasicCodec.cpp BasicCodec.h
+add_library(rm27_protocol STATIC
+    ProtobufFieldReader.cpp ProtobufFieldReader.h
+    BasicCodec.cpp BasicCodec.h
     "${base_generated}/rm27_base.pb.cc" "${base_generated}/rm27_base.pb.h")
 target_include_directories(rm27_protocol PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/.."
     PRIVATE "${base_generated}")
