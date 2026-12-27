@@ -1,4 +1,5 @@
 #include "BasicCodec.h"
+#include "domain/SentryIntervention.h"
 #include "rm27_base.pb.h"
 
 #include <google/protobuf/descriptor.h>
@@ -949,7 +950,7 @@ DartCommandDecodeResult decodeDartCommand(const QByteArray &payload)
 
 EncodeResult encodeSentryCtrlCommand(std::int64_t commandId)
 {
-    if (commandId != 1 && (commandId < 3 || commandId > 12))
+    if (!domain::validSentryCommand(commandId))
         return {{}, {}, QStringLiteral("SentryCtrlCommand 指令编号应为 1 或 3 到 12。")};
     wire::SentryCtrlCommand request;
     request.set_command_id(static_cast<std::uint32_t>(commandId));

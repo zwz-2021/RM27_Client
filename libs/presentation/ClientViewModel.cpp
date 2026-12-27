@@ -116,21 +116,22 @@ template<class T> QString number(const std::optional<T> &value)
     }
 }
 
-QVariantMap sentryResultItem(const domain::SentryCtrlResult &report)
+QString sentryCommandLabel(std::uint32_t id)
 {
-    // §2.2.31–32. Keep the two optional fields independent, including explicit zero.
     static const QStringList names{
         QStringLiteral("无效指令"), QStringLiteral("补血点补弹"), QStringLiteral("未定义指令"),
         QStringLiteral("远程补弹"), QStringLiteral("远程回血"), QStringLiteral("确认复活"),
         QStringLiteral("确认花费金币复活"), QStringLiteral("进攻姿态"), QStringLiteral("防御姿态"),
         QStringLiteral("移动姿态"), QStringLiteral("强化进攻姿态"), QStringLiteral("强化防御姿态"),
         QStringLiteral("强化移动姿态")};
-    auto command = QStringLiteral("未提供");
-    if (report.command_id) {
-        const auto id = *report.command_id;
-        const auto name = id < names.size() ? names.at(id) : QStringLiteral("未知指令");
-        command = QStringLiteral("%1 · %2").arg(id).arg(name);
-    }
+    const auto name = id < names.size() ? names.at(id) : QStringLiteral("未知指令");
+    return QStringLiteral("%1 · %2").arg(id).arg(name);
+}
+
+QVariantMap sentryResultItem(const domain::SentryCtrlResult &report)
+{
+    // §2.2.31–32. Keep the two optional fields independent, including explicit zero.
+    const auto command = report.command_id ? sentryCommandLabel(*report.command_id) : QStringLiteral("未提供");
     auto result = QStringLiteral("未提供 · 未知");
     auto outcome = QStringLiteral("unknown");
     if (report.result_code) {
@@ -1079,8 +1080,36 @@ static QString sentrySelectionLabel(domain::SentrySelectionWindow window)
     Q_UNREACHABLE();
 }
 
+QVariantList ClientViewModel::sentryCommands() const
+{
+    using Policy = domain::SentryIntervention;
+    QVariantList commands;
+    for (const auto id : domain::sentryCommands) {
+        const auto detail = Policy::switchesPosture(id)
+            ? QStringLiteral("姿态切换冷却 %1 秒，剩余时间未知。").arg(Policy::postureCooldownSeconds)
+            : QStringLiteral("操作本身的费用和条件需另核。");
+        commands.append(QVariantMap{{QStringLiteral("label"), sentryCommandLabel(id)},
+                                    {QStringLiteral("id"), id}, {QStringLiteral("detail"), detail}});
+    }
+    return commands;
+}
+
 void ClientViewModel::refreshSentryReading()
 {
+    QString surcharge;
+    if (const auto policy = session_.sentryIntervention()) {
+        const auto shortfall = policy->automaticShortfall();
+        const auto comparison = !shortfall ? QStringLiteral("余额未知")
+            : *shortfall ? QStringLiteral("还差 %1").arg(*shortfall) : QStringLiteral("附加费已够");
+        surcharge = QStringLiteral("当前金币 %1  ·  自动另付 %2（%3）  ·  半自动附加费 %4")
+                        .arg(policy->balance ? QString::number(*policy->balance) : QStringLiteral("未知"))
+                        .arg(policy->automaticFee).arg(comparison).arg(policy->semiAutomaticFee);
+    }
+    if (surcharge != sentrySurcharge_) {
+        sentrySurcharge_ = std::move(surcharge);
+        emit sentrySurchargeChanged();
+    }
+
     QVariantMap next;
     if (commanderSeat() && session_.receivesSentryStatus()) {
         const auto &state = session_.basicState();

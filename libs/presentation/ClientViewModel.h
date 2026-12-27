@@ -90,6 +90,8 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QVariantMap performanceReading READ performanceReading NOTIFY performanceReadingChanged)
     Q_PROPERTY(QVariantMap techCoreReading READ techCoreReading NOTIFY techCoreReadingChanged)
     Q_PROPERTY(QVariantMap sentryReading READ sentryReading NOTIFY sentryReadingChanged)
+    Q_PROPERTY(QVariantList sentryCommands READ sentryCommands CONSTANT)
+    Q_PROPERTY(QString sentrySurcharge READ sentrySurcharge NOTIFY sentrySurchargeChanged)
     Q_PROPERTY(QVariantMap dartReading READ dartReading NOTIFY dartReadingChanged)
     Q_PROPERTY(QVariantMap sentryResultReading READ sentryResultReading NOTIFY sentryResultReadingChanged)
     Q_PROPERTY(QVariantMap runeReading READ runeReading NOTIFY runeReadingChanged)
@@ -200,6 +202,8 @@ public:
     QVariantMap performanceReading() const { return performanceReading_; }
     QVariantMap techCoreReading() const { return techCoreReading_; }
     QVariantMap sentryReading() const { return sentryReading_; }
+    QVariantList sentryCommands() const;
+    QString sentrySurcharge() const { return sentrySurcharge_; }
     QVariantMap dartReading() const { return dartReading_; }
     QVariantMap sentryResultReading() const { return sentryResultReading_; }
     QVariantMap runeReading() const { return runeReading_; }
@@ -237,6 +241,7 @@ signals:
     void performanceReadingChanged();
     void techCoreReadingChanged();
     void sentryReadingChanged();
+    void sentrySurchargeChanged();
     void dartReadingChanged();
     void sentryResultReadingChanged();
     void runeReadingChanged();
@@ -280,6 +285,7 @@ private:
     QVariantMap performanceReading_;
     QVariantMap techCoreReading_;
     QVariantMap sentryReading_;
+    QString sentrySurcharge_;
     QVariantMap dartReading_;
     QVariantMap sentryResultReading_;
     QVariantMap runeReading_;

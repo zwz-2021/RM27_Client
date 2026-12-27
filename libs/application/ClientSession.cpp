@@ -238,6 +238,18 @@ std::optional<domain::AssemblyPrerequisite> ClientSession::assemblyPrerequisite(
     return (*levels)[targetDifficulty - 1];
 }
 
+std::optional<domain::SentryIntervention> ClientSession::sentryIntervention() const
+{
+    if (!active_ || connectionState_ != domain::ConnectionState::Connected
+        || !domain::isCommanderSeat(seat_, robotId_)) return std::nullopt;
+    const auto now = receiveClock_.elapsed();
+    if (!freshIdentity(basicState_.robotStatic, robotId_, now)) return std::nullopt;
+    domain::SentryIntervention intervention;
+    if (const auto *logistics = freshSample(basicState_.logistics, now, slowSampleMs))
+        intervention.balance = logistics->remaining_economy;
+    return intervention;
+}
+
 domain::SentrySelectionWindow ClientSession::sentrySelectionWindow() const
 {
     if (!domain::isCommanderSeat(seat_, robotId_)) return domain::SentrySelectionWindow::Unknown;
