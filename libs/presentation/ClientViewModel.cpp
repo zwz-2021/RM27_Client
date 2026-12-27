@@ -1147,13 +1147,39 @@ void ClientViewModel::refreshSentryReading()
     emit sentryReadingChanged();
 }
 
+static const QStringList &dartTargetLabels()
+{
+    static const QStringList targets{
+        QStringLiteral("未知值 0"), QStringLiteral("前哨站"), QStringLiteral("基地固定目标"),
+        QStringLiteral("基地随机固定目标"), QStringLiteral("基地随机移动目标"), QStringLiteral("基地末端移动目标")};
+    return targets;
+}
+
+QStringList ClientViewModel::dartTargets() const
+{
+    return dartTargetLabels().mid(1);
+}
+
+QString ClientViewModel::checkDartTarget(int target) const
+{
+    using Change = domain::DartTargetChange;
+    switch (session_.dartTargetChange(target)) {
+    case Change::Unchanged: return QStringLiteral("与当前目标相同，无需改选。");
+    case Change::BeforeOpening: return QStringLiteral("闸门关闭。规则允许在开闸前选定目标，剩余机会未知。");
+    case Change::Opening: return QStringLiteral("闸门开启中，开闸前的选择时段已过。");
+    case Change::OutpostHitRequired:
+        return QStringLiteral("本次开闸须已命中前哨站且尚未改选，限改一次。当前资格未知。");
+    case Change::Locked: return QStringLiteral("闸门已开启且当前为基地目标，本次不能改选。");
+    case Change::Unknown: break;
+    }
+    return QStringLiteral("缺少有效的目标或闸门状态，改选条件未知。");
+}
+
 void ClientViewModel::refreshDartReading()
 {
     QVariantMap next;
     if (commanderSeat() && session_.receivesDartStatus()) {
-        static const QStringList targets{
-            QStringLiteral("未知值 0"), QStringLiteral("前哨站"), QStringLiteral("基地固定目标"),
-            QStringLiteral("基地随机固定目标"), QStringLiteral("基地随机移动目标"), QStringLiteral("基地末端移动目标")};
+        const auto &targets = dartTargetLabels();
         static const QStringList gates{QStringLiteral("关闭"), QStringLiteral("开启中"), QStringLiteral("已开启")};
         const auto &sample = session_.basicState().dartStatus;
         const auto generated = session_.dartOpportunitiesGenerated();

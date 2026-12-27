@@ -3,6 +3,7 @@
 #include "HeavyControlInput.h"
 #include "IDataSource.h"
 #include "domain/AssemblyPrerequisite.h"
+#include "domain/DartConditions.h"
 #include "domain/SentryIntervention.h"
 #include "domain/MapClickCmd.h"
 #include "domain/MatchClock.h"
@@ -57,6 +58,7 @@ public:
     domain::SentrySelectionWindow sentrySelectionWindow() const;
     std::optional<domain::SentryIntervention> sentryIntervention() const;
     std::optional<unsigned> dartOpportunitiesGenerated() const;
+    domain::DartTargetChange dartTargetChange(std::uint32_t target) const;
     bool receivesRuneStatus() const { return domain::receivesRuneStatus(seat_, robotId_); }
     const QString &actionFeedback() const { return actionFeedback_; }
     QString diagnostic() const { return diagnostic_; }

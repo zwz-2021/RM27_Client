@@ -282,6 +282,14 @@ ScrollView {
     Loader {
       Layout.fillWidth: true
       Layout.minimumWidth: 0
+      active: root.viewModel.commanderSeat && root.viewModel.draftContext.length > 0
+      visible: active
+      sourceComponent: DartCheck { viewModel: root.viewModel }
+    }
+
+    Loader {
+      Layout.fillWidth: true
+      Layout.minimumWidth: 0
       active: root.viewModel.sentryResultReading.freshness !== undefined
       visible: active
       sourceComponent: SentryResultPanel { reading: root.viewModel.sentryResultReading }
