@@ -21,6 +21,11 @@ add_library(rm27_domain STATIC
     CustomControl.h
     DartCommand.h
     MatchClock.h
+    Ammunition.h
+    BaseLogistics.h
+    RemoteHeal.h
+    HeavyResources.h
+    HeavyResources.cpp
     FieldBounds.h
     MapClickCmd.h
     MapClickContent.h

@@ -2,63 +2,90 @@
 
 #include "BasicData.h"
 
+#include <cstdint>
+#include <optional>
+
 namespace rm27::domain {
 
-// Communication §2.2.3 and rules §6.6. Supply a fresh GameStatus or nullptr.
-// A pause leaves the reported time intact. Never extrapolate it or derive
-// elapsed time from the independently reported countdown.
+inline constexpr std::uint32_t competitionStage = 4;
+inline constexpr std::uint32_t finalStage = 5;
+inline constexpr std::int32_t secondsPerMinute = 60;
+inline constexpr std::int32_t matchDurationSeconds = 7 * secondsPerMinute;
+
+// §2.2.3、规则 §6.6。传入新鲜比赛报文或空指针。暂停时保留实收时钟，不按本机时间外推。
 inline std::optional<std::int32_t> matchElapsedSeconds(const GameData *freshGame)
 {
-    constexpr int matchDuration = 7 * 60;
-    if (!freshGame || freshGame->current_stage != 4u) return std::nullopt;
+    if (!freshGame || freshGame->current_stage != competitionStage) {
+        return std::nullopt;
+    }
     const auto elapsed = freshGame->stage_elapsed_sec;
-    if (!elapsed || *elapsed < 0 || *elapsed >= matchDuration) return std::nullopt;
+    if (!elapsed || *elapsed < 0 || *elapsed >= matchDurationSeconds) {
+        return std::nullopt;
+    }
     return elapsed;
 }
 
-// Rules table 5-11. Time alone sets this upper bound. Prior completions,
-// the reported maximum and other assembly restrictions are separate.
+// 表 5-7 的价格公式明确使用比赛剩余秒数。允许倒计时为零，不能用阶段已用时间补缺。
+inline std::optional<std::uint32_t> pricingElapsedSeconds(std::optional<std::int32_t> remainingSeconds)
+{
+    if (!remainingSeconds || *remainingSeconds < 0 || *remainingSeconds > matchDurationSeconds) {
+        return std::nullopt;
+    }
+    return static_cast<std::uint32_t>(matchDurationSeconds - *remainingSeconds);
+}
+
+// 表 5-11 这里只给出按时间解锁的上限，仍须核对完成记录和实收难度。
 inline std::optional<unsigned> assemblyDifficultyTimeLimit(const GameData *freshGame)
 {
     const auto elapsed = matchElapsedSeconds(freshGame);
-    if (!elapsed) return std::nullopt;
-    if (*elapsed >= 3 * 60) return 4u;
-    return 1u + static_cast<unsigned>(*elapsed) / 60u;
+    if (!elapsed) {
+        return std::nullopt;
+    }
+    constexpr unsigned maxDifficulty = 4;
+    const auto minutes = static_cast<unsigned>(*elapsed / secondsPerMinute);
+    return minutes >= maxDifficulty - 1 ? maxDifficulty : minutes + 1;
 }
 
-// Rules §5.4.2. Total potential supply from the allied supply zone only.
-// No report tells us which batches have already been picked up.
+// §5.4.2 仅计算己方补给区自开局累积的理论总量，无法据此推断已经领取的发数。
 inline std::optional<unsigned> sentrySupplyIfUnclaimed(const GameData *freshGame)
 {
+    constexpr unsigned roundsPerMinute = 100;
     const auto elapsed = matchElapsedSeconds(freshGame);
-    if (!elapsed || !freshGame->current_round.value_or(0)) return std::nullopt;
-    return static_cast<unsigned>(*elapsed / 60) * 100u;
+    if (!elapsed || !freshGame->current_round.value_or(0)) {
+        return std::nullopt;
+    }
+    return static_cast<unsigned>(*elapsed / secondsPerMinute) * roundsPerMinute;
 }
 
 enum class SentrySelectionWindow { Unknown, NotStarted, Preparation, Closed };
 
-// Rules §5.7.2. The stage alone describes the window, never the effective
-// control mode or whether this terminal has permission to select it.
+// §5.7.2 阶段只决定选择窗口，控制方式和操作授权另行核对。
 inline SentrySelectionWindow sentrySelectionWindow(const GameData *freshGame)
 {
     using Window = SentrySelectionWindow;
-    if (!freshGame || !freshGame->current_stage) return Window::Unknown;
+    if (!freshGame || !freshGame->current_stage || *freshGame->current_stage > finalStage) {
+        return Window::Unknown;
+    }
     switch (*freshGame->current_stage) {
     case 0: return Window::NotStarted;
     case 1: return Window::Preparation;
-    case 2: case 3: case 4: case 5: return Window::Closed;
-    default: return Window::Unknown;
+    default: return Window::Closed;
     }
 }
 
-// Rules §5.7.3. The match clock tells us which grants have occurred.
-// It cannot tell us how many have been spent or whether the gate may open.
+// §5.7.3 到时产生的机会数包含已消费的机会，不能据此判断当前能否开闸。
 inline std::optional<unsigned> dartOpportunitiesGenerated(const GameData *freshGame)
 {
+    constexpr int firstGrantSeconds = 30;
+    constexpr int secondGrantSeconds = 4 * secondsPerMinute;
     const auto elapsed = matchElapsedSeconds(freshGame);
-    if (!elapsed) return std::nullopt;
-    if (*elapsed < 30) return 0u;
-    return *elapsed < 4 * 60 ? 1u : 2u;
+    if (!elapsed) {
+        return std::nullopt;
+    }
+    if (*elapsed < firstGrantSeconds) {
+        return 0u;
+    }
+    return *elapsed < secondGrantSeconds ? 1u : 2u;
 }
 
 } // namespace rm27::domain

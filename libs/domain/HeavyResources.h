@@ -1,14 +1,15 @@
 #pragma once
 
-#include "BasicData.h"
 #include "Ammunition.h"
+#include "BasicData.h"
 #include "RemoteHeal.h"
+
 #include <cstdint>
 #include <optional>
 
 namespace rm27::domain {
 
-// Only the synchronized prerequisites. This never grants control of a seat.
+// 同步条件的第一个阻断原因。None 只表示本组前提满足，实际操作仍须独立授权。
 enum class ResourceBlock {
     None, UnknownMatch, OutsideMatch, Paused, UnknownRobot, Disconnected, OffField,
     UnknownLife, Alive, Dead, NoDynamic, StaleDynamic, UnknownCombat, InCombat,
@@ -16,33 +17,14 @@ enum class ResourceBlock {
     UnknownProgress, Incomplete, Complete, UnknownPermission, Denied, MissingCost, MissingBalance, Shortfall
 };
 
-inline ResourceBlock resourceBlock(const GameData *game, const RobotStaticData &robot)
-{
-    using Block = ResourceBlock;
-    if (robot.connection_state == 0) return Block::Disconnected;
-    if (robot.field_state == 1) return Block::OffField;
-    if (robot.connection_state != 1 || robot.field_state != 0) return Block::UnknownRobot;
-    if (!game || !game->current_stage || *game->current_stage > 5) return Block::UnknownMatch;
-    if (*game->current_stage != 4) return Block::OutsideMatch;
-    if (game->is_paused == true) return Block::Paused;
-    if (!game->is_paused || !game->current_round.value_or(0)) return Block::UnknownMatch;
-    return Block::None;
-}
+// game 指向当前有效报文，缺失或已过期时传空指针。调用期间只借用输入。
+ResourceBlock resourceBlock(const GameData *game, const RobotStaticData &robot);
 
-// Table 5-7 rounds the elapsed fraction up to whole minutes before the
-// 80-coin multiplier. Never substitute this check for the reported quote.
-inline std::optional<std::uint32_t> heavyRespawnPrice(const GameData *game,
-                                                     std::optional<std::uint32_t> level)
-{
-    if (!game || game->current_stage != 4 || !game->stage_countdown_sec) return std::nullopt;
-    const auto remaining = *game->stage_countdown_sec;
-    if (remaining < 0 || remaining > 420) return std::nullopt;
-    // §5.5.1 and table 5-12. Only the actual heavy robot's level is admissible.
-    if (level != 1 && level != 5 && level != 7 && level != 10) return std::nullopt;
-    const auto minutes = (420u - remaining + 59u) / 60u;
-    return minutes * 80u + *level * 20u;
-}
+// 仅用本局重装等级和倒计时核算理论金币。付费请求使用裁判系统实收报价。
+std::optional<std::uint32_t> heavyRespawnPrice(const GameData *game, std::optional<std::uint32_t> level);
 
+// 会话按同一时刻复制权威读数，失效的动态与复活信息只保留原因。
+// 所有查询均不发包、不扣款，不跨断线、换局或重生复用。
 struct HeavyResources {
     ResourceBlock common = ResourceBlock::UnknownMatch;
     std::optional<std::uint32_t> life;
@@ -56,104 +38,19 @@ struct HeavyResources {
     RemoteHeal heal;
     std::optional<std::uint32_t> maxHealth;
 
-    std::optional<RemoteHeal::Estimate> healEstimate() const
-    {
-        if (!dynamic || !dynamic->current_health || !maxHealth) return std::nullopt;
-        return heal.estimate(*dynamic->current_health, *maxHealth);
-    }
+    std::optional<RemoteHeal::Estimate> healEstimate() const;
+    ResourceBlock remoteSupplyBlock() const;
+    ResourceBlock remoteAmmoBlock() const;
+    ResourceBlock remoteHealBlock() const;
 
-    ResourceBlock remoteSupplyBlock() const
-    {
-        using Block = ResourceBlock;
-        if (life == 2) return Block::Dead;
-        if (life != 1) return Block::UnknownLife;
-        if (common != Block::None) return common;
-        if (!dynamic) return staleDynamic ? Block::StaleDynamic : Block::NoDynamic;
-        if (!dynamic->is_out_of_combat) return Block::UnknownCombat;
-        return *dynamic->is_out_of_combat ? Block::None : Block::InCombat;
-    }
+    ResourceBlock respawnBlock() const;
+    std::optional<std::uint32_t> remainingProgress() const;
+    ResourceBlock freeRespawnBlock() const;
+    ResourceBlock paidRespawnBlock() const;
 
-    ResourceBlock remoteAmmoBlock() const
-    {
-        using Block = ResourceBlock;
-        const auto block = remoteSupplyBlock();
-        if (block != Block::None) return block;
-        if (!dynamic->can_remote_ammo) return Block::UnknownPermission;
-        if (!*dynamic->can_remote_ammo) return Block::Denied;
-        return paymentBlock(RemoteAmmo::price);
-    }
-
-    ResourceBlock remoteHealBlock() const
-    {
-        using Block = ResourceBlock;
-        const auto block = remoteSupplyBlock();
-        if (block != Block::None) return block;
-        if (!dynamic->can_remote_heal) return Block::UnknownPermission;
-        if (!*dynamic->can_remote_heal) return Block::Denied;
-        return paymentBlock(heal.price());
-    }
-
-    ResourceBlock respawnBlock() const
-    {
-        using Block = ResourceBlock;
-        if (life == 1) return Block::Alive;
-        if (life != 2) return Block::UnknownLife;
-        if (common != Block::None) return common;
-        if (!respawn) return staleRespawn ? Block::StaleRespawn : Block::NoRespawn;
-        if (!respawn->is_pending_respawn) return Block::UnknownPending;
-        if (!*respawn->is_pending_respawn) return Block::NotPending;
-        if (!respawn->total_respawn_progress.value_or(0) || !respawn->current_respawn_progress)
-            return Block::UnknownProgress;
-        return Block::None;
-    }
-
-    // The server already supplies the total. Do not apply the logistics
-    // coefficient again, or assume that a station is active from coordinates.
-    std::optional<std::uint32_t> remainingProgress() const
-    {
-        if (respawnBlock() != ResourceBlock::None) return std::nullopt;
-        const auto total = *respawn->total_respawn_progress;
-        const auto current = *respawn->current_respawn_progress;
-        return current < total ? total - current : 0u;
-    }
-
-    // Rules §5.3.2. Never advance progress from a local timer or infer
-    // permission from a full bar. A new static life state confirms revival.
-    ResourceBlock freeRespawnBlock() const
-    {
-        using Block = ResourceBlock;
-        const auto block = respawnBlock();
-        if (block != Block::None) return block;
-        if (*respawn->current_respawn_progress < *respawn->total_respawn_progress) return Block::Incomplete;
-        if (!respawn->can_free_respawn) return Block::UnknownPermission;
-        return *respawn->can_free_respawn ? Block::None : Block::Denied;
-    }
-
-    ResourceBlock paymentBlock(std::optional<std::uint32_t> cost) const
-    {
-        if (!cost) return ResourceBlock::MissingCost;
-        if (!balance) return ResourceBlock::MissingBalance;
-        return *balance < *cost ? ResourceBlock::Shortfall : ResourceBlock::None;
-    }
-
-    // §2.2.9 fields 5 and 6 are authoritative. The fee is not derived
-    // from the level or a locally extrapolated game clock.
-    ResourceBlock paidRespawnBlock() const
-    {
-        using Block = ResourceBlock;
-        const auto block = respawnBlock();
-        if (block != Block::None) return block;
-        if (*respawn->current_respawn_progress >= *respawn->total_respawn_progress) return Block::Complete;
-        if (!respawn->can_pay_for_respawn) return Block::UnknownPermission;
-        if (!*respawn->can_pay_for_respawn) return Block::Denied;
-        return paymentBlock(respawn->gold_cost_for_respawn);
-    }
-
-    std::optional<std::uint32_t> shortfall(std::uint32_t cost) const
-    {
-        if (!balance) return std::nullopt;
-        return cost > *balance ? cost - *balance : 0u;
-    }
+    // cost 与返回的差额均为金币。未知余额返回空，足额时差额为 0。
+    ResourceBlock paymentBlock(std::optional<std::uint32_t> cost) const;
+    std::optional<std::uint32_t> shortfall(std::uint32_t cost) const;
 };
 
 } // namespace rm27::domain
