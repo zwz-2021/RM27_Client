@@ -32,7 +32,7 @@ void UdpVideoCheck::oneSecondWindow()
     QCOMPARE(window.countAt(1500), 1ULL);
     QCOMPARE(window.countAt(2499), 0ULL);
     QCOMPARE(window.record(10000), 1ULL);
-    // One packet per millisecond across two full windows without a read.
+    // 每毫秒 1 包，跨两个时间窗不主动读取。
     for (qint64 ms = 10001; ms <= 12000; ++ms)
         window.record(ms);
     QCOMPARE(window.countAt(12000), 1000ULL);
@@ -42,59 +42,57 @@ void UdpVideoCheck::oneSecondWindow()
 void UdpVideoCheck::wireSamples()
 {
     UdpVideoReceiver receiver;
-    const auto &s = receiver.status();
+    const auto &status = receiver.status();
     QVERIFY(receiver.start(QStringLiteral("127.0.0.1"), 0));
-    QVERIFY(s.state == UdpVideoState::Bound && s.bindPort != 0 && s.error.isEmpty() && !s.lastHeader);
+    QVERIFY(status.state == UdpVideoState::Bound && status.bindPort != 0 && status.error.isEmpty() && !status.lastHeader);
     QSignalSpy changes(&receiver, &UdpVideoReceiver::statusChanged);
     QUdpSocket sender;
     const auto send = [&](const QByteArray &packet) {
-        QCOMPARE(sender.writeDatagram(packet, QHostAddress::LocalHost, s.bindPort), packet.size());
+        QCOMPARE(sender.writeDatagram(packet, QHostAddress::LocalHost, status.bindPort), packet.size());
     };
 
-    for (int size = 0; size < 8; ++size)
-        send(QByteArray(size, 'x'));
-    send(QByteArray::fromHex("ffff000000000001"));      // complete header, no stream data
-    send(QByteArray::fromHex("0001000100000001aabb"));  // two bytes in a one-byte frame
+    for (int packetBytes = 0; packetBytes < 8; ++packetBytes)
+        send(QByteArray(packetBytes, 'x'));
+    send(QByteArray::fromHex("ffff000000000001"));      // 只有包头
+    send(QByteArray::fromHex("0001000100000001aabb"));  // 声明 1 字节，实收 2 字节
     send(QByteArray(1401, 'x'));
-    send(QByteArray(16384, 'x'));                      // truncated at the read boundary
-    QTRY_COMPARE(s.droppedPackets(), 12ULL);
-    QCOMPARE(s.shortPackets, 8ULL);
-    QCOMPARE(s.oversizedPackets, 2ULL);
-    QCOMPARE(s.emptyPayloadPackets, 1ULL);
-    QCOMPARE(s.inconsistentFramePackets, 1ULL);
-    QVERIFY(!s.lastHeader && !s.validPackets && !s.lastValidPacketAt.isValid());
-    QCOMPARE(s.validPacketsLastSecond, 0ULL);
+    send(QByteArray(16384, 'x'));                      // 超长包在读取时被截断
+    QTRY_COMPARE(status.droppedPackets(), 12ULL);
+    QCOMPARE(status.shortPackets, 8ULL);
+    QCOMPARE(status.oversizedPackets, 2ULL);
+    QCOMPARE(status.emptyPayloadPackets, 1ULL);
+    QCOMPARE(status.inconsistentFramePackets, 1ULL);
+    QVERIFY(!status.lastHeader && !status.validPackets && !status.lastValidPacketAt.isValid());
+    QCOMPARE(status.validPacketsLastSecond, 0ULL);
 
-    // Literal network bytes independent of the simulator. An untrusted frame length
-    // is reported verbatim and must never cause an allocation at the header stage.
+    // 固定大端样本独立于模拟器。只报告声明长度，不能照此申请内存。
     send(QByteArray::fromHex("ffff0102f1020304") + QByteArray(1392, 'a'));
-    QTRY_COMPARE(s.validPackets, 1ULL);
-    QCOMPARE(s.validPacketsLastSecond, 1ULL);
-    QVERIFY(s.lastHeader);
-    QCOMPARE(s.lastHeader->frameId, 65535);
-    QCOMPARE(s.lastHeader->fragmentIndex, 0x0102);
-    QCOMPARE(s.lastHeader->frameBytes, 0xf1020304U);
-    QCOMPARE(s.lastSourceAddress, QStringLiteral("127.0.0.1"));
-    QCOMPARE(s.lastSourcePort, sender.localPort());
-    QCOMPARE(s.lastPacketBytes, 1400);
-    const auto firstPacketAt = s.lastValidPacketAt;
+    QTRY_COMPARE(status.validPackets, 1ULL);
+    QCOMPARE(status.validPacketsLastSecond, 1ULL);
+    QVERIFY(status.lastHeader);
+    QCOMPARE(status.lastHeader->frameId, 65535);
+    QCOMPARE(status.lastHeader->fragmentIndex, 0x0102);
+    QCOMPARE(status.lastHeader->frameBytes, 0xf1020304U);
+    QCOMPARE(status.lastSourceAddress, QStringLiteral("127.0.0.1"));
+    QCOMPARE(status.lastSourcePort, sender.localPort());
+    QCOMPARE(status.lastPacketBytes, 1400);
+    const auto firstPacketAt = status.lastValidPacketAt;
     QVERIFY(firstPacketAt.isValid());
     QTRY_VERIFY(firstPacketAt.elapsed() >= 1);
     send(QByteArray(3, 'x'));
-    QTRY_COMPARE(s.shortPackets, 9ULL);
-    QCOMPARE(s.validPacketsLastSecond, 1ULL);
-    QVERIFY(s.lastValidPacketAt == firstPacketAt);
+    QTRY_COMPARE(status.shortPackets, 9ULL);
+    QCOMPARE(status.validPacketsLastSecond, 1ULL);
+    QVERIFY(status.lastValidPacketAt == firstPacketAt);
     send(QByteArray::fromHex("0000000000000001ab"));
-    QTRY_COMPARE(s.validPackets, 2ULL);
-    QCOMPARE(s.validPacketsLastSecond, 2ULL);
-    QVERIFY(firstPacketAt.msecsTo(s.lastValidPacketAt) > 0);
-    QCOMPARE(s.lastHeader->frameId, 0);
-    QCOMPARE(s.lastHeader->fragmentIndex, 0);
-    QCOMPARE(s.lastHeader->frameBytes, 1U);
-    QCOMPARE(s.lastPacketBytes, 9);
+    QTRY_COMPARE(status.validPackets, 2ULL);
+    QCOMPARE(status.validPacketsLastSecond, 2ULL);
+    QVERIFY(firstPacketAt.msecsTo(status.lastValidPacketAt) > 0);
+    QCOMPARE(status.lastHeader->frameId, 0);
+    QCOMPARE(status.lastHeader->fragmentIndex, 0);
+    QCOMPARE(status.lastHeader->frameBytes, 1U);
+    QCOMPARE(status.lastPacketBytes, 9);
     QTRY_VERIFY(!changes.isEmpty());
-    // Block event dispatch past the window boundary: a save must sample now,
-    // not reuse the last 100ms UI notification's non-zero rates.
+    // 事件循环暂停跨过一秒后，快照应重新采样，不能沿用上次通知。
     QTest::qSleep(1050);
     const auto snapshot = receiver.diagnosticStatus();
     QCOMPARE(snapshot.validPackets, 2ULL);
@@ -107,40 +105,40 @@ void UdpVideoCheck::exclusiveBindAndRestart()
     const QString address = QStringLiteral("127.0.0.1");
     QUdpSocket holder;
     UdpVideoReceiver receiver;
-    const auto &s = receiver.status();
+    const auto &status = receiver.status();
     QVERIFY(!receiver.start(QStringLiteral("invalid"), 3334));
-    QVERIFY(s.state == UdpVideoState::BindFailed && !s.error.isEmpty());
+    QVERIFY(status.state == UdpVideoState::BindFailed && !status.error.isEmpty());
     QVERIFY(holder.bind(QHostAddress::LocalHost, 0, QAbstractSocket::DontShareAddress));
     const quint16 port = holder.localPort();
     QVERIFY(!receiver.start(address, port));
-    QVERIFY(s.state == UdpVideoState::BindFailed && !s.error.isEmpty());
-    QCOMPARE(s.bindPort, port);
+    QVERIFY(status.state == UdpVideoState::BindFailed && !status.error.isEmpty());
+    QCOMPARE(status.bindPort, port);
     holder.close();
     QVERIFY(receiver.start(address, port));
-    QVERIFY(s.state == UdpVideoState::Bound && s.error.isEmpty());
+    QVERIFY(status.state == UdpVideoState::Bound && status.error.isEmpty());
     QUdpSocket sender;
     const QByteArray one = QByteArray::fromHex("3456000100000001ab");
     QCOMPARE(sender.writeDatagram(one, QHostAddress::LocalHost, port), one.size());
-    QTRY_COMPARE(s.validPackets, 1ULL);
+    QTRY_COMPARE(status.validPackets, 1ULL);
     QVERIFY(receiver.start(address, port));
-    QCOMPARE(s.validPackets, 1ULL);
-    QCOMPARE(s.validPacketsLastSecond, 1ULL);
+    QCOMPARE(status.validPackets, 1ULL);
+    QCOMPARE(status.validPacketsLastSecond, 1ULL);
     QCOMPARE(sender.writeDatagram(one, QHostAddress::LocalHost, port), one.size());
-    receiver.stop(); // a datagram is still queued in the old socket
+    receiver.stop(); // 旧套接字仍有未读包
     receiver.stop();
-    QVERIFY(s.state == UdpVideoState::Stopped && !s.lastHeader && s.lastSourceAddress.isEmpty() && !s.validPackets);
-    QVERIFY(!s.lastValidPacketAt.isValid());
-    QCOMPARE(s.validPacketsLastSecond, 0ULL);
+    QVERIFY(status.state == UdpVideoState::Stopped && !status.lastHeader && status.lastSourceAddress.isEmpty() && !status.validPackets);
+    QVERIFY(!status.lastValidPacketAt.isValid());
+    QCOMPARE(status.validPacketsLastSecond, 0ULL);
     QVERIFY(holder.bind(QHostAddress::LocalHost, port, QAbstractSocket::DontShareAddress));
     holder.close();
     QVERIFY(receiver.start(address, port));
-    QVERIFY(!s.lastValidPacketAt.isValid());
-    QCOMPARE(s.validPacketsLastSecond, 0ULL);
+    QVERIFY(!status.lastValidPacketAt.isValid());
+    QCOMPARE(status.validPacketsLastSecond, 0ULL);
     QCOMPARE(sender.writeDatagram(one, QHostAddress::LocalHost, port), one.size());
-    QTRY_COMPARE(s.validPackets, 1ULL);
-    QCOMPARE(s.validPacketsLastSecond, 1ULL);
-    QCOMPARE(s.droppedPackets(), 0ULL);
-    QCOMPARE(s.lastHeader->frameId, 0x3456);
+    QTRY_COMPARE(status.validPackets, 1ULL);
+    QCOMPARE(status.validPacketsLastSecond, 1ULL);
+    QCOMPARE(status.droppedPackets(), 0ULL);
+    QCOMPARE(status.lastHeader->frameId, 0x3456);
 }
 
 void UdpVideoCheck::burst()
@@ -180,8 +178,7 @@ void UdpVideoCheck::simulationKeyframeBurst()
         QCOMPARE(status.completedFramesLastSecond, 0ULL);
         QVERIFY(status.simulationReceiveBufferBytes.value_or(0) > 0);
 
-        // The recording's 202257-byte keyframe takes 145 full fragments plus
-        // a 417-byte tail. Do not pump GUI events until the entire burst is sent.
+        // 录屏的 202257 字节关键帧分为 145 个满片和 417 字节尾片。发完前不处理事件。
         QByteArray expected;
         for (int index = 0; index < 146; ++index) {
             const QByteArray payload(index == 145 ? 417 : 1392, static_cast<char>(index + session));
@@ -216,8 +213,7 @@ void UdpVideoCheck::assembleSimulationBytes()
         QCOMPARE(socket.writeDatagram(bytes, QHostAddress::LocalHost, status.bindPort), bytes.size());
     };
 
-    // Two independent senders reuse a frame ID. Literal payloads include a zero
-    // and a high bit, so a string conversion or a mix of sources is detectable.
+    // 两个端口复用同一帧号。样本含零字节和高位字节，可发现混源或文本转换。
     send(first,  "ffff 0001 00000004 00ff");
     send(first,  "ffff 0001 00000004 00ff");
     send(second, "ffff 0000 00000002 11");
@@ -252,12 +248,12 @@ void UdpVideoCheck::assembleSimulationBytes()
     QCOMPARE(status.assembly.duplicateFragments, 1ULL);
 
     send(first, "000a 0000 00000002 31");
-    send(first, "000a 0001 00000001 3233"); // invalid at the header stage, poisons the pending frame
+    send(first, "000a 0001 00000001 3233"); // 矛盾的长度使整帧失效
     send(first, "000a 0001 00000002 32");
     QTRY_COMPARE(status.inconsistentFramePackets, 1ULL);
     QCOMPARE(status.assembly.conflictFrames, 1ULL);
     send(first, "000b 0000 00000002 41");
-    send(first, "000b 0001 00000005"); // intact but contradictory header, empty fragment
+    send(first, "000b 0001 00000005"); // 包头总长冲突，净载荷为空
     send(first, "000b 0001 00000002 42");
     QTRY_COMPARE(status.assembly.ignoredLateFragments, 2ULL);
     QCOMPARE(status.emptyPayloadPackets, 1ULL);
@@ -287,7 +283,7 @@ void UdpVideoCheck::assemblySessionBoundary()
         QCOMPARE(sender.writeDatagram(bytes, QHostAddress::LocalHost, status.bindPort), bytes.size());
     };
 
-    QVERIFY(receiver.start(address, 0)); // header-only reception
+    QVERIFY(receiver.start(address, 0)); // 只看包头
     QVERIFY(!status.simulationReceiveBufferBytes);
     const auto &peaks = status.assembly.peaks;
     const quint16 port = status.bindPort;
@@ -309,7 +305,7 @@ void UdpVideoCheck::assemblySessionBoundary()
     QCOMPARE(peaks.bufferedFragments, 0);
     QVERIFY(receiver.start(address, port, true));
     send("0010 0001 00000002 bb");
-    QTRY_COMPARE(status.assembly.timeoutFrames, 1ULL); // no further incoming packets
+    QTRY_COMPARE(status.assembly.timeoutFrames, 1ULL); // 停流时也应按时回收
     QCOMPARE(status.assembly.bufferedBytes, 0);
     QCOMPARE(peaks.frameBytes, 1);
     QCOMPARE(peaks.bufferedBytes, 1);

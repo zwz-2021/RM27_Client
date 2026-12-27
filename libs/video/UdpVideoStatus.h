@@ -6,18 +6,24 @@
 
 namespace rm27::video {
 
-// RM27 communication protocol, chapter 2, PDF p.47.
+// 通信协议第 2 章（PDF 第 47 页），包长包含大端包头。
 inline constexpr int VideoHeaderBytes = 8;
 inline constexpr int MaxVideoDatagramBytes = 1400;
 inline constexpr int MaxFragmentBytes = MaxVideoDatagramBytes - VideoHeaderBytes;
 
-// OS socket queue target verified with the local simulation recording.
+// 本机录屏验证过的系统接收缓冲申请值，实际容量由操作系统决定。
 inline constexpr int SimulationReceiveBufferBytes = 2 * 1024 * 1024;
 
 struct UdpVideoHeader {
     quint16 frameId;
     quint16 fragmentIndex;
     quint32 frameBytes;
+
+    // 两个入口共用净载荷边界。空片、过长片或声明总长矛盾均不可参与拼接。
+    bool acceptsPayload(qsizetype payloadBytes) const
+    {
+        return payloadBytes > 0 && payloadBytes <= MaxFragmentBytes && payloadBytes <= frameBytes;
+    }
 };
 
 enum class UdpVideoState { Stopped, Bound, BindFailed, ReadFailed };
@@ -29,8 +35,7 @@ struct UdpFrameInfo {
     quint16 sourcePort;
 };
 
-// Independent per-reception maxima, measured only for accepted fragments.
-// Byte counts cover buffered payloads, excluding headers and the contiguous result.
+// 每次接收分别取各项峰值。字节只算已缓存的净载荷，不含包头和拼接副本。
 struct VideoFrameAssemblyPeaks {
     int frameBytes = 0;
     int frameFragments = 0;
@@ -52,7 +57,10 @@ struct VideoFrameAssemblyStats {
 
     VideoFrameAssemblyPeaks peaks;
 
-    quint64 droppedFrames() const { return timeoutFrames + conflictFrames + limitFrames; }
+    quint64 droppedFrames() const
+    {
+        return timeoutFrames + conflictFrames + limitFrames;
+    }
 };
 
 struct UdpVideoStatus {
@@ -60,7 +68,7 @@ struct UdpVideoStatus {
     QString bindAddress;
     quint16 bindPort = 0;
     QString error;
-    std::optional<int> simulationReceiveBufferBytes; // OS readback, <= 0 if unavailable.
+    std::optional<int> simulationReceiveBufferBytes; // 读取失败为非正数，未申请时为空。
 
     quint64 validPackets = 0;
     quint64 validPacketsLastSecond = 0;

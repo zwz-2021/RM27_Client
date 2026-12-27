@@ -1,8 +1,8 @@
 #include "transport/UdpVideoReceiver.h"
 
+#include "protocol/UdpVideoCodec.h"
 #include <QUdpSocket>
 #include <QVariant>
-#include <QtEndian>
 
 namespace rm27::transport {
 using video::UdpVideoState;
@@ -10,6 +10,7 @@ using video::UdpVideoState;
 namespace {
 
 constexpr int PacketsPerTurn = 64;
+constexpr int StatusIntervalMs = 100;
 
 } // namespace
 
@@ -18,7 +19,7 @@ UdpVideoReceiver::UdpVideoReceiver(QObject *parent)
 {
     continuation_.setSingleShot(true);
     notification_.setSingleShot(true);
-    notification_.setInterval(100);
+    notification_.setInterval(StatusIntervalMs);
     expiry_.setSingleShot(true);
     expiry_.setTimerType(Qt::PreciseTimer);
     connect(socket_, &QUdpSocket::readyRead, this, &UdpVideoReceiver::drain);
@@ -65,15 +66,7 @@ bool UdpVideoReceiver::start(const QString &bindAddress, quint16 port, bool asse
         return false;
     }
     if (assembleLocalSimulation && (address.isLoopback() || address == QHostAddress::AnyIPv4)) {
-        // A single recorded keyframe can arrive before the GUI gets another turn.
-        // Configure the native queue after bind creates the socket descriptor.
-        const auto option = QAbstractSocket::ReceiveBufferSizeSocketOption;
-        int actual = socket_->socketOption(option).toInt();
-        if (actual < video::SimulationReceiveBufferBytes) {
-            socket_->setSocketOption(option, video::SimulationReceiveBufferBytes);
-            actual = socket_->socketOption(option).toInt();
-        }
-        status_.simulationReceiveBufferBytes = actual;
+        configureReceiveBuffer();
     }
     status_.state = UdpVideoState::Bound;
     status_.bindPort = socket_->localPort();
@@ -81,6 +74,18 @@ bool UdpVideoReceiver::start(const QString &bindAddress, quint16 port, bool asse
     sessionClock_.start();
     emit statusChanged();
     return true;
+}
+
+void UdpVideoReceiver::configureReceiveBuffer()
+{
+    // 大关键帧可能在一次事件循环内到齐。绑定后描述符才可用，不缩小已有缓冲。
+    const auto option = QAbstractSocket::ReceiveBufferSizeSocketOption;
+    int actualBytes = socket_->socketOption(option).toInt();
+    if (actualBytes < video::SimulationReceiveBufferBytes) {
+        socket_->setSocketOption(option, video::SimulationReceiveBufferBytes);
+        actualBytes = socket_->socketOption(option).toInt();
+    }
+    status_.simulationReceiveBufferBytes = actualBytes;
 }
 
 void UdpVideoReceiver::closeSocket()
@@ -133,11 +138,11 @@ video::UdpVideoStatus UdpVideoReceiver::diagnosticStatus()
 
 void UdpVideoReceiver::scheduleExpiry()
 {
-    const auto deadline = assembler_.nextDeadlineMs();
-    if (deadline) {
-        const int remaining = static_cast<int>(qMax<qint64>(0, *deadline - sessionClock_.elapsed()));
-        if (!expiry_.isActive() || remaining < expiry_.remainingTime())
-            expiry_.start(remaining);
+    const auto deadlineMs = assembler_.nextDeadlineMs();
+    if (deadlineMs) {
+        const int remainingMs = static_cast<int>(qMax<qint64>(0, *deadlineMs - sessionClock_.elapsed()));
+        if (!expiry_.isActive() || remainingMs < expiry_.remainingTime())
+            expiry_.start(remainingMs);
     } else {
         expiry_.stop();
     }
@@ -147,62 +152,82 @@ void UdpVideoReceiver::drain()
 {
     if (status_.state != UdpVideoState::Bound)
         return;
-    // One extra byte distinguishes a full-size packet from any truncated oversized one.
+    // 多读 1 字节，避免把已截断的超长包当作刚好 1400 字节的有效包。
     char bytes[video::MaxVideoDatagramBytes + 1];
     for (int i = 0; i < PacketsPerTurn && socket_->hasPendingDatagrams(); ++i) {
         QHostAddress sender;
         quint16 senderPort = 0;
-        const qint64 length = socket_->readDatagram(bytes, sizeof(bytes), &sender, &senderPort);
-        if (length < 0) {
+        const qint64 packetBytes = socket_->readDatagram(bytes, sizeof(bytes), &sender, &senderPort);
+        if (packetBytes < 0) {
             if (status_.state == UdpVideoState::Bound && socket_->error() != QAbstractSocket::TemporaryError)
                 fail(UdpVideoState::ReadFailed, socket_->errorString());
             return;
         }
-        if (length < video::VideoHeaderBytes) {
-            ++status_.shortPackets;
-        } else if (length > video::MaxVideoDatagramBytes) {
-            ++status_.oversizedPackets;
-        } else {
-            const video::UdpVideoHeader header{qFromBigEndian<quint16>(bytes),
-                                               qFromBigEndian<quint16>(bytes + 2),
-                                               qFromBigEndian<quint32>(bytes + 4)};
-            const QString address = sender.toString();
-            if (length == video::VideoHeaderBytes) {
-                ++status_.emptyPayloadPackets;
-            } else if (header.frameBytes < length - video::VideoHeaderBytes) {
-                ++status_.inconsistentFramePackets;
-            } else {
-                ++status_.validPackets;
-                status_.lastValidPacketAt.start();
-                status_.validPacketsLastSecond = packetRate_.record(sessionClock_.elapsed());
-                status_.lastHeader = header;
-                status_.lastSourceAddress = address;
-                status_.lastSourcePort = senderPort;
-                status_.lastPacketBytes = static_cast<int>(length);
-            }
-            // The local simulator uses zero-based indices. Official sources only have header diagnostics.
-            if (assembleLocalSimulation_ && sender.isLoopback()) {
-                const auto frame = assembler_.accept(address, senderPort, header,
-                    QByteArrayView(bytes + video::VideoHeaderBytes, length - video::VideoHeaderBytes), sessionClock_.elapsed());
-                status_.assembly = assembler_.stats();
-                if (frame) {
-                    const auto assembledAt = std::chrono::steady_clock::now();
-                    status_.lastCompletedFrameAt.start();
-                    status_.completedFramesLastSecond = frameRate_.record(sessionClock_.elapsed());
-                    status_.lastFrame = video::UdpFrameInfo{header.frameId, frame->size(), address, senderPort};
-                    emit frameAssembled(header.frameId, *frame, address, senderPort, assembledAt);
-                }
-            }
-        }
+        processDatagram(QByteArrayView(bytes, packetBytes), sender, senderPort);
     }
     if (status_.state != UdpVideoState::Bound)
         return;
     scheduleExpiry();
     if (!notification_.isActive())
         notification_.start();
-    // Qt may coalesce readyRead signals; drain the rest after other events get a turn.
+    // Qt 可能合并 readyRead。分批读取，给同线程的 MQTT 和界面留出处理时间。
     if (socket_->hasPendingDatagrams() && !continuation_.isActive())
         continuation_.start(0);
+}
+
+void UdpVideoReceiver::processDatagram(QByteArrayView datagram, const QHostAddress &sender, quint16 senderPort)
+{
+    const auto header = protocol::decodeVideoHeader(datagram);
+    if (!header) {
+        if (datagram.size() < video::VideoHeaderBytes)
+            ++status_.shortPackets;
+        else
+            ++status_.oversizedPackets;
+        return;
+    }
+
+    const auto payload = datagram.sliced(video::VideoHeaderBytes);
+    const QString address = sender.toString();
+    recordPacket(*header, payload.size(), address, senderPort);
+
+    // 能读出包头的坏片仍交给组帧器，避免把发生过冲突的同号帧拼出来。
+    if (assembleLocalSimulation_ && sender.isLoopback())
+        assembleFrame(*header, payload, address, senderPort);
+}
+
+void UdpVideoReceiver::recordPacket(const video::UdpVideoHeader &header, qsizetype payloadBytes,
+                                    const QString &address, quint16 port)
+{
+    if (payloadBytes == 0) {
+        ++status_.emptyPayloadPackets;
+        return;
+    }
+    if (!header.acceptsPayload(payloadBytes)) {
+        ++status_.inconsistentFramePackets;
+        return;
+    }
+    ++status_.validPackets;
+    status_.lastValidPacketAt.start();
+    status_.validPacketsLastSecond = packetRate_.record(sessionClock_.elapsed());
+    status_.lastHeader = header;
+    status_.lastSourceAddress = address;
+    status_.lastSourcePort = port;
+    status_.lastPacketBytes = static_cast<int>(payloadBytes) + video::VideoHeaderBytes;
+}
+
+void UdpVideoReceiver::assembleFrame(const video::UdpVideoHeader &header, QByteArrayView payload,
+                                     const QString &address, quint16 port)
+{
+    const auto frame = assembler_.accept(address, port, header, payload, sessionClock_.elapsed());
+    status_.assembly = assembler_.stats();
+    if (!frame)
+        return;
+
+    const auto assembledAt = std::chrono::steady_clock::now();
+    status_.lastCompletedFrameAt.start();
+    status_.completedFramesLastSecond = frameRate_.record(sessionClock_.elapsed());
+    status_.lastFrame = video::UdpFrameInfo{header.frameId, frame->size(), address, port};
+    emit frameAssembled(header.frameId, *frame, address, port, assembledAt);
 }
 
 } // namespace rm27::transport

@@ -22,10 +22,10 @@ void VideoFrameAssembler::remember(const FrameKey &key, qint64 nowMs)
 
 bool VideoFrameAssembler::expire(qint64 nowMs)
 {
-    while (!recent_.empty() && recent_.front().until <= nowMs)
+    while (!recent_.empty() && recent_.front().untilMs <= nowMs)
         recent_.pop_front();
     bool changed = false;
-    while (!pending_.empty() && pending_.front().deadline <= nowMs) {
+    while (!pending_.empty() && pending_.front().deadlineMs <= nowMs) {
         remember(pending_.front().key, nowMs);
         removePending(pending_.begin());
         ++stats_.timeoutFrames;
@@ -38,7 +38,7 @@ std::optional<qint64> VideoFrameAssembler::nextDeadlineMs() const
 {
     if (pending_.empty())
         return std::nullopt;
-    return pending_.front().deadline;
+    return pending_.front().deadlineMs;
 }
 
 void VideoFrameAssembler::reset()
@@ -70,7 +70,7 @@ std::optional<QByteArray> VideoFrameAssembler::accept(const QString &sourceAddre
     };
     if (frame != pending_.end() && frame->declaredBytes != header.frameBytes)
         return drop(stats_.conflictFrames);
-    if (payload.isEmpty() || payload.size() > MaxFragmentBytes || payload.size() > header.frameBytes)
+    if (!header.acceptsPayload(payload.size()))
         return drop(stats_.conflictFrames);
     if (header.frameBytes > MaxFrameBytes || header.fragmentIndex >= MaxFragmentsPerFrame)
         return drop(stats_.limitFrames);
@@ -82,49 +82,80 @@ std::optional<QByteArray> VideoFrameAssembler::accept(const QString &sourceAddre
         ++stats_.pendingFrames;
     }
 
-    auto &fragments = frame->fragments;
-    const auto existing = fragments.find(header.fragmentIndex);
-    if (existing != fragments.end()) {
-        if (QByteArrayView(existing->second) != payload)
-            return drop(stats_.conflictFrames);
+    switch (storeFragment(*frame, header.fragmentIndex, payload)) {
+    case FragmentResult::Conflict:
+        return drop(stats_.conflictFrames);
+    case FragmentResult::OverBudget:
+        return drop(stats_.limitFrames);
+    case FragmentResult::Duplicate:
         ++stats_.duplicateFragments;
         return std::nullopt;
+    case FragmentResult::Stored:
+        break;
+    }
+
+    // 单片也可能直接完成，在释放在途缓存前计入峰值。
+    updatePeaks(*frame);
+    if (frame->receivedBytes != static_cast<int>(frame->declaredBytes))
+        return std::nullopt;
+
+    auto bytes = concatenate(*frame);
+    removePending(frame);
+    remember(key, nowMs);
+    ++stats_.completedFrames;
+    return bytes;
+}
+
+VideoFrameAssembler::FragmentResult VideoFrameAssembler::storeFragment(
+    Pending &frame, quint16 index, QByteArrayView payload)
+{
+    auto &fragments = frame.fragments;
+    const auto existing = fragments.find(index);
+    if (existing != fragments.end()) {
+        return QByteArrayView(existing->second) == payload
+            ? FragmentResult::Duplicate : FragmentResult::Conflict;
     }
 
     const int payloadBytes = static_cast<int>(payload.size());
-    const int nextBytes = frame->receivedBytes + payloadBytes;
-    const int highestIndex = fragments.empty() ? header.fragmentIndex
-                                               : std::max(fragments.rbegin()->first, header.fragmentIndex);
-    // Every missing index below the highest seen must contribute at least one byte.
-    const int missing = highestIndex - static_cast<int>(fragments.size());
-    if (nextBytes + missing > static_cast<int>(header.frameBytes))
-        return drop(stats_.conflictFrames);
-    const int slotsLeft = MaxFragmentsPerFrame - static_cast<int>(fragments.size()) - 1;
-    if (nextBytes + slotsLeft * MaxFragmentBytes < static_cast<int>(header.frameBytes))
-        return drop(stats_.limitFrames);
-    if (stats_.bufferedBytes + payloadBytes > MaxBufferedBytes || stats_.bufferedFragments == MaxBufferedFragments)
-        return drop(stats_.limitFrames);
+    const int nextBytes = frame.receivedBytes + payloadBytes;
+    const int declaredBytes = static_cast<int>(frame.declaredBytes);
+    const int fragmentCount = static_cast<int>(fragments.size()) + 1;
+    const int highestIndex = fragments.empty() ? index : std::max(fragments.rbegin()->first, index);
 
-    fragments.emplace(header.fragmentIndex, QByteArray(payload.data(), payloadBytes));
-    frame->receivedBytes = nextBytes;
+    // 每个缺号至少占 1 字节。净载荷达到总长时仍有缺号，必然冲突。
+    const int missingFragments = highestIndex + 1 - fragmentCount;
+    if (nextBytes + missingFragments > declaredBytes)
+        return FragmentResult::Conflict;
+    const int slotsLeft = MaxFragmentsPerFrame - fragmentCount;
+    if (nextBytes + slotsLeft * MaxFragmentBytes < declaredBytes
+        || stats_.bufferedBytes + payloadBytes > MaxBufferedBytes
+        || stats_.bufferedFragments == MaxBufferedFragments) {
+        return FragmentResult::OverBudget;
+    }
+
+    fragments.emplace(index, QByteArray(payload.data(), payloadBytes));
+    frame.receivedBytes = nextBytes;
     stats_.bufferedBytes += payloadBytes;
     ++stats_.bufferedFragments;
+    return FragmentResult::Stored;
+}
 
-    // Even a one-packet frame is present here and may be released before the next status update.
+void VideoFrameAssembler::updatePeaks(const Pending &frame)
+{
     auto &peaks = stats_.peaks;
-    peaks.frameBytes = std::max(peaks.frameBytes, nextBytes);
-    peaks.frameFragments = std::max(peaks.frameFragments, static_cast<int>(fragments.size()));
+    peaks.frameBytes = std::max(peaks.frameBytes, frame.receivedBytes);
+    peaks.frameFragments = std::max(peaks.frameFragments, static_cast<int>(frame.fragments.size()));
     peaks.pendingFrames = std::max(peaks.pendingFrames, stats_.pendingFrames);
     peaks.bufferedBytes = std::max(peaks.bufferedBytes, stats_.bufferedBytes);
     peaks.bufferedFragments = std::max(peaks.bufferedFragments, stats_.bufferedFragments);
-    if (nextBytes != static_cast<int>(header.frameBytes))
-        return std::nullopt;
+}
 
-    // Contiguity is proved above when nextBytes == declaredBytes. Allocate the
-    // contiguous result only now, from the number of bytes actually received.
+QByteArray VideoFrameAssembler::concatenate(const Pending &frame)
+{
+    // 仅按实收长度分配，绝不直接信任线上声明的总长。
     QByteArray temporary;
     QByteArray *bytes = &temporary;
-    if (nextBytes <= CopyLimit) {
+    if (frame.receivedBytes <= CopyLimitBytes) {
         for (auto &copy : completedCopies_) {
             if (copy.isEmpty() || copy.isDetached()) {
                 bytes = &copy;
@@ -133,12 +164,9 @@ std::optional<QByteArray> VideoFrameAssembler::accept(const QString &sourceAddre
         }
     }
     bytes->resize(0);
-    bytes->reserve(nextBytes);
-    for (const auto &fragment : fragments)
+    bytes->reserve(frame.receivedBytes);
+    for (const auto &fragment : frame.fragments)
         bytes->append(fragment.second);
-    removePending(frame);
-    remember(key, nowMs);
-    ++stats_.completedFrames;
     return *bytes;
 }
 

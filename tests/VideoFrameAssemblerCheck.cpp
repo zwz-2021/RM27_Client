@@ -41,7 +41,7 @@ void VideoFrameAssemblerCheck::reversedFragmentsAndWrap()
     QByteArray tail = original.mid(8);
     QVERIFY(!frames.accept(Local, Port, {65535, 2, 11}, tail, 0));
     QVERIFY(!frames.accept(Local, Port, {65535, 2, 11}, tail, 1));
-    tail.fill('x'); // The receive buffer can be overwritten before the next datagram.
+    tail.fill('x'); // 模拟下一个包覆盖接收缓存。
     QVERIFY(!frames.accept(Local, Port, {0, 1, 3}, "YZ", 2));
     QVERIFY(!frames.accept(Local, Port, {65535, 0, 11}, original.first(3), 3));
     const auto complete = frames.accept(Local, Port, {65535, 1, 11}, original.mid(3, 5), 4);
@@ -66,7 +66,7 @@ void VideoFrameAssemblerCheck::completedCopyLifetime()
     VideoFrameAssembler frames;
     auto first = frames.accept(Local, Port, {1, 0, 8}, "ABCDEFGH", 0);
     const auto second = frames.accept(Local, Port, {2, 0, 3}, "123", 0);
-    // Both copies are still in use. The third must stand alone, not evict either.
+    // 两份缓存仍有读者，第三帧须单独分配。
     const auto third = frames.accept(Local, Port, {3, 0, 3}, "xyz", 0);
     QVERIFY(first && second && third);
     QVERIFY(!first->isDetached() && !second->isDetached() && third->isDetached());
@@ -87,18 +87,18 @@ void VideoFrameAssemblerCheck::completedCopyLifetime()
     QCOMPARE(*reused, QByteArray("1234"));
     comparePeaks(frames, 0, 0, 0, 0, 0);
 
-    constexpr int limit = 256 * 1024;
-    for (int size : {limit + 1, limit}) {
-        const QByteArray payload(size, 'Q');
+    constexpr int limitBytes = 256 * 1024;
+    for (int payloadBytes : {limitBytes + 1, limitBytes}) {
+        const QByteArray payload(payloadBytes, 'Q');
         std::optional<QByteArray> result;
-        for (int offset = 0; offset < size; offset += 1392) {
+        for (int offsetBytes = 0; offsetBytes < payloadBytes; offsetBytes += 1392) {
             QVERIFY(!result);
-            const auto fragment = QByteArrayView(payload).sliced(offset, std::min(1392, size - offset));
-            result = frames.accept(Local, Port, {1, quint16(offset / 1392), quint32(size)}, fragment, 0);
+            const auto fragment = QByteArrayView(payload).sliced(offsetBytes, std::min(1392, payloadBytes - offsetBytes));
+            result = frames.accept(Local, Port, {1, quint16(offsetBytes / 1392), quint32(payloadBytes)}, fragment, 0);
         }
         QVERIFY(result && *result == payload);
-        QCOMPARE(result->isDetached(), size > limit);
-        if (size <= limit) QVERIFY(result->capacity() <= limit);
+        QCOMPARE(result->isDetached(), payloadBytes > limitBytes);
+        if (payloadBytes <= limitBytes) QVERIFY(result->capacity() <= limitBytes);
         frames.reset();
         QVERIFY(result->isDetached());
     }
@@ -126,14 +126,14 @@ void VideoFrameAssemblerCheck::conflicts()
 {
     VideoFrameAssembler frames;
     QVERIFY(!frames.accept(Local, Port, {11, 0, 3}, "A", 0));
-    QVERIFY(!frames.accept(Local, Port, {11, 1, 4}, "BC", 0)); // Contradictory frame length.
-    QVERIFY(!frames.accept(Local, Port, {11, 1, 3}, "BC", 0)); // Late after discard.
+    QVERIFY(!frames.accept(Local, Port, {11, 1, 4}, "BC", 0)); // 声明总长冲突。
+    QVERIFY(!frames.accept(Local, Port, {11, 1, 3}, "BC", 0)); // 丢弃后的迟到片。
     QVERIFY(!frames.accept(Local, Port, {12, 0, 3}, "A", 0));
-    QVERIFY(!frames.accept(Local, Port, {12, 0, 3}, "X", 0)); // Conflicting duplicate.
+    QVERIFY(!frames.accept(Local, Port, {12, 0, 3}, "X", 0)); // 同片异值。
     QVERIFY(!frames.accept(Local, Port, {13, 0, 3}, "AB", 0));
-    QVERIFY(!frames.accept(Local, Port, {13, 1, 3}, "CD", 0)); // Total exceeds declaration.
-    QVERIFY(!frames.accept(Local, Port, {14, 2, 2}, "Z", 0)); // A missing index cannot be empty.
-    QVERIFY(!frames.accept(Local, Port, {15, 0, 1}, "AB", 0)); // Even a single fragment cannot fit.
+    QVERIFY(!frames.accept(Local, Port, {13, 1, 3}, "CD", 0)); // 总长超出声明。
+    QVERIFY(!frames.accept(Local, Port, {14, 2, 2}, "Z", 0)); // 缺号必须至少占 1 字节。
+    QVERIFY(!frames.accept(Local, Port, {15, 0, 1}, "AB", 0)); // 单片即超出声明。
     QCOMPARE(frames.stats().conflictFrames, 5ULL);
     comparePeaks(frames, 2, 1, 1, 2, 1);
     QCOMPARE(frames.stats().ignoredLateFragments, 1ULL);
@@ -145,26 +145,26 @@ void VideoFrameAssemblerCheck::conflicts()
 void VideoFrameAssemblerCheck::deadlinesAndReset()
 {
     VideoFrameAssembler frames;
-    constexpr int deadline = VideoFrameAssembler::FrameTimeoutMs;
+    constexpr int deadlineMs = VideoFrameAssembler::FrameTimeoutMs;
     QVERIFY(!frames.accept(Local, Port, {7, 1, 3}, "B", 0));
-    QVERIFY(!frames.accept(Local, Port, {7, 1, 3}, "B", deadline - 1));
-    QVERIFY(!frames.accept(Local, Port, {8, 0, 2}, "X", deadline - 1));
+    QVERIFY(!frames.accept(Local, Port, {7, 1, 3}, "B", deadlineMs - 1));
+    QVERIFY(!frames.accept(Local, Port, {8, 0, 2}, "X", deadlineMs - 1));
     QVERIFY(frames.nextDeadlineMs());
-    QCOMPARE(*frames.nextDeadlineMs(), deadline);
-    QVERIFY(!frames.expire(deadline - 1));
-    QVERIFY(frames.expire(deadline));
-    QVERIFY(!frames.expire(deadline));
+    QCOMPARE(*frames.nextDeadlineMs(), deadlineMs);
+    QVERIFY(!frames.expire(deadlineMs - 1));
+    QVERIFY(frames.expire(deadlineMs));
+    QVERIFY(!frames.expire(deadlineMs));
     QCOMPARE(frames.stats().timeoutFrames, 1ULL);
     QCOMPARE(frames.stats().pendingFrames, 1);
     QCOMPARE(frames.stats().bufferedBytes, 1);
-    QVERIFY(!frames.accept(Local, Port, {7, 0, 3}, "A", deadline)); // Can't restart a stale frame.
+    QVERIFY(!frames.accept(Local, Port, {7, 0, 3}, "A", deadlineMs)); // 迟到片不能重启过期帧。
     QVERIFY(frames.nextDeadlineMs());
-    QCOMPARE(*frames.nextDeadlineMs(), 2 * deadline - 1);
-    const auto reused = frames.accept(Local, Port, {7, 0, 1}, "X", 2 * deadline);
+    QCOMPARE(*frames.nextDeadlineMs(), 2 * deadlineMs - 1);
+    const auto reused = frames.accept(Local, Port, {7, 0, 1}, "X", 2 * deadlineMs);
     QVERIFY(reused && *reused == "X");
     QCOMPARE(frames.stats().timeoutFrames, 2ULL);
     comparePeaks(frames, 1, 1, 2, 2, 2);
-    QVERIFY(!frames.accept(Local, Port, {9, 0, 2}, "Y", 2 * deadline));
+    QVERIFY(!frames.accept(Local, Port, {9, 0, 2}, "Y", 2 * deadlineMs));
     frames.reset();
     QCOMPARE(frames.stats().bufferedFragments, 0);
     QCOMPARE(frames.stats().pendingFrames, 0);
@@ -179,7 +179,7 @@ void VideoFrameAssemblerCheck::deadlinesAndReset()
 void VideoFrameAssemblerCheck::independentPeaks()
 {
     VideoFrameAssembler frames;
-    QVERIFY(!frames.accept(Local, Port, {0, 3, 3}, "A", 0)); // Cannot fit the missing indices.
+    QVERIFY(!frames.accept(Local, Port, {0, 3, 3}, "A", 0)); // 剩余长度无法容纳缺片。
     QVERIFY(!frames.accept(Local, Port, {1, 0, 2097153}, "X", 0));
     comparePeaks(frames, 0, 0, 0, 0, 0);
 
@@ -189,12 +189,12 @@ void VideoFrameAssemblerCheck::independentPeaks()
     QCOMPARE(frames.stats().pendingFrames, 0);
     comparePeaks(frames, 1392, 1, 1, 1392, 1);
 
-    // Fragment count and payload maxima need not come from the same frame.
+    // 片数与净载荷峰值可以来自不同帧。
     QVERIFY(!frames.accept(Local, Port, {3, 1, 2097152}, "BC", 1));
     QVERIFY(!frames.accept(Local, Port, {3, 1, 2097152}, "BC", 2));
     QVERIFY(!frames.accept(Local, Port, {4, 0, 3}, "D", 3));
     QVERIFY(frames.accept(Local, Port, {4, 1, 3}, "EF", 4));
-    QVERIFY(!frames.accept(Local, Port, {3, 1, 2097152}, single, 5)); // Conflicting duplicate.
+    QVERIFY(!frames.accept(Local, Port, {3, 1, 2097152}, single, 5)); // 同片异值。
     comparePeaks(frames, 1392, 2, 2, 1392, 3);
 
     frames.reset();
@@ -239,27 +239,27 @@ void VideoFrameAssemblerCheck::frameAndMetadataLimits()
 void VideoFrameAssemblerCheck::totalByteBudget()
 {
     VideoFrameAssembler frames;
-    constexpr quint32 frameSize = VideoFrameAssembler::MaxFrameBytes;
+    constexpr quint32 frameBytes = VideoFrameAssembler::MaxFrameBytes;
     const QByteArray chunk(1392, 'Q');
     quint16 nextIndex = 0;
     for (quint16 id : {100, 101}) {
         nextIndex = 0;
-        quint32 remaining = frameSize - 1;
-        while (remaining > 0) {
-            const auto size = std::min(remaining, quint32(chunk.size()));
-            QVERIFY(!frames.accept(Local, Port, {id, nextIndex++, frameSize}, QByteArrayView(chunk).first(size), 0));
-            remaining -= size;
+        quint32 remainingBytes = frameBytes - 1;
+        while (remainingBytes > 0) {
+            const auto payloadBytes = std::min(remainingBytes, quint32(chunk.size()));
+            QVERIFY(!frames.accept(Local, Port, {id, nextIndex++, frameBytes}, QByteArrayView(chunk).first(payloadBytes), 0));
+            remainingBytes -= payloadBytes;
         }
     }
     QVERIFY(!frames.accept(Local, Port, {102, 0, 3}, "AB", 0));
     QCOMPARE(frames.stats().bufferedBytes, VideoFrameAssembler::MaxBufferedBytes);
-    QVERIFY(!frames.accept(Local, Port, {102, 1, 3}, "C", 0)); // One byte over, discard only 102.
+    QVERIFY(!frames.accept(Local, Port, {102, 1, 3}, "C", 0)); // 超出 1 字节，仅丢弃帧 102。
     QCOMPARE(frames.stats().limitFrames, 1ULL);
     QCOMPARE(frames.stats().bufferedBytes, VideoFrameAssembler::MaxBufferedBytes - 2);
     comparePeaks(frames, 2097151, 1507, 3, 4194304, 3015);
-    const QByteArray expected = QByteArray(frameSize - 1, 'Q') + 'Z';
+    const QByteArray expected = QByteArray(frameBytes - 1, 'Q') + 'Z';
     for (quint16 id : {100, 101}) {
-        const auto complete = frames.accept(Local, Port, {id, nextIndex, frameSize}, "Z", 0);
+        const auto complete = frames.accept(Local, Port, {id, nextIndex, frameBytes}, "Z", 0);
         QVERIFY(complete);
         QCOMPARE(*complete, expected);
     }

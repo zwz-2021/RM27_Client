@@ -5,7 +5,8 @@
 
 namespace rm27::transport {
 
-// Group events by monotonic millisecond to keep at most 1000 buckets.
+// 在接收线程按单调毫秒合并计数。record 计入本次事件，countAt 只清理过期项。
+// 两者均返回 (nowMs - 1000, nowMs] 内的事件总数，换会话先 clear。
 class OneSecondCountWindow {
 public:
     quint64 record(qint64 nowMs)
@@ -19,7 +20,7 @@ public:
 
     quint64 countAt(qint64 nowMs)
     {
-        while (!buckets_.empty() && nowMs - buckets_.front().timeMs >= 1000) {
+        while (!buckets_.empty() && nowMs - buckets_.front().timeMs >= WindowMs) {
             count_ -= buckets_.front().count;
             buckets_.pop_front();
         }
@@ -33,6 +34,8 @@ public:
     }
 
 private:
+    static constexpr qint64 WindowMs = 1000;
+
     struct Bucket {
         qint64 timeMs;
         quint64 count;
