@@ -124,6 +124,34 @@ void ClientViewModel::refreshHeavyResources()
     }
 }
 
+QString ClientViewModel::launcherCondition() const
+{
+    const auto progress = session_.assemblyProgress();
+    if (!progress) return {};
+    const auto &check = progress->launcher;
+    const auto level = !check.levelThree ? QStringLiteral("完成情况未知")
+                     : *check.levelThree ? QStringLiteral("已完成") : QStringLiteral("尚未完成");
+    const auto missing = check.moduleStale ? QStringLiteral("已过期") : QStringLiteral("未收到");
+    const auto permission = !check.permission ? missing
+                          : *check.permission ? QStringLiteral("已获得") : QStringLiteral("未获得");
+    auto speed = missing;
+    if (check.speedMonitor) {
+        switch (*check.speedMonitor) {
+        case 0: speed = QStringLiteral("离线"); break;
+        case 1: speed = QStringLiteral("在线"); break;
+        case 2: speed = QStringLiteral("安装不规范，视为离线"); break;
+        default: speed = QStringLiteral("未知值 %1").arg(*check.speedMonitor); break;
+        }
+    }
+    auto text = QStringLiteral("42 mm 发射机构 · 三级装配%1，安装权限%2，测速模块%3。")
+                    .arg(level, permission, speed);
+    if (check.permissionMismatch())
+        text += QStringLiteral("装配条件与实收权限不一致，请核对裁判系统。");
+    text += check.installationNotice ? QStringLiteral("本局收到安装成功通知，归属未知。")
+                                     : QStringLiteral("本局未收到安装成功通知。");
+    return text + QStringLiteral("本机安装结果待确认。");
+}
+
 QString ClientViewModel::exchangeBuffText() const
 {
     if (!heavySeat() || !session_.draftGeneration()) return {};

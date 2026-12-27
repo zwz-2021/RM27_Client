@@ -31,6 +31,15 @@ ColumnLayout {
     wrapMode: Text.Wrap
   }
   Label {
+    objectName: "heavyLauncherCondition"
+    Accessible.id: objectName
+    Accessible.name: text
+    Layout.fillWidth: true
+    Layout.minimumWidth: 0
+    wrapMode: Text.Wrap
+    text: root.viewModel.launcherCondition
+  }
+  Label {
     objectName: "heavyFreeRespawn"
     Accessible.id: objectName
     Layout.fillWidth: true

@@ -282,6 +282,10 @@ std::optional<ClientSession::AssemblyProgress> ClientSession::assemblyProgress()
     for (std::uint32_t i = 0; i < progress.prerequisites.size(); ++i)
         progress.prerequisites[i] = domain::assemblyPrerequisite(i + 1, logistics);
     progress.levelFourCompletion = domain::assemblyLevelFourCompletion(logistics);
+    const auto &modules = basicState_.robotModule;
+    const auto *freshModules = freshSample(modules, now, slowSampleMs);
+    progress.launcher = domain::launcherCheck(logistics, freshModules, modules.value && !freshModules,
+                                              basicState_.receivedModularLauncherInstalled);
     return progress;
 }
 
@@ -497,6 +501,8 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
     auto &rune = basicState_.rune;
     bool readingsChanged = identityReady ? refreshSeatReadings(basicState_, elapsed)
                                          : basicState_.clearSeatReadings();
+    if (!identityReady && domain::isHeavySeat(seat_, robotId_))
+        readingsChanged |= basicState_.robotModule.clear();
     // A queued message can detect the expired identity before the timer.
     // Report that reason in the same update that drops the readings.
     if (!identityReady && (domain::isCommanderSeat(seat_, robotId_) || domain::isHeavySeat(seat_, robotId_)))
@@ -591,6 +597,8 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
             if (data.current_round && *data.current_round > 0) {
                 if (lastKnownRound_ && lastKnownRound_ != data.current_round) {
                     roundChanged = true;
+                    // §2.2.12 has no round number. Wait for a new installation permission.
+                    if (domain::isHeavySeat(seat_, robotId_)) basicState_.robotModule.clear();
                     ++draftGeneration_;
                     heavyControlInput_.clear();
                     basicState_.clearSeatReadings();

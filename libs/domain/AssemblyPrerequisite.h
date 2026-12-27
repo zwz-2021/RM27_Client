@@ -70,12 +70,44 @@ constexpr AssemblyChangeLimits assemblyChangeLimits(const TechCoreMotionStateSyn
     return limits;
 }
 
+// Rules §5.7.1. Completing level three is one route to the permission.
+// Neither the speed monitor nor an unaddressed Event 16 proves installation.
+struct LauncherCheck {
+    std::optional<bool> levelThree;
+    std::optional<bool> permission;
+    std::optional<std::uint32_t> speedMonitor;
+    bool moduleStale = false;
+    bool installationNotice = false;
+
+    bool permissionMismatch() const
+    {
+        return levelThree == true && permission == false;
+    }
+};
+
+inline LauncherCheck launcherCheck(const LogisticsData *logistics, const RobotModuleData *modules,
+                                   bool moduleStale, bool notice)
+{
+    LauncherCheck result;
+    if (const auto highest = highestCompletedAssemblyDifficulty(logistics))
+        result.levelThree = *highest >= 3;
+    result.moduleStale = moduleStale;
+    if (modules && !moduleStale) {
+        if (modules->modular_42mm && *modules->modular_42mm <= 1)
+            result.permission = *modules->modular_42mm == 1;
+        result.speedMonitor = modules->big_shooter;
+    }
+    result.installationNotice = notice;
+    return result;
+}
+
 struct AssemblyProgress {
     using Prerequisites = std::array<AssemblyPrerequisite, 4>;
     Prerequisites prerequisites{};
     AssemblyLevelFourCompletion levelFourCompletion = AssemblyLevelFourCompletion::Unknown;
     std::optional<unsigned> timeLimit;
     std::optional<AssemblyChangeLimits> change;
+    LauncherCheck launcher;
 
     constexpr std::optional<AssemblyRestrictions> restrictionsFor(unsigned target) const
     {
