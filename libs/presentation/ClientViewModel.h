@@ -336,6 +336,7 @@ public:
     QString heavyPositionText() const;
     // 缺少同一次存活的热量或上限时返回空，不以低于上限推断发射许可。
     QString groundHeatText() const;
+    // 只描述 data 字段的字节数，保留未提供、显式空块和过期状态的区别。
     QString customByteSummary() const;
     QString operatorPenaltyNotice() const;
     // 指挥席读取本次姿态效果。身份失效、未收或过期时返回空串。
@@ -410,7 +411,13 @@ public:
         return moduleRows_;
     }
 
-    QVariantList visibleTopicRows() const { return visibleTopicRows_; }
+    // 界面只关心主题、收到与否和过期状态。高频报文单独刷新收到时间时保留这些行。
+    QVariantList visibleTopicRows() const
+    {
+        return visibleTopicRows_;
+    }
+
+    // 诊断每次读取最新样本。receivedAtMs 为本次会话单调时钟毫秒，received 为真时才有意义。
     QVariantList topicStates() const;
     // UI 线程读取独立列表。id、label、state、reason、text 分别为行键、标签、状态码、依据和显示文字。
     // 仅反映本机接收，变化由 selfCheckChanged 通知，不能作为席位或控制授权。
@@ -485,7 +492,8 @@ private:
     QString currentVideoLogistics() const;
     void appendVideoChecks(QVariantList &rows) const;
     void refreshOverviewRows();
-    QVariantList buildTopicRows(bool includeTiming) const;
+    enum class TopicDetail { Overview, Diagnostics };
+    QVariantList buildTopicRows(TopicDetail detail) const;
     QVariantList buildModuleRows() const;
     void refreshSelfCheck();
     application::ClientSession &session_;
