@@ -49,7 +49,9 @@ class StateManager:
     YELLOW_TEAM_RATE = 0.05
 
     OUTPOST_HP_MAX = 1000  # RM27 比赛规则 §5.6.1
-    BASE_HP_MAX = 10000  # §5.6.1, also the reference for remote healing
+    BASE_HP_MAX = 10000  # §5.6.1，远程回血也按此上限计算。
+    BASE_ATTACK_COOLDOWN_SEC = 5
+    BASE_ARMOR_OPEN = 2
     SCORE_MIN = 0
     SCORE_MAX = 999
     ECONOMY_MIN = 0
@@ -1626,45 +1628,49 @@ class StateManager:
         with self.lock:
             self._edit_robot_hp_locked(robot_index, damage, penalty=True)
 
-    def apply_base_change(self, team, value=None, *, relative=False, expected_round=None,
-                          expected_robot_id=None, send_notice=None):
-        """Commit a health edit or submit a notice without changing health."""
+    def _check_base_edit_locked(self, expected_round, expected_robot_id) -> None:
+        if expected_round is not None and (
+            type(expected_round) is not int or expected_round != self.game_status["current_round"]
+        ):
+            raise ValueError("局次已变化，请重新核对基地")
+        if expected_robot_id is not None and (
+            type(expected_robot_id) is not int or expected_robot_id != self.current_robot_id
+        ):
+            raise ValueError("机器人身份已变化，请重新核对基地")
+
+    def _notify_base_attacked_locked(self, team, send_notice, *, notice_only) -> str:
+        # §2.2.7 事件 11 只通知己方，不含伤害值。发布成功才开始冷却。
+        if team != self._current_team_name():
+            return "other_team"
+        if send_notice is None:
+            if notice_only:
+                raise ValueError("MQTT 未启动，无法发送受击通知")
+            return "updated"
+        if time.monotonic() < self._base_notice_due.get(team, 0):
+            return "cooldown"
+        send_notice(self.game_status["current_round"])
+        self._base_notice_due[team] = time.monotonic() + self.BASE_ATTACK_COOLDOWN_SEC
+        return "published"
+
+    def apply_base_change(
+        self, team, value=None, *, relative=False, expected_round=None, expected_robot_id=None, send_notice=None,
+    ) -> str:
+        """value 为空时仅通知。返回通知结果，回调拒绝时保留原血量，冷却期间仍允许编辑。"""
         with self.lock:
-            current_round = self.game_status["current_round"]
-            if expected_round is not None and (type(expected_round) is not int or expected_round != current_round):
-                raise ValueError("局次已变化，请重新核对基地")
-            if expected_robot_id is not None and (type(expected_robot_id) is not int
-                                                   or expected_robot_id != self.current_robot_id):
-                raise ValueError("机器人身份已变化，请重新核对基地")
-            own = self._current_team_name()
+            self._check_base_edit_locked(expected_round, expected_robot_id)
             if team is None and value is None:
-                team = own
+                team = self._current_team_name()
             if team not in self.TEAM_NAMES:
                 raise ValueError("请选择红方或蓝方基地")
             if value is not None and type(value) is not int:
                 raise ValueError("基地血量和变化量须为整数")
-            key = f"{team}_base_health"
-            before = self.global_unit_status[key]
+            before = self.global_unit_status[f"{team}_base_health"]
             after = before if value is None else self._clamp_base_hp(before + value if relative else value)
             outcome = "updated"
             if value is None or after < before:
-                if team != own:
-                    outcome = "other_team"
-                elif send_notice is None:
-                    if value is None:
-                        raise ValueError("MQTT 未启动，无法发送受击通知")
-                elif time.monotonic() < self._base_notice_due.get(team, 0):
-                    outcome = "cooldown"
-                else:
-                    # §2.2.7 Event 11. No damage field. Only an accepted publish
-                    # starts the cooldown, and cooldown never freezes health.
-                    send_notice(current_round)
-                    self._base_notice_due[team] = time.monotonic() + 5.0
-                    outcome = "published"
+                outcome = self._notify_base_attacked_locked(team, send_notice, notice_only=value is None)
             if value is not None:
-                self.global_unit_status[key] = after
-                if team == "red":
-                    self.global_unit_status["base_health"] = after
+                self._write_base_field_locked(team, "health", after)
             self.log("Referee", f"Base {team} HP {before} -> {after}, notice: {outcome}")
             return outcome
 
@@ -1994,51 +2000,51 @@ class StateManager:
             self._sync_rune_clock_locked()
             self.log("Referee", f"Set Stage Countdown: {previous} -> {next_value}")
 
-    def set_base_protocol_state(self, team, status, shield, *, expected_round, expected_robot_id, notify_opened):
-        """Apply the base fixture only after its opponent-open notice is accepted."""
+    def _write_base_field_locked(self, team, field, value) -> None:
+        self.global_unit_status[f"{team}_base_{field}"] = value
+        if team == "red":
+            # 旧工具的无阵营字段固定镜像红方，不随当前席位切换。
+            self.global_unit_status[f"base_{field}"] = value
+
+    def _check_base_armor_locked(self, team, expected_round, expected_robot_id) -> None:
+        if team not in self.TEAM_NAMES:
+            raise ValueError("请选择红方或蓝方基地")
+        if type(expected_round) is not int or expected_round != self.game_status["current_round"]:
+            raise ValueError("请核对当前局次后重新设置基地护甲")
+        if type(expected_robot_id) is not int or expected_robot_id != self.current_robot_id:
+            raise ValueError("请核对当前机器人身份后重新设置基地护甲")
+
+    def _base_open_notice_locked(self, team, status, expected_round, notify_opened) -> str:
+        if status != self.BASE_ARMOR_OPEN:
+            return "updated"
+        if self.global_unit_status[f"{team}_base_status"] == self.BASE_ARMOR_OPEN:
+            return "already_open"
+        if team == self._current_team_name():
+            return "own_team"
+        # 事件 13 仅针对对方基地首次切入展开状态，回调失败时保留旧读数。
+        notify_opened(expected_round)
+        return "published"
+
+    def set_base_protocol_state(
+        self, team, status, shield, *, expected_round, expected_robot_id, notify_opened,
+    ) -> str:
+        """编辑旧工具的护甲与护盾。shield 不代表 RM27 协议中的阵地控制状态。"""
         with self.lock:
-            if team not in self.TEAM_NAMES:
-                raise ValueError("请选择红方或蓝方基地")
-            if type(expected_round) is not int or expected_round != self.game_status["current_round"]:
-                raise ValueError("请核对当前局次后重新设置基地护甲")
-            if type(expected_robot_id) is not int or expected_robot_id != self.current_robot_id:
-                raise ValueError("请核对当前机器人身份后重新设置基地护甲")
+            self._check_base_armor_locked(team, expected_round, expected_robot_id)
             if status is not None and type(status) is not int:
                 raise ValueError("基地模拟状态须为 0、1 或 2 的整数")
             if shield is not None and type(shield) is not int:
                 raise ValueError("基地护盾模拟值须为整数")
-            status_value = None if status is None else self._check_basic_uint(status, "基地模拟状态", 2)
+            status_value = None if status is None else self._check_basic_uint(status, "基地模拟状态", self.BASE_ARMOR_OPEN)
             shield_value = None if shield is None else self._check_basic_uint(shield, "基地护盾模拟值")
-            team_name = team
+            result = self._base_open_notice_locked(team, status_value, expected_round, notify_opened)
             updates = []
-            result = "updated"
-
-            if status_value == 2:
-                if self.global_unit_status[f"{team_name}_base_status"] == 2:
-                    result = "already_open"
-                elif team_name != self._current_team_name():
-                    notify_opened(expected_round)
-                    result = "published"
-                else:
-                    result = "own_team"
-
-            if status is not None:
-                self.global_unit_status[f"{team_name}_base_status"] = status_value
-                if team_name == "red":
-                    self.global_unit_status["base_status"] = status_value
-                updates.append(f"status={status_value}")
-
-            if shield is not None:
-                self.global_unit_status[f"{team_name}_base_shield"] = shield_value
-                if team_name == "red":
-                    self.global_unit_status["base_shield"] = shield_value
-                updates.append(f"shield={shield_value}")
-
+            for field, value in (("status", status_value), ("shield", shield_value)):
+                if value is not None:
+                    self._write_base_field_locked(team, field, value)
+                    updates.append(f"{field}={value}")
             if updates:
-                self.log(
-                    "Referee",
-                    f"Set {team_name.upper()} base protocol fields: {', '.join(updates)}",
-                )
+                self.log("Referee", f"Set {team.upper()} base protocol fields: {', '.join(updates)}")
             return result
 
     def start_air_support(self, team, mode="free", duration_sec=None):
