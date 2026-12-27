@@ -87,7 +87,7 @@ def reference(folder, seconds):
     check(log.stem.endswith(f"-{session['client']['pid']}") and
           [json.loads(r["detail"]) for r in rows if r["event"] == "video.decode_queue"] == [report["decodeQueue"]],
           "Reference client and queue do not match the summary")
-    _, pictures, _ = read_replay(rows, sent)
+    _, pictures, _ = read_replay(rows, sent, allow_legacy=True)
     check(len(pictures) == LIMIT and all((p["width"], p["height"]) == (WIDTH, HEIGHT) for p in pictures),
           "Need the 1080p replay prefix")
     if seconds != DURATION:

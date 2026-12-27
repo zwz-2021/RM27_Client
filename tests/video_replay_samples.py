@@ -11,9 +11,50 @@ LIMIT = 4096
 SUMMARY = "video.replay_trace"
 INPUTS = "video.replay_inputs"
 PICTURES = "video.replay_frames"
+MISSES = "video.replay_undelivered"
 
 
-def read_replay(rows, sent):
+def read_undelivered(row, pictures, queue):
+    """Validate each range independently so a busy prefix cannot hide a later omission."""
+    require(len(json.dumps(row, ensure_ascii=False).encode()) + 1 <= 8192, "Oversized omission record")
+    data = json.loads(row["detail"])
+    require(isinstance(data, dict) and set(data) == {"limitPerRange", "prefix", "tail", "omittedPrefix", "omittedTail"}
+            and type(data["limitPerRange"]) is int and data["limitPerRange"] == BATCH, "Invalid omission limits")
+    missing = [p["index"] for p in pictures if p["presentedNs"] is None]
+    decoded = queue["decoded"]
+    tail_count = queue["undelivered"] - len(missing)
+    stopped = False
+    for key, low, high, count in (("prefix", 0, len(pictures), len(missing)),
+                                  ("tail", LIMIT, max(LIMIT, decoded), tail_count)):
+        entries = data[key]
+        omitted = data["omitted" + key.capitalize()]
+        require(isinstance(entries, list) and 0 <= count <= high - low and len(entries) == min(count, BATCH)
+                and type(omitted) is int and omitted == count - len(entries), f"Invalid {key} omission count")
+        last = low
+        for position, entry in enumerate(entries):
+            require(isinstance(entry, dict) and set(entry) == {"index", "reason"}
+                    and type(entry["index"]) is int and last < entry["index"] <= high,
+                    f"Invalid or repeated {key} picture")
+            index, reason = entry["index"], entry["reason"]
+            require(reason in ("pendingReplaced", "currentReplaced", "pendingStopped", "currentStopped"),
+                    "Unknown omission reason")
+            if stopped:
+                require(reason in ("pendingReplaced", "pendingStopped"), "Current picture already stopped")
+            if reason == "currentStopped":
+                # No later output can have reached a sink while this picture was still current.
+                later = count - position - 1 + (tail_count if key == "prefix" else 0)
+                require(decoded - index == later, "Delivered picture after current picture stopped")
+                stopped = True
+            else:
+                require((index == decoded) == (reason == "pendingStopped"), "Inconsistent final output")
+            last = index
+        require(last + omitted <= high, f"No space for remaining {key} omissions")
+    require([e["index"] for e in data["prefix"]] == missing[:BATCH],
+            "Undelivered indices disagree with the observed prefix")
+    return data
+
+
+def read_replay(rows, sent, *, allow_legacy=False):
     """Require the entire accepted input sequence from the sender, including any omitted tail."""
     check_inputs(rows, [sent[:BATCH]])
     pictures, = check_deliveries(rows)
@@ -32,10 +73,13 @@ def read_replay(rows, sent):
             tail.append((PICTURES, pictures, min(BATCH, nf - start)))
     events = [row["event"] for row in rows]
     prefix = ["video.input_samples"] + ["video.decode_frame"] * min(BATCH, nf)
-    expected = prefix + [key for key, _, _ in tail] + [SUMMARY, "video.decode_queue"]
+    # Historical logs may be used to reconstruct decoder inputs only. Live
+    # replay verification always requires the new evidence, even for zero misses.
+    omissions = [] if allow_legacy and MISSES not in events else [MISSES]
+    expected = prefix + [key for key, _, _ in tail] + omissions + [SUMMARY, "video.decode_queue"]
     begin = events.index("video.input_samples")
     require(events[begin:begin + len(expected)] == expected
-            and sum(key.startswith("video.replay_") for key in events) == len(tail) + 1,
+            and sum(key.startswith("video.replay_") for key in events) == len(tail) + len(omissions) + 1,
             "Missing, extra or misplaced replay records")
     first = begin + len(prefix)
     for row, (event, dest, length) in zip(rows[first:first + len(tail)], tail, strict=True):
@@ -43,7 +87,7 @@ def read_replay(rows, sent):
         data = json.loads(row["detail"])
         require(isinstance(data, list) and len(data) == length, f"Wrong batch size for {event}")
         dest.extend(data)
-    record = rows[first + len(tail)]
+    record = rows[first + len(tail) + len(omissions)]
     summary = json.loads(record["detail"])
     require(len(json.dumps(record, ensure_ascii=False).encode()) + 1 <= 512
             and isinstance(summary, dict) and all(type(v) is int for v in summary.values())
@@ -72,4 +116,6 @@ def read_replay(rows, sent):
             last = at
     require(len(inputs) == ni and len(pictures) == nf and delivered <= queue["delivered"]
             and nf - delivered <= queue["undelivered"], "Replay samples disagree with totals")
+    if omissions:
+        summary["undelivered"] = read_undelivered(rows[first + len(tail)], pictures, queue)
     return inputs, pictures, summary

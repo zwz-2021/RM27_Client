@@ -147,6 +147,9 @@ class ContinuousTest(unittest.TestCase):
                      *(record("decode_frame", row) for row in pictures[:32])]
         for i in range(32, 4096, 32):
             self.rows.extend((record("replay_inputs", inputs[i:i + 32]), record("replay_frames", pictures[i:i + 32])))
+        misses = dict(limitPerRange=32, prefix=[dict(index=3900, reason="pendingReplaced")],
+                      tail=[dict(index=5012, reason="currentReplaced")], omittedPrefix=0, omittedTail=0)
+        self.rows.append(record("replay_undelivered", misses))
         self.rows.extend([record("replay_trace", dict(limit=4096, inputs=4096, pictures=4096,
                                                       omittedInputs=1305, omittedPictures=1305)),
                           record("decode_queue", self.queue), record("display_timing", self.timing),
@@ -162,6 +165,7 @@ class ContinuousTest(unittest.TestCase):
                          (4095, 1304, 1))
         self.assertEqual((result["whileReceiving"], result["drained"]), (5395, 4))
         self.assertEqual(result["sampledUndelivered"], [3900])
+        self.assertEqual(result["trace"]["undelivered"]["tail"], [dict(index=5012, reason="currentReplaced")])
         self.assertEqual((result["calls"], result["totalCalls"]), (2, 3))
         with patch.dict(self.trace.capture.limits, calls=2), self.assertRaisesRegex(AssertionError, "budget"):
             self.verify()
@@ -187,7 +191,7 @@ class ContinuousTest(unittest.TestCase):
                            ("calls", self.trace.calls * 2)):
             with self.subTest(field=key), patch.object(self.trace, key, value), self.assertRaises(AssertionError):
                 self.verify()
-        for i in (0, -3, -4, -7, -1):
+        for i in (0, -3, -4, -5, -7, -1):
             saved = self.rows.pop(i)
             with self.subTest(row=i), self.assertRaises(AssertionError):
                 self.verify()

@@ -79,7 +79,8 @@ async def send_bursts(window, target, name, units):
     check(snapshot["decode"]["decoded_frames_total"] == str(count), "Snapshot is from another reception")
     raw = (folder / "link-snapshot.json").read_bytes()
     check(not any(key in raw for key in (b"sha256", b"presentedNs", b"assembledNs", b"replay_",
-                                         b"omittedInputs", b"omittedPictures", b"assembly_peaks", b"frameFragments")), "Trace data leaked into the snapshot")
+                                         b"omittedInputs", b"omittedPictures", b"omittedTail", b"omittedPrefix",
+                                         b"pendingReplaced", b"assembly_peaks", b"frameFragments")), "Trace data leaked into the snapshot")
     await stop_and_check(window, target[1])
     return sent
 
@@ -117,7 +118,7 @@ def verify_session(rows, sent, expected, mode):
 
 
 async def verify(directory, configuration, report):
-    large, ref = fixture(LIMIT + 1, 112)
+    large, ref = fixture(LIMIT + 193, 112)
     fresh, again = fixture(65, 144)
     for mode in ("replay", "prefix", "off"):
         folder = directory / mode
@@ -134,9 +135,10 @@ async def verify(directory, configuration, report):
                     for group, wire, hashes in zip(groups, sent, oracles, strict=True)]
         lengths = [len(line) for row, line in zip(rows, lines) if row["event"].startswith("video.replay_")]
         check(max(lengths, default=0) <= 8192, "Replay log line exceeded 8 KiB")
+        check(log.stat().st_size <= 2 * 1024 * 1024, "Client log exceeded 2 MiB")
         report[mode] = dict(sessions=sessions, extensionRecords=len(lengths), maxLineBytes=max(lengths, default=0),
                             extensionBytes=sum(lengths), releasedUdpPort=port, clientBusinessPublishes=0)
-        print(mode, report[mode], flush=True)
+        print(mode, [entry["sampled"] for entry in sessions], "samples,", sum(lengths), "extension bytes", flush=True)
 
 
 if __name__ == "__main__":

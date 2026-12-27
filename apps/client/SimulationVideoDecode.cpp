@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <algorithm>
 #include <utility>
 
 #ifdef Q_OS_WIN
@@ -97,6 +98,10 @@ SimulationVideoDecode::SimulationVideoDecode(transport::UdpVideoReceiver &receiv
     : traceVideo_(trace != Trace::Off),
       samples_(trace == Trace::Replay ? ReplayLimit : traceVideo_ ? TraceBatch : 0)
 {
+    if (trace == Trace::Replay) {
+        prefixMisses_.first.reserve(TraceBatch);
+        tailMisses_.first.reserve(TraceBatch);
+    }
     hashWorker_.setMaxThreadCount(1);
     refresh_.setInterval(100);
     connect(&refresh_, &QTimer::timeout, this, [this] {
@@ -219,6 +224,20 @@ void SimulationVideoDecode::writeSamples(const video::HevcStreamStatus &last)
         }
     }
     if (samples_.size() == ReplayLimit) {
+        const auto examples = [](const MissedRange &range) {
+            QJsonArray items;
+            for (const auto &item : range.first)
+                items.append(QJsonObject{{"index", item.index}, {"reason", QString::fromLatin1(item.reason)}});
+            return items;
+        };
+        const QJsonObject misses{{"limitPerRange", TraceBatch}, {"prefix", examples(prefixMisses_)},
+            {"tail", examples(tailMisses_)},
+            {"omittedPrefix", prefixMisses_.count - qint64(prefixMisses_.first.size())},
+            {"omittedTail", tailMisses_.count - qint64(tailMisses_.first.size())}};
+        log(QStringLiteral("video.replay_undelivered"), QJsonDocument(misses));
+        prefixMisses_.first.clear();
+        tailMisses_.first.clear();
+        prefixMisses_.count = tailMisses_.count = 0;
         const QJsonObject summary{{"limit", ReplayLimit}, {"inputs", inputs}, {"pictures", pictures},
             {"omittedInputs", queueTrace_.accepted - inputs}, {"omittedPictures", qint64(last.decodedFrames) - pictures}};
         log(QStringLiteral("video.replay_trace"), QJsonDocument(summary));
@@ -241,6 +260,26 @@ void SimulationVideoDecode::setVideoSink(QVideoSink *sink)
     emit videoSinkChanged();
 }
 
+void SimulationVideoDecode::recordUndelivered(int index, const char *reason)
+{
+    ++queueTrace_.undelivered;
+    if (samples_.size() != ReplayLimit)
+        return;
+    // The GUI can retire an older picture after several newer ones in the
+    // worker slot. Keep the lowest output ordinals, not the first callbacks.
+    auto &range = index <= ReplayLimit ? prefixMisses_ : tailMisses_;
+    ++range.count;
+    auto &items = range.first;
+    if (items.size() == TraceBatch) {
+        if (index > items.back().index)
+            return;
+        items.pop_back();
+    }
+    const auto position = std::lower_bound(items.begin(), items.end(), index,
+        [](const MissedRange::Item &item, int key) { return item.index < key; });
+    items.insert(position, MissedRange::Item{index, reason});
+}
+
 void SimulationVideoDecode::queueFrame(video::DecodedVideoFrame frame)
 {
     QMutexLocker lock(&frameMutex_);
@@ -249,7 +288,7 @@ void SimulationVideoDecode::queueFrame(video::DecodedVideoFrame frame)
     const auto now = Clock::now();
     decodeRate_.record(std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count());
     if (traceVideo_ && pendingFrame_)
-        ++queueTrace_.undelivered;
+        recordUndelivered(pendingFrame_->index, "pendingReplaced");
     pendingFrame_ = std::move(frame);
     pendingSince_ = now;
     if (!deliveryScheduled_) {
@@ -376,8 +415,8 @@ void SimulationVideoDecode::deliverCurrentFrame()
         if (traceVideo_) {
             ++queueTrace_.delivered;
             displayTiming_.record(now);
-            if (currentSample_)
-                currentSample_->presentedNs = traceTimeNs(now);
+            if (auto *sample = sampleFor(currentIndex_))
+                sample->presentedNs = traceTimeNs(now);
         }
     }
     sink_->setVideoFrame(frame);
@@ -393,10 +432,10 @@ void SimulationVideoDecode::presentLatest()
         if (!frame)
             return;
         if (traceVideo_ && currentFrame_.isValid() && !currentFrameDelivered_)
-            ++queueTrace_.undelivered;
+            recordUndelivered(currentIndex_, "currentReplaced");
         lastOutput_ = pendingSince_;
     }
-    currentSample_ = sampleFor(frame->index);
+    currentIndex_ = frame->index;
     currentFrame_ = QVideoFrame(std::make_unique<SimulationPixelBuffer>(std::move(*frame)));
     currentFrameDelivered_ = false;
     deliverCurrentFrame();
@@ -468,15 +507,15 @@ void SimulationVideoDecode::stop()
             QMutexLocker lock(&frameMutex_);
             if (traceVideo_) {
                 if (pendingFrame_)
-                    ++queueTrace_.undelivered;
+                    recordUndelivered(pendingFrame_->index, "pendingStopped");
                 if (currentFrame_.isValid() && !currentFrameDelivered_)
-                    ++queueTrace_.undelivered;
+                    recordUndelivered(currentIndex_, "currentStopped");
             }
             pendingFrame_.reset();
             decodeRate_.clear();
         }
         currentFrame_ = {};
-        currentSample_ = nullptr;
+        currentIndex_ = 0;
         currentFrameDelivered_ = false;
         presentationRate_.clear();
         if (sink_)

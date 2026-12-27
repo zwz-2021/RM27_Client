@@ -89,6 +89,13 @@ private:
         // Both the worker and the GUI can replace a picture before delivery.
         qint64 undelivered = 0; // protected by frameMutex_ until the worker joins
     };
+    struct MissedRange {
+        struct Item { int index; const char *reason; };
+        std::vector<Item> first;
+        qint64 count = 0;
+    };
+    // Both replacement paths and stop() hold frameMutex_. Only Replay reserves slots.
+    void recordUndelivered(int index, const char *reason);
     void queueFrame(video::DecodedVideoFrame frame);
     void presentLatest();
     void deliverCurrentFrame();
@@ -111,6 +118,7 @@ private:
     const bool traceVideo_;
     DisplayTiming displayTiming_, timingAtLastInput_;
     QueueTrace queueTrace_;
+    MissedRange prefixMisses_, tailMisses_;
     Clock::time_point traceOrigin_;
     QString displayStatus_ = QStringLiteral("已停止");
     bool stale_ = false;
@@ -122,7 +130,7 @@ private:
     bool deliveryScheduled_ = false;
     // Fixed storage outlives both the decoder and the optional hash work.
     std::vector<FrameSample> samples_; // never resized after construction
-    FrameSample *currentSample_ = nullptr; // GUI thread, follows currentFrame_
+    int currentIndex_ = 0; // GUI thread, follows currentFrame_ even beyond the sample limit
     QThreadPool hashWorker_;
     video::HevcStreamDecoder decoder_;
 };

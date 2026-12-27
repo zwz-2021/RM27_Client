@@ -35,6 +35,8 @@ def fixture():
     rows = [record("bound", {}), record("input_samples", inputs[:32]),
             *(record("decode_frame", f) for f in pictures[:32]),
             record("replay_inputs", inputs[32:]), record("replay_frames", pictures[32:]),
+            record("replay_undelivered", dict(limitPerRange=32, prefix=[dict(index=2, reason="pendingReplaced")],
+                                                tail=[], omittedPrefix=0, omittedTail=0)),
             record("replay_trace", dict(limit=4096, inputs=34, pictures=34, omittedInputs=0, omittedPictures=0)),
             record("decode_queue", queue), record("display_timing", timing), record("decode_summary", {})]
     return rows, sent, mapping, dict(decodeQueue=queue, displayWhileReceiving=timing)
@@ -114,6 +116,7 @@ class FullLatencyTest(unittest.TestCase):
             verify_full_replay(ReplayCapture(), range(34), rows, sent, Path(tmp), report)
             data = json.loads((Path(tmp) / "full-latency.json").read_bytes())
             self.assertEqual([data[i]["durationNs"] for i in (0, 1, 30, 32, 33)], [20, None, 40, 0, 20])
+            self.assertEqual(report["undeliveredPictures"]["prefix"], [dict(index=2, reason="pendingReplaced")])
             self.assertEqual(report["verifiedDisplayWindow"]["drainDeliveries"], 2)
             self.assertEqual(report["fullLatency"]["p95Ns"], 40)
             self.assertTrue(report["fullLatency"]["passed"])

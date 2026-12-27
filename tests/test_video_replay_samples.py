@@ -20,6 +20,13 @@ def trace(n, m):
             rows.append(record("replay_inputs", inputs[i:i + 32]))
         if frames[i:i + 32]:
             rows.append(record("replay_frames", frames[i:i + 32]))
+    def missed(i):
+        return dict(index=i, reason="pendingStopped" if i == m else "pendingReplaced")
+
+    rows.append(record("replay_undelivered", dict(
+        limitPerRange=32, prefix=[missed(i) for i in range(2, min(m, 64) + 1, 2)],
+        tail=[missed(i) for i in range(4098, min(m, 4160) + 1, 2)],
+        omittedPrefix=max(0, min(m, 4096) // 2 - 32), omittedTail=max(0, (m - 4096) // 2 - 32))))
     rows.append(record("replay_trace", dict(limit=4096, inputs=len(inputs), pictures=len(frames),
                                             omittedInputs=n - len(inputs), omittedPictures=m - len(frames))))
     rows.append(record("decode_queue", dict(accepted=n, decoded=m, delivered=m - m // 2, undelivered=m // 2)))
@@ -46,7 +53,7 @@ class ReplaySamplesTest(unittest.TestCase):
                         rows + [record("replay_unknown", [])]):
             with self.assertRaises(AssertionError):
                 read_replay(changed, sent)
-        for position in (33, 34, 35, 36, 37):
+        for position in (33, 34, 35, 36, 37, 38):
             with self.assertRaises(AssertionError):
                 read_replay(rows[:position] + [dict(rows[position], extra="x"*8192)] + rows[position+1:], sent)
 
@@ -72,6 +79,56 @@ class ReplaySamplesTest(unittest.TestCase):
             else:
                 data.append(data[-1])
             rows[34]["detail"] = json.dumps(data)
+            with self.assertRaises(AssertionError):
+                read_replay(rows, sent)
+
+    def test_omissions_are_required_for_live_logs_and_separately_bounded(self):
+        rows, sent = trace(4200, 4200)
+        _, _, counts = read_replay(rows, sent)
+        data = counts["undelivered"]
+        self.assertEqual([v["index"] for v in data["prefix"]], list(range(2, 65, 2)))
+        self.assertEqual([v["index"] for v in data["tail"]], list(range(4098, 4161, 2)))
+        self.assertEqual((data["omittedPrefix"], data["omittedTail"]), (2016, 20))
+        old = rows[:-3] + rows[-2:]
+        with self.assertRaises(AssertionError):
+            read_replay(old, sent)
+        self.assertNotIn("undelivered", read_replay(old, sent, allow_legacy=True)[2])
+        for bad in (rows[:-3] + rows[-3:] + [rows[-3]], rows[:-3] + [rows[-2], rows[-3], rows[-1]],
+                    rows[:-3] + [dict(rows[-3], extra="x"*8192)] + rows[-2:]):
+            with self.assertRaises(AssertionError):
+                read_replay(bad, sent, allow_legacy=True)
+
+    def test_reject_invalid_indices_reasons_and_counts(self):
+        rows, sent = trace(4100, 4100)
+        data = json.loads(rows[-3]["detail"])
+        for group, pos, change in [
+                ("prefix", 0, dict(index=True)), ("prefix", 1, dict(index=3)),
+                ("prefix", 0, dict(reason="currentStopped")), ("prefix", 0, dict(reason="unknown")),
+                ("tail", 0, dict(index=4096)), ("tail", 0, dict(index=4100)),
+                ("tail", 1, dict(index=4098)), ("tail", 1, dict(index=4101)),
+                ("tail", 1, dict(reason="pendingReplaced")), ("tail", 0, dict(reason="pendingStopped")),
+                ("tail", 0, dict(extra=1)), ("tail", 0, dict(reason="currentStopped"))]:
+            with self.subTest(group=group, pos=pos, change=change), self.assertRaises(AssertionError):
+                broken = json.loads(rows[-3]["detail"])
+                broken[group][pos].update(change)
+                read_replay(rows[:-3] + [record("replay_undelivered", broken)] + rows[-2:], sent)
+        for change in (dict(omittedTail=True), dict(omittedPrefix=0), dict(limitPerRange=32.0), dict(extra=1),
+                       dict(prefix=[]), dict(tail=data["tail"][::-1]), dict(omittedTail=2), dict(tail=[])):
+            with self.subTest(change=change), self.assertRaises(AssertionError):
+                broken = record("replay_undelivered", dict(data, **change))
+                read_replay(rows[:-3] + [broken] + rows[-2:], sent, allow_legacy=True)
+
+    def test_stop_with_a_current_and_pending_picture(self):
+        rows, sent = trace(4096, 4099)
+        data = json.loads(rows[-3]["detail"])
+        data["tail"] = [dict(index=4097, reason="currentStopped"), dict(index=4098, reason="pendingReplaced"),
+                        dict(index=4099, reason="pendingStopped")]
+        rows[-1] = record("decode_queue", dict(accepted=4096, decoded=4099, delivered=2048, undelivered=2051))
+        rows[-3] = record("replay_undelivered", data)
+        self.assertEqual(read_replay(rows, sent)[2]["undelivered"], data)
+        for bad in ("currentStopped", "currentReplaced"):
+            data["tail"][1]["reason"] = bad
+            rows[-3] = record("replay_undelivered", data)
             with self.assertRaises(AssertionError):
                 read_replay(rows, sent)
 

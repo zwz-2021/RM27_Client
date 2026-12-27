@@ -76,6 +76,7 @@ def verify_full_replay(capture, frames, rows, sent, directory, report):
     group, = receptions(rows, 1)
     inputs, pictures, trace = read_replay(group, sent)
     check(not trace["omittedInputs"] and not trace["omittedPictures"], "Replay trace was truncated")
+    report["undeliveredPictures"] = trace["undelivered"]
     mapping, digest = mapped_replay(capture, frames, directory)
     result = measure_prefix(mapping, sent, inputs, pictures, full=True)
     json_file(directory / "full-latency.json", result)
