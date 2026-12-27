@@ -46,17 +46,11 @@ struct GlobalSpecialMechanismData {
 };
 
 // P-002 己方剩余累计发弹量只有四个槽。实收负数和零原样保留。
-inline constexpr std::array<int, 4> bulletSlots{1, 3, 4, 7};
+inline constexpr auto bulletSlots = fieldRobotNumbers;
 
 inline constexpr std::array<int, bulletSlots.size()> bulletRobotIds(bool bluePerspective)
 {
-    auto ids = bulletSlots;
-    if (bluePerspective) {
-        for (auto &id : ids) {
-            id += blueRobotIdOffset;
-        }
-    }
-    return ids;
+    return fieldRobotIds(bluePerspective ? Team::Blue : Team::Red);
 }
 
 // §2.2.4 血量先己方后对方，队内按同一名单排列，切换蓝方只交换两半。

@@ -35,6 +35,8 @@ add_library(rm27_domain STATIC
     FieldPoint.h
     PathGeometry.cpp
     PathGeometry.h
+    RadarReading.cpp
+    RadarReading.h
     MapClickRules.h
     MapClickReading.cpp
     MapClickReading.h

@@ -31,6 +31,21 @@ struct RobotIdentity {
     }
 };
 
+// P-001 与 P-002 的队内槽位均按重装、3 号步兵、4 号步兵、哨兵排列。
+// 敌我两组的先后由各报文自己决定，名单也不代表可以对这些机器人操作。
+inline constexpr std::array<int, 4> fieldRobotNumbers{1, 3, 4, 7};
+
+inline constexpr std::array<int, fieldRobotNumbers.size()> fieldRobotIds(Team team)
+{
+    auto ids = fieldRobotNumbers;
+    if (team == Team::Blue) {
+        for (auto &id : ids) {
+            id += blueRobotIdOffset;
+        }
+    }
+    return ids;
+}
+
 // 可配置的接收身份比可识别的编号少。入选此表不代表获得操作授权。
 inline constexpr std::array<int, 16> mqttRobotIds{
     1, 3, 4, 5, 6, 7, 8, 9, 101, 103, 104, 105, 106, 107, 108, 109,
@@ -41,7 +56,7 @@ inline bool isMqttRobotId(int robotId)
     return std::find(mqttRobotIds.begin(), mqttRobotIds.end(), robotId) != mqttRobotIds.end();
 }
 
-inline std::optional<RobotRole> roleForNumber(std::uint32_t number)
+inline constexpr std::optional<RobotRole> roleForNumber(std::uint32_t number)
 {
     if (number == 0 || number > rolesByNumber.size()) {
         return std::nullopt;
@@ -50,7 +65,7 @@ inline std::optional<RobotRole> roleForNumber(std::uint32_t number)
 }
 
 // 只对定义范围内的完整 ID 判阵营。不能直接取余，否则 201 也会被认成重装。
-inline std::optional<RobotIdentity> identifyRobot(std::uint32_t id)
+inline constexpr std::optional<RobotIdentity> identifyRobot(std::uint32_t id)
 {
     const bool blue = id > blueRobotIdOffset;
     const auto role = roleForNumber(blue ? id - blueRobotIdOffset : id);

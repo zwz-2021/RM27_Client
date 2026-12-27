@@ -51,4 +51,16 @@ struct MapClickInfo {
     std::optional<float> map_y;
 };
 
+// P-001 雷达子项沿用 proto3 隐式零值，坐标单位为厘米。按接收方阵营先敌后己解释八项。
+struct RadarSingleRobotInfo {
+    std::uint32_t target_pos_x = 0;
+    std::uint32_t target_pos_y = 0;
+    std::uint32_t is_high_light = 0;
+};
+
+struct RadarInfoToClient {
+    static constexpr int robotCount = 8;
+    std::vector<RadarSingleRobotInfo> robot_info;
+};
+
 } // namespace rm27::domain

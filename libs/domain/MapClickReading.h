@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FieldData.h"
 #include "FieldPoint.h"
 #include "MapClickRules.h"
 
