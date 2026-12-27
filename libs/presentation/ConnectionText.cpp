@@ -91,7 +91,7 @@ bool ClientViewModel::commanderSeat() const
 
 bool ClientViewModel::videoReception() const
 {
-    return domain::receivesVideo(session_.seat(), mode_, simulationPreview_);
+    return domain::receivesVideo(session_.seat(), mode_, operatorVideoEnabled_);
 }
 
 bool ClientViewModel::infantrySeat() const

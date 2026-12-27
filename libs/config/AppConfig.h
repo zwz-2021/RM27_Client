@@ -33,7 +33,13 @@ struct MqttConfig {
 struct VideoConfig {
     QString bindAddress = QStringLiteral("192.168.12.2");
     int port = 3334;
+    // 保留原 C++ 配置字段。正式、模拟两种配置都从 video.enabled 读取这个值。
     bool simulationPreview = false;
+
+    bool operatorVideoEnabled() const
+    {
+        return simulationPreview;
+    }
 };
 
 struct AppConfig {

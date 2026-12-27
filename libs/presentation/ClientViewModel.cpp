@@ -6,8 +6,8 @@ namespace rm27::presentation {
 
 ClientViewModel::ClientViewModel(application::ClientSession &session,
                                  std::optional<domain::RunMode> mode,
-                                 QString startupError, QString logPath, QObject *parent, bool simulationPreview)
-    : QObject(parent), session_(session), mode_(mode), simulationPreview_(simulationPreview),
+                                 QString startupError, QString logPath, QObject *parent, bool operatorVideoEnabled)
+    : QObject(parent), session_(session), mode_(mode), operatorVideoEnabled_(operatorVideoEnabled),
       startupError_(std::move(startupError)), logPath_(std::move(logPath))
 {
     // Qt 同线程信号按连接顺序调用。先准备主题与分席数据，再由自检读取本轮状态。

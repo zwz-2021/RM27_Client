@@ -23,7 +23,7 @@ inline constexpr qsizetype MaxLinkSnapshotBytes = 32 * 1024;
 // 只导出状态和计数，返回独立副本，不包含地址、报文内容、编号、路径或诊断原文。
 QJsonObject captureLinkDiagnostics(const application::ClientSession &session,
     std::optional<domain::RunMode> mode, const video::UdpVideoStatus &udp,
-    const QJsonObject &decode, bool simulationPreview = false);
+    const QJsonObject &decode, bool operatorVideoEnabled = false);
 
 struct SnapshotSaveResult {
     bool success = false;

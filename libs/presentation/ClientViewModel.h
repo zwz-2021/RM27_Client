@@ -153,7 +153,7 @@ public:
     ClientViewModel(application::ClientSession &session,
                     std::optional<domain::RunMode> mode,
                     QString startupError, QString logPath, QObject *parent = nullptr,
-                    bool simulationPreview = false);
+                    bool operatorVideoEnabled = false);
 
     QString modeText() const;
     QString connectionText() const;
@@ -530,7 +530,7 @@ private:
     QVariantMap sentryResultReading_;
     QVariantMap runeReading_;
     std::optional<domain::RunMode> mode_;
-    const bool simulationPreview_;
+    const bool operatorVideoEnabled_;
     QString draftContext_;
     QString heavyControlText_;
     QString heavyBalance_;

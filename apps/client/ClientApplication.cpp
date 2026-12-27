@@ -323,7 +323,7 @@ int ClientApplication::run(QGuiApplication &app)
         configureIdentity(session, settings);
     }
     bindSessionLog(session, log);
-    ClientViewModel viewModel(session, mode, startupError, logPath, nullptr, settings.video.simulationPreview);
+    ClientViewModel viewModel(session, mode, startupError, logPath, nullptr, settings.video.operatorVideoEnabled());
     const auto trace = mode == domain::RunMode::Simulation ? videoTrace(parser) : Trace::Off;
     std::unique_ptr<VideoPlayback> decoder;
     // 允许在停机时保存步兵身份后重新绑定。只有 UDP 绑定成功才启动解码线程。
@@ -343,7 +343,7 @@ int ClientApplication::run(QGuiApplication &app)
         const auto snapshot = captureLinkDiagnostics(session,
             mode,
             udp.diagnosticStatus(), decoder ? decoder->diagnosticSnapshot() : QJsonObject{},
-            settings.video.simulationPreview);
+            settings.video.operatorVideoEnabled());
         const auto path = QFileInfo(logPath).absoluteDir().filePath(QStringLiteral("link-snapshot.json"));
         snapshotWriter.setFuture(QtConcurrent::run([path, snapshot] {
             return saveLinkDiagnostics(path, snapshot);

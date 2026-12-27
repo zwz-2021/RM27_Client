@@ -112,22 +112,39 @@ QString readProfile(const QJsonObject &object, AppConfig &config)
     return {};
 }
 
+QString readVideoSwitch(const QJsonObject &video, AppConfig &config)
+{
+    const auto key = QStringLiteral("enabled");
+    const auto legacyKey = QStringLiteral("simulationPreview");
+    if (!video.contains(key) && !video.contains(legacyKey)) {
+        return {};
+    }
+    if (config.mode == domain::RunMode::Preview || !domain::hasOptionalVideo(config.seat)) {
+        return QStringLiteral("视频接收开关仅适用于重装席和指挥席的网络配置。");
+    }
+    // 旧版文件改连接地址即可使用。并写两个开关时，拒绝有歧义或类型错误的值。
+    if (video.contains(key) && video.contains(legacyKey) && video.value(key) != video.value(legacyKey)) {
+        return QStringLiteral("video.enabled 与 video.simulationPreview 不一致，请只保留 video.enabled。");
+    }
+    const auto chosenKey = video.contains(key) ? key : legacyKey;
+    const auto enabled = video.value(chosenKey);
+    if (!enabled.isBool()) {
+        return QStringLiteral("字段 video.%1 必须是布尔值。").arg(chosenKey);
+    }
+    config.video.simulationPreview = enabled.toBool();
+    return {};
+}
+
 QString readVideo(const QJsonObject &object, AppConfig &config)
 {
     QJsonObject video;
-    const auto error = readSection(object, "video", {"bindAddress", "port", "simulationPreview"}, video);
+    auto error = readSection(object, "video", {"bindAddress", "port", "enabled", "simulationPreview"}, video);
     if (!error.isEmpty()) {
         return error;
     }
-    if (video.contains("simulationPreview")) {
-        const auto preview = video.value("simulationPreview");
-        if (!preview.isBool()) {
-            return QStringLiteral("字段 video.simulationPreview 必须是布尔值。");
-        }
-        if (config.mode != domain::RunMode::Simulation || !domain::canPreviewSimulation(config.seat)) {
-            return QStringLiteral("video.simulationPreview 仅适用于重装席和指挥席的 simulation 配置。");
-        }
-        config.video.simulationPreview = preview.toBool();
+    error = readVideoSwitch(video, config);
+    if (!error.isEmpty()) {
+        return error;
     }
     if (video.contains("bindAddress")) {
         const QHostAddress address(video.value("bindAddress").toString());

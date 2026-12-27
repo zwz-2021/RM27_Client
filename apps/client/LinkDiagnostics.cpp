@@ -218,11 +218,11 @@ QJsonObject snapshotSemantics()
 
 QJsonObject captureLinkDiagnostics(const application::ClientSession &session,
     std::optional<domain::RunMode> mode, const video::UdpVideoStatus &udp,
-    const QJsonObject &decode, bool simulationPreview)
+    const QJsonObject &decode, bool operatorVideoEnabled)
 {
     const auto sampled = QDateTime::currentDateTime();
     const bool mqttAvailable = mode && *mode != domain::RunMode::Preview;
-    const bool udpAvailable = domain::receivesVideo(session.seat(), mode, simulationPreview);
+    const bool udpAvailable = domain::receivesVideo(session.seat(), mode, operatorVideoEnabled);
     return {
         {"schema_version", 1},
         {"sampled_at_local", sampled.toOffsetFromUtc(sampled.offsetFromUtc()).toString(Qt::ISODateWithMs)},
