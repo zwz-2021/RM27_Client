@@ -20,6 +20,7 @@ from .mqtt_publisher import TRIGGERED_EVENT_IDS, MQTTPublisher
 from .common_command import parse_common_command_data
 from .respawn_tool import apply_respawn_tool
 from .match_simulation_engine import MatchSimulationEngine
+from .simulation_control import SimulationControl
 from .simulator_services import SimulatorServices
 from .state_manager import StateManager
 from .udp_receiver import UDPReceiver
@@ -60,7 +61,7 @@ def create_app(args):
             _prepare_services(resources, args)
             await resources.start()
             tasks.append(asyncio.create_task(console.broadcast()))
-            tasks.append(asyncio.create_task(run_match_simulation()))
+            tasks.append(asyncio.create_task(simulation.broadcast()))
             yield
         finally:
             await resources.stop(sio, tasks)
@@ -138,37 +139,8 @@ def create_app(args):
         except Exception as e:
             return {"error": str(e)}
 
-    @sio.event
-    async def simulation_control(sid, data):
-        """控制可选的确定性赛事演示引擎。"""
-        payload = data if isinstance(data, dict) else {}
-        try:
-            status = match_simulation_engine.control(
-                action=payload.get("action"),
-                mode=payload.get("mode"),
-                speed=payload.get("speed"),
-                features=payload.get("features"),
-            )
-        except (TypeError, ValueError) as exc:
-            status = match_simulation_engine.get_status()
-            status["error"] = str(exc)
-            await sio.emit("simulation_status", status, to=sid)
-            return status
-
-        state_manager.log(
-            "MatchSimulation",
-            "Control: action=%s mode=%s speed=%s status=%s"
-            % (
-                payload.get("action"),
-                status.get("mode"),
-                status.get("speed"),
-                status.get("status"),
-            ),
-            type="command",
-        )
-        await sio.emit("simulation_status", status)
-        await sio.emit("update", console.snapshot())
-        return status
+    simulation = SimulationControl(resources, sio, console)
+    sio.on("simulation_control", handler=simulation.handle)
 
     @sio.event
     async def referee_command(sid, data=None, *extra):
@@ -728,33 +700,6 @@ def create_app(args):
             return
         await sio.emit("common_command_response", {"success": applied}, to=sid)
         await sio.emit("update", console.snapshot())
-
-    async def run_match_simulation():
-        """以 10 Hz 推进并广播可选的一键赛事演示。"""
-        last_status = match_simulation_engine.get_status().get("status")
-        while True:
-            await sio.sleep(1.0 / MatchSimulationEngine.TICK_HZ)
-            try:
-                frame = match_simulation_engine.tick()
-                if frame is not None:
-                    await sio.emit("simulation_frame", frame)
-
-                status = match_simulation_engine.get_status()
-                current_status = status.get("status")
-                if current_status != last_status:
-                    await sio.emit("simulation_status", status)
-                last_status = current_status
-            except Exception as exc:
-                state_manager.log(
-                    "MatchSimulation",
-                    f"Engine tick failed: {exc}",
-                    "error",
-                )
-                match_simulation_engine.pause(reason="engine_error")
-                await sio.emit(
-                    "simulation_status",
-                    match_simulation_engine.get_status(),
-                )
 
     # 静态根目录最后挂载，避免遮挡上传和服务管理路由。
     app.mount("/", StaticFiles(directory=static_dir, html=True), name="static")
