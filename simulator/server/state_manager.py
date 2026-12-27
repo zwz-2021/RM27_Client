@@ -5,14 +5,12 @@
 """RM27 模拟器共享状态。原 RM26 状态管理器由复旦大学星云 EGA 机器人战队提供。"""
 
 import math
-import re
-import struct
 import threading
 import time
 from datetime import datetime
 from uuid import uuid4
 
-from . import simulation_frame, simulation_tick
+from . import robot_readings, simulation_frame, simulation_tick
 from ..protocol.sentry_ctrl import checked_sentry_ctrl_command_id, encode_sentry_ctrl_result
 from .commander_samples import CommanderSamples
 from .dart_status_sample import checked_dart_status_sample
@@ -1273,26 +1271,22 @@ class StateManager:
         with self.lock:
             return dict(self.robot_performance_selection_sync)
 
-    def _sync_basic_robot_locked(self):
-        """All console and wire views read the same selected robot values."""
-        rid = int(self.current_robot_id)
-        index = self.robot_ids.index(rid)
-        self.robot_static_status = self.robot_static_by_id[rid]
-        self.robot_dynamic_status = self.robot_dynamic_by_id[rid]
-        self.robot_static_status.update({
-            "robot_id": rid, "robot_type": rid % 100,
-            "level": self.global_unit_status["robot_level"][index],
-        })
-        # Team values still drive the demo when the dynamic sample omits a field.
-        for field, shared in (("current_health", "robot_health"), ("last_projectile_fire_rate", "robot_fire_rate")):
+    def _sync_basic_robot_locked(self) -> None:
+        """按当前编号关联读数字典。全队表中有数值不表示该机器人的可选字段已提供。"""
+        robot_id = int(self.current_robot_id)
+        index = self.robot_ids.index(robot_id)
+        self.robot_static_status = self.robot_static_by_id[robot_id]
+        self.robot_dynamic_status = self.robot_dynamic_by_id[robot_id]
+        self.robot_static_status.update(robot_id=robot_id, robot_type=robot_id % 100)
+        self.robot_static_status["level"] = self.global_unit_status["robot_level"][index]
+        self.robot_dynamic_status["current_heat"] = self.global_unit_status["robot_heat"][index]
+        for field, column in robot_readings.DYNAMIC_COLUMNS.items():
             if field in self.robot_dynamic_status:
-                self.robot_dynamic_status[field] = self.global_unit_status[shared][index]
-        self.robot_dynamic_status.update({
-            "current_heat": self.global_unit_status["robot_heat"][index],
-            "reserved": 0,
-        })
+                self.robot_dynamic_status[field] = self.global_unit_status[column][index]
+        self.robot_dynamic_status["reserved"] = 0
 
-    def select_robot(self, robot_id):
+    def select_robot(self, robot_id) -> None:
+        """切换后旧表单和未提交样本失效。重复选择相同编号仍刷新显示。"""
         rid = int(robot_id)
         if rid not in self.robot_ids:
             raise ValueError("当前基础数据支持的机器人编号中不存在此编号")
@@ -1311,178 +1305,90 @@ class StateManager:
             self.robot_module_status = self.robot_module_by_id[rid]
             self._sync_basic_robot_locked()
 
-    @staticmethod
-    def _check_basic_uint(value, name, maximum=4294967295):
-        try:
-            integer = int(value)
-        except (TypeError, ValueError, OverflowError) as error:
-            raise ValueError(f"{name} 必须是协议范围内的整数") from error
-        decimal_string = isinstance(value, str) and value.isascii() and value.isdecimal()
-        if (isinstance(value, bool) or (isinstance(value, str) and not decimal_string)
-                or (not isinstance(value, str) and integer != value)
-                or not 0 <= integer <= maximum):
-            raise ValueError(f"{name} 必须是 0～{maximum} 的整数")
-        return integer
+    # 调试入口仍使用原方法名，基础校验与报文表单共用一处实现。
+    _check_basic_uint = staticmethod(robot_readings.checked_uint)
+    _check_status_float32 = staticmethod(robot_readings.checked_float32)
 
-    @classmethod
-    def _check_basic_status_fields(cls, source, uint_fields, float_fields):
-        """Validate migrated entry points before touching the shared state."""
-        for key in uint_fields:
-            if key in source:
-                cls._check_basic_uint(source[key], key)
-        for key in float_fields:
-            if key not in source:
-                continue
-            try:
-                value = float(source[key])
-            except (TypeError, ValueError, OverflowError) as error:
-                raise ValueError(f"{key} 必须是有限的非负 float32 数值") from error
-            if (isinstance(source[key], bool) or not math.isfinite(value)
-                    or not 0 <= value <= 3.4028234663852886e38):
-                raise ValueError(f"{key} 必须是有限的非负 float32 数值")
-
-    @staticmethod
-    def _check_status_float32(value, label):
-        """Keep the actual binary32 sample, never turn invalid input into omission or zero."""
-        error = f"{label}必须是可用 float32 表示的有限非负数"
-        if isinstance(value, str):
-            match = re.fullmatch(r"([0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", value)
-            if not match:
-                raise ValueError(error)
-            nonzero = any(digit in "123456789" for digit in match[1])
-        elif type(value) in (int, float):
-            nonzero = value != 0
-        else:
-            raise ValueError(error)
-        try:
-            number = float(value)
-            rate, = struct.unpack("<f", struct.pack("<f", number))
-        except (ValueError, OverflowError, struct.error) as exc:
-            raise ValueError(error) from exc
-        if not math.isfinite(rate) or rate < 0 or (nonzero and rate == 0):
-            raise ValueError(error)
-        return rate
-
-    def set_robot_static_status(self, payload=None):
+    def set_robot_static_status(self, payload=None) -> dict:
+        """保存当前编号的静态读数并返回副本。身份过期或输入无效时抛出 ValueError。"""
         source = dict(payload or {})
-        self._check_basic_status_fields(source, (
-            "connection_state", "field_state", "alive_state", "robot_id", "robot_type",
-            "performance_system_shooter", "performance_system_chassis", "level",
-        ), ())
+        for key in (*robot_readings.STATIC_DEFAULTS, "robot_id", "robot_type"):
+            if key in source:
+                self._check_basic_uint(source[key], key)
         with self.lock:
-            current_robot_id = int(self.current_robot_id or 1)
-            if (source.get("expected_round", self.game_status["current_round"]) != self.game_status["current_round"]
-                    or source.get("expected_generation", self.life_form_generation) != self.life_form_generation
-                    or source.get("robot_id", current_robot_id) != current_robot_id):
-                raise ValueError("局次或机器人已变化，请重新编辑静态状态")
-            expected_type = current_robot_id % 100
-            if "robot_type" in source and int(source["robot_type"]) != expected_type:
-                raise ValueError(f"机器人类型与当前编号不匹配：{current_robot_id} 的类型应为 {expected_type}")
+            robot_id = self._check_static_context_locked(source)
             self._sync_basic_robot_locked()
-            normalized = dict(self.robot_static_status)
-            source = dict(payload or {})
-            normalized["connection_state"] = self._normalize_robot_status_uint(
-                source.get("connection_state", normalized["connection_state"]), 1
-            )
-            normalized["field_state"] = self._normalize_robot_status_uint(
-                source.get("field_state", normalized["field_state"]), 0
-            )
-            normalized["alive_state"] = self._normalize_robot_status_uint(
-                source.get("alive_state", normalized["alive_state"]), 1
-            )
-            normalized["robot_id"] = current_robot_id
-            normalized["robot_type"] = expected_type
-            normalized["performance_system_shooter"] = self._normalize_robot_status_uint(
-                source.get("performance_system_shooter", normalized["performance_system_shooter"]),
-                1,
-            )
-            normalized["performance_system_chassis"] = self._normalize_robot_status_uint(
-                source.get("performance_system_chassis", normalized["performance_system_chassis"]),
-                1,
-            )
-            normalized["level"] = self._normalize_robot_status_uint(
-                source.get("level", normalized["level"]), 1
-            )
-            for key, label in (("max_health", "血量上限"), ("max_heat", "热量上限"),
-                               ("max_power", "最大功率（W）"), ("max_buffer_energy", "最大缓冲能量（J）"),
-                               ("max_chassis_energy", "最大底盘能量")):
-                if key not in source:
-                    continue
-                if source[key] is None:
-                    normalized.pop(key, None)
-                else:
-                    normalized[key] = self._check_basic_uint(source[key], label)
-            if "heat_cooldown_rate" in source:
-                rate = source["heat_cooldown_rate"]
-                if rate is None:
-                    normalized.pop("heat_cooldown_rate", None)
-                else:
-                    normalized["heat_cooldown_rate"] = self._check_status_float32(rate, "每秒冷却")
-            if normalized["alive_state"] == 2:
-                self.dead_fixture_robots.add(current_robot_id)
-            elif normalized["alive_state"] == 1 and current_robot_id in self.dead_fixture_robots:
-                self._reset_life_fixtures_locked(current_robot_id)
-            self.robot_static_status = normalized
-            self.robot_static_by_id[current_robot_id] = normalized
-            index = self.robot_ids.index(current_robot_id)
-            self.global_unit_status["robot_level"][index] = normalized["level"]
-            # Raw MQTT samples may be absent, zero or wider than the legacy HP bar.
-            # Editing a limit alone is not a level-up or a change of current HP.
-            maximum = normalized.get("max_health")
-            if "max_health" in source and maximum is not None and 0 < maximum <= self.LEGACY_MAX_HP:
-                self.global_unit_status["robot_max_hp"][index] = maximum
-            self.log("Referee", f"Set RobotStaticStatus: {normalized}")
-            return dict(self.robot_static_status)
+            readings = dict(self.robot_static_status)
+            for key, default in robot_readings.STATIC_DEFAULTS.items():
+                readings[key] = self._normalize_robot_status_uint(source.get(key, readings[key]), default)
+            updates = robot_readings.optional_integers(source, robot_readings.STATIC_LIMITS)
+            self._update_cooling_rate(source, updates)
+            robot_readings.apply_updates(readings, updates)
+            readings.update(robot_id=robot_id, robot_type=robot_id % 100)
+            self._save_static_readings_locked(robot_id, readings, source)
+            self.log("Referee", f"Set RobotStaticStatus: {readings}")
+            return dict(readings)
+
+    def _update_cooling_rate(self, source: dict, updates: dict) -> None:
+        if "heat_cooldown_rate" in source:
+            rate = source["heat_cooldown_rate"]
+            updates["heat_cooldown_rate"] = None if rate is None else self._check_status_float32(rate, "每秒冷却")
+
+    def _check_static_context_locked(self, source: dict) -> int:
+        robot_id = int(self.current_robot_id or 1)
+        current_round = self.game_status["current_round"]
+        if (
+            source.get("expected_round", current_round) != current_round
+            or source.get("expected_generation", self.life_form_generation) != self.life_form_generation
+            or source.get("robot_id", robot_id) != robot_id
+        ):
+            raise ValueError("局次或机器人已变化，请重新编辑静态状态")
+        expected_type = robot_id % 100
+        if "robot_type" in source and int(source["robot_type"]) != expected_type:
+            raise ValueError(f"机器人类型与当前编号不匹配：{robot_id} 的类型应为 {expected_type}")
+        return robot_id
+
+    def _save_static_readings_locked(self, robot_id: int, readings: dict, source: dict) -> None:
+        if readings.get("alive_state") == 2:
+            self.dead_fixture_robots.add(robot_id)
+        elif readings.get("alive_state") == 1 and robot_id in self.dead_fixture_robots:
+            self._reset_life_fixtures_locked(robot_id)
+        self.robot_static_status = readings
+        self.robot_static_by_id[robot_id] = readings
+        index = self.robot_ids.index(robot_id)
+        # 旧 UDP 只接收能表示的值。编辑上限不改当前血量。
+        self.global_unit_status["robot_level"][index] = readings["level"]
+        maximum = readings.get("max_health")
+        if "max_health" in source and maximum is not None and 0 < maximum <= self.LEGACY_MAX_HP:
+            self.global_unit_status["robot_max_hp"][index] = maximum
 
     def get_robot_static_status(self):
         with self.lock:
             self._sync_basic_robot_locked()
             return dict(self.robot_static_status)
 
-    def set_robot_dynamic_status(self, payload=None):
+    def set_robot_dynamic_status(self, payload=None) -> dict:
+        """先校验全部编辑项，锁内复核局次和编号再写入。失败抛出 ValueError。"""
         source = dict(payload or {})
-        # Missing keys preserve saved values. Only explicit nulls remove optional fields.
-        optional_uint = {"current_health": "当前血量", "current_buffer_energy": "当前缓冲能量（J）",
-                         "current_experience": "当前经验值",
-                         "experience_for_upgrade": "距下级仍需经验", "total_projectiles_fired": "累计已发弹量",
-                         "remaining_ammo": "剩余允许发弹量", "out_of_combat_countdown": "脱战倒计时（秒）"}
-        updates = {key: self._check_basic_uint(source[key], label)
-                   for key, label in optional_uint.items() if source.get(key) is not None}
-        if source.get("last_projectile_fire_rate") is not None:
-            updates["last_projectile_fire_rate"] = self._check_status_float32(
-                source["last_projectile_fire_rate"], "上一次弹丸射速")
-        self._check_basic_status_fields(source, ("reserved",), ("current_heat",))
-        if "current_heat" in source:
-            updates["current_heat"] = float(source["current_heat"])
-        optional_bool = {"is_out_of_combat": "脱战状态", "can_remote_heal": "远程回血许可",
-                         "can_remote_ammo": "远程补弹许可"}
-        for key, label in optional_bool.items():
-            value = source.get(key)
-            if value is not None:
-                if not isinstance(value, bool):
-                    raise ValueError(f"{label}必须是布尔值，或用 null 表示未填")
-                updates[key] = value
-
+        updates = robot_readings.dynamic_updates(source)
         with self.lock:
-            context = {"expected_round": self.game_status["current_round"],
-                       "expected_generation": self.life_form_generation, "robot_id": self.current_robot_id}
+            context = {
+                "expected_round": self.game_status["current_round"],
+                "expected_generation": self.life_form_generation,
+                "robot_id": self.current_robot_id,
+            }
             for key, expected in context.items():
                 if key in source and (type(source[key]) is not int or source[key] != expected):
                     raise ValueError("局次或机器人已变化，请重新编辑动态状态")
             self._sync_basic_robot_locked()
-            normalized = self.robot_dynamic_status
-            for key in (*optional_uint, "last_projectile_fire_rate", *optional_bool):
-                if key in source and source[key] is None:
-                    normalized.pop(key, None)
-            normalized.update(updates)
+            robot_readings.apply_updates(self.robot_dynamic_status, updates)
             index = self.robot_ids.index(self.current_robot_id)
-            for key, target in (("current_health", "robot_health"), ("current_heat", "robot_heat"),
-                                ("last_projectile_fire_rate", "robot_fire_rate")):
-                if key in updates:
-                    self.global_unit_status[target][index] = updates[key]
-            if "current_heat" in updates:
+            for key, column in robot_readings.DYNAMIC_COLUMNS.items():
+                if updates.get(key) is not None:
+                    self.global_unit_status[column][index] = updates[key]
+            if updates.get("current_heat") is not None:
                 self.global_unit_status["robot_heat_manual_hold"][index] = True
-            self.log("Referee", f"Set RobotDynamicStatus: {normalized}")
+            self.log("Referee", f"Set RobotDynamicStatus: {self.robot_dynamic_status}")
             return dict(self.robot_dynamic_status)
 
     def get_robot_dynamic_status(self):
@@ -1496,7 +1402,8 @@ class StateManager:
         maximum = 1 if name == "modular_42mm" else 2
         return cls._check_basic_uint(value, name, maximum)
 
-    def set_robot_module_status(self, payload=None):
+    def set_robot_module_status(self, payload=None) -> dict:
+        """模块表单整份替换，未填项保持未知。返回已保存副本。"""
         source = dict(payload or {})
         unknown = set(source) - set(self.MODULE_STATUS_FIELDS) - {"command", "expected_robot_id"}
         if unknown:
@@ -1507,9 +1414,10 @@ class StateManager:
             if value is not None:
                 normalized[key] = self.check_module_value(key, value)
         with self.lock:
-            if ("expected_robot_id" in source and
-                    self._check_basic_uint(source["expected_robot_id"], "expected_robot_id") != self.current_robot_id):
-                raise ValueError("当前机器人已切换，请确认模块表单后重新保存")
+            if "expected_robot_id" in source:
+                expected_id = self._check_basic_uint(source["expected_robot_id"], "expected_robot_id")
+                if expected_id != self.current_robot_id:
+                    raise ValueError("当前机器人已切换，请确认模块表单后重新保存")
             self.robot_module_by_id[int(self.current_robot_id)] = normalized
             self.robot_module_status = normalized
             self.log("Referee", f"Set RobotModuleStatus: {normalized}")

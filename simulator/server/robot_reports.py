@@ -2,6 +2,7 @@
 """模拟器机器人快照转 RM27 静态、动态与模块状态。"""
 
 from ..protocol import rm27_base_pb2 as pb
+from .robot_readings import DYNAMIC_FLAGS, DYNAMIC_INTEGERS, STATIC_DEFAULTS, STATIC_LIMITS
 
 
 def _copy_present_fields(report, source: dict, names) -> None:
@@ -9,20 +10,6 @@ def _copy_present_fields(report, source: dict, names) -> None:
     for name in names:
         if name in source:
             setattr(report, name, source[name])
-
-
-STATIC_DEFAULTS = {
-    "connection_state": 1,
-    "field_state": 0,
-    "alive_state": 1,
-    "performance_system_shooter": 1,
-    "performance_system_chassis": 1,
-    "level": 1,
-}
-STATIC_LIMITS = (
-    "max_health", "max_heat", "heat_cooldown_rate", "max_power",
-    "max_buffer_energy", "max_chassis_energy",
-)
 
 
 def static_status(source: dict, current_robot_id: int) -> pb.RobotStaticStatus:
@@ -33,16 +20,11 @@ def static_status(source: dict, current_robot_id: int) -> pb.RobotStaticStatus:
     report.robot_id = max(1, int(source.get("robot_id", current_robot_id or 1)))
     # P-003 沿用 RM26 静态类型约定，去掉蓝方的百位偏移。
     report.robot_type = int(source.get("robot_type", report.robot_id % 100))
-    _copy_present_fields(report, source, STATIC_LIMITS)
+    _copy_present_fields(report, source, (*STATIC_LIMITS, "heat_cooldown_rate"))
     return report
 
 
-DYNAMIC_READINGS = (
-    "current_health", "last_projectile_fire_rate", "current_buffer_energy",
-    "current_experience", "experience_for_upgrade", "total_projectiles_fired",
-    "remaining_ammo", "is_out_of_combat", "out_of_combat_countdown",
-    "can_remote_heal", "can_remote_ammo",
-)
+DYNAMIC_READINGS = (*DYNAMIC_INTEGERS, "last_projectile_fire_rate", *DYNAMIC_FLAGS)
 
 
 def dynamic_status(source: dict) -> pb.RobotDynamicStatus:
