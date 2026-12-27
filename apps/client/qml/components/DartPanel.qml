@@ -22,27 +22,14 @@ Frame {
     columnSpacing: 16
     rowSpacing: 12
 
-    GridLayout {
+    ReadingHeader {
       Layout.columnSpan: grid.columns >= 3 ? 1 : grid.columns
       Layout.preferredWidth: 120
-      Layout.fillWidth: true
-      columns: grid.columns >= 3 ? 1 : 2
-      columnSpacing: 12
-      rowSpacing: 4
-
-      Label {
-        text: "飞镖状态"
-        color: "#17243b"
-        font.pixelSize: 17
-        font.bold: true
-      }
-      Label {
-        objectName: "dartFreshness"
-        Accessible.id: objectName
-        text: root.reading.freshness ?? ""
-        color: root.reading.attention ? "#9a4a07" : "#526078"
-        font.pixelSize: 14
-      }
+      sideBySide: grid.columns < 3
+      title: "飞镖状态"
+      statusKey: "dartFreshness"
+      freshness: root.reading.freshness ?? ""
+      attention: root.reading.attention === true
     }
 
     ReadingValue {
@@ -59,6 +46,7 @@ Frame {
     }
 
     GridLayout {
+      // 时钟只能给出累计产生的次数，剩余量没有独立同步字段。
       Layout.columnSpan: grid.columns === 4 ? 1 : grid.columns
       Layout.preferredWidth: 236
       Layout.fillWidth: true

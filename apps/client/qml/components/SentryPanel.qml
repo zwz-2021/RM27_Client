@@ -22,24 +22,12 @@ Frame {
     columnSpacing: 16
     rowSpacing: 12
 
-    ColumnLayout {
-      Layout.fillWidth: true
+    ReadingHeader {
       Layout.preferredWidth: 120
-      spacing: 4
-
-      Label {
-        text: "哨兵姿态"
-        color: "#17243b"
-        font.pixelSize: 17
-        font.bold: true
-      }
-      Label {
-        objectName: "sentryFreshness"
-        Accessible.id: objectName
-        text: root.reading.freshness ?? ""
-        color: root.reading.attention ? "#9a4a07" : "#526078"
-        font.pixelSize: 14
-      }
+      title: "哨兵姿态"
+      statusKey: "sentryFreshness"
+      freshness: root.reading.freshness ?? ""
+      attention: root.reading.attention === true
     }
 
     ReadingValue {

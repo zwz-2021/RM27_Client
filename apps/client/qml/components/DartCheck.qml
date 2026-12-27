@@ -9,14 +9,35 @@ ColumnLayout {
   property int target: 0
   property string result: ""
 
-  function refresh() {
-    result = target ? viewModel.dartTargets[target - 1] + " · " + viewModel.checkDartTarget(target) : ""
+  // 0 表示还未选择。目标编号从 1 开始，界面下标从 0 开始。
+  function refresh()
+  {
+    if (target === 0) {
+      result = ""
+      return
+    }
+    const label = viewModel.dartTargets[target - 1]
+    result = label + " · " + viewModel.checkDartTarget(target)
+  }
+
+  function selectTarget(targetId)
+  {
+    target = targetId
+    refresh()
   }
 
   Connections {
     target: root.viewModel
-    function onDraftContextChanged() { root.target = 0; root.refresh() }
-    function onDartReadingChanged() { root.refresh() }
+
+    function onDraftContextChanged()
+    {
+      root.selectTarget(0)
+    }
+
+    function onDartReadingChanged()
+    {
+      root.refresh()
+    }
   }
 
   Label {
@@ -52,14 +73,12 @@ ColumnLayout {
       Button {
         required property int index
         required property string modelData
-        objectName: "dartPick" + (index + 1)
+        readonly property int targetId: index + 1
+        objectName: "dartPick" + targetId
         Accessible.id: objectName
         text: modelData
-        highlighted: root.target === index + 1
-        onClicked: {
-          root.target = index + 1
-          root.refresh()
-        }
+        highlighted: root.target === targetId
+        onClicked: root.selectTarget(targetId)
       }
     }
   }
