@@ -5,6 +5,7 @@
     <file alias="components/RadarOverlay.qml">qml/components/RadarOverlay.qml</file>
     <file alias="components/RadarLabels.js">qml/components/RadarLabels.js</file>
     <file alias="components/RadarDetailRow.qml">qml/components/RadarDetailRow.qml</file>
+    <file alias="components/FieldRoute.qml">qml/components/FieldRoute.qml</file>
     <file alias="components/RunePanel.qml">qml/components/RunePanel.qml</file>
     <file alias="components/PerformancePanel.qml">qml/components/PerformancePanel.qml</file>
     <file alias="components/TechCorePanel.qml">qml/components/TechCorePanel.qml</file>
