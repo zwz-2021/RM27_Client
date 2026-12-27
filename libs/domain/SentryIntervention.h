@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Ammunition.h"
 #include "RemoteHeal.h"
 #include <array>
 #include <cstdint>
@@ -26,17 +27,37 @@ struct SentryIntervention {
     std::optional<std::uint32_t> balance;
     RemoteHeal heal;
 
-    struct HealTotals {
+    struct Totals {
         std::uint32_t base;
         std::uint32_t automatic;
         std::uint32_t semiAutomatic;
     };
 
-    std::optional<HealTotals> healTotals() const
+    static constexpr Totals totals(std::uint32_t base)
+    {
+        return {base, base + automaticFee, base + semiAutomaticFee};
+    }
+
+    std::optional<Totals> healTotals() const
     {
         const auto cost = heal.price();
         if (!cost) return std::nullopt;
-        return HealTotals{*cost, *cost + automaticFee, *cost + semiAutomaticFee};
+        return totals(*cost);
+    }
+
+    // §2.2.31 carries no round count. Quote one minimum 17 mm unit only.
+    struct AmmoQuote {
+        std::uint32_t rounds;
+        Totals cost;
+    };
+
+    static std::optional<AmmoQuote> minimumAmmo(std::uint32_t command)
+    {
+        if (command == 3) return AmmoQuote{RemoteAmmo::smallRounds, totals(RemoteAmmo::price)};
+        if (command != 1) return std::nullopt;
+        const auto rule = ordinaryAmmo(17);
+        if (!rule) return std::nullopt;
+        return AmmoQuote{rule->unit, totals(rule->unitPrice)};
     }
 
     constexpr std::optional<unsigned> shortfall(std::uint32_t amount) const

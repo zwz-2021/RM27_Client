@@ -159,7 +159,10 @@ ScrollView {
           Layout.minimumWidth: 0
           wrapMode: Text.Wrap
           color: "#526078"
-          text: command.currentIndex < 0 ? "" : command.currentValue === 4
+          text: command.currentIndex < 0 ? ""
+                : command.currentValue === 1 || command.currentValue === 3
+                ? (root.viewModel.sentryAmmoTotals[command.currentValue] ?? "")
+                : command.currentValue === 4
                 ? root.viewModel.sentryHealTotal + " 实际方式和哨兵许可未知，不发送指令。"
                 : command.model[command.currentIndex].detail
                 + " 实际方式未知，仅比较附加费，不发送指令。"

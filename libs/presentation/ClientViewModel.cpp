@@ -1129,18 +1129,43 @@ QVariantList ClientViewModel::sentryCommands() const
     return commands;
 }
 
-static QString sentryHealQuote(const domain::SentryIntervention &policy)
+static QString sentryCostText(const domain::SentryIntervention &policy,
+                              const domain::SentryIntervention::Totals &cost)
 {
-    const auto totals = policy.healTotals();
-    if (!totals) return QStringLiteral("缺少有效比赛剩余时间，远程回血基本费用与合计未知。");
     const auto comparison = [&](std::uint32_t amount) {
         const auto difference = policy.shortfall(amount);
         if (!difference) return QStringLiteral("余额未知");
         return *difference ? QStringLiteral("还差 %1").arg(*difference) : QStringLiteral("余额足够");
     };
-    return QStringLiteral("远程回血基本费用 %1 金币。自动合计 %2（%3），半自动合计 %4（%5）。")
-        .arg(totals->base).arg(totals->automatic).arg(comparison(totals->automatic))
-        .arg(totals->semiAutomatic).arg(comparison(totals->semiAutomatic));
+    return QStringLiteral("基本费用 %1 金币。自动合计 %2（%3），半自动合计 %4（%5）。")
+        .arg(cost.base).arg(cost.automatic).arg(comparison(cost.automatic))
+        .arg(cost.semiAutomatic).arg(comparison(cost.semiAutomatic));
+}
+
+static QString sentryHealQuote(const domain::SentryIntervention &policy)
+{
+    const auto totals = policy.healTotals();
+    if (!totals) return QStringLiteral("缺少有效比赛剩余时间，远程回血基本费用与合计未知。");
+    return QStringLiteral("远程回血") + sentryCostText(policy, *totals);
+}
+
+QVariantMap ClientViewModel::sentryAmmoTotals() const
+{
+    const auto policy = session_.sentryIntervention();
+    if (!policy) return {};
+    QVariantMap result;
+    for (const auto command : {1u, 3u}) {
+        const auto quote = policy->minimumAmmo(command);
+        if (!quote) continue;
+        auto text = QStringLiteral("仅按 17 mm 最小一档 %1 发估算，").arg(quote->rounds)
+            + sentryCostText(*policy, quote->cost);
+        if (command == 3)
+            text += QStringLiteral("须脱战，成功后 %1 秒生效。").arg(domain::RemoteAmmo::delaySeconds);
+        else
+            text += QStringLiteral("须激活可兑换的增益点。");
+        result.insert(QString::number(command), text + QStringLiteral("实际发数、方式与资格未知，不发送指令。"));
+    }
+    return result;
 }
 
 void ClientViewModel::refreshSentryReading()
