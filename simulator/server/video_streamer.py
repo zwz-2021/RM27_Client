@@ -1,42 +1,18 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 # SPDX-License-Identifier: MIT
-"""
-视频推流模拟器 (HEVC版)
+# Copyright (c) 2026 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
+"""主图传开发源。FFmpeg 输出 HEVC，按官方 8 字节分片头发送到客户端。"""
 
-@file video_streamer.py
-@brief 模拟图传视频推流，将本地视频通过UDP发送给客户端
-@author Fudan EGA Team
-@date 2026-02-01
-@copyright Copyright (c) 2026 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
-
-功能说明:
-    - 使用 FFmpeg 将视频转码为 HEVC 格式
-    - 通过 UDP 3334 端口发送，遵循官方协议
-    - 支持手动开始/停止推流 (不再自动启动)
-    - 支持自定义视频源和上传视频
-
-官方协议规范:
-    UDP 端口: 3334
-    编码格式: HEVC (H.265)
-    包头格式 (8 字节):
-        帧编号（2 字节，递增）
-        分片序号（2 字节）
-        当前帧总字节数（4 字节）
-"""
-
+import os
 import socket
+import subprocess
 import threading
 import time
-import os
-import json
-import subprocess
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor, wait
-from pathlib import Path
 
 from .hevc_annexb import HevcAnnexBFrameExtractor
 from .video_datagrams import send_video_frame
+from .video_source import VideoSource
 
 
 def hevc_stream_command(filename):
@@ -67,34 +43,13 @@ def hevc_stream_command(filename):
     ]
 
 
-class VideoStreamer:
-    """
-    HEVC 视频流推流器
-
-    使用 FFmpeg 将视频转码为 HEVC 格式，通过 UDP 发送给客户端。
-    遵循官方协议：8字节包头 + HEVC 数据
-    """
+class VideoStreamer(VideoSource):
+    """向目标 IPv4 地址和 UDP 端口发送主图传，创建后等待网页显式开始。"""
 
     def __init__(self, target_ip="127.0.0.1", port=3334, video_dir=None):
-        """
-        初始化推流器
-        :param target_ip: 目标 IP 地址 (客户端)
-        :param port: 目标端口 (官方协议: 3334)
-        :param video_dir: 视频文件目录
-        """
+        super().__init__("VideoStreamer", video_dir, report_directory=True)
         self.target_ip = target_ip
         self.port = port
-        self.script_dir = Path(__file__).resolve().parent
-        self.project_root = self.script_dir.parent
-        self.video_dir = self._resolve_path(video_dir or "resources/videos")
-
-        # 模拟器内部配置；相对视频目录以 simulator/ 为基准。
-        self.config_path = self.script_dir / "config.json"
-        self.video_resource_path = self._resolve_path("resources/videos")
-        self._load_config()
-
-        # 状态控制
-        self.current_video = ""  # 当前视频源 (空表示未设置)
         self.is_streaming = False  # 是否正在推流
         self.running = False  # 后台线程运行标志
         self._worker = None
@@ -113,49 +68,6 @@ class VideoStreamer:
         # 帧计数器
         self.frame_id = 0
         self.frame_extractor = HevcAnnexBFrameExtractor()
-
-        # 日志回调
-        self.log_callback = None
-
-    def _load_config(self):
-        """加载配置文件"""
-        try:
-            if self.config_path.exists():
-                with open(self.config_path, 'r', encoding='utf-8') as f:
-                    config = json.load(f)
-                    if "video_resource_path" in config:
-                        self.video_resource_path = self._resolve_path(config["video_resource_path"])
-                        print(f"[VideoStreamer] 已加载视频资源路径: {self.video_resource_path}")
-        except Exception as e:
-            print(f"[VideoStreamer] 加载配置文件失败: {e}")
-
-    def _resolve_path(self, input_path, base_dir=None):
-        """将输入路径标准化为可跨平台运行的绝对路径。"""
-        if not input_path:
-            return ""
-
-        path = Path(str(input_path)).expanduser()
-        if path.is_absolute():
-            return str(path)
-
-        candidates = []
-        if base_dir:
-            candidates.append(Path(base_dir) / path)
-        candidates.append(self.project_root / path)
-        candidates.append(self.script_dir / path)
-
-        for candidate in candidates:
-            if candidate.exists():
-                return str(candidate.resolve())
-
-        # 文件不存在时，优先返回项目根目录下的目标路径，避免依赖当前工作目录
-        return str((self.project_root / path).resolve())
-
-    def _log(self, message):
-        """输出日志"""
-        print(f"[VideoStreamer] {message}")
-        if self.log_callback:
-            self.log_callback("VideoStreamer", message, "video")
 
     def start(self):
         """
@@ -218,44 +130,6 @@ class VideoStreamer:
                 return
             self.paused = False
         self._log("推流已恢复")
-
-    def set_video_file(self, filename):
-        """
-        设置视频源
-        :param filename: 视频文件名或完整路径
-        :return: 成功返回 True
-        """
-        # 尝试多个路径
-        input_name = (filename or "").strip()
-        paths_to_check = [
-            self._resolve_path(input_name, base_dir=self.video_resource_path),
-            self._resolve_path(input_name, base_dir=self.video_dir),
-            self._resolve_path(input_name)  # 直接作为完整路径
-        ]
-
-        for path in paths_to_check:
-            if os.path.exists(path):
-                self.current_video = path
-                self._log(f"视频源已设置: {path}")
-                return True
-
-        self._log(f"未找到视频文件: {filename}")
-        return False
-
-    def get_available_videos(self):
-        """获取可用视频列表"""
-        videos = []
-        dirs = {
-            self._resolve_path("resources/videos"),
-            self.video_dir,
-            self.video_resource_path
-        }
-        for d in dirs:
-            if d and os.path.isdir(d):
-                for f in os.listdir(d):
-                    if f.endswith(('.mp4', '.avi', '.mov', '.mkv', '.hevc', '.h265')):
-                        videos.append(f)
-        return list(set(videos))
 
     def get_status(self):
         """获取当前状态"""

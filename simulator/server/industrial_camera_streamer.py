@@ -1,52 +1,19 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 # SPDX-License-Identifier: MIT
-"""
-工业相机推流模拟器 (H.264 over MQTT 版)
+# Copyright (c) 2026 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
+"""工业相机调试工具。旧 H.264 分片样例不定义 RM27 的队内载荷。"""
 
-@file industrial_camera_streamer.py
-@brief 模拟英雄机器人工业相机，将本地视频转码为 H.264 Annex-B 分片，
-        通过 MQTT CustomByteBlock topic 发送给客户端的 HeroVideoWidget。
-@author Fudan EGA Team
-@date 2026-07-07
-@copyright Copyright (c) 2026 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
-
-功能说明:
-    - 使用 FFmpeg 将视频转码为 H.264 Annex-B 格式
-    - 切成 ~300B 分片，末尾追加 1 字节 packetId (0..255 回绕)
-    - 封装成 CustomByteBlock protobuf，发到 MQTT topic "CustomByteBlock"
-    - 支持手动开始/停止推流 (与图传控制独立)
-    - 复用 resources/videos 目录的视频文件
-
-客户端协议 (与 NetworkManager/VideoReceiver::feedH264Frame 对齐):
-    每个 CustomByteBlock.data = [H264 分片字节] + [1 字节 packetId]
-    - 末字节 packetId 用于丢包检测 (feedH264Frame: data.back())
-    - 前面所有字节为 H264 Annex-B 码流片段 (任意大小均可，H264Decoder 内部累积重组)
-    - 无需 303B wrapper (客户端仅在 data.size()==303 且带 0x0a 0xac 0x02 前缀时才剥头，
-      其它大小原样处理)
-    - H264 码流须含 SPS/PPS/IDR (h264_mp4toannexb 保证)，解码器 reset 后等到 IDR 才出图
-"""
-
+import os
+import subprocess
 import threading
 import time
-import os
-import json
-import subprocess
-from pathlib import Path
+
+from .video_source import VideoSource
 
 
-class IndustrialCameraStreamer:
-    """
-    H.264 over MQTT 工业相机推流器
+class IndustrialCameraStreamer(VideoSource):
+    """旧面板用 MQTT 传送独立视频样例，不占主图传 UDP 端口。"""
 
-    使用 FFmpeg 将视频转码为 H.264 Annex-B，切成固定大小分片，
-    每片追加 packetId 字节后封装成 CustomByteBlock 发到 MQTT。
-    镜像 VideoStreamer 的状态机/线程/FFmpeg 结构，但走 MQTT 而非 UDP。
-    """
-
-    # 每个分片的 H264 字节数 (不含末尾 packetId 字节)。
-    # 工业相机链路走 CustomByteBlock topic，但业务语义上仍保持“视频上传 -> 协议分片发送”。
-    # 默认按协议习惯使用 300B 分片；如需临时调试可通过构造参数覆盖。
+    # 分片大小不含末尾的 1 字节序号。
     FRAGMENT_SIZE = 300
 
     # H.264 编码器候选 (按优先级)。客户端 H264Decoder 严格要求真 IDR (NAL type 5)，
@@ -65,28 +32,12 @@ class IndustrialCameraStreamer:
         ]),
     ]
 
-    def __init__(self, mqtt_publisher, video_dir=None, fragment_size=None,
-                 log_callback=None):
-        """
-        :param mqtt_publisher: MQTTPublisher 实例 (提供 publish_custom_byte_block)
-        :param video_dir: 视频文件目录 (默认 resources/videos)
-        :param fragment_size: 分片大小 (默认 FRAGMENT_SIZE)
-        :param log_callback: 可选日志回调 (source, message, category)
-        """
+    def __init__(self, mqtt_publisher, video_dir=None, fragment_size=None, log_callback=None):
+        """fragment_size 以字节计。日志回调接收来源、内容和类别。"""
+        super().__init__("IndustrialCameraStreamer", video_dir, log_callback)
         self.mqtt_publisher = mqtt_publisher
         self.fragment_size = self._normalize_fragment_size(fragment_size)
 
-        self.script_dir = Path(__file__).resolve().parent
-        self.project_root = self.script_dir.parent
-        self.video_dir = self._resolve_path(video_dir or "resources/videos")
-
-        # 模拟器内部配置；相对视频目录以 simulator/ 为基准。
-        self.config_path = self.script_dir / "config.json"
-        self.video_resource_path = self._resolve_path("resources/videos")
-        self._load_config()
-
-        # 状态控制 (与 VideoStreamer 保持一致)
-        self.current_video = ""      # 当前视频源 (空表示未设置)
         self.is_streaming = False    # 是否正在推流
         self.running = False         # 后台线程运行标志
         self._worker = None
@@ -103,47 +54,6 @@ class IndustrialCameraStreamer:
 
         # 选定的编码器 (首次推流时探测确定)
         self._chosen_encoder = None  # (encoder_name, extra_args)
-
-        # 日志回调
-        self.log_callback = log_callback
-
-    def _load_config(self):
-        """加载配置文件中的 video_resource_path"""
-        try:
-            if self.config_path.exists():
-                with open(self.config_path, 'r', encoding='utf-8') as f:
-                    config = json.load(f)
-                    if "video_resource_path" in config:
-                        self.video_resource_path = self._resolve_path(config["video_resource_path"])
-        except Exception as e:
-            print(f"[IndustrialCameraStreamer] 加载配置文件失败: {e}")
-
-    def _resolve_path(self, input_path, base_dir=None):
-        """将输入路径标准化为可跨平台运行的绝对路径 (与 VideoStreamer 一致)。"""
-        if not input_path:
-            return ""
-
-        path = Path(str(input_path)).expanduser()
-        if path.is_absolute():
-            return str(path)
-
-        candidates = []
-        if base_dir:
-            candidates.append(Path(base_dir) / path)
-        candidates.append(self.project_root / path)
-        candidates.append(self.script_dir / path)
-
-        for candidate in candidates:
-            if candidate.exists():
-                return str(candidate.resolve())
-
-        return str((self.project_root / path).resolve())
-
-    def _log(self, message):
-        """输出日志"""
-        print(f"[IndustrialCameraStreamer] {message}")
-        if self.log_callback:
-            self.log_callback("IndustrialCameraStreamer", message, "video")
 
     @classmethod
     def _normalize_fragment_size(cls, fragment_size):
@@ -211,43 +121,6 @@ class IndustrialCameraStreamer:
         """恢复推流"""
         self.paused = False
         self._log("推流已恢复")
-
-    def set_video_file(self, filename):
-        """
-        设置视频源
-        :param filename: 视频文件名或完整路径
-        :return: 成功返回 True
-        """
-        input_name = (filename or "").strip()
-        paths_to_check = [
-            self._resolve_path(input_name, base_dir=self.video_resource_path),
-            self._resolve_path(input_name, base_dir=self.video_dir),
-            self._resolve_path(input_name)  # 直接作为完整路径
-        ]
-
-        for path in paths_to_check:
-            if os.path.exists(path):
-                self.current_video = path
-                self._log(f"视频源已设置: {path}")
-                return True
-
-        self._log(f"未找到视频文件: {filename}")
-        return False
-
-    def get_available_videos(self):
-        """获取可用视频列表 (与 VideoStreamer 扫描相同目录)"""
-        videos = []
-        dirs = {
-            self._resolve_path("resources/videos"),
-            self.video_dir,
-            self.video_resource_path
-        }
-        for d in dirs:
-            if d and os.path.isdir(d):
-                for f in os.listdir(d):
-                    if f.endswith(('.mp4', '.avi', '.mov', '.mkv', '.hevc', '.h265')):
-                        videos.append(f)
-        return list(set(videos))
 
     def get_status(self):
         """获取当前状态。frame_id 用 packet_id (0..255) 供 UI 显示递增计数。"""
