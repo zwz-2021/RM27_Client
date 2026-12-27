@@ -1,4 +1,4 @@
-"""Step-1 offline contract and Python/C++ interoperability checks; no broker."""
+"""按通信原件核对 Python 与 C++ 编解码，使用临时文件，不连接 MQTT。"""
 from __future__ import annotations
 
 import argparse
@@ -15,8 +15,7 @@ sys.path.insert(0, str(ROOT))
 from simulator.protocol import rm27_base_pb2 as pb
 from fire_rate_wire import check_fire_rate_wire
 
-# Independently transcribed from fixed local PDF chapter 2, not read from .proto.
-# A shared wrong schema must not make interoperability look correct.
+# 字段表独立抄自通信原件第 2 章，避免两端使用同一份错误定义却互相通过。
 CONTRACT = {
     "GameStatus": [
         ("current_round", 1, "uint32"), ("total_rounds", 2, "uint32"),
@@ -369,197 +368,243 @@ def check_rune_status_sync(exe, fixtures):
           f"{len(malformed)} rejected packets and C++ -> Python fixture.")
 
 
+_FIELD_TYPES = {"uint32": 13, "uint64": 4, "int32": 5, "float": 2, "bool": 8}
+_REPEATED_VALUES = {
+    "robot_health": list(range(321, 329)),
+    "robot_bullets": [-1, 0, 44, 77],
+    "mechanism_id": [4294967295, 4, 5, 4],
+    "mechanism_time_sec": [-2147483648, 0, 33, 2147483647],
+}
+_SCALAR_VALUES = {
+    "uint32": 4294967295,
+    "uint64": 18446744073709551615,
+    "int32": -2147483648,
+    "float": 12.5,
+    "bool": False,
+}
+
+
+def _check_encoded_sample(executable, topic, path, message, expected, description):
+    """每个样本单独写入，调用实际 C++ 解码入口比对返回值。"""
+    path.write_bytes(message.SerializeToString())
+    require(inspect(executable, topic, path) == expected, f"{topic}: {description}")
+
+
+def _full_message(topic, contract):
+    message = getattr(pb, topic)()
+    fields = message.DESCRIPTOR.fields_by_name
+    require(set(fields) == {item[0] for item in contract}, f"{topic}: field names")
+    expected = {}
+    for name, number, datatype in contract:
+        field = fields[name]
+        repeated = datatype.startswith("repeated ")
+        require(
+            field.number == number and field.type == _FIELD_TYPES[datatype.split()[-1]],
+            f"{topic}.{name}: field number/type",
+        )
+        require(
+            field.is_repeated == repeated and field.has_presence != repeated,
+            f"{topic}.{name}: optional/repeated presence",
+        )
+        if repeated:
+            value = _REPEATED_VALUES[name]
+            getattr(message, name).extend(value)
+        else:
+            value = _SCALAR_VALUES[datatype]
+            setattr(message, name, value)
+        expected[name] = str(value) if datatype == "uint64" else value
+    return message, expected
+
+
+def _check_python_samples(executable, directory):
+    for topic, contract in CONTRACT.items():
+        path = directory / f"python-{topic}.bin"
+        message, expected = _full_message(topic, contract)
+        _check_encoded_sample(executable, topic, path, message, expected, "Python -> C++ all fields")
+
+        message.Clear()
+        empty = {name: [] for name, _, datatype in contract if datatype.startswith("repeated ")}
+        _check_encoded_sample(executable, topic, path, message, empty, "missing remains missing")
+
+        # 可选零值必须在 JSON 中可见，uint64 一律保留十进制文本。
+        zeroes = dict(empty)
+        for name, _, datatype in contract:
+            if datatype.startswith("repeated "):
+                continue
+            zero = False if datatype == "bool" else 0
+            setattr(message, name, zero)
+            zeroes[name] = "0" if datatype == "uint64" else zero
+        _check_encoded_sample(executable, topic, path, message, zeroes, "explicit zero presence")
+
+
+def _check_event_payloads(executable, path):
+    # §2.2.7 的事件必须有可用编号。
+    fields = pb.Event.DESCRIPTOR.fields
+    require([(f.name, f.number, f.type, f.is_repeated, f.has_presence) for f in fields] == [
+        ("event_id", 1, 5, False, True), ("param", 2, 9, False, True)], "Event: optional int32 and string")
+    for event_id, parameters in ((2, ("11", "111")), (3, ("10,9.6", "7,8.25", "5,+96E-1")), (4, "12"), (5, "1234"),
+                                 (6, "1234"), (7, "12"), (8, "12")):
+        for param in parameters:
+            event = pb.Event(event_id=event_id, param=param)
+            path.write_bytes(event.SerializeToString())
+            require(inspect(executable, "Event", path) == {"event_id": event_id, "param": param},
+                    "Event: Python -> C++ preserves both fields")
+
+
+def _check_notices(executable, path):
+    # §2.2.7 explicitly defines event 13 as a no-argument notification.
+    for wire, expected in (("080d", {"event_id": 13}), ("080d1200", {"event_id": 13, "param": ""})):
+        path.write_bytes(bytes.fromhex(wire))
+        require(inspect(executable, "Event", path) == expected, "Base armor preserves optional presence")
+    for wire in ("080d120131", "080d120120", "080d120100", "080d1000", "080d12001000", "080d10001200", "080d1201"):
+        path.write_bytes(bytes.fromhex(wire))
+        rejected = subprocess.run([str(executable), "--decode", "Event", str(path)], capture_output=True)
+        require(rejected.returncode != 0, "Reject malformed base armor notification")
+
+    # §2.2.7 defines no argument semantics for event 14; this slice accepts omitted/empty.
+    for wire, expected in (("080e", {"event_id": 14}), ("080e1200", {"event_id": 14, "param": ""})):
+        path.write_bytes(bytes.fromhex(wire))
+        require(inspect(executable, "Event", path) == expected, "Buffer entry preserves optional presence")
+    for wire in ("080e120131", "080e120120", "080e120100", "080e1000", "080e12001000", "080e10001200", "080e1201",
+                 "0a00080e", "080e0a00", "0d00000000080e1200", "080e1200090000000000000000",
+                 "088e80808010", "088e80808010080e", "080e088e80808010", "08ffffffffffffffffff02080e"):
+        path.write_bytes(bytes.fromhex(wire))
+        rejected = subprocess.run([str(executable), "--decode", "Event", str(path)], capture_output=True)
+        require(rejected.returncode == 1, f"Malformed buffer-entry notification was accepted: {wire}")
+
+
+def _check_assembly_events(executable, path):
+    # §2.2.7: Event 15 has a string parameter, including an explicit ASCII '0' for success.
+    for code in range(9):
+        path.write_bytes(bytes.fromhex("08 0f 12 01") + bytes([0x30 + code]))
+        require(inspect(executable, "Event", path) == {"event_id": 15, "param": str(code)},
+                f"Assembly result {code} preserves the wire string")
+    # A valid ID or parameter cannot hide a second occurrence of the wrong type.
+    path.write_bytes(bytes.fromhex("080f1201301801"))
+    require(inspect(executable, "Event", path) == {"event_id": 15, "param": "0"},
+            "Genuine extension rejected in assembly result")
+    for wire in ("080f", "080f1200", "080f120139", "080f12022d31", "080f12023030", "080f1000", "080f1201",
+                 "0a00080f120130", "080f1201300a00", "080f1000120130", "080f1201301000",
+                 "088f80808010120138", "088f80808010080f120138", "080f120138088f80808010"):
+        path.write_bytes(bytes.fromhex(wire))
+        rejected = subprocess.run([str(executable), "--decode", "Event", str(path)], capture_output=True)
+        require(rejected.returncode == 1, f"Malformed assembly result was accepted: {wire}")
+    # Event 16 has fixed wire examples independent of either generated codec.
+    for wire, expected in (("0810", {"event_id": 16}), ("08101200", {"event_id": 16, "param": ""})):
+        payload = bytes.fromhex(wire)
+        event = pb.Event.FromString(payload)
+        require(event.event_id == 16 and event.HasField("param") == ("param" in expected),
+                "Installation notification: Python preserves optional presence")
+        require(event.SerializeToString() == payload, "Installation notification: Python preserves bytes")
+        path.write_bytes(payload)
+        require(inspect(executable, "Event", path) == expected, "Installation notification: C++ preserves fields")
+    for wire in ("0810120131", "0810120120", "0810120100", "08101000", "081012001000", "081010001200", "08101201"):
+        path.write_bytes(bytes.fromhex(wire))
+        rejected = subprocess.run([str(executable), "--decode", "Event", str(path)], capture_output=True)
+        require(rejected.returncode == 1, f"Malformed installation notification was accepted: {wire}")
+
+
+def _check_cpp_samples(directory):
+    cpp_expected = {
+        "Event": {"event_id": 6, "param": "1"},
+        "GameStatus": {"current_stage": 4, "stage_countdown_sec": -1, "is_paused": False,
+                       "game_result": 255, "end_reason": 255},
+        "GlobalUnitStatus": {"robot_health": list(range(321, 329)),
+                             "robot_bullets": [-1, 333, 334, 337],
+                             "outpost_R_health": 123, "outpost_B_health": 456,
+                             "total_CP_ally": 12, "total_CP_enemy": 34},
+        "GlobalLogisticsStatus": {"remaining_economy": 0, "total_economy_obtained": 18446744073709551615},
+        "RobotStaticStatus": {"robot_id": 103, "robot_type": 3, "max_health": 600, "max_heat": 240, "heat_cooldown_rate": 12.5},
+        "RobotDynamicStatus": {"current_health": 321, "current_heat": 12.5,
+                               "last_projectile_fire_rate": 13.375,
+                               "remaining_ammo": 4294967295, "reserved": 0},
+        "RobotInjuryStat": {"total_damage": 4294967295, "penalty_damage": 23, "killer_id": 0},
+        "GlobalSpecialMechanism": {"mechanism_id": [1, 3, 6], "mechanism_time_sec": [30, -17, 0]},
+        "RobotRespawnStatus": {"is_pending_respawn": True, "total_respawn_progress": 10,
+                               "current_respawn_progress": 3, "can_free_respawn": False,
+                               "gold_cost_for_respawn": 42, "can_pay_for_respawn": True},
+    }
+    for topic, expected in cpp_expected.items():
+        message = getattr(pb, topic)()
+        message.ParseFromString((directory / f"{topic}.bin").read_bytes())
+        actual = {field.name: list(value) if field.is_repeated else value
+                  for field, value in message.ListFields()}
+        require(actual == expected, f"{topic}: C++ -> Python fixtures")
+
+
+def _check_published_roles(executable, path, roles):
+    # 取模拟器实际编码结果，避免两端都用手写样本而遗漏真实的类型映射。
+    from simulator.server.state_manager import StateManager
+    from simulator.server.mqtt_publisher import MQTTPublisher
+    with contextlib.redirect_stdout(io.StringIO()):
+        simulator = StateManager()
+        publisher = MQTTPublisher(simulator)
+        captured = {}
+        publisher._publish = lambda topic, payload, qos=1: captured.update({topic: payload})
+        for robot_id in (1, 3, 4, 5, 6, 7, 101, 103, 104, 105, 106, 107):
+            simulator.select_robot(robot_id)
+            publisher.current_robot_id = robot_id
+            publisher.publish_robot_static_status()
+            path.write_bytes(captured["RobotStaticStatus"])
+            decoded = inspect(executable, "RobotStaticStatus", path, with_role=True)
+            require(decoded["robot_id"] == robot_id and decoded["robot_type"] == robot_id % 100
+                    and decoded["role"] == roles[robot_id % 100],
+                    f"simulator -> C++ static role for robot {robot_id}")
+
+
+def _check_roles(executable, directory):
+    # P-003 的类型约定独立于 RobotStatus.type，已知编号的阵营与角色优先。
+    roles = {1: "重装", 2: "保留", 3: "步兵", 4: "步兵", 5: "步兵",
+             6: "空中", 7: "哨兵", 8: "飞镖", 9: "雷达"}
+    path = directory / "static-role.bin"
+    for type_number, name in roles.items():
+        message = pb.RobotStaticStatus(robot_type=type_number)
+        path.write_bytes(message.SerializeToString())
+        decoded = inspect(executable, "RobotStaticStatus", path, with_role=True)
+        require(decoded == {"robot_type": type_number, "role": name}, "type fallback cannot invent identity")
+        for offset in (0, 100):
+            message.robot_id = offset + type_number
+            message.robot_type = 900
+            path.write_bytes(message.SerializeToString())
+            decoded = inspect(executable, "RobotStaticStatus", path, with_role=True)
+            require(decoded["robot_id"] == offset + type_number and decoded["role"] == name
+                    and decoded["robot_type"] == 900, "known red/blue ID wins without rewriting raw type")
+    for value in (0, 10, 11, 900, 4294967295):
+        message = pb.RobotStaticStatus(robot_type=value)
+        path.write_bytes(message.SerializeToString())
+        require(inspect(executable, "RobotStaticStatus", path, with_role=True)
+                == {"robot_type": value, "role": "未知"}, "unknown static type remains raw and unknown")
+    path.write_bytes(pb.RobotStaticStatus().SerializeToString())
+    require(inspect(executable, "RobotStaticStatus", path, with_role=True) == {"role": "未知"},
+            "missing ID/type remains missing")
+    path.write_bytes(pb.RobotStaticStatus(robot_id=999, robot_type=6).SerializeToString())
+    require(inspect(executable, "RobotStaticStatus", path, with_role=True)["role"] == "空中",
+            "unknown ID uses type fallback")
+    _check_published_roles(executable, path, roles)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client-check", type=Path, required=True)
     args = parser.parse_args()
     executable = args.client_check.resolve(strict=True)
-    types = {"uint32": 13, "uint64": 4, "int32": 5, "float": 2, "bool": 8}
-    repeated_samples = {
-        "robot_health": list(range(321, 329)),
-        "robot_bullets": [-1, 0, 44, 77],
-        "mechanism_id": [4294967295, 4, 5, 4],
-        "mechanism_time_sec": [-2147483648, 0, 33, 2147483647],
-    }
     with tempfile.TemporaryDirectory(prefix="rm27-basic-data-") as temp:
         directory = Path(temp)
         check_max_health(executable, directory / "static-health.bin")
         check_heat(executable, directory / "heat.bin")
         check_power_and_energy_limits(executable, directory / "power-and-energy.bin")
         check_dynamic_samples(executable, directory / "dynamic.bin")
-        for topic, contract in CONTRACT.items():
-            message = getattr(pb, topic)()
-            fields = message.DESCRIPTOR.fields_by_name
-            require(set(fields) == {item[0] for item in contract}, f"{topic}: field names")
-            expected = {}
-            for name, number, datatype in contract:
-                field = fields[name]
-                repeated = datatype.startswith("repeated ")
-                require(field.number == number and field.type == types[datatype.split()[-1]],
-                        f"{topic}.{name}: field number/type")
-                require(field.is_repeated == repeated and field.has_presence != repeated,
-                        f"{topic}.{name}: optional/repeated presence")
-                if repeated:
-                    value = repeated_samples[name]
-                    getattr(message, name).extend(value)
-                else:
-                    value = {"uint32": 4294967295, "uint64": 18446744073709551615,
-                             "int32": -2147483648, "float": 12.5, "bool": False}[datatype]
-                    setattr(message, name, value)
-                expected[name] = str(value) if datatype == "uint64" else value
-            path = directory / f"python-{topic}.bin"
-            path.write_bytes(message.SerializeToString())
-            require(inspect(executable, topic, path) == expected, f"{topic}: Python -> C++ all fields")
-            message.Clear()
-            path.write_bytes(message.SerializeToString())
-            empty_expected = {name: [] for name, _, datatype in contract if datatype.startswith("repeated ")}
-            require(inspect(executable, topic, path) == empty_expected, f"{topic}: missing remains missing")
-            # Explicit 0/false must survive for every optional field.
-            for name, _, datatype in contract:
-                if datatype.startswith("repeated "):
-                    continue
-                setattr(message, name, False if datatype == "bool" else 0)
-                empty_expected[name] = "0" if datatype == "uint64" else (False if datatype == "bool" else 0)
-            path.write_bytes(message.SerializeToString())
-            require(inspect(executable, topic, path) == empty_expected, f"{topic}: explicit zero presence")
+        _check_python_samples(executable, directory)
 
         subprocess.run([str(executable), "--emit-fixtures", str(directory)], check=True)
         check_rune_status_sync(executable, directory)
-        # §2.2.7: unlike a partial periodic sample, an event needs an ID to be usable.
-        fields = pb.Event.DESCRIPTOR.fields
-        require([(f.name, f.number, f.type, f.is_repeated, f.has_presence) for f in fields] == [
-            ("event_id", 1, 5, False, True), ("param", 2, 9, False, True)], "Event: optional int32 and string")
         path = directory / "python-Event.bin"
-        for event_id, parameters in ((2, ("11", "111")), (3, ("10,9.6", "7,8.25", "5,+96E-1")), (4, "12"), (5, "1234"),
-                                     (6, "1234"), (7, "12"), (8, "12")):
-            for param in parameters:
-                event = pb.Event(event_id=event_id, param=param)
-                path.write_bytes(event.SerializeToString())
-                require(inspect(executable, "Event", path) == {"event_id": event_id, "param": param},
-                        "Event: Python -> C++ preserves both fields")
-
-        # §2.2.7 explicitly defines event 13 as a no-argument notification.
-        for wire, expected in (("080d", {"event_id": 13}), ("080d1200", {"event_id": 13, "param": ""})):
-            path.write_bytes(bytes.fromhex(wire))
-            require(inspect(executable, "Event", path) == expected, "Base armor preserves optional presence")
-        for wire in ("080d120131", "080d120120", "080d120100", "080d1000", "080d12001000", "080d10001200", "080d1201"):
-            path.write_bytes(bytes.fromhex(wire))
-            rejected = subprocess.run([str(executable), "--decode", "Event", str(path)], capture_output=True)
-            require(rejected.returncode != 0, "Reject malformed base armor notification")
-
-        # §2.2.7 defines no argument semantics for event 14; this slice accepts omitted/empty.
-        for wire, expected in (("080e", {"event_id": 14}), ("080e1200", {"event_id": 14, "param": ""})):
-            path.write_bytes(bytes.fromhex(wire))
-            require(inspect(executable, "Event", path) == expected, "Buffer entry preserves optional presence")
-        for wire in ("080e120131", "080e120120", "080e120100", "080e1000", "080e12001000", "080e10001200", "080e1201",
-                     "0a00080e", "080e0a00", "0d00000000080e1200", "080e1200090000000000000000",
-                     "088e80808010", "088e80808010080e", "080e088e80808010", "08ffffffffffffffffff02080e"):
-            path.write_bytes(bytes.fromhex(wire))
-            rejected = subprocess.run([str(executable), "--decode", "Event", str(path)], capture_output=True)
-            require(rejected.returncode == 1, f"Malformed buffer-entry notification was accepted: {wire}")
-
-        # §2.2.7: Event 15 has a string parameter, including an explicit ASCII '0' for success.
-        for code in range(9):
-            path.write_bytes(bytes.fromhex("08 0f 12 01") + bytes([0x30 + code]))
-            require(inspect(executable, "Event", path) == {"event_id": 15, "param": str(code)},
-                    f"Assembly result {code} preserves the wire string")
-        # A valid ID or parameter cannot hide a second occurrence of the wrong type.
-        path.write_bytes(bytes.fromhex("080f1201301801"))
-        require(inspect(executable, "Event", path) == {"event_id": 15, "param": "0"},
-                "Genuine extension rejected in assembly result")
-        for wire in ("080f", "080f1200", "080f120139", "080f12022d31", "080f12023030", "080f1000", "080f1201",
-                     "0a00080f120130", "080f1201300a00", "080f1000120130", "080f1201301000",
-                     "088f80808010120138", "088f80808010080f120138", "080f120138088f80808010"):
-            path.write_bytes(bytes.fromhex(wire))
-            rejected = subprocess.run([str(executable), "--decode", "Event", str(path)], capture_output=True)
-            require(rejected.returncode == 1, f"Malformed assembly result was accepted: {wire}")
-        # Event 16 has fixed wire examples independent of either generated codec.
-        for wire, expected in (("0810", {"event_id": 16}), ("08101200", {"event_id": 16, "param": ""})):
-            payload = bytes.fromhex(wire)
-            event = pb.Event.FromString(payload)
-            require(event.event_id == 16 and event.HasField("param") == ("param" in expected),
-                    "Installation notification: Python preserves optional presence")
-            require(event.SerializeToString() == payload, "Installation notification: Python preserves bytes")
-            path.write_bytes(payload)
-            require(inspect(executable, "Event", path) == expected, "Installation notification: C++ preserves fields")
-        for wire in ("0810120131", "0810120120", "0810120100", "08101000", "081012001000", "081010001200", "08101201"):
-            path.write_bytes(bytes.fromhex(wire))
-            rejected = subprocess.run([str(executable), "--decode", "Event", str(path)], capture_output=True)
-            require(rejected.returncode == 1, f"Malformed installation notification was accepted: {wire}")
-        cpp_expected = {
-            "Event": {"event_id": 6, "param": "1"},
-            "GameStatus": {"current_stage": 4, "stage_countdown_sec": -1, "is_paused": False,
-                           "game_result": 255, "end_reason": 255},
-            "GlobalUnitStatus": {"robot_health": list(range(321, 329)),
-                                 "robot_bullets": [-1, 333, 334, 337],
-                                 "outpost_R_health": 123, "outpost_B_health": 456,
-                                 "total_CP_ally": 12, "total_CP_enemy": 34},
-            "GlobalLogisticsStatus": {"remaining_economy": 0, "total_economy_obtained": 18446744073709551615},
-            "RobotStaticStatus": {"robot_id": 103, "robot_type": 3, "max_health": 600, "max_heat": 240, "heat_cooldown_rate": 12.5},
-            "RobotDynamicStatus": {"current_health": 321, "current_heat": 12.5,
-                                   "last_projectile_fire_rate": 13.375,
-                                   "remaining_ammo": 4294967295, "reserved": 0},
-            "RobotInjuryStat": {"total_damage": 4294967295, "penalty_damage": 23, "killer_id": 0},
-            "GlobalSpecialMechanism": {"mechanism_id": [1, 3, 6], "mechanism_time_sec": [30, -17, 0]},
-            "RobotRespawnStatus": {"is_pending_respawn": True, "total_respawn_progress": 10,
-                                   "current_respawn_progress": 3, "can_free_respawn": False,
-                                   "gold_cost_for_respawn": 42, "can_pay_for_respawn": True},
-        }
-        for topic, expected in cpp_expected.items():
-            message = getattr(pb, topic)()
-            message.ParseFromString((directory / f"{topic}.bin").read_bytes())
-            actual = {field.name: list(value) if field.is_repeated else value
-                      for field, value in message.ListFields()}
-            require(actual == expected, f"{topic}: C++ -> Python fixtures")
+        _check_event_payloads(executable, path)
+        _check_notices(executable, path)
+        _check_assembly_events(executable, path)
+        _check_cpp_samples(directory)
         check_fire_rate_wire(executable, directory)
-
-        # P-003 semantic fixtures use the user-designated RM26 convention,
-        # adapted using the 2027 appendix. This is not RobotStatus.type's enum.
-        roles = {1: "重装", 2: "保留", 3: "步兵", 4: "步兵", 5: "步兵",
-                 6: "空中", 7: "哨兵", 8: "飞镖", 9: "雷达"}
-        path = directory / "static-role.bin"
-        for type_number, name in roles.items():
-            message = pb.RobotStaticStatus(robot_type=type_number)
-            path.write_bytes(message.SerializeToString())
-            decoded = inspect(executable, "RobotStaticStatus", path, with_role=True)
-            require(decoded == {"robot_type": type_number, "role": name}, "type fallback cannot invent identity")
-            for offset in (0, 100):
-                message.robot_id = offset + type_number
-                message.robot_type = 900
-                path.write_bytes(message.SerializeToString())
-                decoded = inspect(executable, "RobotStaticStatus", path, with_role=True)
-                require(decoded["robot_id"] == offset + type_number and decoded["role"] == name
-                        and decoded["robot_type"] == 900, "known red/blue ID wins without rewriting raw type")
-        for value in (0, 10, 11, 900, 4294967295):
-            message = pb.RobotStaticStatus(robot_type=value)
-            path.write_bytes(message.SerializeToString())
-            require(inspect(executable, "RobotStaticStatus", path, with_role=True)
-                    == {"robot_type": value, "role": "未知"}, "unknown static type remains raw and unknown")
-        path.write_bytes(pb.RobotStaticStatus().SerializeToString())
-        require(inspect(executable, "RobotStaticStatus", path, with_role=True) == {"role": "未知"},
-                "missing ID/type remains missing")
-        path.write_bytes(pb.RobotStaticStatus(robot_id=999, robot_type=6).SerializeToString())
-        require(inspect(executable, "RobotStaticStatus", path, with_role=True)["role"] == "空中",
-                "unknown ID uses type fallback")
-
-        # Verify the actual simulator encoder against the client interpreter,
-        # without replacing this check with two matching handwritten fixtures.
-        from simulator.server.state_manager import StateManager
-        from simulator.server.mqtt_publisher import MQTTPublisher
-        with contextlib.redirect_stdout(io.StringIO()):
-            simulator = StateManager()
-            publisher = MQTTPublisher(simulator)
-            captured = {}
-            publisher._publish = lambda topic, payload, qos=1: captured.update({topic: payload})
-            for robot_id in (1, 3, 4, 5, 6, 7, 101, 103, 104, 105, 106, 107):
-                simulator.select_robot(robot_id)
-                publisher.current_robot_id = robot_id
-                publisher.publish_robot_static_status()
-                path.write_bytes(captured["RobotStaticStatus"])
-                decoded = inspect(executable, "RobotStaticStatus", path, with_role=True)
-                require(decoded["robot_id"] == robot_id and decoded["robot_type"] == robot_id % 100
-                        and decoded["role"] == roles[robot_id % 100],
-                        f"simulator -> C++ static role for robot {robot_id}")
+        _check_roles(executable, directory)
     print("PASS: five base PDF contracts, RobotInjuryStat, RobotRespawnStatus and GlobalSpecialMechanism; "
           "Python -> C++ all fields/missing/zero, C++ -> Python fixtures; no MQTT.")
     print("PASS: Event descriptor and Python-to-C++ samples for both destroyed outposts, three large-rune "
