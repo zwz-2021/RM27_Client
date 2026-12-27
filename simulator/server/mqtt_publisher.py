@@ -59,7 +59,16 @@ from .dart_status_sample import encode_dart_status_sample
 from .sentry_status_sample import encode_sentry_status_sample
 from .tech_core_motion_state_sample import HEAVY_IDS, encode_tech_core_motion_state_sample
 from .rune_activate_command import encode_rune_activate_command
-from .rune_result import rune_sync_fields, validate_rune_result
+from .rune_result import rune_sync_fields
+from .event_reports import (
+    DIRECT_EVENT_IDS,
+    ELIMINATION_ROBOT_IDS,
+    PARAMETERLESS_EVENT_IDS,
+    TRIGGERED_EVENT_IDS,
+    TRIGGERED_EVENT_PARAMS,
+    event_payload,
+    validate_manual_event,
+)
 
 
 # 通信协议表 2-1。线程只处理当前快照，错过周期时不集中补发。
@@ -69,21 +78,6 @@ STATUS_PERIOD_SECONDS = 1.0
 WORKER_JOIN_SECONDS = 2
 
 RUNE_START_SAMPLE = encode_rune_activate_command()
-TRIGGERED_EVENT_PARAMS = {
-    2: ("11", "111"),
-    4: ("1", "2"),
-    5: ("1", "2", "3", "4"),
-    6: ("1", "2", "3", "4"),
-    7: ("1", "2"),
-    8: ("1", "2"),
-    15: tuple("012345678"),
-}
-PARAMETERLESS_EVENT_IDS = (11, 12, 13, 14, 16)
-TRIGGERED_EVENT_IDS = tuple(sorted((*TRIGGERED_EVENT_PARAMS, *PARAMETERLESS_EVENT_IDS, 1, 3)))
-# Appendix 2 lists these robot IDs; 2 and 102 are reserved.
-ELIMINATION_ROBOT_IDS = tuple(str(team + role) for team in (0, 100)
-                              for role in (1, 3, 4, 5, 6, 7, 8, 9, 10, 11))
-
 
 # 重装和指挥席在重置后即使局次与身份编号复用，也要重新确认。
 _EPOCH_CHECKED_IDS = COMMANDER_IDS + HEAVY_IDS
@@ -824,37 +818,18 @@ class MQTTPublisher:
         self._publish_robot_module_status(state or self.state_manager.get_state())
 
     def publish_event(self, event_id: int, param: str = "", *, expected_round=None):
-        if event_id in TRIGGERED_EVENT_IDS:
-            if event_id == 1:
-                ids = param.split(",") if isinstance(param, str) else []
-                if len(ids) != 2 or any(value.lstrip("0") not in ELIMINATION_ROBOT_IDS for value in ids):
-                    raise ValueError("事件 1 参数须为被淘汰方和淘汰方的有效机器人编号，用英文逗号分隔")
-            elif event_id == 3:
-                validate_rune_result(param)
-            elif event_id == 11:
-                if param != "":
-                    raise ValueError("事件 11 无参数")
-                return self.apply_base_change(None, expected_round=expected_round)
-            elif event_id == 12:
-                if param != "":
-                    raise ValueError("事件 12 无参数")
-                raise ValueError("事件 12 请通过对应阵营的前哨站状态触发")
-            elif event_id == 13:
-                if not isinstance(param, str) or param != "":
-                    raise ValueError("事件 13 无参数")
-                raise ValueError("事件 13 请通过对应阵营的基地护甲状态触发")
-            elif event_id in PARAMETERLESS_EVENT_IDS:
-                if not isinstance(param, str) or param != "":
-                    raise ValueError(f"事件 {event_id} 未定义参数值，请省略参数或使用空字符串")
-            elif param not in TRIGGERED_EVENT_PARAMS[event_id]:
-                raise ValueError(f"事件 {event_id} 的参数须为字符串：{'、'.join(TRIGGERED_EVENT_PARAMS[event_id])}")
-            with self._status_publish_lock:
-                self._check_event_round(expected_round)
-                return self._send_event(event_id, param)
+        """提交事件并返回回执。手动触发时校验参数和当前局次，失败抛出 ValueError。"""
+        if event_id not in TRIGGERED_EVENT_IDS:
+            # 未迁移的旧工具仍使用原消息和 QoS，不进入 RM27 的事件分支。
+            message = pb.Event(event_id=event_id, param=param)
+            return self._publish("Event", message.SerializeToString())
 
-        # Other IDs retain their legacy simulator implementation until migrated.
-        msg = pb.Event(event_id=event_id, param=param)
-        return self._publish("Event", msg.SerializeToString())
+        validate_manual_event(event_id, param)
+        if event_id == 11:
+            return self.apply_base_change(None, expected_round=expected_round)
+        with self._status_publish_lock:
+            self._check_event_round(expected_round)
+            return self._send_event(event_id, param)
 
     def _check_event_round(self, expected_round):
         current_round = self.state_manager.get_state()["gameStatus"]["current_round"]
@@ -866,8 +841,11 @@ class MQTTPublisher:
     def _require_published_round(self, current_round):
         if not self.connected:
             raise ValueError("MQTT 未连接，未发送事件")
-        if (self._published_round != current_round or self._round_status_receipt is None
-                or not self._round_status_receipt.is_published()):
+        if (
+            self._published_round != current_round
+            or self._round_status_receipt is None
+            or not self._round_status_receipt.is_published()
+        ):
             raise ValueError("正在同步新局比赛状态，请稍后重新触发")
 
     def update_outpost_health(self, team, value, *, relative, expected_round):
@@ -880,11 +858,15 @@ class MQTTPublisher:
                 team, value, relative=relative, expected_round=expected_round,
                 notify_destroyed=notify_destroyed)
 
-    def _notify_outpost_stopped(self, current_round):
+    def _send_receiving_team_notice(self, event_id: int, current_round: int):
         self._require_published_round(current_round)
         if self._static_identity_receipt is None or not self._static_identity_receipt.is_published():
-            raise ValueError("正在同步当前机器人身份，请稍后重新触发")
-        self._send_event(12, "")
+            action = "再提交受击" if event_id == 11 else "重新触发"
+            raise ValueError(f"正在同步当前机器人身份，请稍后{action}")
+        return self._send_event(event_id, "")
+
+    def _notify_outpost_stopped(self, current_round):
+        self._send_receiving_team_notice(12, current_round)
 
     def update_outpost_status(self, team, status, *, expected_round, expected_robot_id):
         with self._status_publish_lock:
@@ -898,10 +880,7 @@ class MQTTPublisher:
 
     def apply_base_change(self, team, value=None, *, relative=False, expected_round=None, expected_robot_id=None):
         def emit_attack(current_round):
-            self._require_published_round(current_round)
-            if self._static_identity_receipt is None or not self._static_identity_receipt.is_published():
-                raise ValueError("正在同步当前机器人身份，请稍后再提交受击")
-            self._send_event(11, "")
+            self._send_receiving_team_notice(11, current_round)
 
         with self._status_publish_lock:
             return self.state_manager.apply_base_change(
@@ -910,22 +889,16 @@ class MQTTPublisher:
 
     def update_base_protocol_state(self, team, status, shield, *, expected_round, expected_robot_id):
         def notify_opened(current_round):
-            self._require_published_round(current_round)
-            if self._static_identity_receipt is None or not self._static_identity_receipt.is_published():
-                raise ValueError("正在同步当前机器人身份，请稍后重新触发")
-            self._send_event(13, "")
+            self._send_receiving_team_notice(13, current_round)
 
         with self._status_publish_lock:
             return self.state_manager.set_base_protocol_state(
                 team, status, shield, expected_round=expected_round,
                 expected_robot_id=expected_robot_id, notify_opened=notify_opened)
 
-    def _send_event(self, event_id, param):
-        msg = base_pb.Event(event_id=event_id)
-        if event_id not in PARAMETERLESS_EVENT_IDS:
-            msg.param = param
-        # QoS 0 avoids replaying a failed click after Paho reconnects.
-        result = self._publish("Event", msg.SerializeToString(), qos=0)
+    def _send_event(self, event_id: int, param: str):
+        # 触发式通知使用 QoS 0，断线后不重放上一次点击。
+        result = self._publish("Event", event_payload(event_id, param), qos=0)
         if result is None or result.rc != mqtt.MQTT_ERR_SUCCESS:
             raise ValueError("MQTT 未接受事件，请检查连接")
         return result
@@ -1248,44 +1221,39 @@ class MQTTPublisher:
             print(f"MQTTPublisher: publish AirSupportStatusSync failed - {e}")
             return False
 
-    def _publish_pending_events(self):
+    def _publish_pending_events(self) -> None:
         if pb is None:
             return
-
         for event in self.state_manager.get_events():
             event_type = event.get("type")
-            if event_type == "robot_respawn_status" or event.get("key") == "rune_activated" or event.get("id") in (1, 2, 12):
+            if event_type == "robot_respawn_status" or event.get("key") == "rune_activated":
                 continue
+            if event.get("id") in DIRECT_EVENT_IDS:
+                continue
+            param = str(event.get("param", event_type or ""))
+            self.publish_event(int(event.get("id", 0)), param)
 
-            self.publish_event(int(event.get("id", 0)), str(event.get("param", event_type or "")))
-
-    def publish_pending_warnings(self):
-        """
-        立即发布所有待处理的警告事件（PenaltyInfo）。
-        触发式发送，用于裁判警告操作时立即通知客户端。
-        """
+    def publish_pending_warnings(self) -> None:
+        """裁判操作后立即取出旧工具的警告队列，按秒填写处罚时长。"""
         self._publish_pending_warnings()
 
-    def _publish_pending_warnings(self):
+    def _publish_pending_warnings(self) -> None:
         if pb is None:
             return
-
         for warning in self.state_manager.get_warning_events():
-            msg = pb.PenaltyInfo()
-            msg.penalty_type = int(warning.get("level", 0))
-            msg.penalty_effect_sec = self.PENALTY_EFFECT_DEFAULT_SEC
-            msg.total_penalty_num = max(
-                self.PENALTY_COUNT_DEFAULT,
-                int(warning.get("count", self.PENALTY_COUNT_DEFAULT)),
+            count = int(warning.get("count", self.PENALTY_COUNT_DEFAULT))
+            message = pb.PenaltyInfo(
+                penalty_type=int(warning.get("level", 0)),
+                penalty_effect_sec=self.PENALTY_EFFECT_DEFAULT_SEC,
+                total_penalty_num=max(self.PENALTY_COUNT_DEFAULT, count),
             )
-            self._publish("PenaltyInfo", msg.SerializeToString())
+            self._publish("PenaltyInfo", message.SerializeToString())
             print(
                 "MQTTPublisher: PenaltyInfo "
-                f"penalty_type={msg.penalty_type} "
-                f"penalty_effect_sec={msg.penalty_effect_sec} "
-                f"total_penalty_num={msg.total_penalty_num}"
+                f"penalty_type={message.penalty_type} "
+                f"penalty_effect_sec={message.penalty_effect_sec} "
+                f"total_penalty_num={message.total_penalty_num}"
             )
-
 
     def publish_radar_info_to_client(
         self,
