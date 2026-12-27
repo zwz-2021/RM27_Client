@@ -44,6 +44,7 @@ from ..protocol import robomaster_pb2 as pb
 from ..protocol import rm27_base_pb2 as base_pb
 from .common_command import decode_common_command
 from .respawn_tool import apply_respawn_tool
+from . import match_reports
 from .publish_log import format_payload
 from .seat_receipts import SeatPrerequisite, wait_for_seat_receipts
 from .request_routes import REQUEST_ROUTES, dispatch_request
@@ -618,105 +619,51 @@ class MQTTPublisher:
         return "blue" if normalized == "blue" else "red"
 
     def _publish_game_status(self, state: dict):
-        """
-        发布比赛状态
-
-        Topic: GameStatus
-        """
+        """接收完整快照或旧调试入口传入的 gameStatus，返回 Paho 回执。"""
         self._last_game_status_ok = False
         if pb is None or self._awaiting_replay:
-            return
+            return None
 
-        # 周期发布传入完整状态，确保阶段和结算结果来自同一个快照。保留
-        # 直接传 gameStatus 的兼容路径，避免已有调试脚本失效。
-        if isinstance(state.get("gameStatus"), dict):
-            status = state["gameStatus"]
-        else:
+        status = state.get("gameStatus")
+        if not isinstance(status, dict):
             status = state
-
-        msg = base_pb.GameStatus()
-        msg.current_round = status.get("current_round", 1)
-        msg.total_rounds = status.get("total_rounds", 2)
-        msg.red_score = status.get("red_score", 0)
-        msg.blue_score = status.get("blue_score", 0)
-        msg.current_stage = status.get("current_stage", 0)
-        msg.stage_countdown_sec = status.get("stage_countdown_sec", 0)
-        msg.stage_elapsed_sec = status.get("stage_elapsed_sec", 0)
-        msg.is_paused = bool(status.get("is_paused", False))
-
-        # 非结算阶段不能根据实时比分猜测胜负；255 表示尚未结算。
-        if int(status.get("current_stage", 0)) != 5:
-            msg.game_result = 255
-            msg.end_reason = 255
-        else:
-            winner = int(status.get("game_result", 255))
-            if winner in (0, 1, 2):
-                msg.game_result = winner
-            end_reason = int(status.get("end_reason", 255))
-            if end_reason != 255:
-                msg.end_reason = end_reason
-
+        report = match_reports.game_status(status)
         result = None
         try:
-            result = self._publish("GameStatus", msg.SerializeToString())
+            result = self._publish("GameStatus", report.SerializeToString())
         finally:
+            # 即使 Paho 抛错也要撤销本次席位同步的前提。
             self._last_game_status_ok = self._publish_accepted(result)
-            if self._last_game_status_ok and status.get("current_round") == msg.current_round:
-                first = self._seat_round.remember(state.get("sentryCtrlGeneration"), msg.current_round, result)
+            if self._last_game_status_ok and status.get("current_round") == report.current_round:
+                generation = state.get("sentryCtrlGeneration")
+                first = self._seat_round.remember(generation, report.current_round, result)
                 if first and self.current_robot_id in _EPOCH_CHECKED_IDS:
                     self._round_status_receipt = result
             else:
                 self._seat_round.clear()
-        if self._published_round != msg.current_round:
-            self._published_round = None
-            self._round_status_receipt = None
-            if self._last_game_status_ok:
-                self._published_round = msg.current_round
-                self._round_status_receipt = result
-                self._round_submitted.set()
+        self._record_round_submission(report.current_round, result)
         return result
 
-    def _publish_global_unit_status(self, state: dict):
-        """2027 2.2.4: fixed R/B outposts and an ally/enemy 8-robot view."""
-        status = state.get("globalUnitStatus", {})
-        ally = "blue" if int(self.current_robot_id or 1) >= 100 else "red"
-        enemy = "red" if ally == "blue" else "blue"
-        health, bullets, _ = self._resolve_protocol_robot_value_maps(state)
-        msg = base_pb.GlobalUnitStatus()
-        msg.base_health = int(status[f"{ally}_base_health"])
-        msg.enemy_base_health = int(status[f"{enemy}_base_health"])
-        # R and B refer to fixed map entities, not the current ally perspective.
-        msg.outpost_R_health = int(status["red_outpost_health"])
-        msg.outpost_B_health = int(status["blue_outpost_health"])
-        ally_offset = 100 if ally == "blue" else 0
-        enemy_offset = 100 if enemy == "blue" else 0
-        # P-002: ammunition covers only the allied half of the health roster.
-        roster = (1, 3, 4, 7)
-        msg.robot_health.extend(health[rid + ally_offset] for rid in roster)
-        msg.robot_health.extend(health[rid + enemy_offset] for rid in roster)
-        msg.robot_bullets.extend(bullets[rid + ally_offset] for rid in roster)
-        # Control states, damage and CP are outside this basic-data migration.
-        # Their optional fields are absent instead of carrying old RM26 values.
-        self._publish("GlobalUnitStatus", msg.SerializeToString())
+    def _record_round_submission(self, current_round: int, receipt) -> None:
+        if self._published_round == current_round:
+            return
+        self._published_round = None
+        self._round_status_receipt = None
+        if self._last_game_status_ok:
+            self._published_round = current_round
+            self._round_status_receipt = receipt
+            self._round_submitted.set()
 
-    def _publish_global_logistics_status(self, logistics_status):
+    def _publish_global_unit_status(self, state: dict) -> None:
+        health, bullets, _ = self._resolve_protocol_robot_value_maps(state)
+        report = match_reports.global_units(state, self._current_team_name(), health, bullets)
+        self._publish("GlobalUnitStatus", report.SerializeToString())
+
+    def _publish_global_logistics_status(self, logistics_status: dict) -> None:
         if pb is None:
             return
-
-        msg = base_pb.GlobalLogisticsStatus()
-        team_prefix = "blue" if (self.current_robot_id or 1) >= 100 else "red"
-        msg.remaining_economy = int(logistics_status.get(f"{team_prefix}_economy", 0))
-        msg.total_economy_obtained = int(
-            logistics_status.get(
-                f"{team_prefix}_total_economy_obtained",
-                msg.remaining_economy,
-            )
-        )
-        msg.tech_level = int(logistics_status.get(f"{team_prefix}_tech_level", 1))
-        msg.encryption_level = int(
-            logistics_status.get(f"{team_prefix}_encryption_level", 1)
-        )
-        self._publish("GlobalLogisticsStatus", msg.SerializeToString())
+        report = match_reports.global_logistics(logistics_status, self._current_team_name())
+        self._publish("GlobalLogisticsStatus", report.SerializeToString())
 
     def _publish_global_special_mechanism(self, state: dict):
         sample = state["globalSpecialMechanism"]
@@ -802,67 +749,21 @@ class MQTTPublisher:
 
     @staticmethod
     def _global_unit_protocol_robot_ids(team_name: str):
-        if str(team_name).strip().lower() == "blue":
-            return [101, 102, 103, 104, 106, 107]
-        return [1, 2, 3, 4, 6, 7]
-
-    @staticmethod
-    def _global_unit_protocol_robot_aliases(protocol_robot_id: int):
-        return []
+        """只保留旧调试工具的六项名单。实际发布按 match_reports 的四项名单。"""
+        offset = match_reports.BLUE_ID_OFFSET if str(team_name).strip().lower() == "blue" else 0
+        return [role + offset for role in (1, 2, 3, 4, 6, 7)]
 
     def _resolve_protocol_robot_value_maps(self, state: dict):
-        global_status = state.get("globalUnitStatus", {})
-        robot_ids = list(
-            state.get("robotIds", getattr(self.state_manager, "robot_ids", []))
-        )
-        robot_health = list(global_status.get("robot_health", []))
-        robot_bullets = list(global_status.get("robot_bullets", []))
-
-        default_hp = int(
-            getattr(self.state_manager, "_default_robot_max_hp", 600) or 600
-        )
-        health_by_robot_id = {}
-        bullets_by_robot_id = {}
-
-        for index, robot_id in enumerate(robot_ids):
-            try:
-                rid = int(robot_id)
-            except Exception:
-                continue
-            health_by_robot_id[rid] = (
-                int(robot_health[index]) if index < len(robot_health) else default_hp
-            )
-            bullets_by_robot_id[rid] = (
-                int(robot_bullets[index]) if index < len(robot_bullets) else 0
-            )
-
-        return health_by_robot_id, bullets_by_robot_id, default_hp
+        robot_ids = state.get("robotIds", getattr(self.state_manager, "robot_ids", []))
+        default_hp = int(getattr(self.state_manager, "_default_robot_max_hp", 600) or 600)
+        health, bullets = match_reports.robot_values(state.get("globalUnitStatus", {}), robot_ids, default_hp)
+        return health, bullets, default_hp
 
     def _build_protocol_global_unit_robot_values(self, state: dict, team_name: str):
-        (
-            health_by_robot_id,
-            bullets_by_robot_id,
-            default_hp,
-        ) = self._resolve_protocol_robot_value_maps(state)
-
-        health_values = []
-        bullet_values = []
-        for protocol_robot_id in self._global_unit_protocol_robot_ids(team_name):
-            source_robot_id = protocol_robot_id
-            if source_robot_id not in health_by_robot_id:
-                for alias_robot_id in self._global_unit_protocol_robot_aliases(
-                    protocol_robot_id
-                ):
-                    if alias_robot_id in health_by_robot_id:
-                        source_robot_id = alias_robot_id
-                        break
-
-            health_values.append(
-                int(health_by_robot_id.get(source_robot_id, default_hp))
-            )
-            bullet_values.append(int(bullets_by_robot_id.get(source_robot_id, 0)))
-
-        return health_values, bullet_values
+        """兼容按单方名单读取血量与发弹量的调试入口。"""
+        health, bullets, default_hp = self._resolve_protocol_robot_value_maps(state)
+        roster = self._global_unit_protocol_robot_ids(team_name)
+        return [health.get(i, default_hp) for i in roster], [bullets.get(i, 0) for i in roster]
 
     def _publish_robot_static_status(self, state: dict):
         if pb is None or self._awaiting_replay:

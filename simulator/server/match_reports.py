@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: MIT
+"""比赛快照转 RM27 全局报文。网络提交与回执由 MQTTPublisher 负责。"""
+
+from ..protocol import rm27_base_pb2 as pb
+
+
+SETTLEMENT_STAGE = 5
+UNSETTLED = 255
+UNIT_ROSTER = (1, 3, 4, 7)
+BLUE_ID_OFFSET = 100
+
+
+def game_status(status: dict) -> pb.GameStatus:
+    """§2.2.3 倒计时和已过时间均为秒。比分不用于推算胜负。"""
+    report = pb.GameStatus()
+    report.current_round = status.get("current_round", 1)
+    report.total_rounds = status.get("total_rounds", 2)
+    report.red_score = status.get("red_score", 0)
+    report.blue_score = status.get("blue_score", 0)
+    report.current_stage = status.get("current_stage", 0)
+    report.stage_countdown_sec = status.get("stage_countdown_sec", 0)
+    report.stage_elapsed_sec = status.get("stage_elapsed_sec", 0)
+    report.is_paused = bool(status.get("is_paused", False))
+
+    if report.current_stage != SETTLEMENT_STAGE:
+        report.game_result = UNSETTLED
+        report.end_reason = UNSETTLED
+        return report
+
+    # 结算时未提供和显式平局不同，两项结果独立保留。
+    winner = int(status.get("game_result", UNSETTLED))
+    if winner in (0, 1, 2):
+        report.game_result = winner
+    reason = int(status.get("end_reason", UNSETTLED))
+    if reason != UNSETTLED:
+        report.end_reason = reason
+    return report
+
+
+def unit_robot_ids(team: str) -> list[int]:
+    """§2.2.4 和 P-002 规定单方四个位置的顺序。"""
+    offset = BLUE_ID_OFFSET if str(team).strip().lower() == "blue" else 0
+    return [role + offset for role in UNIT_ROSTER]
+
+
+def robot_values(status: dict, robot_ids, default_hp: int) -> tuple[dict, dict]:
+    """按快照的实际名单索引，不能把数组下标当作机器人编号。"""
+    health = list(status.get("robot_health", []))
+    bullets = list(status.get("robot_bullets", []))
+    health_by_id = {}
+    bullets_by_id = {}
+    for index, raw_id in enumerate(robot_ids):
+        try:
+            robot_id = int(raw_id)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        health_by_id[robot_id] = int(health[index]) if index < len(health) else default_hp
+        bullets_by_id[robot_id] = int(bullets[index]) if index < len(bullets) else 0
+    return health_by_id, bullets_by_id
+
+
+def global_units(state: dict, ally: str, health: dict, bullets: dict) -> pb.GlobalUnitStatus:
+    """基地按己敌，前哨按红蓝。血量先己后敌，累计发弹量只列己方。"""
+    status = state.get("globalUnitStatus", {})
+    enemy = "red" if ally == "blue" else "blue"
+    report = pb.GlobalUnitStatus()
+    report.base_health = int(status[f"{ally}_base_health"])
+    report.enemy_base_health = int(status[f"{enemy}_base_health"])
+    report.outpost_R_health = int(status["red_outpost_health"])
+    report.outpost_B_health = int(status["blue_outpost_health"])
+    # 未提供的控制状态、累计伤害和控制度留空。
+    allies = unit_robot_ids(ally)
+    report.robot_health.extend(health[robot_id] for robot_id in allies + unit_robot_ids(enemy))
+    report.robot_bullets.extend(bullets[robot_id] for robot_id in allies)
+    return report
+
+
+def global_logistics(status: dict, team: str) -> pb.GlobalLogisticsStatus:
+    """仅发送当前席位所属一方的经济与科技数据。"""
+    report = pb.GlobalLogisticsStatus()
+    report.remaining_economy = int(status.get(f"{team}_economy", 0))
+    total = status.get(f"{team}_total_economy_obtained", report.remaining_economy)
+    report.total_economy_obtained = int(total)
+    report.tech_level = int(status.get(f"{team}_tech_level", 1))
+    report.encryption_level = int(status.get(f"{team}_encryption_level", 1))
+    return report
