@@ -156,8 +156,17 @@ public:
     QString elapsedText() const;
     QString startupError() const;
     QString logPath() const;
-    bool snapshotSaving() const { return snapshotSaving_; }
-    QString snapshotSaveFeedback() const { return snapshotSaveFeedback_; }
+    bool snapshotSaving() const
+    {
+        return snapshotSaving_;
+    }
+
+    QString snapshotSaveFeedback() const
+    {
+        return snapshotSaveFeedback_;
+    }
+
+    // 在 UI 线程安装保存入口。回调发起后台写入，结束时须回到 UI 线程报告路径或失败原因。
     void setDiagnosticSnapshotSaver(std::function<void()> save);
     void finishDiagnosticSnapshotSave(bool success, const QString &detail);
     bool preview() const;
@@ -430,7 +439,7 @@ public:
     // UI 线程接收状态副本，解码出帧与当前视频控件首次收到新帧分别计时。
     void setVideoReceiveHealth(const video::VideoReceiveHealth &health);
 
-    // Read-only evidence from the same projection displayed by QML.
+    // 返回 UI 线程当前读数的独立副本，含逐主题接收时间。不会触发诊断文件写入。
     Q_INVOKABLE QVariantMap basicEvidence() const;
 
     Q_INVOKABLE void start();
@@ -438,6 +447,7 @@ public:
     Q_INVOKABLE void requestBusinessAction();
     // 只在停止后保存步兵接收配置，结果由 configFeedbackChanged 通知。
     Q_INVOKABLE void saveInfantryConfig(int robotId);
+    // 写入中忽略重复点击。用 snapshotSaveChanged 读取进度和最终反馈。
     Q_INVOKABLE void saveDiagnosticSnapshot();
 
 signals:
@@ -477,6 +487,7 @@ signals:
     void videoLogisticsChanged();
 
 private:
+    void appendEventEvidence(QVariantMap &evidence) const;
     void bindOperatorState();
     void refreshDraftContext();
     void refreshHeavyControl();

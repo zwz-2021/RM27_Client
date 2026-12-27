@@ -8,31 +8,6 @@
 
 namespace rm27::presentation {
 
-void ClientViewModel::setDiagnosticSnapshotSaver(std::function<void()> save)
-{
-    saveSnapshot_ = std::move(save);
-}
-
-void ClientViewModel::saveDiagnosticSnapshot()
-{
-    if (snapshotSaving_) return;
-    if (!saveSnapshot_) {
-        finishDiagnosticSnapshotSave(false, QStringLiteral("诊断保存入口不可用。"));
-        return;
-    }
-    snapshotSaving_ = true;
-    snapshotSaveFeedback_ = QStringLiteral("正在保存本次采样……");
-    emit snapshotSaveChanged();
-    saveSnapshot_();
-}
-
-void ClientViewModel::finishDiagnosticSnapshotSave(bool success, const QString &detail)
-{
-    snapshotSaving_ = false;
-    snapshotSaveFeedback_ = (success ? QStringLiteral("已保存诊断快照：\n") : QStringLiteral("保存失败：\n")) + detail;
-    emit snapshotSaveChanged();
-}
-
 ClientViewModel::ClientViewModel(application::ClientSession &session,
                                std::optional<domain::RunMode> mode,
                                QString startupError, QString logPath, QObject *parent, bool simulationPreview)
@@ -80,44 +55,6 @@ ClientViewModel::ClientViewModel(application::ClientSession &session,
     connect(this, &ClientViewModel::udpChanged, this, &ClientViewModel::refreshSelfCheck);
     connect(this, &ClientViewModel::udpPacketAgeChanged, this, &ClientViewModel::refreshSelfCheck);
     refreshSelfCheck();
-}
-
-QVariantMap ClientViewModel::basicEvidence() const
-{
-    return {{QStringLiteral("mode"), modeText()}, {QStringLiteral("source"), sourceText()},
-            {QStringLiteral("connection"), connectionText()}, {QStringLiteral("active"), active()},
-            {QStringLiteral("health"), healthText()}, {QStringLiteral("dynamic"), dynamicSummary()},
-            {QStringLiteral("identity"), robotIdentityText()}, {QStringLiteral("static"), staticSummary()},
-            {QStringLiteral("game"), gameText()}, {QStringLiteral("gameSummary"), gameSummary()},
-            {QStringLiteral("economy"), economyText()}, {QStringLiteral("logistics"), logisticsSummary()},
-            {QStringLiteral("units"), unitsSummary()}, {QStringLiteral("topics"), topicStates()},
-            {QStringLiteral("mechanismStatus"), mechanismStatusText()}, {QStringLiteral("mechanismSummary"), mechanismSummary()},
-            {QStringLiteral("eliminationEventStatus"), eliminationEventStatus()},
-            {QStringLiteral("eliminationEventSummary"), eliminationEventSummary()},
-            {QStringLiteral("assemblyResultEventStatus"), assemblyResultEventStatus()},
-            {QStringLiteral("assemblyResultEventSummary"), assemblyResultEventSummary()},
-            {QStringLiteral("heavyBufferEventStatus"), heavyBufferEventStatus()},
-            {QStringLiteral("heavyBufferEventSummary"), heavyBufferEventSummary()},
-            {QStringLiteral("moduleInstalledEventStatus"), moduleInstalledEventStatus()},
-            {QStringLiteral("moduleInstalledEventSummary"), moduleInstalledEventSummary()},
-            {QStringLiteral("destroyedOutpostEventStatus"), destroyedOutpostEventStatus()},
-            {QStringLiteral("destroyedOutpostEventSummary"), destroyedOutpostEventSummary()},
-            {QStringLiteral("stoppedOutpostEventStatus"), stoppedOutpostEventStatus()},
-            {QStringLiteral("stoppedOutpostEventSummary"), stoppedOutpostEventSummary()},
-            {QStringLiteral("baseArmorEventStatus"), baseArmorEventStatus()},
-            {QStringLiteral("baseArmorEventSummary"), baseArmorEventSummary()},
-            {QStringLiteral("eventHistorySummary"), eventHistorySummary()},
-            {QStringLiteral("outpostEventStatus"), outpostEventStatus()}, {QStringLiteral("outpostEventSummary"), outpostEventSummary()},
-            {QStringLiteral("baseEventStatus"), baseEventStatus()}, {QStringLiteral("baseEventSummary"), baseEventSummary()},
-            {QStringLiteral("runeEventStatus"), runeEventStatus()}, {QStringLiteral("runeEventSummary"), runeEventSummary()},
-            {QStringLiteral("runeResultEventStatus"), runeResultEventStatus()}, {QStringLiteral("runeResultEventSummary"), runeResultEventSummary()},
-            {QStringLiteral("diagnostic"), diagnosticText()},
-            {QStringLiteral("injuryStatus"), injuryStatusText()}, {QStringLiteral("injurySummary"), injurySummary()},
-            {QStringLiteral("respawnStatus"), respawnStatusText()}, {QStringLiteral("respawnSummary"), respawnSummary()},
-            {QStringLiteral("respawnLife"), respawnLife()},
-            {QStringLiteral("moduleStatus"), moduleStatusText()},
-            {QStringLiteral("modulesSummary"), moduleSummary()}, {QStringLiteral("moduleRows"), moduleRows()},
-            {QStringLiteral("selfCheck"), selfCheckRows()}, {QStringLiteral("selfCheckSummary"), selfCheckSummary()}};
 }
 
 } // namespace rm27::presentation
