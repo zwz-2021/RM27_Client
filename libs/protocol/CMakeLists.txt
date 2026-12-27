@@ -12,6 +12,7 @@ add_custom_command(
 add_library(rm27_protocol STATIC
     ProtobufFieldReader.cpp ProtobufFieldReader.h
     WireValidation.cpp WireValidation.h
+    EventValidation.cpp EventValidation.h
     PerformanceFields.h UplinkCodec.cpp
     BasicCodec.cpp BasicCodec.h
     "${base_generated}/rm27_base.pb.cc" "${base_generated}/rm27_base.pb.h")

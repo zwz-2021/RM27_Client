@@ -1,14 +1,11 @@
 #include "BasicCodec.h"
+#include "EventValidation.h"
 #include "PerformanceFields.h"
 #include "WireValidation.h"
 #include "rm27_base.pb.h"
 
 #include <google/protobuf/descriptor.h>
-#include <google/protobuf/unknown_field_set.h>
-#include <QJsonDocument>
-#include <QJsonObject>
 #include <algorithm>
-#include <iterator>
 #include <array>
 #include <cmath>
 #include <type_traits>
@@ -498,79 +495,6 @@ wire::RuneStatusSync toWire(const domain::RuneStatusSync &source)
     return result;
 }
 
-QString validateEvent(const domain::EventData &value)
-{
-    QString reason;
-    if (!value.event_id)
-        reason = QStringLiteral("缺少事件编号 event_id");
-    else if (value.event_id == 1) {
-        if (!value.elimination())
-            reason = QStringLiteral("淘汰事件参数应依次提供被淘汰方和淘汰方的两个机器人编号，用英文逗号分隔");
-    } else if (value.event_id == 2) {
-        if (!value.param)
-            reason = QStringLiteral("前哨站被摧毁事件缺少 param");
-        else if (!value.destroyedOutpostTeam())
-            reason = QStringLiteral("前哨站被摧毁事件 param 应为字符串 11 或 111");
-    } else if (value.event_id == 3) {
-        if (!value.largeRuneResult())
-            reason = QStringLiteral("大能量机关成功激活结果 param 应为灯臂数（5–10 的整数）,平均环数（1–10 的数值）");
-    } else if (value.event_id == 4) {
-        if (!value.param)
-            reason = QStringLiteral("能量机关激活事件缺少 param");
-        else if (!value.activatedRune())
-            reason = QStringLiteral("能量机关激活事件 param 应为字符串 1 或 2");
-    } else if (value.isOutpostChange()) {
-        if (!value.param)
-            reason = QStringLiteral("前哨阵地事件缺少 param");
-        else if (!value.positionControl())
-            reason = QStringLiteral("前哨阵地事件 param 应为字符串 1、2、3 或 4");
-    } else if (value.isBaseChange()) {
-        if (!value.param)
-            reason = QStringLiteral("基地阵地事件缺少 param");
-        else if (!value.positionControl())
-            reason = QStringLiteral("基地阵地事件 param 应为字符串 1 或 2");
-    } else if (value.event_id == 9 && !value.dartHit()) {
-        reason = QStringLiteral("飞镖命中须按命中方（1 或 2）、目标（1 至 5）用英文逗号分隔");
-    } else if (value.event_id == 10 && !value.isOpponentDartGateOpened()) {
-        reason = QStringLiteral("对方飞镖开闸不应携带参数");
-    } else if (value.event_id == 11 && !value.isOwnBaseAttacked()) {
-        reason = QStringLiteral("基地受击通知不应携带参数");
-    } else if (value.event_id == 12 && !value.isOpponentOutpostStop()) {
-        reason = QStringLiteral("对方前哨站停转事件应无参数");
-    } else if (value.event_id == 13 && !value.isOpponentBaseArmorOpen()) {
-        reason = QStringLiteral("对方基地护甲展开事件应无参数");
-    } else if (value.event_id == 14 && !value.isHeavyBufferEntry()) {
-        reason = QStringLiteral("重装进入强制退出缓冲期事件未定义非空参数，本轮不解释该值");
-    } else if (value.event_id == 15) {
-        if (!value.param)
-            reason = QStringLiteral("装配结果事件缺少 param");
-        else if (!value.assemblyResult())
-            reason = QStringLiteral("装配结果事件 param 应为字符串 0 至 8 中的一个数字");
-    } else if (value.event_id == 16 && !value.isModularLauncherInstalled()) {
-        reason = QStringLiteral("重装安装 42 mm 模块事件未定义非空参数");
-    }
-    if (reason.isEmpty()) return {};
-
-    // Quote received text so even an empty string or a line break is unambiguous.
-    QJsonObject fields;
-    if (value.event_id) fields.insert(QStringLiteral("event_id"), *value.event_id);
-    if (value.param) {
-        const auto &param = *value.param;
-        constexpr std::size_t previewLimit = 96;
-        if (param.size() <= previewLimit) {
-            fields.insert(QStringLiteral("param"), QString::fromStdString(param));
-        } else {
-            auto length = previewLimit;
-            // Stop before a partial UTF-8 character at the display boundary.
-            while (length && (static_cast<unsigned char>(param[length]) & 0xc0u) == 0x80u) --length;
-            fields.insert(QStringLiteral("param（已截断）"), QString::fromUtf8(param.data(), qsizetype(length)));
-            fields.insert(QStringLiteral("原参数字节数"), qint64(param.size()));
-        }
-    }
-    return reason + QStringLiteral("，收到 ")
-           + QString::fromUtf8(QJsonDocument(fields).toJson(QJsonDocument::Compact));
-}
-
 QString validate(const domain::BasicMessage &message)
 {
     return std::visit([](const auto &value) -> QString {
@@ -587,7 +511,7 @@ QString validate(const domain::BasicMessage &message)
             if (value.data && value.data->size() > domain::CustomByteBlock::maxDataBytes)
                 return detail::byteBlockSizeError();
         } else if constexpr (std::is_same_v<T, domain::EventData>) {
-            return validateEvent(value);
+            return detail::validateEvent(value);
         } else if constexpr (std::is_same_v<T, domain::RobotStaticData>) {
             if (value.heat_cooldown_rate && !std::isfinite(*value.heat_cooldown_rate))
                 return QStringLiteral("heat_cooldown_rate 不是有限数值。");
@@ -614,56 +538,6 @@ QString validate(const domain::BasicMessage &message)
         }
         return {};
     }, message);
-}
-
-// 生成解析器会把线型不符的已知字段放进未知字段集。
-// 即使后面又出现合法值，也要保留原有事件诊断和逐次编号校验。
-struct EventFieldRule {
-    int id;
-    const char *name;
-    bool checkIdType;
-    bool checkRawId;
-    bool parameterRequired;
-};
-
-QString checkEventFields(const wire::Event &event, const QByteArray &payload)
-{
-    static constexpr EventFieldRule rules[] = {
-        {9, "飞镖命中", false, true, true},
-        {10, "对方飞镖闸门开启", false, true, false},
-        {12, "对方前哨站停转", false, false, false},
-        {13, "对方基地护甲展开", false, false, false},
-        {14, "重装进入强制退出缓冲期", true, true, false},
-        {15, "装配结果", true, true, true},
-        {16, "重装安装 42 mm 模块", false, false, false},
-    };
-    const auto rule = std::find_if(std::begin(rules), std::end(rules), [&event](const EventFieldRule &item) {
-        return item.id == event.event_id();
-    });
-    if (rule == std::end(rules)) {
-        return {};
-    }
-    const auto &unknown = event.GetReflection()->GetUnknownFields(event);
-    for (int i = 0; i < unknown.field_count(); ++i) {
-        const int field = unknown.field(i).number();
-        if (field == wire::Event::kEventIdFieldNumber && rule->checkIdType) {
-            return QStringLiteral("%1事件 event_id 类型错误，应为整数。").arg(QString::fromUtf8(rule->name));
-        }
-        if (field == wire::Event::kParamFieldNumber) {
-            if (rule->id == 9 || rule->id == 10) {
-                return QStringLiteral("飞镖通知 param 必须是字符串。");
-            }
-            const auto reason = rule->parameterRequired
-                ? QStringLiteral("%1事件 param 类型错误，应为字符串。")
-                : QStringLiteral("%1事件 param 类型错误，应为可省略的字符串。");
-            return reason.arg(QString::fromUtf8(rule->name));
-        }
-    }
-    if (!rule->checkRawId) {
-        return {};
-    }
-    return detail::validateWireFields(payload, *wire::Event::descriptor(),
-                              wire::Event::kEventIdFieldNumber, wire::Event::kEventIdFieldNumber);
 }
 
 // 先校验可避免为过长数组或字节串分配内存。其余保持原先的首条报错顺序。
@@ -696,7 +570,7 @@ template<class Wire>
 QString checkParsedMessage(const Wire &message, const QByteArray &payload)
 {
     if constexpr (std::is_same_v<Wire, wire::Event>) {
-        return checkEventFields(message, payload);
+        return detail::checkEventFields(message, payload);
     } else if constexpr (std::is_same_v<Wire, wire::GlobalSpecialMechanism>) {
         // 领域模型逐项配对，转换前先保证两组下标都有效。
         if (message.mechanism_id_size() != message.mechanism_time_sec_size()) {

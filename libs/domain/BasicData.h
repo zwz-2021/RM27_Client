@@ -1,5 +1,6 @@
 #pragma once
 
+#include "EventData.h"
 #include "FieldBounds.h"
 #include "RobotIdentity.h"
 #include "RobotStaticData.h"
@@ -69,127 +70,6 @@ struct MechanismTimer {
 
 struct GlobalSpecialMechanismData {
     std::vector<MechanismTimer> timers;
-};
-
-enum class PositionControl { RedTemporary, RedFull, BlueTemporary, BlueFull };
-enum class RuneSize { Small, Large };
-enum class AssemblyResult {
-    Success, PulledOut, Timeout, AwayFromAssemblyArea, HeavyRobotDefeated,
-    LevelFourCooperationTimeout, VoluntaryExit, EnergyUnitMissing, BufferExpired
-};
-
-struct LargeRuneResult {
-    unsigned activatedArms;
-    std::string averageRings;
-};
-
-struct Elimination {
-    RobotIdentity victim;
-    RobotIdentity winner;
-};
-
-// Event 9 uses the same five target codes as the selection report.
-enum class DartHitTarget { Outpost = 1, BaseFixed, BaseRandomFixed, BaseRandomMoving, BaseEndMoving };
-
-struct DartHit {
-    Team team;
-    DartHitTarget target;
-};
-
-struct EventData {
-    std::optional<std::int32_t> event_id;
-    std::optional<std::string> param;
-
-    std::optional<Elimination> elimination() const;
-
-    std::optional<AssemblyResult> assemblyResult() const
-    {
-        if (event_id != 15 || !param || param->size() != 1) return std::nullopt;
-        const char code = param->front();
-        if (code < '0' || code > '8') return std::nullopt;
-        return static_cast<AssemblyResult>(code - '0');
-    }
-
-    std::optional<Team> destroyedOutpostTeam() const
-    {
-        if (event_id == 2) {
-            if (param == "11") return Team::Red;
-            if (param == "111") return Team::Blue;
-        }
-        return std::nullopt;
-    }
-
-    std::optional<DartHit> dartHit() const
-    {
-        if (event_id != 9 || !param || param->size() != 3) return std::nullopt;
-        const auto &fields = *param;
-        if ((fields[0] != '1' && fields[0] != '2') || fields[1] != ','
-            || fields[2] < '1' || fields[2] > '5') return std::nullopt;
-        return DartHit{fields[0] == '1' ? Team::Red : Team::Blue,
-                       static_cast<DartHitTarget>(fields[2] - '0')};
-    }
-
-    bool isOpponentDartGateOpened() const
-    {
-        return event_id == 10 && (!param || param->empty());
-    }
-
-    bool isOwnBaseAttacked() const
-    {
-        return event_id == 11 && (!param || param->empty());
-    }
-
-    bool isOpponentOutpostStop() const
-    {
-        return event_id == 12 && (!param || param->empty());
-    }
-
-    bool isHeavyBufferEntry() const
-    {
-        return event_id == 14 && (!param || param->empty());
-    }
-
-    bool isOpponentBaseArmorOpen() const
-    {
-        return event_id == 13 && (!param || param->empty());
-    }
-
-    bool isModularLauncherInstalled() const
-    {
-        return event_id == 16 && (!param || param->empty());
-    }
-
-    std::optional<LargeRuneResult> largeRuneResult() const;
-
-    std::optional<RuneSize> activatedRune() const
-    {
-        if (event_id == 4) {
-            if (param == "1") return RuneSize::Small;
-            if (param == "2") return RuneSize::Large;
-        }
-        return std::nullopt;
-    }
-
-    bool isOutpostChange() const { return event_id == 5 || event_id == 6; }
-    bool isBaseChange() const { return event_id == 7 || event_id == 8; }
-    std::optional<PositionControl> positionControl() const
-    {
-        if (!param || param->size() != 1) return std::nullopt;
-        if (isOutpostChange()) {
-            switch (param->front()) {
-            case '1': return PositionControl::RedTemporary;
-            case '2': return PositionControl::RedFull;
-            case '3': return PositionControl::BlueTemporary;
-            case '4': return PositionControl::BlueFull;
-            }
-        } else if (isBaseChange()) {
-            switch (param->front()) {
-            case '1': return event_id == 7 ? PositionControl::RedFull : PositionControl::BlueFull;
-            case '2': return event_id == 7 ? PositionControl::BlueTemporary : PositionControl::RedTemporary;
-            }
-        }
-        return std::nullopt;
-    }
 };
 
 struct RobotRespawnData {

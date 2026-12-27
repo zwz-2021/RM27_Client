@@ -4,6 +4,8 @@ add_library(rm27_domain STATIC
     ClientSnapshot.h
     BasicData.cpp
     BasicData.h
+    EventData.cpp
+    EventData.h
     RobotIdentity.h
     RobotStaticData.h
     AssemblyCommand.h
