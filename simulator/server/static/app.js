@@ -21,7 +21,8 @@ const consoleEditors = [
     ['/performance_sample.js', window.performanceSampleEditor],
     ['/sentry_status_sample.js', window.sentryStatusSampleEditor],
     ['/dart_status_sample.js', window.dartStatusSampleEditor],
-    ['/tech_core_motion_state_sample.js', window.techCoreMotionStateSampleEditor]
+    ['/tech_core_motion_state_sample.js', window.techCoreMotionStateSampleEditor],
+    ['/console_session.js', window.consoleSession]
 ];
 
 function reportMissingScripts(paths) {
@@ -555,70 +556,8 @@ const consoleOptions = socket && {
             { team: 'blue', role: 'Sentry', robotId: 107, icon: 'T' }
         ]
     },
-    mounted() {
-        // 从 localStorage 读取当前机器人 ID
-        const savedRobotId = localStorage.getItem('currentRobotId');
-        const savedSeat = this.robotIds.find(id => String(id) === savedRobotId);
-        if (savedSeat !== undefined) this.currentRobotId = savedSeat;
-        this.syncRobotPathPlanEditorFromInfo(this.robotPathPlanInfo);
-        this.$nextTick(() => {
-            this.initCanvas();
-            this.initPathPlanCanvas();
-        });
-
-        this.windowResizeHandler = () => this.resizeMinimapCanvas();
-        this.fullscreenChangeHandler = () => {
-            const stage = document.getElementById('simulationStage');
-            const fullscreenElement = document.fullscreenElement || document.webkitFullscreenElement;
-            this.isMapFullscreen = fullscreenElement === stage;
-            this.$nextTick(() => window.requestAnimationFrame(() => this.resizeMinimapCanvas()));
-        };
-        window.addEventListener('resize', this.windowResizeHandler);
-        document.addEventListener('fullscreenchange', this.fullscreenChangeHandler);
-        document.addEventListener('webkitfullscreenchange', this.fullscreenChangeHandler);
-
-        // 刷新或重连时，以服务端首次同步的席位为准，避免用本页缓存覆盖其他操作员的选择。
-        socket.on('connect', () => {
-            this.connected = true;
-            this.controlEventFeedback = '';
-            this.outpostStatusFeedback = '';
-            this.baseArmorFeedback = '';
-            this.runeFinishFeedback = '';
-            this.simulationUiMessage = '';
-            this.initCanvas();
-            this.initPathPlanCanvas();
-        });
-
-        socket.on('disconnect', () => {
-            this.seatEditors.forEach(editor => editor.reset());
-            this.sentryStatusDirty = false;
-            this.resetSentryResult();
-            this.gameStatusReady = false;
-            this.baseGameEdits = {};
-            this.syncRuneScenario(null);
-            this.connected = false;
-            this.robotStaticStatus = {};
-            this.robotDynamicStatus = {};
-            this.robotDynamicGeneration = null;
-            this.resetDynamicEdits('与模拟器断开，动态状态暂不可保存');
-            this.resetStaticDraft('与模拟器断开，静态状态暂不可保存');
-            this.robotModuleFeedback = '与模拟器断开，模块修改暂不可保存';
-            this.robotInjuryDirty = false;
-            this.injuryFormGeneration = null;
-            this.robotInjuryFeedback = '与模拟器断开，伤害统计暂不可保存';
-            this.resetRespawnForm('与模拟器断开，复活状态暂不可保存');
-            this.resetMechanismForm(null, '与模拟器断开，机制计时暂不可保存');
-            this.controlEventBusy = false;
-            this.outpostHealthFeedback = '与模拟器断开，暂不能修改前哨站血量';
-            this.outpostStatusFeedback = '与模拟器断开，暂不能设置前哨站状态';
-            this.baseArmorFeedback = '与模拟器断开，暂不能设置基地护甲状态';
-            this.controlEventFeedback = '与模拟器断开，暂不能触发事件';
-            this.isEditingRuneMetrics = false;
-            this.runeFinishFeedback = this.controlEventFeedback;
-            this.simulationUiMessage = '与仿真服务的连接已断开，赛事控制暂不可用';
-        });
-
-        socket.on('update', (data) => {
+    methods: {
+        applyConsoleSnapshot(data) {
             // 如果后端有 currentRobotId，同步过来
             if (data.currentRobotId !== undefined && data.currentRobotId !== null) {
                 const incomingRobotId = Number(data.currentRobotId);
@@ -841,26 +780,7 @@ const consoleOptions = socket && {
                 this.drawMinimap();
                 this.drawRobotPathPlanCanvas();
             });
-        });
-
-        socket.on('simulation_status', (data) => {
-            this.applySimulationPayload(data, false);
-        });
-
-        socket.on('simulation_frame', (data) => {
-            this.applySimulationPayload(data, true);
-        });
-    },
-    beforeDestroy() {
-        if (this.windowResizeHandler) {
-            window.removeEventListener('resize', this.windowResizeHandler);
-        }
-        if (this.fullscreenChangeHandler) {
-            document.removeEventListener('fullscreenchange', this.fullscreenChangeHandler);
-            document.removeEventListener('webkitfullscreenchange', this.fullscreenChangeHandler);
-        }
-    },
-    methods: {
+        },
         // 当前机器人改变时触发
         onCurrentRobotChanged() {
             if (!this.connected || !socket.connected || this.simulationIsActive) return;

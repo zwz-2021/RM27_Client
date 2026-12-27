@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2025-2026 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
+// 每个控制台实例只登记自己的回调，销毁页面时不影响其他监听者。
+window.consoleSession = function (socket) {
+    const listeners = new Map();
+
+    function clearRobot(vm) {
+        vm.robotStaticStatus = {};
+        vm.robotDynamicStatus = {};
+        vm.robotDynamicGeneration = null;
+        vm.resetDynamicEdits('与模拟器断开，动态状态暂不可保存');
+        vm.resetStaticDraft('与模拟器断开，静态状态暂不可保存');
+        vm.robotModuleFeedback = '与模拟器断开，模块修改暂不可保存';
+        vm.robotInjuryDirty = false;
+        vm.injuryFormGeneration = null;
+        vm.robotInjuryFeedback = '与模拟器断开，伤害统计暂不可保存';
+        vm.resetRespawnForm('与模拟器断开，复活状态暂不可保存');
+        vm.resetMechanismForm(null, '与模拟器断开，机制计时暂不可保存');
+    }
+
+    function clearStructuresAndEvents(vm) {
+        vm.controlEventBusy = false;
+        vm.outpostHealthFeedback = '与模拟器断开，暂不能修改前哨站血量';
+        vm.outpostStatusFeedback = '与模拟器断开，暂不能设置前哨站状态';
+        vm.baseArmorFeedback = '与模拟器断开，暂不能设置基地护甲状态';
+    }
+
+    function onConnect(vm) {
+        vm.connected = true;
+        vm.controlEventFeedback = '';
+        vm.outpostStatusFeedback = '';
+        vm.baseArmorFeedback = '';
+        vm.runeFinishFeedback = '';
+        vm.simulationUiMessage = '';
+        vm.initCanvas();
+        vm.initPathPlanCanvas();
+    }
+
+    function onDisconnect(vm) {
+        vm.seatEditors.forEach(editor => editor.reset());
+        vm.sentryStatusDirty = false;
+        vm.resetSentryResult();
+        vm.gameStatusReady = false;
+        vm.baseGameEdits = {};
+        vm.syncRuneScenario(null);
+        vm.connected = false;
+        clearRobot(vm);
+        clearStructuresAndEvents(vm);
+        vm.controlEventFeedback = '与模拟器断开，暂不能触发事件';
+        vm.isEditingRuneMetrics = false;
+        vm.runeFinishFeedback = vm.controlEventFeedback;
+        vm.simulationUiMessage = '与仿真服务的连接已断开，赛事控制暂不可用';
+    }
+
+    return {
+        mounted() {
+            // 缓存只作开屏选择，连接建立后等待服务器确认，不能覆盖其他页面的席位。
+            const savedRobotId = localStorage.getItem('currentRobotId');
+            const savedSeat = this.robotIds.find(id => String(id) === savedRobotId);
+            if (savedSeat !== undefined) {
+                this.currentRobotId = savedSeat;
+            }
+            this.syncRobotPathPlanEditorFromInfo(this.robotPathPlanInfo);
+            this.$nextTick(() => {
+                this.initCanvas();
+                this.initPathPlanCanvas();
+            });
+
+            this.windowResizeHandler = () => this.resizeMinimapCanvas();
+            this.fullscreenChangeHandler = () => {
+                const stage = document.getElementById('simulationStage');
+                const fullscreenElement = document.fullscreenElement || document.webkitFullscreenElement;
+                this.isMapFullscreen = fullscreenElement === stage;
+                this.$nextTick(() => window.requestAnimationFrame(() => this.resizeMinimapCanvas()));
+            };
+            window.addEventListener('resize', this.windowResizeHandler);
+            document.addEventListener('fullscreenchange', this.fullscreenChangeHandler);
+            document.addEventListener('webkitfullscreenchange', this.fullscreenChangeHandler);
+
+            listeners.set('connect', () => onConnect(this));
+            listeners.set('disconnect', () => onDisconnect(this));
+            listeners.set('update', data => this.applyConsoleSnapshot(data));
+            listeners.set('simulation_status', data => this.applySimulationPayload(data, false));
+            listeners.set('simulation_frame', data => this.applySimulationPayload(data, true));
+            listeners.forEach((handler, event) => socket.on(event, handler));
+        },
+        beforeDestroy() {
+            listeners.forEach((handler, event) => socket.off(event, handler));
+            listeners.clear();
+            if (this.windowResizeHandler) {
+                window.removeEventListener('resize', this.windowResizeHandler);
+            }
+            if (this.fullscreenChangeHandler) {
+                document.removeEventListener('fullscreenchange', this.fullscreenChangeHandler);
+                document.removeEventListener('webkitfullscreenchange', this.fullscreenChangeHandler);
+            }
+        }
+    };
+};
