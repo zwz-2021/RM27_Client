@@ -33,6 +33,16 @@ class StateManager:
     GAME_SECONDS_MIN = -2147483648
     GAME_SECONDS_MAX = 2147483647
 
+    # 旧控制台的判罚等级。与 MQTT PenaltyInfo 的编号不同。
+    BOTH_YELLOW = 1
+    SINGLE_YELLOW = 2
+    RED_CARD = 3
+    MATCH_FORFEIT = 4
+    YELLOW_WINDOW_SECONDS = 30
+    YELLOW_RED_THRESHOLD = 3
+    YELLOW_OFFENDER_RATE = 0.15
+    YELLOW_TEAM_RATE = 0.05
+
     OUTPOST_HP_MAX = 1000  # RM27 比赛规则 §5.6.1
     BASE_HP_MAX = 10000  # §5.6.1, also the reference for remote healing
     SCORE_MIN = 0
@@ -1574,49 +1584,50 @@ class StateManager:
             self.log("Referee", "比赛结束，进入结算阶段 (Stage 5)")
             self._enqueue_game_result()
 
-    def set_robot_hp(self, robot_index, hp):
-        with self.lock:
-            if 0 <= robot_index < len(self.global_unit_status["robot_health"]):
-                old_hp = self.global_unit_status["robot_health"][robot_index]
-                max_hp_list = self.global_unit_status.get("robot_max_hp", [])
-                max_hp = (
-                    int(max_hp_list[robot_index])
-                    if robot_index < len(max_hp_list)
-                    else self._default_robot_max_hp
-                )
-                next_hp = max(0, min(max_hp, int(hp)))
-                self.global_unit_status["robot_health"][robot_index] = next_hp
-                self.log("Referee", f"Set Robot {robot_index} HP: {old_hp} -> {hp}")
-                # HP 归零只能确定被淘汰方；Event 1 需要两个身份。
-                if old_hp > 0 and next_hp <= 0:
-                    try:
-                        rid = self.robot_ids[robot_index]
-                    except Exception:
-                        rid = None
-                    if rid is not None and not self.respawn_info.get(rid, {}).get("is_pending", False):
-                        self._start_respawn(robot_index)
+    def _robot_max_hp_locked(self, index) -> int:
+        limits = self.global_unit_status.get("robot_max_hp", [])
+        return int(limits[index]) if index < len(limits) else self._default_robot_max_hp
 
-    def adjust_robot_hp(self, robot_index, delta):
-        """按增减量调整机器人血量"""
+    def _edit_robot_hp_locked(self, index, value, *, relative=False, penalty=False) -> None:
+        health = self.global_unit_status["robot_health"]
+        if not 0 <= index < len(health):
+            return
+        before = health[index]
+        if penalty:
+            # 兼容旧工具的直接扣血，不按编辑框的血量上限重新裁剪。
+            after = max(0, before - value)
+            message = f"Penalty Robot {index}: -{value} HP"
+        else:
+            requested = int(before) + int(value) if relative else int(value)
+            after = max(0, min(self._robot_max_hp_locked(index), requested))
+            message = (
+                f"Adjust Robot {index} HP: {before} -> {after} (delta={value})"
+                if relative else f"Set Robot {index} HP: {before} -> {value}"
+            )
+        health[index] = after
+        self.log("Referee", message)
+
+        # 只有从存活变为零血才尝试读条。缺少击杀者身份，不能据此生成 Event 1。
+        if before <= 0 or after > 0 or index >= len(self.robot_ids):
+            return
+        robot_id = self.robot_ids[index]
+        if robot_id is not None and not self.respawn_info.get(robot_id, {}).get("is_pending", False):
+            self._start_respawn(index)
+
+    def set_robot_hp(self, robot_index, hp) -> None:
+        """按数组下标设置血量，超出范围的下标不生效。"""
         with self.lock:
-            if 0 <= robot_index < len(self.global_unit_status["robot_health"]):
-                old_hp = self.global_unit_status["robot_health"][robot_index]
-                max_hp_list = self.global_unit_status.get("robot_max_hp", [])
-                max_hp = (
-                    int(max_hp_list[robot_index])
-                    if robot_index < len(max_hp_list)
-                    else self._default_robot_max_hp
-                )
-                next_hp = max(0, min(max_hp, int(old_hp) + int(delta)))
-                self.global_unit_status["robot_health"][robot_index] = next_hp
-                self.log("Referee", f"Adjust Robot {robot_index} HP: {old_hp} -> {next_hp} (delta={delta})")
-                if old_hp > 0 and next_hp <= 0:
-                    try:
-                        rid = self.robot_ids[robot_index]
-                    except Exception:
-                        rid = None
-                    if rid is not None and not self.respawn_info.get(rid, {}).get("is_pending", False):
-                        self._start_respawn(robot_index)
+            self._edit_robot_hp_locked(robot_index, hp)
+
+    def adjust_robot_hp(self, robot_index, delta) -> None:
+        """按数组下标增加或扣减血量，限制到零和当前上限之间。"""
+        with self.lock:
+            self._edit_robot_hp_locked(robot_index, delta, relative=True)
+
+    def apply_penalty(self, robot_index, damage) -> None:
+        """仅执行旧工具的直接扣血。判罚计数由裁判警告入口处理。"""
+        with self.lock:
+            self._edit_robot_hp_locked(robot_index, damage, penalty=True)
 
     def apply_base_change(self, team, value=None, *, relative=False, expected_round=None,
                           expected_robot_id=None, send_notice=None):
@@ -2852,161 +2863,118 @@ class StateManager:
                 if angle is not None:
                     self.positions[robot_index]["angle"] = float(angle)
 
-    def apply_penalty(self, robot_index, damage):
-        with self.lock:
-            if 0 <= robot_index < len(self.global_unit_status["robot_health"]):
-                current = self.global_unit_status["robot_health"][robot_index]
-                new_hp = max(0, current - damage)
-                self.global_unit_status["robot_health"][robot_index] = new_hp
-                self.log("Referee", f"Penalty Robot {robot_index}: -{damage} HP")
-                if current > 0 and new_hp <= 0:
-                    try:
-                        rid = self.robot_ids[robot_index]
-                    except Exception:
-                        rid = None
-                    if rid is not None and not self.respawn_info.get(rid, {}).get("is_pending", False):
-                        self._start_respawn(robot_index)
+    def _record_yellow_locked(self, robot_id) -> int:
+        now_seconds = time.time()
+        previous_seconds = float(self.last_yellow_ts.get(robot_id, 0.0))
+        repeated = previous_seconds > 0 and now_seconds - previous_seconds <= self.YELLOW_WINDOW_SECONDS
+        streak = int(self.yellow_streak.get(robot_id, 0)) if repeated else 0
+        self.last_yellow_ts[robot_id] = now_seconds
+        self.yellow_streak[robot_id] = streak + 1
+        self.yellow_count[robot_id] = int(self.yellow_count.get(robot_id, 0)) + 1
+        # 沿用旧演示的固定倍数，客户端不从演示推定裁判扣血或复活资格。
+        return 2 if repeated else 1
 
-    def _apply_yellow_penalty_locked(self, robot_id):
-        """执行单方黄牌扣血。"""
+    def _deduct_yellow_hp_locked(self, index, rate) -> None:
+        health = self.global_unit_status.get("robot_health", [])
+        if index >= len(health) or int(health[index]) <= 0:
+            return
+        damage = max(1, int(self._robot_max_hp_locked(index) * rate))
+        health[index] = max(1, int(health[index]) - damage)
+
+    def _apply_yellow_penalty_locked(self, robot_id) -> bool:
         try:
-            offending_robot_id = int(robot_id)
-        except Exception:
+            robot_id = int(robot_id)
+        except (TypeError, ValueError, OverflowError):
             return False
-        if offending_robot_id not in self.robot_ids:
+        if robot_id not in self.robot_ids:
             return False
-
-        try:
-            offending_index = self.robot_ids.index(offending_robot_id)
-        except ValueError:
-            return False
-
-        now = time.time()
-        last_ts = float(self.last_yellow_ts.get(offending_robot_id, 0.0))
-        if last_ts > 0 and (now - last_ts) <= 30.0:
-            offender_multiplier = 2
-            self.yellow_streak[offending_robot_id] = int(self.yellow_streak.get(offending_robot_id, 0)) + 1
-        else:
-            offender_multiplier = 1
-            self.yellow_streak[offending_robot_id] = 1
-        self.last_yellow_ts[offending_robot_id] = now
-        self.yellow_count[offending_robot_id] = int(self.yellow_count.get(offending_robot_id, 0)) + 1
-
-        is_red_team = offending_robot_id < 100
-        robot_health = self.global_unit_status.get("robot_health", [])
-        robot_max_hp = self.global_unit_status.get("robot_max_hp", [])
-
-        for idx, rid in enumerate(self.robot_ids):
-            if idx >= len(robot_health):
+        multiplier = self._record_yellow_locked(robot_id)
+        for index, target_id in enumerate(self.robot_ids):
+            if (target_id < 100) != (robot_id < 100):
                 continue
-            hp = int(robot_health[idx])
-            if hp <= 0:
-                continue
-
-            same_team = (rid < 100) == is_red_team
-            if not same_team:
-                continue
-
-            max_hp = int(robot_max_hp[idx]) if idx < len(robot_max_hp) else self._default_robot_max_hp
-            if rid == offending_robot_id:
-                penalty = max(1, int(max_hp * 0.15 * offender_multiplier))
-            else:
-                penalty = max(1, int(max_hp * 0.05))
-
-            new_hp = max(1, hp - penalty)
-            robot_health[idx] = new_hp
-
+            rate = self.YELLOW_OFFENDER_RATE * multiplier if target_id == robot_id else self.YELLOW_TEAM_RATE
+            self._deduct_yellow_hp_locked(index, rate)
         self.log(
             "Referee",
-            f"Yellow penalty applied: robot_id={offending_robot_id}, yellow_count={self.yellow_count.get(offending_robot_id, 0)}, streak={self.yellow_streak.get(offending_robot_id, 0)}"
+            f"Yellow penalty applied: robot_id={robot_id}, yellow_count={self.yellow_count[robot_id]}, "
+            f"streak={self.yellow_streak[robot_id]}",
         )
         return True
 
-    def apply_yellow_penalty(self, robot_id):
+    def apply_yellow_penalty(self, robot_id) -> bool:
+        """按场上编号演示单方黄牌，编号无效返回 False。"""
         with self.lock:
             return self._apply_yellow_penalty_locked(robot_id)
 
-    def _apply_double_yellow_penalty_locked(self):
-        """执行双方黄牌扣血。"""
-        robot_health = self.global_unit_status.get("robot_health", [])
-        robot_max_hp = self.global_unit_status.get("robot_max_hp", [])
-
-        for idx in range(len(robot_health)):
-            hp = int(robot_health[idx])
-            if hp <= 0:
-                continue
-            max_hp = int(robot_max_hp[idx]) if idx < len(robot_max_hp) else self._default_robot_max_hp
-            penalty = max(1, int(max_hp * 0.05))
-            robot_health[idx] = max(1, hp - penalty)
-
+    def _apply_double_yellow_penalty_locked(self) -> bool:
+        # 双方黄牌不计入单台机器人的累计次数。
+        for index in range(len(self.global_unit_status.get("robot_health", []))):
+            self._deduct_yellow_hp_locked(index, self.YELLOW_TEAM_RATE)
         self.double_yellow_count = int(self.double_yellow_count) + 1
         self.log("Referee", f"Double yellow penalty applied: count={self.double_yellow_count}")
         return True
 
-    def apply_double_yellow_penalty(self):
+    def apply_double_yellow_penalty(self) -> bool:
+        """演示双方黄牌，扣血和累计完成后返回 True。"""
         with self.lock:
             return self._apply_double_yellow_penalty_locked()
 
-    def issue_referee_warning(self, level, robot_id=None):
+    def _warning_target_locked(self, level, robot_id):
+        # 旧面板以单方黄牌为回退等级，未指定对象时只记录，不扣血。
+        try:
+            level = int(level)
+        except (TypeError, ValueError, OverflowError):
+            level = self.SINGLE_YELLOW
+        if not self.BOTH_YELLOW <= level <= self.MATCH_FORFEIT:
+            level = self.SINGLE_YELLOW
+        if level not in (self.SINGLE_YELLOW, self.RED_CARD):
+            return level, 0
+        try:
+            robot_id = int(robot_id)
+        except (TypeError, ValueError, OverflowError):
+            robot_id = 0
+        return level, robot_id if robot_id in self.robot_ids else 0
+
+    def _record_warning_locked(self, level, robot_id) -> int:
+        key = (level, robot_id)
+        count = int(self.penalty_counts.get(key, 0)) + 1
+        self.penalty_counts[key] = count
+        self._enqueue_referee_warning_locked(level, robot_id, count)
+        return count
+
+    def _check_red_card_locked(self, robot_id) -> None:
+        yellow_total = int(self.yellow_count.get(robot_id, 0))
+        if yellow_total < self.YELLOW_RED_THRESHOLD:
+            return
+        count = self._record_warning_locked(self.RED_CARD, robot_id)
+        self.log(
+            "Referee",
+            f"Auto escalate warning: level=3, offending_robot_id={robot_id}, "
+            f"yellow_count={yellow_total}, count={count}",
+        )
+
+    def issue_referee_warning(self, level, robot_id=None) -> None:
+        """先入队本次警告，再处理黄牌扣血和可能追加的红牌。"""
         with self.lock:
-            # 等级：1=双方黄牌，2=黄牌，3=红牌，4=判负
-            try:
-                level_value = int(level)
-            except Exception:
-                level_value = 2
-            if level_value < 1 or level_value > 4:
-                level_value = 2
-
-            valid_robot_ids = set(self.robot_ids)
-            offending_robot_id = 0
-
-            if level_value in (2, 3):
-                try:
-                    rid = int(robot_id)
-                except Exception:
-                    rid = 0
-                if rid in valid_robot_ids:
-                    offending_robot_id = rid
-            # 判罚（等级，机器人id）
-            penalty_key = (level_value, offending_robot_id)
-            # 判罚次数
-            count = int(self.penalty_counts.get(penalty_key, 0)) + 1
-            self.penalty_counts[penalty_key] = count
-
-            self.warning_queue.append({
-                "type": "referee_warning",
-                "level": level_value,
-                "offending_robot_id": offending_robot_id,
-                "count": count
-            })
-
-            if level_value == 1:
-                # 双方黄牌 给所有机器人扣血5%
+            level, robot_id = self._warning_target_locked(level, robot_id)
+            count = self._record_warning_locked(level, robot_id)
+            if level == self.BOTH_YELLOW:
                 self._apply_double_yellow_penalty_locked()
-            elif level_value == 2 and offending_robot_id != 0:
-                # 黄牌惩罚
-                self._apply_yellow_penalty_locked(offending_robot_id)
-                yellow_total = int(self.yellow_count.get(offending_robot_id, 0))
-                if yellow_total >= 3:
-                    auto_level = 3
-                    auto_penalty_key = (auto_level, offending_robot_id)
-                    auto_count = int(self.penalty_counts.get(auto_penalty_key, 0)) + 1
-                    self.penalty_counts[auto_penalty_key] = auto_count
-                    self.warning_queue.append({
-                        "type": "referee_warning",
-                        "level": auto_level,
-                        "offending_robot_id": offending_robot_id,
-                        "count": auto_count
-                    })
-                    self.log(
-                        "Referee",
-                        f"Auto escalate warning: level=3, offending_robot_id={offending_robot_id}, yellow_count={yellow_total}, count={auto_count}"
-                    )
-
+            elif level == self.SINGLE_YELLOW and robot_id != 0:
+                self._apply_yellow_penalty_locked(robot_id)
+                self._check_red_card_locked(robot_id)
             self.log(
                 "Referee",
-                f"Referee warning issued: level={level_value}, offending_robot_id={offending_robot_id}, count={count}"
+                f"Referee warning issued: level={level}, offending_robot_id={robot_id}, count={count}",
             )
+
+    def _enqueue_referee_warning_locked(self, level, robot_id, count) -> None:
+        self.warning_queue.append({
+            "type": "referee_warning",
+            "level": level,
+            "offending_robot_id": robot_id,
+            "count": count,
+        })
 
     def _start_respawn(self, robot_index) -> None:
         """旧工具仅在比赛阶段启动读条，时间戳单位为秒。调用方已持有状态锁。"""
