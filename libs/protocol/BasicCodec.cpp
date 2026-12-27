@@ -1,16 +1,16 @@
 #include "BasicCodec.h"
+#include "DownlinkValidation.h"
 #include "EventValidation.h"
 #include "MapFields.h"
 #include "MatchFields.h"
+#include "ReportFields.h"
 #include "RobotFields.h"
 #include "SeatFields.h"
 #include "WireValidation.h"
 #include "rm27_base.pb.h"
 
 #include <google/protobuf/descriptor.h>
-#include <algorithm>
 #include <array>
-#include <cmath>
 #include <type_traits>
 
 namespace rm27::protocol {
@@ -18,125 +18,6 @@ namespace {
 
 using detail::fromWire;
 using detail::toWire;
-
-domain::EventData fromWire(const wire::Event &source)
-{
-    domain::EventData result;
-    if (source.has_event_id()) result.event_id = source.event_id();
-    if (source.has_param()) result.param = source.param();
-    return result;
-}
-
-wire::Event toWire(const domain::EventData &source)
-{
-    wire::Event result;
-    if (source.event_id) result.set_event_id(*source.event_id);
-    if (source.param) result.set_param(*source.param);
-    return result;
-}
-
-domain::Buff fromWire(const wire::Buff &message)
-{
-    domain::Buff buff;
-    if (message.has_robot_id()) buff.robot_id = message.robot_id();
-    if (message.has_buff_type()) buff.buff_type = message.buff_type();
-    if (message.has_buff_level()) buff.buff_level = message.buff_level();
-    if (message.has_buff_max_time()) buff.buff_max_time = message.buff_max_time();
-    if (message.has_buff_left_time()) buff.buff_left_time = message.buff_left_time();
-    return buff;
-}
-
-wire::Buff toWire(const domain::Buff &buff)
-{
-    wire::Buff message;
-    if (buff.robot_id) message.set_robot_id(*buff.robot_id);
-    if (buff.buff_type) message.set_buff_type(*buff.buff_type);
-    if (buff.buff_level) message.set_buff_level(*buff.buff_level);
-    if (buff.buff_max_time) message.set_buff_max_time(*buff.buff_max_time);
-    if (buff.buff_left_time) message.set_buff_left_time(*buff.buff_left_time);
-    return message;
-}
-
-domain::PenaltyInfo fromWire(const wire::PenaltyInfo &message)
-{
-    domain::PenaltyInfo notice;
-    if (message.has_penalty_type()) notice.penalty_type = message.penalty_type();
-    if (message.has_penalty_effect_sec()) notice.penalty_effect_sec = message.penalty_effect_sec();
-    if (message.has_total_penalty_num()) notice.total_penalty_num = message.total_penalty_num();
-    return notice;
-}
-
-wire::PenaltyInfo toWire(const domain::PenaltyInfo &notice)
-{
-    wire::PenaltyInfo message;
-    if (notice.penalty_type) message.set_penalty_type(*notice.penalty_type);
-    if (notice.penalty_effect_sec) message.set_penalty_effect_sec(*notice.penalty_effect_sec);
-    if (notice.total_penalty_num) message.set_total_penalty_num(*notice.total_penalty_num);
-    return message;
-}
-
-domain::CustomByteBlock fromWire(const wire::CustomByteBlock &message)
-{
-    domain::CustomByteBlock block;
-    if (message.has_data()) block.data = message.data();
-    return block;
-}
-
-wire::CustomByteBlock toWire(const domain::CustomByteBlock &block)
-{
-    wire::CustomByteBlock message;
-    if (block.data) message.set_data(*block.data);
-    return message;
-}
-
-QString validate(const domain::BasicMessage &message)
-{
-    return std::visit([](const auto &value) -> QString {
-        using T = std::decay_t<decltype(value)>;
-        if constexpr (std::is_same_v<T, domain::GlobalUnitData>) {
-            if (!value.robot_health.empty() && value.robot_health.size() != domain::healthSlots.size()) {
-                return QStringLiteral("robot_health 必须为空或为协议规定的 8 项。");
-            }
-            if (!value.robot_bullets.empty() && value.robot_bullets.size() != domain::bulletSlots.size()) {
-                return QStringLiteral("robot_bullets 必须为空或为 P-002 规定的己方四项。");
-            }
-        } else if constexpr (std::is_same_v<T, domain::PenaltyInfo>) {
-            if (value.penalty_type.value_or(0) < 1 || *value.penalty_type > 6)
-                return QStringLiteral("PenaltyInfo 判罚类型须为 1 至 6。");
-        } else if constexpr (std::is_same_v<T, domain::CustomByteBlock>) {
-            if (value.data && value.data->size() > domain::CustomByteBlock::maxDataBytes)
-                return detail::byteBlockSizeError();
-        } else if constexpr (std::is_same_v<T, domain::EventData>) {
-            return detail::validateEvent(value);
-        } else if constexpr (std::is_same_v<T, domain::RobotStaticData>) {
-            if (value.heat_cooldown_rate && !std::isfinite(*value.heat_cooldown_rate)) {
-                return QStringLiteral("heat_cooldown_rate 不是有限数值。");
-            }
-        } else if constexpr (std::is_same_v<T, domain::RobotDynamicData>) {
-            if ((value.current_heat && !std::isfinite(*value.current_heat))
-                || (value.last_projectile_fire_rate && !std::isfinite(*value.last_projectile_fire_rate))) {
-                return QStringLiteral("机器人热量或射速不是有限数值。");
-            }
-        } else if constexpr (std::is_same_v<T, domain::RobotPosition>) {
-            if (!value.hasFiniteValues()) return QStringLiteral("RobotPosition 坐标和朝向须为有限数值。");
-        } else if constexpr (std::is_same_v<T, domain::RuneStatusSync>) {
-            // The wire has no small/large discriminator. Leave applicability
-            // to the reader. Do not silently change an unusual report to zero.
-            if (value.average_rings && !std::isfinite(*value.average_rings))
-                return QStringLiteral("RuneStatusSync.average_rings 必须为有限数值。");
-        } else if constexpr (std::is_same_v<T, domain::RobotModuleData>) {
-            for (const auto field : {value.power_manager, value.rfid, value.light_strip,
-                    value.small_shooter, value.big_shooter, value.uwb, value.armor,
-                    value.video_transmission, value.capacitor, value.main_controller}) {
-                if (field && *field > 2)
-                    return QStringLiteral("模块状态必须为 0、1 或 2。");
-            }
-            if (value.modular_42mm && *value.modular_42mm > 1)
-                return QStringLiteral("42mm 安装权限必须为 0 或 1。");
-        }
-        return {};
-    }, message);
-}
 
 // 先校验可避免为过长数组或字节串分配内存。其余保持原先的首条报错顺序。
 enum class FieldCheck { GeneratedOnly, BeforeParse, AfterParse };
@@ -202,7 +83,7 @@ DecodeResult parseDownlink(const QByteArray &payload, FieldRange fields)
         return {std::nullopt, fieldError};
     }
     domain::BasicMessage result = fromWire(message);
-    const auto error = validate(result);
+    const auto error = detail::validateDownlink(result);
     if (!error.isEmpty()) {
         return {std::nullopt, error};
     }
@@ -290,7 +171,7 @@ DecodeResult decode(const QString &topic, const QByteArray &payload)
 
 EncodeResult encode(const domain::BasicMessage &message)
 {
-    const auto error = validate(message);
+    const auto error = detail::validateDownlink(message);
     if (!error.isEmpty()) {
         return {{}, {}, error};
     }

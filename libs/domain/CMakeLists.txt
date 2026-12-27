@@ -6,6 +6,7 @@ add_library(rm27_domain STATIC
     FieldData.h
     BasicData.h
     MatchData.h
+    ReportData.h
     BasicSample.h
     BasicState.h
     SeatReadings.h

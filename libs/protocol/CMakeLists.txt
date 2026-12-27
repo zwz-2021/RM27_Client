@@ -15,6 +15,8 @@ add_library(rm27_protocol STATIC
     EventValidation.cpp EventValidation.h
     OptionalScalar.h MatchFields.cpp MatchFields.h
     MapFields.cpp MapFields.h
+    ReportFields.cpp ReportFields.h
+    DownlinkValidation.cpp DownlinkValidation.h
     RobotFields.cpp RobotFields.h
     SeatFields.cpp SeatFields.h
     PerformanceFields.h UplinkCodec.cpp
