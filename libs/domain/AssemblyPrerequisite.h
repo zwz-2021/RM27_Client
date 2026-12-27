@@ -52,11 +52,30 @@ struct AssemblyRestrictions {
     bool historyUnknown;
 };
 
+// Communication §2.2.22 does not carry the selected difficulty. An inserted
+// unit prevents changes to an existing selection (rules §5.4.3, p.89).
+struct AssemblyChangeLimits {
+    enum class Lock { Unknown, NoUnit, Locked };
+    std::optional<unsigned> maximum;
+    Lock lock = Lock::Unknown;
+};
+
+constexpr AssemblyChangeLimits assemblyChangeLimits(const TechCoreMotionStateSync &core)
+{
+    AssemblyChangeLimits limits{};
+    const auto maximum = core.maximum_difficulty_level;
+    if (maximum && *maximum >= 1 && *maximum <= 4) limits.maximum = *maximum;
+    if (core.putin_state == 1u) limits.lock = AssemblyChangeLimits::Lock::Locked;
+    if (core.putin_state == 0u) limits.lock = AssemblyChangeLimits::Lock::NoUnit;
+    return limits;
+}
+
 struct AssemblyProgress {
     using Prerequisites = std::array<AssemblyPrerequisite, 4>;
     Prerequisites prerequisites{};
     AssemblyLevelFourCompletion levelFourCompletion = AssemblyLevelFourCompletion::Unknown;
     std::optional<unsigned> timeLimit;
+    std::optional<AssemblyChangeLimits> change;
 
     constexpr std::optional<AssemblyRestrictions> restrictionsFor(unsigned target) const
     {

@@ -75,6 +75,21 @@ QStringList assemblyLimitLabels(const std::optional<AssemblyProgress> &progress)
     return labels;
 }
 
+QString assemblyChangeLabel(const std::optional<AssemblyProgress> &progress)
+{
+    if (!progress || !progress->change) return missing;
+    const auto &change = *progress->change;
+    const auto maximum = change.maximum ? QStringLiteral("不得超过 %1 级").arg(*change.maximum)
+                                        : QStringLiteral("可选上限未知");
+    using Lock = domain::AssemblyChangeLimits::Lock;
+    switch (change.lock) {
+    case Lock::Locked: return maximum + QStringLiteral("。能量单元已放入，已选难度不得更改。");
+    case Lock::NoUnit: return maximum + QStringLiteral("。尚未放入，仍需核对其他条件。");
+    case Lock::Unknown: return maximum + QStringLiteral("。放入状态未知，无法确认能否改档。");
+    }
+    Q_UNREACHABLE();
+}
+
 QString levelFourCompletionLabel(const std::optional<AssemblyProgress> &progress)
 {
     if (!progress) return missing;
@@ -1021,6 +1036,7 @@ void ClientViewModel::refreshTechCoreReading()
                 {QStringLiteral("timeLimit"), timeLimit ? QStringLiteral("%1 级").arg(*timeLimit) : missing},
                 {QStringLiteral("prerequisites"), prerequisiteLabels(progress)},
                 {QStringLiteral("limits"), assemblyLimitLabels(progress)},
+                {QStringLiteral("changeLimits"), assemblyChangeLabel(progress)},
                 {QStringLiteral("levelFourCompletion"), levelFourCompletionLabel(progress)},
                 {QStringLiteral("assemblyResult"), progress ? notice : missing},
                 {QStringLiteral("bufferEntry"), progress ? entry : missing},

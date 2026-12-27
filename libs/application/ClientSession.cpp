@@ -214,6 +214,8 @@ std::optional<ClientSession::AssemblyProgress> ClientSession::assemblyProgress()
     const auto *logistics = freshSample(basicState_.logistics, now, slowSampleMs);
     AssemblyProgress progress{};
     progress.timeLimit = domain::assemblyDifficultyTimeLimit(freshGame(basicState_, now));
+    if (const auto *core = freshSample(basicState_.techCoreMotionState, now, slowSampleMs))
+        progress.change = domain::assemblyChangeLimits(*core);
     for (std::uint32_t i = 0; i < progress.prerequisites.size(); ++i)
         progress.prerequisites[i] = domain::assemblyPrerequisite(i + 1, logistics);
     progress.levelFourCompletion = domain::assemblyLevelFourCompletion(logistics);

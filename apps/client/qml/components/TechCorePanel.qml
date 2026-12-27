@@ -127,6 +127,17 @@ Frame {
         anchors.fill: parent
         spacing: 3
 
+        Label {
+          Layout.fillWidth: true
+          Layout.minimumWidth: 0
+          objectName: "techCoreChangeLimits"
+          Accessible.id: objectName
+          text: "改档限制 · " + (root.reading.changeLimits ?? "—")
+          color: "#153f6b"
+          font.pixelSize: 14
+          font.bold: true
+          wrapMode: Text.Wrap
+        }
         RowLayout {
           spacing: 10
           Label {

@@ -28,6 +28,10 @@ LIMITS = (
     ("已满足", "已满足", "已满足", "时间未到、本局已完成，不能重复"),
     ("时间未知",) + ("时间未知、成功记录未知",) * 3,
 )
+CHANGES = (
+    "不得超过 4 级。能量单元已放入，已选难度不得更改。",
+    "可选上限未知。尚未放入，仍需核对其他条件。",
+) + ("可选上限未知。放入状态未知，无法确认能否改档。",) * 3
 CAPTIONS = ["科技核心运动状态", "最高可选难度", "核心位置", "能量单元放入", "能量单元平移", "能量单元旋转",
             "装配难度上限（仅按比赛用时）", "本局四级装配（仅限完成一次）", "上一级成功条件", "时间、前置与限次", "本局最近一次装配结果",
             "本局进入强制退出缓冲期通知", "对方核心状态", "装配总剩余", "步骤间隔剩余"]
@@ -52,7 +56,7 @@ async def exercise(exe, folder, robot, scale):
             for width, height in sizes:
                 await asyncio.to_thread(qt.perform, f"resize {width} {height}", bool, "resize")
                 size = (round(width * scale), round(height * scale))
-                for case, limits in zip(CASES, LIMITS, strict=True):
+                for case, limits, change in zip(CASES, LIMITS, CHANGES, strict=True):
                     wire, values, elapsed, limit, logistics, prerequisites, completion, event, result = case
                     await send(STATIC, f"20{robot:02x}2801")
                     await send(TOPIC, wire)
@@ -66,6 +70,7 @@ async def exercise(exe, folder, robot, scale):
                     fields = dict(zip(FIELDS, values, strict=True), Freshness="已收到", TimeLimit=limit,
                                   LevelFourCompletion=completion, AssemblyResult=result, BufferEntry=entry, **CONDITIONS)
                     expected = {"techCore" + key: value for key, value in fields.items()}
+                    expected["techCoreChangeLimits"] = f"改档限制 · {change}"
                     for level, state in enumerate(prerequisites, 1):
                         expected[f"techCorePrerequisite{level}"] = f"{level} 级 · {state}"
                         expected[f"techCoreLimits{level}"] = f"{level} 级 · {limits[level - 1]}"

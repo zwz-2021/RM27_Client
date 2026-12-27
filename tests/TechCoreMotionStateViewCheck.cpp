@@ -133,6 +133,14 @@ struct Station {
                              {u"timeLimit"_s, timeLimit}, {u"prerequisites"_s, progress.prerequisites},
                              {u"levelFourCompletion"_s, progress.levelFourCompletion}, {u"assemblyResult"_s, result},
                              {u"limits"_s, expectedLimits(timeLimit, progress)}, {u"bufferEntry"_s, bufferEntry}};
+        QString change = u"—"_s;
+        if (state == u"已收到"_s) {
+            change = values[0].endsWith(u" 级"_s) ? u"不得超过 "_s + values[0] : u"可选上限未知"_s;
+            if (values[2] == u"1 · 已放入"_s) change += u"。能量单元已放入，已选难度不得更改。"_s;
+            else if (values[2] == u"0 · 未放入"_s) change += u"。尚未放入，仍需核对其他条件。"_s;
+            else change += u"。放入状态未知，无法确认能否改档。"_s;
+        }
+        expected.insert(u"changeLimits"_s, change);
         for (std::size_t i = 0; i < keys.size(); ++i)
             expected.insert(keys[i], state == u"已收到"_s ? values[i] : u"—"_s);
         expect(expected);
