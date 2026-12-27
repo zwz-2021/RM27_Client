@@ -74,6 +74,7 @@ public:
         return basicState_;
     }
 
+    // 拒绝原因可能是报文没有编号。仅在明确包含编号时报告错配。
     bool identityRejected() const
     {
         return identityRejected_;
@@ -175,14 +176,16 @@ public:
     domain::DartTargetChange dartTargetChange(std::uint32_t target) const;
     domain::DartLimits dartLimits() const;
 
+    // 只读当前控制前提，不缓存授权。正式发送前还要复核焦点、输入和连接。
     HeavyControlState heavyControlState() const;
     // 会话线程借用输入对象，生命周期与本会话相同。
     HeavyControlInput &heavyControlInput()
     {
         return heavyControlInput_;
     }
+    // 无参数入口仅检查通用前提，未指定动作时返回 false，原因写入 actionFeedback。
     bool requestBusinessAction();
-    // 草稿随失焦、换席、换局和身份失效而作废。代次只标记本机输入，不代表发送授权。
+    // 草稿随失焦、换席、换局和身份失效而作废。代次为零时不可用，非零也不代表授权。
     quint64 draftGeneration() const;
     void discardOperatorDrafts();
     // 在会话线程按输入顺序核对十进制编号。返回独立的请求副本或首个失败原因，未发布。

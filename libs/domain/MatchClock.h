@@ -8,6 +8,9 @@
 
 namespace rm27::domain {
 
+inline constexpr std::uint32_t beforeMatchStage = 0;
+inline constexpr std::uint32_t preparationStage = 1;
+inline constexpr std::uint32_t selfCheckStage = 2;
 inline constexpr std::uint32_t countdownStage = 3;
 inline constexpr std::uint32_t competitionStage = 4;
 inline constexpr std::uint32_t finalStage = 5;
@@ -68,8 +71,8 @@ inline SentrySelectionWindow sentrySelectionWindow(const GameData *freshGame)
         return Window::Unknown;
     }
     switch (*freshGame->current_stage) {
-    case 0: return Window::NotStarted;
-    case 1: return Window::Preparation;
+    case beforeMatchStage: return Window::NotStarted;
+    case preparationStage: return Window::Preparation;
     default: return Window::Closed;
     }
 }
