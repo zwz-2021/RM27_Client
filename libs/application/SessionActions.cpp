@@ -4,6 +4,7 @@
 #include "domain/MatchClock.h"
 #include "protocol/BasicCodec.h"
 
+#include <QPointer>
 #include <QStringList>
 
 namespace rm27::application {
@@ -121,6 +122,42 @@ void ClientSession::submitHeavyControl(const QByteArray &data)
         ? submitOperation(domain::Operation::CustomControl, protocol::encodeCustomControl(data))
         : QStringLiteral("当前重装身份或比赛阶段不允许发送控制数据。");
     emit heavyControlSubmitted(error, data);
+}
+
+QString ClientSession::sendHeavyControlOnce(quint64 generation, const QByteArray &data)
+{
+    const auto error = operationAccessError(domain::Operation::CustomControl);
+    if (!error.isEmpty()) {
+        return error;
+    }
+    if (!generation || generation != draftGeneration()
+        || heavyControlState() != HeavyControlState::MatchInProgress) {
+        return QStringLiteral("输入已失效，请核对身份和比赛状态后重新输入。");
+    }
+    if (data.size() > domain::customControlMaxDataBytes) {
+        return QStringLiteral("控制数据不能超过 %1 字节。").arg(domain::customControlMaxDataBytes);
+    }
+    auto &input = heavyControlInput_;
+    if (input.enabled_ || input.available_) {
+        return QStringLiteral("已有控制器占用输入，请先停用。");
+    }
+
+    // 手动输入只在这次点击中有效。与设备共用焦点、采集凭据和限频，不能延迟到下一帧。
+    const QPointer<ClientSession> alive(this);
+    QString result = QStringLiteral("窗口未聚焦、输入失效或发送过快，本次已丢弃。");
+    QObject observer;
+    connect(this, &ClientSession::heavyControlSubmitted, &observer,
+            [&result](const QString &failure) { result = failure; });
+    input.setSourceAvailable(true);
+    input.setEnabled(true);
+    if (const auto ticket = input.beginSample()) {
+        input.submit(*ticket, data);
+    }
+    if (alive) {
+        input.setEnabled(false);
+        input.setSourceAvailable(false);
+    }
+    return result;
 }
 
 void ClientSession::discardOperatorDrafts()

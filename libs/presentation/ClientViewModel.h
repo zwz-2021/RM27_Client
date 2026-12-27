@@ -45,6 +45,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString draftContext READ draftContext NOTIFY draftContextChanged)
     Q_PROPERTY(QVariantMap draftField READ draftField NOTIFY draftContextChanged)
     Q_PROPERTY(QVariantMap sentryMapMarker READ sentryMapMarker NOTIFY basicStateChanged)
+    Q_PROPERTY(bool canSendHeavyControl READ canSendHeavyControl NOTIFY heavyControlChanged)
     Q_PROPERTY(QString heavyControlText READ heavyControlText NOTIFY heavyControlChanged)
     Q_PROPERTY(QString heavyBalance READ heavyBalance NOTIFY heavyBalanceChanged)
     Q_PROPERTY(QString exchangeBuffText READ exchangeBuffText NOTIFY basicStateChanged)
@@ -277,6 +278,15 @@ public:
     {
         return heavyControlText_;
     }
+
+    bool canSendHeavyControl() const
+    {
+        return canSendHeavyControl_;
+    }
+    // QML 线程。先核对十六进制输入，再凭当前 draftContext 确认一次。空串明确表示零字节。
+    // 核对返回 ok、detail，发送返回提交结果文本。只有发送入口可能发布。
+    Q_INVOKABLE QVariantMap inspectHeavyControl(const QString &hex) const;
+    Q_INVOKABLE QString sendHeavyControlOnce(const QString &context, const QString &hex);
 
     QString heavyBalance() const
     {
@@ -631,6 +641,7 @@ private:
     const bool operatorVideoEnabled_;
     QString draftContext_;
     QString heavyControlText_;
+    bool canSendHeavyControl_ = false;
     QString heavyBalance_;
     QString freeRespawnText_;
     QString paidRespawnText_;

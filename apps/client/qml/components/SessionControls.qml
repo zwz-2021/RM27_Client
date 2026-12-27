@@ -103,6 +103,75 @@ ColumnLayout {
     }
   }
 
+  ColumnLayout {
+    id: manual
+    Layout.fillWidth: true
+    visible: root.viewModel.canSendHeavyControl && root.viewModel.draftContext.length > 0
+    property string context: ""
+    property string feedback: ""
+
+    function clearInput()
+    {
+      context = ""
+      bytes.clear()
+      feedback = ""
+    }
+
+    onVisibleChanged: if (!visible) clearInput()
+    Connections {
+      target: root.viewModel
+      function onDraftContextChanged() { manual.clearInput() }
+    }
+
+    RowLayout {
+      Layout.fillWidth: true
+      TextField {
+        id: bytes
+        objectName: "heavyControlBytes"
+        Accessible.id: objectName
+        Accessible.name: "重装控制字节"
+        Layout.fillWidth: true
+        placeholderText: "十六进制原字节，留空表示显式空块"
+        onTextChanged: {
+          manual.context = ""
+          manual.feedback = ""
+        }
+      }
+      Button {
+        objectName: "inspectHeavyBytes"
+        Accessible.id: objectName
+        text: "核对字节"
+        onClicked: {
+          const result = root.viewModel.inspectHeavyControl(bytes.text)
+          manual.context = result.ok ? root.viewModel.draftContext : ""
+          manual.feedback = result.detail
+        }
+      }
+      Button {
+        objectName: "sendHeavyBytes"
+        Accessible.id: objectName
+        text: "确认发送一次"
+        enabled: manual.context.length > 0 && manual.context === root.viewModel.draftContext
+        onClicked: {
+          const context = manual.context
+          const payload = bytes.text
+          manual.clearInput()
+          manual.feedback = root.viewModel.sendHeavyControlOnce(context, payload)
+        }
+      }
+    }
+
+    Label {
+      objectName: "heavyControlResult"
+      Accessible.id: objectName
+      Accessible.name: text
+      Layout.fillWidth: true
+      text: manual.feedback || "手动联调仅供已确认格式的样本使用。不会自动发送或重试。"
+      textFormat: Text.PlainText
+      wrapMode: Text.Wrap
+    }
+  }
+
   Label {
     Layout.fillWidth: true
     objectName: "actionFeedbackLabel"

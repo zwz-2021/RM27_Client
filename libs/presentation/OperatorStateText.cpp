@@ -1,4 +1,5 @@
 #include "ClientViewModel.h"
+#include "domain/CustomControl.h"
 
 namespace rm27::presentation {
 
@@ -28,13 +29,66 @@ QString describeHeavyControl(const application::ClientSession &session)
     case State::MissingPause: return QStringLiteral("未提供暂停状态");
     case State::Paused: return QStringLiteral("比赛已暂停");
     case State::MatchInProgress:
-        return QStringLiteral("第 %1 局比赛中，身份与阶段已核对，发送未开放")
-            .arg(*session.basicState().game.value->current_round);
+        return QStringLiteral("第 %1 局比赛中，身份与阶段已核对，%2")
+            .arg(*session.basicState().game.value->current_round)
+            .arg(session.hasOperationGrant(domain::Operation::CustomControl)
+                     ? QStringLiteral("可手动确认单次输入")
+                     : QStringLiteral("发送未开放，未配置重装控制许可"));
     }
     return {};
 }
 
+// fromHex 会跳过非法字符，控制输入须先逐位校验，禁止静默删改或截断。
+struct ManualBytes {
+    QByteArray data;
+    QString error;
+};
+
+ManualBytes parseControlBytes(const QString &hex)
+{
+    QByteArray digits;
+    for (const auto ch : hex) {
+        if (ch == u' ') {
+            continue;
+        }
+        const auto c = ch.toLatin1();
+        if (!(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') && !(c >= 'A' && c <= 'F')) {
+            return {{}, QStringLiteral("请只输入十六进制数字和空格。")};
+        }
+        if (digits.size() >= 2 * domain::customControlMaxDataBytes) {
+            return {{}, QStringLiteral("最多 %1 字节，超长不会截断。").arg(domain::customControlMaxDataBytes)};
+        }
+        digits.append(c);
+    }
+    if (digits.size() % 2 != 0 || (digits.isEmpty() && !hex.isEmpty())) {
+        return {{}, QStringLiteral("请成对输入十六进制数字，空块请清空输入。")};
+    }
+    return {QByteArray::fromHex(digits), {}};
+}
+
 } // namespace
+
+QVariantMap ClientViewModel::inspectHeavyControl(const QString &hex) const
+{
+    const auto parsed = parseControlBytes(hex);
+    const auto detail = parsed.error.isEmpty()
+        ? QStringLiteral("待发 %1 字节 · %2").arg(parsed.data.size()).arg(parsed.data.isEmpty()
+              ? QStringLiteral("显式空块") : QString::fromLatin1(parsed.data.toHex(' ')))
+        : parsed.error;
+    return {{QStringLiteral("ok"), parsed.error.isEmpty()}, {QStringLiteral("detail"), detail}};
+}
+
+QString ClientViewModel::sendHeavyControlOnce(const QString &context, const QString &hex)
+{
+    const auto parsed = parseControlBytes(hex);
+    if (!parsed.error.isEmpty()) {
+        return parsed.error;
+    }
+    const auto error = session_.sendHeavyControlOnce(context.toULongLong(), parsed.data);
+    return error.isEmpty()
+        ? QStringLiteral("已将 %1 字节交给 MQTT，机端接收与动作待核。").arg(parsed.data.size())
+        : error;
+}
 
 QVariantList ClientViewModel::operationPermissions() const
 {
@@ -102,7 +156,11 @@ void ClientViewModel::refreshHeavyControl()
     // 资源变化和控制阶段不是一一对应关系，控制提示相同也要刷新余额。
     refreshHeavyResources();
     const auto text = heavySeat() ? describeHeavyControl(session_) : QString{};
-    if (heavyControlText_ != text) {
+    const bool allowed = heavySeat() && !preview()
+        && session_.heavyControlState() == application::HeavyControlState::MatchInProgress
+        && session_.hasOperationGrant(domain::Operation::CustomControl);
+    if (heavyControlText_ != text || canSendHeavyControl_ != allowed) {
+        canSendHeavyControl_ = allowed;
         heavyControlText_ = text;
         emit heavyControlChanged();
     }

@@ -214,6 +214,9 @@ public:
 
     // 只读当前控制前提，不缓存授权。正式发送前还要复核焦点、输入和连接。
     HeavyControlState heavyControlState() const;
+    // 会话线程同步交付一份已确认的原字节。返回空串仅表示传输层接受，不能立即提交则丢弃。
+    // generation 来自当前草稿。外部输入启用时不允许手动抢占。
+    QString sendHeavyControlOnce(quint64 generation, const QByteArray &data);
     // 会话线程借用输入对象，生命周期与本会话相同。
     HeavyControlInput &heavyControlInput()
     {
