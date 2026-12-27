@@ -6,21 +6,44 @@ import RM27.Client 1.0
 ColumnLayout {
   id: root
   required property ClientViewModel viewModel
+  // calibre 只记录上次选择的毫米口径，0 表示尚未核对。界面不据报价判断授权。
   property int calibre: 0
   property string quote: ""
 
-  function calculate(mm) {
-    calibre = mm
-    quote = mm ? viewModel.checkAmmoExchange(mm, rounds.text) : ""
+  function calculate(calibreMm)
+  {
+    calibre = calibreMm
+    quote = calibreMm > 0 ? viewModel.checkAmmoExchange(calibreMm, rounds.text) : ""
+  }
+
+  function clearQuote()
+  {
+    calibre = 0
+    quote = ""
   }
 
   Connections {
     target: root.viewModel
-    function onHeavyBalanceChanged() { root.calculate(root.calibre) }
-    function onDraftContextChanged() {
-      rounds.clear()
-      root.calculate(0)
+
+    function onHeavyBalanceChanged()
+    {
+      if (root.calibre > 0) {
+        root.calculate(root.calibre)
+      }
     }
+
+    function onDraftContextChanged()
+    {
+      rounds.clear()
+      root.clearQuote()
+    }
+  }
+
+  component ResourceLine: Label {
+    Accessible.id: objectName
+    Layout.fillWidth: true
+    Layout.minimumWidth: 0
+    wrapMode: Text.Wrap
   }
 
   Label {
@@ -30,67 +53,40 @@ ColumnLayout {
     Layout.fillWidth: true
     wrapMode: Text.Wrap
   }
-  Label {
+  ResourceLine {
     objectName: "heavyPosition"
-    Accessible.id: objectName
     Accessible.name: text
-    Layout.fillWidth: true
-    Layout.minimumWidth: 0
-    wrapMode: Text.Wrap
     text: root.viewModel.heavyPositionText
   }
-  Label {
+  ResourceLine {
     objectName: "heavyBuffs"
-    Accessible.id: objectName
     Accessible.name: text
-    Layout.fillWidth: true
-    Layout.minimumWidth: 0
     text: root.viewModel.heavyBuffText
     visible: text.length > 0
-    wrapMode: Text.Wrap
     textFormat: Text.PlainText
   }
-  Label {
+  ResourceLine {
     objectName: "heavyLauncherCondition"
-    Accessible.id: objectName
     Accessible.name: text
-    Layout.fillWidth: true
-    Layout.minimumWidth: 0
-    wrapMode: Text.Wrap
     text: root.viewModel.launcherCondition
   }
-  Label {
+  ResourceLine {
     objectName: "heavyFreeRespawn"
-    Accessible.id: objectName
-    Layout.fillWidth: true
-    Layout.minimumWidth: 0
-    wrapMode: Text.Wrap
     text: "免费复活 · " + root.viewModel.freeRespawnText
   }
-  Label {
+  ResourceLine {
     objectName: "heavyPaidRespawn"
-    Accessible.id: objectName
-    Layout.fillWidth: true
-    Layout.minimumWidth: 0
-    wrapMode: Text.Wrap
     text: "付费复活 · " + root.viewModel.paidRespawnText
   }
-  Label {
+  ResourceLine {
     objectName: "heavyRemoteAmmo"
-    Accessible.id: objectName
-    Layout.fillWidth: true
-    Layout.minimumWidth: 0
-    wrapMode: Text.Wrap
     text: "远程补弹 · " + root.viewModel.remoteAmmoText
   }
-  Label {
+  ResourceLine {
     objectName: "heavyRemoteHeal"
-    Accessible.id: objectName
-    Layout.fillWidth: true
-    Layout.minimumWidth: 0
-    wrapMode: Text.Wrap
     text: "远程回血 · " + root.viewModel.remoteHealText
   }
+
   Flow {
     Layout.fillWidth: true
     Layout.minimumWidth: 0
@@ -102,7 +98,8 @@ ColumnLayout {
       Accessible.name: "普通兑换发数"
       placeholderText: "普通兑换发数"
       inputMethodHints: Qt.ImhDigitsOnly
-      onTextChanged: root.calculate(0)
+      // 手动改发数会撤掉旧报价，等待重新选择口径。
+      onTextChanged: root.clearQuote()
     }
     Button {
       objectName: "ordinary42"
@@ -117,22 +114,14 @@ ColumnLayout {
       onClicked: root.calculate(17)
     }
   }
-  Label {
+  ResourceLine {
     objectName: "ordinaryQuote"
-    Accessible.id: objectName
-    Layout.fillWidth: true
-    Layout.minimumWidth: 0
     visible: text.length > 0
     text: root.quote
-    wrapMode: Text.Wrap
   }
-  Label {
+  ResourceLine {
     objectName: "ordinaryBuff"
-    Accessible.id: objectName
     Accessible.name: text
-    Layout.fillWidth: true
-    Layout.minimumWidth: 0
-    wrapMode: Text.Wrap
     color: "#31435f"
     text: root.viewModel.exchangeBuffText
   }
