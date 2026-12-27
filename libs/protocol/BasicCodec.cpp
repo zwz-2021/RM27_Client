@@ -770,7 +770,7 @@ DecodeResult parse(const QByteArray &payload)
         if (!error.isEmpty()) return {std::nullopt, error};
     } else if constexpr (std::is_same_v<Wire, wire::GlobalUnitStatus>) {
         const auto error = validateWireFields(payload, *Wire::descriptor(),
-            Wire::kRobotHealthFieldNumber, Wire::kRobotBulletsFieldNumber);
+            Wire::kBaseHealthFieldNumber, Wire::kRobotBulletsFieldNumber);
         if (!error.isEmpty()) return {std::nullopt, error};
     } else if constexpr (std::is_same_v<Wire, wire::TechCoreMotionStateSync>) {
         const auto error = validateWireFields(payload, *Wire::descriptor(),

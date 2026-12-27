@@ -529,6 +529,17 @@ ScrollView {
       }
     }
 
+    Label {
+      objectName: "baseDefenseCheck"
+      Accessible.id: objectName
+      Accessible.name: text
+      Layout.fillWidth: true
+      Layout.minimumWidth: 0
+      text: root.viewModel.baseDefenseText
+      visible: text.length > 0
+      wrapMode: Text.Wrap
+    }
+
     InfoCard {
       Layout.fillWidth: true
       visible: !root.viewModel.preview

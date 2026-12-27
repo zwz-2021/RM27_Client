@@ -1,6 +1,7 @@
 #include "ClientViewModel.h"
 #include "domain/VideoAccess.h"
 #include "domain/SentryEffect.h"
+#include "domain/BaseDefense.h"
 
 #include <QStringList>
 #include <algorithm>
@@ -1198,6 +1199,38 @@ static QString sentrySelectionLabel(domain::SentrySelectionWindow window)
     case Window::Unknown: return QStringLiteral("时段未知");
     }
     Q_UNREACHABLE();
+}
+
+static QString defenseCheck(const domain::BaseDefense &entry)
+{
+    const auto expected = entry.expected();
+    const auto reported = entry.reported();
+    static const QStringList controls{
+        QStringLiteral("己方完全控制"), QStringLiteral("己方临时控制"),
+        QStringLiteral("对方临时控制"), QStringLiteral("对方完全控制")};
+    QString control = entry.control ? QStringLiteral("未知值 %1").arg(*entry.control) : missing;
+    if (expected) control = controls.at(*entry.control - 1);
+    QString defense = entry.status ? QStringLiteral("未知值 %1").arg(*entry.status) : missing;
+    if (reported) defense = *reported ? QStringLiteral("有") : QStringLiteral("无");
+    const auto result = !expected || !reported ? QStringLiteral("条件未知")
+        : *reported == *expected ? QStringLiteral("与规则相符") : QStringLiteral("与规则不符，请核对同步");
+    return QStringLiteral("%1前哨阵地 %2 · %3基地 100% 防御增益 %4 · %5")
+        .arg(entry.site == domain::Team::Red ? QStringLiteral("R ") : QStringLiteral("B "),
+             control, entry.allied ? QStringLiteral("己方") : QStringLiteral("对方"), defense, result);
+}
+
+QString ClientViewModel::baseDefenseText() const
+{
+    if (!commanderSeat() || !session_.draftGeneration()) return {};
+    const auto *units = fresh(session_.basicState().units);
+    if (!units || (!units->base_status && !units->enemy_base_status
+                   && !units->outpost_R_status && !units->outpost_B_status)) return {};
+    const auto identity = domain::identifyRobot(static_cast<std::uint32_t>(session_.robotId()));
+    if (!identity) return {};
+    const auto own = identity->team;
+    const auto opponent = own == domain::Team::Red ? domain::Team::Blue : domain::Team::Red;
+    return defenseCheck(domain::BaseDefense::forSite(*units, own, own)) + QLatin1Char('\n')
+        + defenseCheck(domain::BaseDefense::forSite(*units, own, opponent));
 }
 
 QString ClientViewModel::sentryStockText() const
