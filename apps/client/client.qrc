@@ -7,6 +7,10 @@
     <file alias="components/RadarDetailRow.qml">qml/components/RadarDetailRow.qml</file>
     <file alias="components/FieldRoute.qml">qml/components/FieldRoute.qml</file>
     <file alias="components/FieldMarkers.qml">qml/components/FieldMarkers.qml</file>
+    <file alias="components/FieldValue.qml">qml/components/FieldValue.qml</file>
+    <file alias="components/FieldPathReadout.qml">qml/components/FieldPathReadout.qml</file>
+    <file alias="components/FieldTargetReadout.qml">qml/components/FieldTargetReadout.qml</file>
+    <file alias="components/FieldReadout.qml">qml/components/FieldReadout.qml</file>
     <file alias="components/RunePanel.qml">qml/components/RunePanel.qml</file>
     <file alias="components/PerformancePanel.qml">qml/components/PerformancePanel.qml</file>
     <file alias="components/TechCorePanel.qml">qml/components/TechCorePanel.qml</file>
