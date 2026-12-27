@@ -1,7 +1,7 @@
 window.techCoreMotionStateSampleEditor = function (socket) {
     'use strict';
 
-    // §2.2.22. Applicability depends on match information outside this report.
+    // 通信 §2.2.22。各字段是否适用还取决于当前赛况。
     const seconds = value => value + ' 秒';
     const spec = {
         id: 'tech-core',

@@ -43,7 +43,8 @@ const consoleEditors = [
     ['/console_bytes.js', window.consoleBytes],
     ['/console_rune.js', window.consoleRune],
     ['/console_sentry.js', window.consoleSentry],
-    ['/console_dart.js', window.consoleDart]
+    ['/console_dart.js', window.consoleDart],
+    ['/console_legacy_roles.js', window.consoleLegacyRoles]
 ];
 
 function reportMissingScripts(paths) {
@@ -89,35 +90,6 @@ const consoleOptions = socket && {
         baseInputError: '',
         currentRobotId: 1, // 当前登录机器人 ID
         statusRobotId: 1,
-        airSupport: {
-            red_status: 0,
-            blue_status: 0,
-            red_left_time: 30,
-            blue_left_time: 30,
-            red_default_time: 30,
-            blue_default_time: 30,
-            red_cost_coins: 0,
-            blue_cost_coins: 0,
-            red_is_being_targeted: 0,
-            blue_is_being_targeted: 0,
-            red_shooter_status: 1,
-            blue_shooter_status: 1,
-            active_team: ''
-        },
-        airSupportDraft: {
-            red_status: 0,
-            blue_status: 0,
-            red_left_time: 30,
-            blue_left_time: 30,
-            red_default_time: 30,
-            blue_default_time: 30,
-            red_cost_coins: 0,
-            blue_cost_coins: 0,
-            red_is_being_targeted: 0,
-            blue_is_being_targeted: 0,
-            red_shooter_status: 1,
-            blue_shooter_status: 1
-        },
         controlValues: {
             red_score: 0,
             blue_score: 0,
@@ -127,32 +99,7 @@ const consoleOptions = socket && {
         isEditingControlValues: false,
         editingRobotDetailIndices: Array(8).fill(false),
         editingRobotPoseIndices: Array(8).fill(false),
-        techCoreMotionState: {
-            maximum_difficulty_level: 1,
-            basic_state: 1,
-            status: 1,
-            putin_state: 0,
-            move_state: 0,
-            rotate_state: 0,
-            enemy_core_status: 0,
-            remain_time_all: 0,
-            remain_time_step: 0
-        },
-        techCoreMotionStateDraft: {
-            maximum_difficulty_level: 1,
-            basic_state: 1,
-            status: 1,
-            putin_state: 0,
-            move_state: 0,
-            rotate_state: 0,
-            enemy_core_status: 0,
-            remain_time_all: 0,
-            remain_time_step: 0
-        },
-        techCoreMotionStateDirty: false,
-        deployModeStatus: 0,
         // 每队的英雄部署状态（0 未部署 / 1 已部署）
-        deployStatusByTeam: { red: 0, blue: 0 },
         teamFireRateEdits: {},
         logs: [],
         videos: [],
@@ -283,142 +230,10 @@ const consoleOptions = socket && {
             if (!input.value || !input.reportValidity()) return;
             this.sendCommand('set_basic_robot_values', { robot_index: index, [key]: input.valueAsNumber });
         },
-        startAirSupport(team, mode = 'free') {
-            const teamName = team === 'blue' ? 'blue' : 'red';
-            this.sendCommand('start_air_support', {
-                team,
-                mode,
-                duration_sec: Number(this.airSupportDraft[`${teamName}_default_time`] ?? 30)
-            });
-        },
-        stopAirSupport(team) {
-            this.sendCommand('stop_air_support', { team });
-        },
-        resetAirSupportCost(team) {
-            this.sendCommand('reset_air_support_cost', { team });
-        },
-        setAirSupportStatusSync(team) {
-            const teamName = team === 'blue' ? 'blue' : 'red';
-            this.sendCommand('set_air_support_status_sync', {
-                team: teamName,
-                airsupport_status: Number(this.airSupportDraft[`${teamName}_status`] ?? 0),
-                left_time: Number(this.airSupportDraft[`${teamName}_left_time`] ?? 0),
-                cost_coins: Number(this.airSupportDraft[`${teamName}_cost_coins`] ?? 0),
-                is_being_targeted: Number(this.airSupportDraft[`${teamName}_is_being_targeted`] ?? 0),
-                shooter_status: Number(this.airSupportDraft[`${teamName}_shooter_status`] ?? 1)
-            });
-        },
-        syncAirSupportDraft(team) {
-            const teamName = team === 'blue' ? 'blue' : 'red';
-            this.airSupportDraft[`${teamName}_status`] = Number(this.airSupport[`${teamName}_status`] ?? 0);
-            this.airSupportDraft[`${teamName}_left_time`] = Number(this.airSupport[`${teamName}_left_time`] ?? 0);
-            this.airSupportDraft[`${teamName}_default_time`] = Number(this.airSupport[`${teamName}_default_time`] ?? 30);
-            this.airSupportDraft[`${teamName}_cost_coins`] = Number(this.airSupport[`${teamName}_cost_coins`] ?? 0);
-            this.airSupportDraft[`${teamName}_is_being_targeted`] = Number(this.airSupport[`${teamName}_is_being_targeted`] ?? 0);
-            this.airSupportDraft[`${teamName}_shooter_status`] = Number(this.airSupport[`${teamName}_shooter_status`] ?? 1);
-        },
-        triggerAirSupportCountered(team) {
-            const teamName = team === 'blue' ? 'blue' : 'red';
-            const isCountered = Number(this.airSupport[`${teamName}_shooter_status`] ?? 1) === 2;
-            this.sendCommand('trigger_air_support_countered', { team });
-            this.airSupport[`${teamName}_shooter_status`] = isCountered ? 1 : 2;
-            this.airSupport[`${teamName}_is_being_targeted`] = isCountered ? 0 : 1;
-        },
-        getAirSupportStatusName(status) {
-            const statusMap = {
-                0: '未启动',
-                1: '支援中',
-                2: '被锁定'
-            };
-            return statusMap[Number(status)] || '未知';
-        },
-        getDeployModeStatusName(status) {
-            return Number(status) === 1 ? '已部署' : '未部署';
-        },
         setHp(index, hp) {
             this.sendCommand('set_hp', { robot_id: index, hp: hp });
         },
-        setAirSupportDuration(team) {
-            const teamName = team === 'blue' ? 'blue' : 'red';
-            this.sendCommand('set_air_support_duration', {
-                team: teamName,
-                duration_sec: Number(this.airSupportDraft[`${teamName}_default_time`] ?? 30)
-            });
-        },
-        sendTechCoreMotionState() {
-            const payload = Object.assign({}, this.techCoreMotionStateDraft);
-            payload.basic_state = payload.basic_state ?? payload.status ?? 1;
-            payload.status = payload.basic_state;
-            this.techCoreMotionState = Object.assign({}, payload);
-            this.techCoreMotionStateDraft = Object.assign({}, payload);
-            this.techCoreMotionStateDirty = false;
-            this.sendCommand('set_tech_core_motion_state', {
-                maximum_difficulty_level: payload.maximum_difficulty_level,
-                basic_state: payload.basic_state ?? payload.status,
-                status: payload.status,
-                putin_state: payload.putin_state,
-                move_state: payload.move_state,
-                rotate_state: payload.rotate_state,
-                enemy_core_status: payload.enemy_core_status,
-                remain_time_all: payload.remain_time_all,
-                remain_time_step: payload.remain_time_step
-            });
-        },
-        applyTechCorePreset(presetName) {
-            const presets = {
-                idle: { basic_state: 1 },
-                moving: { basic_state: 2 },
-                arrived: { basic_state: 3 },
-                reset: {
-                    maximum_difficulty_level: 1,
-                    basic_state: 1,
-                    putin_state: 0,
-                    move_state: 0,
-                    rotate_state: 0,
-                    enemy_core_status: 0,
-                    remain_time_all: 0,
-                    remain_time_step: 0
-                }
-            };
-            const patch = presets[presetName];
-            if (!patch) return;
-            this.techCoreMotionStateDraft = Object.assign({}, this.techCoreMotionStateDraft, patch);
-            this.techCoreMotionStateDirty = true;
-            this.sendTechCoreMotionState();
-        },
-        toggleTechCoreState(stateKey) {
-            // 切换状态：0 <-> 1
-            const currentValue = this.techCoreMotionStateDraft[stateKey];
-            const newValue = currentValue === 1 ? 0 : 1;
-            this.techCoreMotionStateDraft[stateKey] = newValue;
-            this.techCoreMotionStateDirty = true;
-            this.sendTechCoreMotionState();
-        },
-        toggleTechCoreBasicState(targetState) {
-            // 切换基础状态：当前为targetState时恢复为1，否则设为targetState
-            const currentValue = this.techCoreMotionStateDraft.basic_state;
-            const newValue = currentValue === targetState ? 1 : targetState;
-            this.techCoreMotionStateDraft.basic_state = newValue;
-            this.techCoreMotionStateDirty = true;
-            this.sendTechCoreMotionState();
-        },
-        sendDeployModeStatus(status) {
-            const normalizedStatus = Number(status) === 1 ? 1 : 0;
-            this.deployModeStatus = normalizedStatus;
-            const team = Number(this.currentRobotId) >= 100 ? 'blue' : 'red';
-            this.sendCommand('set_deploy_mode_status', {
-                status: normalizedStatus,
-                team
-            });
-        },
         // 切换指定队伍的英雄部署（仅当当前用户属于该队时才发送代表己方的 MQTT）
-        toggleHeroDeploy(team, status) {
-            const normalized = Number(status) === 1 ? 1 : 0;
-            // 更新客户端显示状态
-            this.deployStatusByTeam = Object.assign({}, this.deployStatusByTeam, { [team]: normalized });
-            // 始终发送到后端以保证 state_manager 能接收到并更新状态
-            this.sendCommand('set_deploy_mode_status', { team, status: normalized });
-        },
         setVideo() {
             if (this.selectedVideo) {
                 this.sendCommand('set_video', { filename: this.selectedVideo });
