@@ -3,12 +3,12 @@
 """Web 模拟器使用的可重复一键赛事演示引擎。"""
 
 import math
-import random
 import threading
 import time
 from collections import deque
 from typing import NamedTuple
 
+from . import simulation_readings as readings
 from .roster import team_for_robot
 from .rune_scenario import ACTIVE
 from .simulation_events import EVENT_TIMELINE as DEMO_EVENTS, resolve_event, team_label
@@ -38,8 +38,7 @@ class MatchSimulationEngine:
     MAX_SPEED = 4.0
     DEFAULT_SEED = 2026
 
-    # 动画只选八个单位，位置取自状态表，与 MQTT 的八列顺序无关。
-    DEMO_ROBOT_IDS = (1, 3, 6, 7, 101, 103, 106, 107)
+    DEMO_ROBOT_IDS = readings.ROBOT_IDS
     DEFAULT_FEATURES = {
         "positions": True,
         "hp": True,
@@ -71,7 +70,7 @@ class MatchSimulationEngine:
         self._fired_events = set()
         self._recent_events = deque(maxlen=8)
         self._robot_indices = [state_manager.robot_ids.index(rid) for rid in self.DEMO_ROBOT_IDS]
-        self._path_profiles = self._make_path_profiles()
+        self._path_profiles = readings.make_paths(self.seed)
         self._last_stage = 0
         self._operator_team = self._current_operator_team()
         self._sync_status_to_state()
@@ -117,7 +116,7 @@ class MatchSimulationEngine:
         self._fired_events.clear()
         self._recent_events.clear()
         if status == "running":
-            self._path_profiles = self._make_path_profiles()
+            self._path_profiles = readings.make_paths(self.seed)
         self._last_stage = 0
         self._operator_team = self._current_operator_team()
         self._status = status
@@ -236,15 +235,23 @@ class MatchSimulationEngine:
 
     def _apply_current_frame(self):
         stage, countdown, stage_elapsed, phase, battle_progress = self._timeline_state()
-        positions = self._build_positions(battle_progress)
         robot_health, limits = self.state_manager.demo_robot_health(self._robot_indices)
+        structure_health = None
         if self._features["hp"]:
-            robot_health = self._build_robot_health(battle_progress, limits)
+            robot_health = readings.robot_health(battle_progress, self._path_profiles, limits, self._operator_team)
+            structure_health = readings.structure_health(
+                battle_progress, self._operator_team, self.state_manager.OUTPOST_HP_MAX, self.state_manager.BASE_HP_MAX,
+            )
         events = self._collect_due_events(battle_progress, stage)
-        structure_health = self._build_structure_health(battle_progress)
         status = self.get_status()
 
-        if not self._features["positions"]:
+        if self._features["positions"]:
+            elapsed_sec = battle_progress * self.OFFICIAL_BATTLE_DURATION_SEC
+            positions = [
+                readings.position(index, path, elapsed_sec)
+                for index, path in enumerate(self._path_profiles)
+            ]
+        else:
             current_positions = self.state_manager.get_positions()
             positions = [current_positions[index] for index in self._robot_indices]
 
@@ -257,7 +264,7 @@ class MatchSimulationEngine:
             stage_elapsed_sec=stage_elapsed,
             events=events,
             events_enabled=self._features["events"],
-            structure_health=structure_health if self._features["hp"] else None,
+            structure_health=structure_health,
             simulation_status=status,
         )
 
@@ -293,7 +300,7 @@ class MatchSimulationEngine:
                     self.state_manager.log("MatchSimulation", f"事件 {event_id} 未发送：{exc}", "error")
 
         frame = dict(status)
-        frame["robots"] = self._build_robot_payload(positions, robot_health, limits)
+        frame["robots"] = readings.robot_rows(self._robot_indices, positions, robot_health, limits)
         frame["recent_events"] = list(self._recent_events)
         frame["sequence_time"] = round(self._elapsed_sec, 3)
         self._last_stage = stage
@@ -329,136 +336,6 @@ class MatchSimulationEngine:
         except (TypeError, ValueError, OverflowError):
             robot_id = 1
         return team_for_robot(robot_id)
-
-    def _make_path_profiles(self):
-        rng = random.Random(self.seed)
-        profiles = []
-        for index in range(8):
-            profiles.append(
-                {
-                    "phase": rng.uniform(0.0, math.tau),
-                    "frequency": rng.uniform(1.35, 2.2),
-                    "x_amplitude": rng.uniform(4.2, 6.4),
-                    "y_amplitude": rng.uniform(0.8, 1.8),
-                    "lane": 2.2 + (index % 4) * 3.25,
-                }
-            )
-        return profiles
-
-    def _build_positions(self, battle_progress):
-        official_elapsed = battle_progress * self.OFFICIAL_BATTLE_DURATION_SEC
-        positions = []
-        for index, profile in enumerate(self._path_profiles):
-            team_index = index if index < 4 else index - 4
-            team_direction = 1.0 if index < 4 else -1.0
-            phase = profile["phase"]
-            angular_rate = math.tau * profile["frequency"] / 90.0
-            wave = math.sin(official_elapsed * angular_rate + phase)
-            forward = 3.8 + team_index * 0.9 + profile["x_amplitude"] * (0.5 + 0.5 * wave)
-            x = forward if index < 4 else 28.0 - forward
-            y_phase = official_elapsed * angular_rate * 0.73 + phase * 0.61
-            y = profile["lane"] + profile["y_amplitude"] * math.sin(y_phase)
-
-            dx = team_direction * profile["x_amplitude"] * 0.5 * angular_rate * math.cos(
-                official_elapsed * angular_rate + phase
-            )
-            dy = profile["y_amplitude"] * angular_rate * 0.73 * math.cos(y_phase)
-            angle = math.degrees(math.atan2(dy, dx)) if abs(dx) + abs(dy) > 1e-6 else 0.0
-            positions.append(
-                {
-                    "x": round(max(0.5, min(27.5, x)), 3),
-                    "y": round(max(0.5, min(14.5, y)), 3),
-                    "angle": round(angle % 360.0, 2),
-                }
-            )
-        return positions
-
-    def _build_robot_health(self, battle_progress, limits):
-        damage_ramp = min(1.0, max(0.0, battle_progress / 0.08))
-        health = []
-        for index, profile in enumerate(self._path_profiles):
-            wave = 0.5 + 0.5 * math.sin(
-                math.tau * (battle_progress * (2.0 + (index % 3) * 0.35))
-                + profile["phase"]
-            )
-            # Preserve the existing demo curve as a fraction of each robot's HP.
-            damage_fraction = (250 + 20 * (index % 4)) / 600 * wave * damage_ramp
-            health.append(limits[index] - int(limits[index] * damage_fraction))
-
-        own_is_blue = self._operator_team == "blue"
-        enemy_infantry_index = 1 if own_is_blue else 5
-        own_aerial_index = 6 if own_is_blue else 2
-
-        # 两段可见的阵亡/复活窗口与相对击杀事件对应：先由己方英雄击毁对方步兵，
-        # 再由对方步兵击毁己方空中机器人。
-        for index, death, recovery in ((enemy_infantry_index, 0.34, 0.38), (own_aerial_index, 0.62, 0.66)):
-            if death <= battle_progress < recovery:
-                health[index] = 0
-            elif recovery <= battle_progress < recovery + 0.05:
-                fraction = (5 + (battle_progress - recovery) / 0.05) / 6
-                health[index] = max(1, int(limits[index] * fraction))
-        return health
-
-    def _build_structure_health(self, battle_progress):
-        own_team = self._operator_team
-        enemy_team = "red" if own_team == "blue" else "blue"
-
-        full_hp = self.state_manager.OUTPOST_HP_MAX
-        outpost_health = {"red": full_hp, "blue": full_hp}
-        outpost_status = {"red": 1, "blue": 1}
-        capacity = self.state_manager.BASE_HP_MAX
-        base_health = dict.fromkeys(("red", "blue"), capacity)
-
-        if battle_progress > 0.48:
-            enemy_damage = int((battle_progress - 0.48) * (full_hp / 0.28))
-            outpost_health[enemy_team] = max(0, full_hp - enemy_damage)
-        if battle_progress >= 0.76:
-            outpost_health[enemy_team] = 0
-            outpost_status[enemy_team] = 3
-        elif battle_progress >= 0.68:
-            outpost_status[enemy_team] = 2
-
-        if battle_progress > 0.70:
-            outpost_health[own_team] = max(
-                int(full_hp * 0.6),
-                full_hp - int((battle_progress - 0.70) * full_hp * (4 / 3)),
-            )
-        if battle_progress > 0.82:
-            base_health[own_team] = max(
-                3400,
-                capacity - int((battle_progress - 0.82) * 9000),
-            )
-        if battle_progress > 0.88:
-            base_health[enemy_team] = max(
-                2600,
-                capacity - int((battle_progress - 0.88) * 12000),
-            )
-        return {
-            "red_outpost_health": outpost_health["red"],
-            "blue_outpost_health": outpost_health["blue"],
-            "red_outpost_status": outpost_status["red"],
-            "blue_outpost_status": outpost_status["blue"],
-            "red_base_health": base_health["red"],
-            "blue_base_health": base_health["blue"],
-        }
-
-    def _build_robot_payload(self, positions, robot_health, limits):
-        payload = []
-        for index, pose in enumerate(positions):
-            robot_id = self.DEMO_ROBOT_IDS[index]
-            payload.append(
-                {
-                    "index": self._robot_indices[index],
-                    "robot_id": int(robot_id),
-                    "team": "red" if robot_id < 100 else "blue",
-                    "x": pose["x"],
-                    "y": pose["y"],
-                    "angle": pose["angle"],
-                    "hp": int(robot_health[index]),
-                    "max_hp": limits[index],
-                }
-            )
-        return payload
 
     def _sync_status_to_state(self) -> dict:
         status = self.get_status()

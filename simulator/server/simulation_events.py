@@ -27,6 +27,8 @@ EVENT_TIMELINE = (
     ("base_under_attack", 0.84, 11, "", "己方基地遭到攻击"),
     ("armor_deployed", 0.92, 13, "", "对方基地护甲展开"),
 )
+EVENT_PROGRESS = {key: threshold for key, threshold, *_ in EVENT_TIMELINE}
+
 
 def team_label(team: str) -> str:
     return "蓝方" if team == "blue" else "红方"
