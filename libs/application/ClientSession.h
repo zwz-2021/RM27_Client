@@ -82,10 +82,10 @@ public:
     HeavyControlState heavyControlState() const;
     HeavyControlInput &heavyControlInput() { return heavyControlInput_; }
     bool requestBusinessAction();
-    // Local drafts expire on focus loss as well as a seat or round change.
-    // Their generation is never an MQTT request or permission to send.
+    // 草稿随失焦、换席、换局和身份失效而作废。代次只标记本机输入，不代表发送授权。
     quint64 draftGeneration() const;
     void discardOperatorDrafts();
+    // 在会话线程按输入顺序核对十进制编号。返回独立的请求副本或首个失败原因，未发布。
     using MapDraft = std::variant<domain::MapClickCmd, QString>;
     MapDraft checkMapDraft(quint64 generation, domain::MapClickCmd draft,
                            const std::vector<std::uint32_t> &recipients) const;

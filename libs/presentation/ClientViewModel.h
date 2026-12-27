@@ -167,11 +167,16 @@ public:
     QString videoLogisticsText() const { return videoLogisticsText_; }
     bool heavySeat() const;
     bool commanderSeat() const;
-    QString draftContext() const { return draftContext_; }
+    QString draftContext() const
+    {
+        return draftContext_;
+    }
     QVariantMap draftField() const;
     QVariantMap sentryMapMarker() const;
+    // 地图局部坐标 u、v 均为 0～1。失效或越界返回空，x、y 为场地米值文本。
     Q_INVOKABLE QVariantMap pickMapTarget(const QString &context, double u, double v) const;
     Q_INVOKABLE QVariantMap mapTargetMarker(const QString &x, const QString &y) const;
+    // QML 线程使用当前 draftContext。接收编号用逗号分隔，只返回核对说明，不触发发送。
     Q_INVOKABLE QString checkMapDraft(const QString &context, int scope, const QString &recipients,
                                       int style, const QString &icon, int type, const QString &x,
                                       const QString &y, const QString &opponent) const;

@@ -1,12 +1,16 @@
 #include "ClientViewModel.h"
+
 #include "domain/FieldBounds.h"
+
 #include <QRegularExpression>
-#include <cmath>
+
 #include <charconv>
+#include <cmath>
+#include <utility>
 
 namespace rm27::presentation {
-
 namespace {
+
 std::optional<std::uint32_t> readId(const QString &text)
 {
     bool ok = false;
@@ -21,29 +25,90 @@ QString formatMetres(float value)
     return QString::fromLatin1(data, result.ptr - data);
 }
 
-bool readMetres(const QString &text, double maximum, std::optional<float> &field)
+std::optional<float> readMetres(const QString &text, double maximumMetres)
 {
     bool ok = false;
     const auto value = text.trimmed().toDouble(&ok);
-    if (!ok || !std::isfinite(value) || value < 0 || value > maximum) return false;
+    if (!ok || !std::isfinite(value) || value < 0 || value > maximumMetres) {
+        return std::nullopt;
+    }
+    // 先按输入精度检查边界，再转成线上 float。非零输入不能因下溢被填成原点。
     const auto metres = static_cast<float>(value);
-    if (value != 0 && metres == 0) return false;
-    field = metres;
-    return true;
+    if (value != 0 && metres == 0) {
+        return std::nullopt;
+    }
+    return metres;
 }
 
-QVariantMap imagePoint(float x, float y)
+QVariantMap imagePoint(float xMetres, float yMetres)
 {
-    return {{QStringLiteral("u"), x / domain::fieldWidthMetres},
-            {QStringLiteral("v"), 1 - y / domain::fieldHeightMetres}};
+    return {{QStringLiteral("u"), xMetres / domain::fieldWidthMetres},
+            {QStringLiteral("v"), 1 - yMetres / domain::fieldHeightMetres}};
 }
+
+QString readRecipients(const QString &text, std::vector<std::uint32_t> &ids)
+{
+    constexpr int maximumInputCharacters = 100;
+    if (text.trimmed().isEmpty()) {
+        return {};
+    }
+    if (text.size() > maximumInputCharacters) {
+        return QStringLiteral("接收列表过长，最多填写 %1 个编号。").arg(domain::mapClickRecipientBytes);
+    }
+    static const QRegularExpression separator(QStringLiteral("[,，]"));
+    const auto entries = text.split(separator);
+    for (const auto &entry : entries) {
+        const auto id = readId(entry);
+        if (!id) {
+            return QStringLiteral("接收编号请用逗号分隔，不能留空。");
+        }
+        ids.push_back(*id);
+    }
+    return {};
+}
+
+QString readTarget(domain::MapClickCmd &draft, const QString &x, const QString &y, const QString &opponent)
+{
+    const auto mode = domain::mapClickMode(draft.type);
+    if (mode == domain::MarkerMode::Opponent) {
+        draft.enemy_id = readId(opponent);
+    } else if (mode == domain::MarkerMode::Map) {
+        draft.map_x = readMetres(x, domain::fieldWidthMetres);
+        draft.map_y = readMetres(y, domain::fieldHeightMetres);
+        if (!draft.map_x || !draft.map_y) {
+            return QStringLiteral("请填写场地米值，X 在 0–%1 之间，Y 在 0–%2 之间。")
+                .arg(domain::fieldWidthMetres).arg(domain::fieldHeightMetres);
+        }
+    }
+    return {};
+}
+
+QString checkedScopeText(const domain::MapClickCmd &mark)
+{
+    if (mark.robot_id) {
+        const auto bytes = QByteArray::fromStdString(*mark.robot_id).toHex(' ').toUpper();
+        return QStringLiteral("指定编号 %1").arg(QString::fromLatin1(bytes));
+    }
+    return domain::mapClickScope(mark.is_send_all) == domain::MarkerScope::WithoutSentry
+        ? QStringLiteral("广播，不含哨兵") : QStringLiteral("广播，含哨兵");
+}
+
+QString checkedDraftText(const domain::MapClickCmd &mark)
+{
+    const auto target = domain::mapClickMode(mark.type) == domain::MarkerMode::Map
+        ? QStringLiteral("地图 (%1, %2) m").arg(formatMetres(*mark.map_x), formatMetres(*mark.map_y))
+        : QStringLiteral("对方 ID %1").arg(*mark.enemy_id);
+    return QStringLiteral("格式通过 · %1 · %2 · 未发送").arg(checkedScopeText(mark), target);
+}
+
 } // namespace
 
 QVariantMap ClientViewModel::draftField() const
 {
-    if (!commanderSeat() || !session_.draftGeneration()) return {};
-    const auto &identity = *session_.basicState().robotStatic.value;
-    const auto robot = domain::identifyRobot(*identity.robot_id);
+    if (!commanderSeat() || !session_.draftGeneration()) {
+        return {};
+    }
+    const auto robot = session_.basicState().robotStatic.value->identity();
     return {{QStringLiteral("width"), domain::fieldWidthMetres},
             {QStringLiteral("height"), domain::fieldHeightMetres},
             {QStringLiteral("blue"), robot->team == domain::Team::Blue}};
@@ -51,34 +116,48 @@ QVariantMap ClientViewModel::draftField() const
 
 QVariantMap ClientViewModel::pickMapTarget(const QString &context, double u, double v) const
 {
-    if (!commanderSeat() || context.isEmpty() || context.toULongLong() != session_.draftGeneration()
-        || !(u >= 0 && u <= 1 && v >= 0 && v <= 1)) return {};
-    // P-004. The map, tap handler and marker share the rotated image's local
-    // coordinates. Qt already undoes the blue view's half turn on input.
+    if (!commanderSeat() || context.isEmpty() || context.toULongLong() != session_.draftGeneration()) {
+        return {};
+    }
+    if (!(u >= 0 && u <= 1 && v >= 0 && v <= 1)) {
+        return {};
+    }
+    // P-004 点击和标记共用图片的局部坐标，Qt 已经撤销蓝方半圈旋转。
     return {{QStringLiteral("x"), formatMetres(static_cast<float>(u * domain::fieldWidthMetres))},
             {QStringLiteral("y"), formatMetres(static_cast<float>((1 - v) * domain::fieldHeightMetres))}};
 }
 
 QVariantMap ClientViewModel::mapTargetMarker(const QString &x, const QString &y) const
 {
-    std::optional<float> mx, my;
-    if (!commanderSeat() || !session_.draftGeneration()
-        || !readMetres(x, domain::fieldWidthMetres, mx)
-        || !readMetres(y, domain::fieldHeightMetres, my)) return {};
-    return imagePoint(*mx, *my);
+    if (!commanderSeat() || !session_.draftGeneration()) {
+        return {};
+    }
+    const auto xMetres = readMetres(x, domain::fieldWidthMetres);
+    const auto yMetres = readMetres(y, domain::fieldHeightMetres);
+    if (!xMetres || !yMetres) {
+        return {};
+    }
+    return imagePoint(*xMetres, *yMetres);
 }
 
 QVariantMap ClientViewModel::sentryMapMarker() const
 {
-    if (!commanderSeat() || !session_.draftGeneration()) return {};
+    if (!commanderSeat() || !session_.draftGeneration()) {
+        return {};
+    }
     const auto &reading = session_.basicState().sentryPosition.sample;
-    if (!reading.value || reading.stale) return {};
+    if (!reading.value || reading.stale) {
+        return {};
+    }
     const auto &pose = *reading.value;
-    if (!pose.x || !pose.y || !domain::insideFieldMetres(*pose.x, *pose.y)) return {};
-
+    if (!pose.x || !pose.y || !domain::insideFieldMetres(*pose.x, *pose.y)) {
+        return {};
+    }
     auto marker = imagePoint(*pose.x, *pose.y);
-    // Reduce only the display angle. Preserve the original report for the readout.
-    if (pose.yaw) marker.insert(QStringLiteral("yaw"), std::fmod(*pose.yaw, 360.f));
+    if (pose.yaw) {
+        // 只折算图标角度，读数保留原值。
+        marker.insert(QStringLiteral("yaw"), std::fmod(*pose.yaw, 360.0f));
+    }
     return marker;
 }
 
@@ -86,41 +165,33 @@ QString ClientViewModel::checkMapDraft(const QString &context, int scope, const 
                                        int style, const QString &icon, int type, const QString &x,
                                        const QString &y, const QString &opponent) const
 {
-    if (!commanderSeat() || context.isEmpty() || context != draftContext_)
+    if (!commanderSeat() || context.isEmpty() || context != draftContext_) {
         return QStringLiteral("请等待当前指挥席身份。");
+    }
     domain::MapClickCmd draft;
     draft.is_send_all = scope;
     draft.mode = style;
     draft.type = type;
     std::vector<std::uint32_t> ids;
-    if (scope == 0 && !recipients.trimmed().isEmpty()) {
-        if (recipients.size() > 100) return QStringLiteral("接收列表过长，最多填写 7 个编号。");
-        const auto entries = recipients.split(QRegularExpression(QStringLiteral("[,，]")));
-        for (const auto &entry : entries) {
-            const auto id = readId(entry);
-            if (!id) return QStringLiteral("接收编号请用逗号分隔，不能留空。");
-            ids.push_back(*id);
+    if (domain::mapClickScope(draft.is_send_all) == domain::MarkerScope::Designated) {
+        const auto error = readRecipients(recipients, ids);
+        if (!error.isEmpty()) {
+            return error;
         }
     }
-    if (style == 4 && icon.size() == 1) draft.ascii = icon.front().unicode();
-    if (type == 1) {
-        if (!readMetres(x, domain::fieldWidthMetres, draft.map_x)
-            || !readMetres(y, domain::fieldHeightMetres, draft.map_y))
-            return QStringLiteral("请填写场地米值，X 在 0–28 之间，Y 在 0–15 之间。");
-    } else if (type == 2) {
-        draft.enemy_id = readId(opponent);
+    if (domain::mapClickKind(draft.mode) == domain::MarkerKind::Custom && icon.size() == 1) {
+        draft.ascii = icon.front().unicode();
+    }
+    const auto targetError = readTarget(draft, x, y, opponent);
+    if (!targetError.isEmpty()) {
+        return targetError;
     }
 
-    const auto checked = session_.checkMapDraft(context.toULongLong(), draft, ids);
-    if (const auto *error = std::get_if<QString>(&checked)) return *error;
-    const auto &mark = std::get<domain::MapClickCmd>(checked);
-    const auto scopeText = mark.robot_id
-        ? QStringLiteral("指定编号 %1").arg(QString::fromLatin1(QByteArray::fromStdString(*mark.robot_id).toHex(' ').toUpper()))
-        : scope == 1 ? QStringLiteral("广播，不含哨兵") : QStringLiteral("广播，含哨兵");
-    const auto target = type == 1
-        ? QStringLiteral("地图 (%1, %2) m").arg(formatMetres(*mark.map_x), formatMetres(*mark.map_y))
-        : QStringLiteral("对方 ID %1").arg(*mark.enemy_id);
-    return QStringLiteral("格式通过 · %1 · %2 · 未发送").arg(scopeText, target);
+    const auto checked = session_.checkMapDraft(context.toULongLong(), std::move(draft), ids);
+    if (const auto *error = std::get_if<QString>(&checked)) {
+        return *error;
+    }
+    return checkedDraftText(std::get<domain::MapClickCmd>(checked));
 }
 
 } // namespace rm27::presentation
