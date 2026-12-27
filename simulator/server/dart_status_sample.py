@@ -1,10 +1,10 @@
-"""RM27 §2.2.30. A sparse status sample is independent of dart requests and the manual demo."""
+"""RM27 §2.2.30 飞镖读数样本，独立于请求和旧面板演示。"""
 
 from ..protocol.dart import encode_dart_status
 
 
 def checked_dart_status_sample(sample: dict) -> dict[str, int]:
-    """Omitted fields are absent keys. Both fields carry raw uint32 values, including zero."""
+    """按原值保存两项 uint32，显式零与缺失可辨。"""
     if type(sample) is not dict or len(sample) > 2:
         raise ValueError("飞镖状态样本应为至多两项的对象")
     fields = sample.copy()

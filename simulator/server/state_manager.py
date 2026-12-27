@@ -18,7 +18,7 @@ from .performance_sync import INFANTRY_IDS, checked_performance_sample
 from .rune_result import rune_metrics
 from .rune_scenario import RuneScenario
 from .seat_samples import SeatSamples
-from .sentry_status_sample import checked_sentry_status_sample
+from .sentry_status_sample import checked_sentry_status_sample, console_command_effect
 from .tech_core_motion_state_sample import HEAVY_IDS, checked_tech_core_motion_state_sample
 
 
@@ -400,44 +400,9 @@ class StateManager:
     def _normalize_sentry_posture_id(posture_id):
         try:
             value = int(posture_id)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             value = 1
         return value if value in (1, 2, 3) else 1
-
-    @classmethod
-    def _resolve_sentry_command_effect(cls, command_id):
-        try:
-            value = int(command_id or 0)
-        except Exception:
-            value = 0
-
-        command_name_map = {
-            1: "supply_hp_ammo",
-            3: "remote_ammo",
-            4: "remote_heal",
-            5: "confirm_respawn",
-            6: "pay_respawn",
-            7: "attack_posture",
-            8: "defense_posture",
-            9: "move_posture",
-            10: "enhanced_attack_posture",
-            11: "enhanced_defense_posture",
-            12: "enhanced_move_posture",
-        }
-        posture_map = {
-            7: 1,
-            8: 2,
-            9: 3,
-            10: 1,
-            11: 2,
-            12: 3,
-        }
-        return {
-            "command_id": value,
-            "name": command_name_map.get(value, "unknown"),
-            "is_valid": value in command_name_map,
-            "posture_id": posture_map.get(value),
-        }
 
     @staticmethod
     def _create_global_logistics_status_state():
@@ -935,32 +900,26 @@ class StateManager:
             self.event_queue.append({"id": 3002, "type": "reset_all"})
             self.log("Referee", "全局重置，阶段回到未开始")
 
-    def get_dart_status(self, team=None):
+    def get_dart_status(self, team=None) -> dict:
+        """返回旧面板中指定阵营的独立副本。省略阵营时使用当前演示方。"""
         with self.lock:
             team_name = self._normalize_team(team or self.active_dart_team)
-            dart_status = self.dart_status_by_team.get(
-                team_name, self._create_dart_status()
-            )
-            return {
-                "target_id": int(dart_status.get("target_id", 2)),
-                "open": int(dart_status.get("open", 0)),
-            }
+            return self._dart_snapshot(self.dart_status_by_team.get(team_name, {}))
 
-    def set_dart_status_sync(self, target_id, open_state, team="red"):
+    def set_dart_status_sync(self, target_id, open_state, team="red") -> None:
+        """只编辑旧面板，保留五个目标和三种闸门状态的工具范围。"""
         with self.lock:
             team_name = self._normalize_team(team)
-            dart_status = self.dart_status_by_team.setdefault(
-                team_name, self._create_dart_status()
-            )
-            dart_status["target_id"] = max(1, min(5, int(target_id or 2)))
-            dart_status["open"] = max(0, min(2, int(open_state or 0)))
+            status = self.dart_status_by_team.setdefault(team_name, self._create_dart_status())
+            status["target_id"] = max(1, min(5, int(target_id or 2)))
+            status["open"] = max(0, min(2, int(open_state or 0)))
             self.log(
                 "Referee",
                 f"Set {team_name.upper()} DartSelectTargetStatusSync: "
-                f"target_id={dart_status['target_id']}, open={dart_status['open']}",
+                f"target_id={status['target_id']}, open={status['open']}",
             )
             self.active_dart_team = team_name
-            self.dart_status = dict(dart_status)
+            self.dart_status = dict(status)
 
     def _clear_mechanism_samples_locked(self):
         self.mechanism_samples_by_team.clear()
@@ -1133,11 +1092,41 @@ class StateManager:
                 snapshot, self.current_robot_id, self.game_status["current_round"], enqueue,
             )
 
+    def _replace_commander_sample_locked(self, samples, sample, robot_id, current_round, generation) -> str:
+        return samples.replace(
+            sample,
+            self.current_robot_id,
+            self.game_status["current_round"],
+            expected_robot_id=robot_id,
+            expected_round=current_round,
+            expected_generation=generation,
+        )
+
+    def _submit_commander_sample_locked(self, samples, snapshot, enqueue):
+        # 样本表随局次重建，必须在持锁后才读取当前表并复核快照。
+        return samples.submit(snapshot, self.current_robot_id, self.game_status["current_round"], enqueue)
+
     def set_sentry_status_sample(self, sample, *, expected_robot_id, expected_round, expected_generation) -> str:
+        """替换指挥席的哨兵姿态下行样本并返回新版本，None 表示停发。"""
         with self.lock:
-            return self._sentry_samples.replace(
-                sample, self.current_robot_id, self.game_status["current_round"], expected_robot_id=expected_robot_id,
-                expected_round=expected_round, expected_generation=expected_generation)
+            return self._replace_commander_sample_locked(
+                self._sentry_samples, sample, expected_robot_id, expected_round, expected_generation,
+            )
+
+    def submit_sentry_status_sample(self, snapshot, enqueue):
+        with self.lock:
+            return self._submit_commander_sample_locked(self._sentry_samples, snapshot, enqueue)
+
+    def set_dart_status_sample(self, sample, *, expected_robot_id, expected_round, expected_generation) -> str:
+        """替换指挥席的飞镖下行样本并返回新版本，None 表示停发。"""
+        with self.lock:
+            return self._replace_commander_sample_locked(
+                self._dart_samples, sample, expected_robot_id, expected_round, expected_generation,
+            )
+
+    def submit_dart_status_sample(self, snapshot, enqueue):
+        with self.lock:
+            return self._submit_commander_sample_locked(self._dart_samples, snapshot, enqueue)
 
     def submit_seat_position(self, snapshot, enqueue) -> None:
         """等待回执期间若切席、换局或坐标被编辑，跳过旧快照。锁内回调只负责入队。"""
@@ -1160,20 +1149,6 @@ class StateManager:
             pose = positions[index]
             if isinstance(pose, dict) and pose == self.positions[index]:
                 enqueue(owner, pose)
-
-    def submit_sentry_status_sample(self, snapshot, enqueue):
-        with self.lock:
-            return self._sentry_samples.submit(snapshot, self.current_robot_id, self.game_status["current_round"], enqueue)
-
-    def set_dart_status_sample(self, sample, *, expected_robot_id, expected_round, expected_generation) -> str:
-        with self.lock:
-            return self._dart_samples.replace(
-                sample, self.current_robot_id, self.game_status["current_round"], expected_robot_id=expected_robot_id,
-                expected_round=expected_round, expected_generation=expected_generation)
-
-    def submit_dart_status_sample(self, snapshot, enqueue):
-        with self.lock:
-            return self._dart_samples.submit(snapshot, self.current_robot_id, self.game_status["current_round"], enqueue)
 
     def _reset_performance_samples_locked(self):
         self._performance_samples = {}
@@ -1410,20 +1385,17 @@ class StateManager:
         with self.lock:
             return dict(self.robot_module_status)
 
-    def set_sentry_status_sync(self, posture_id=0, is_weakened=False, is_powered=False):
+    def set_sentry_status_sync(self, posture_id=0, is_weakened=False, is_powered=False) -> None:
+        """编辑演示姿态，不替换指挥席的独立下行样本。"""
         with self.lock:
-            self.sentry_status_sync = {
+            fields = {
                 "posture_id": self._normalize_sentry_posture_id(posture_id),
                 "is_weakened": bool(is_weakened),
                 "is_powered": bool(is_powered),
             }
-            self.log(
-                "Referee",
-                "Set SentryStatusSync: "
-                f"posture_id={self.sentry_status_sync['posture_id']}, "
-                f"is_weakened={self.sentry_status_sync['is_weakened']}, "
-                f"is_powered={self.sentry_status_sync['is_powered']}",
-            )
+            self.sentry_status_sync = fields
+            details = ", ".join(f"{key}={value}" for key, value in fields.items())
+            self.log("Referee", f"Set SentryStatusSync: {details}")
 
     def get_sentry_status_sync(self):
         with self.lock:
@@ -1441,49 +1413,30 @@ class StateManager:
         payload = encode_sentry_ctrl_result(command_id, result_code)
         with self.lock:
             self._check_request_context_locked(robot_id, expected_context)
-            # Nonblocking submission only. Never wait for a receipt on the Paho callback thread.
+            # Paho 回调线程不等回执。只有结果成功入队后才更新本地演示。
             enqueue(payload)
             self.last_sentry_ctrl_result = {"command_id": command_id, "result_code": result_code}
             self.log("Referee", f"已提交哨兵演示结果 command_id={command_id} result_code={result_code}")
             if result_code == 0:
                 return self._apply_sentry_command_locked(command_id)
 
-    def apply_sentry_command(self, command_id):
+    def apply_sentry_command(self, command_id) -> dict:
+        """按已定义的命令更新旧演示，返回本地效果，不代表裁判结果。"""
         with self.lock:
             return self._apply_sentry_command_locked(checked_sentry_ctrl_command_id(command_id))
 
-    def _apply_sentry_command_locked(self, command_id):
-        effect = self._resolve_sentry_command_effect(command_id)
-        result_code = 0 if effect["is_valid"] else 1
-        posture_id = effect.get("posture_id")
-        if posture_id is not None and result_code == 0:
-            self.sentry_status_sync = {
-                "posture_id": int(posture_id),
-                # 协议同步状态仅包含 posture_id/is_weakened/is_powered，强化姿态先映射到同姿态常态。
-                "is_weakened": False,
-                "is_powered": False,
-            }
-            self.log(
-                "Referee",
-                "Apply SentryCtrlCommand: "
-                f"command_id={effect['command_id']} name={effect['name']} "
-                f"-> posture_id={posture_id}, is_weakened={self.sentry_status_sync['is_weakened']}, "
-                f"is_powered={self.sentry_status_sync['is_powered']}",
-            )
+    def _apply_sentry_command_locked(self, command_id: int) -> dict:
+        effect = console_command_effect(command_id)
+        posture_id = effect["posture_id"]
+        message = f"Apply SentryCtrlCommand: command_id={command_id} name={effect['command_name']} "
+        if posture_id is None:
+            message += f"result_code={effect['result_code']}"
         else:
-            self.log(
-                "Referee",
-                "Apply SentryCtrlCommand: "
-                f"command_id={effect['command_id']} name={effect['name']} "
-                f"result_code={result_code}",
-            )
-        return {
-            "command_id": int(effect["command_id"]),
-            "command_name": str(effect["name"]),
-            "result_code": int(result_code),
-            "posture_id": posture_id,
-        }
-
+            # 旧演示只切换基础姿态，不能从请求推断实际强化或弱化。
+            self.sentry_status_sync = {"posture_id": posture_id, "is_weakened": False, "is_powered": False}
+            message += f"-> posture_id={posture_id}, is_weakened=False, is_powered=False"
+        self.log("Referee", message)
+        return effect
 
     def set_buff_status(
         self,

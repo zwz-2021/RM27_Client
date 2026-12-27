@@ -1,4 +1,4 @@
-"""The sentry and dart fixtures both belong to the local commander seats."""
+"""指挥席专属的哨兵和飞镖样本，按本机 6 或 106 号分别保存。"""
 
 from collections.abc import Callable
 
