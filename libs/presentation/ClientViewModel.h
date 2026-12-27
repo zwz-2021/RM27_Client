@@ -363,10 +363,20 @@ public:
     }
 
     QVariantMap sentryAmmoTotals() const;
-    QVariantMap dartReading() const { return dartReading_; }
+    // 指挥席只展示累计产生的机会、实收目标和门态。无法确定剩余次数时保持未知。
+    QVariantMap dartReading() const
+    {
+        return dartReading_;
+    }
+
     QStringList dartTargets() const;
     QString dartNotices() const;
-    QString dartLimitsText() const { return dartLimitsText_; }
+    QString dartLimitsText() const
+    {
+        return dartLimitsText_;
+    }
+
+    // target 是协议编号 1～5。返回改选条件或无法判读的原因，不发请求。
     Q_INVOKABLE QString checkDartTarget(int target) const;
     // 结果按收到顺序倒排列出，缺失的字段和明确的 0 分开显示。
     QVariantMap sentryResultReading() const
