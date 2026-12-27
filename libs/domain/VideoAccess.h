@@ -9,7 +9,7 @@ namespace rm27::domain {
 // must explicitly opt in to simulation. This cannot enable official video.
 inline bool canPreviewSimulation(OperatorSeat seat)
 {
-    return seat == OperatorSeat::Heavy;
+    return seat == OperatorSeat::Heavy || seat == OperatorSeat::Commander;
 }
 
 inline bool receivesVideo(OperatorSeat seat, std::optional<RunMode> mode, bool simulationPreview)

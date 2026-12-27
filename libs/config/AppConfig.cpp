@@ -134,7 +134,7 @@ ConfigResult readConfig(const QString &source, QJsonObject &object)
         const auto preview = video.value("simulationPreview");
         if (!preview.isBool()) return failure(QStringLiteral("字段 video.simulationPreview 必须是布尔值。"));
         if (*mode != domain::RunMode::Simulation || !domain::canPreviewSimulation(config.seat))
-            return failure(QStringLiteral("video.simulationPreview 仅适用于重装席的 simulation 配置。"));
+            return failure(QStringLiteral("video.simulationPreview 仅适用于重装席和指挥席的 simulation 配置。"));
         config.video.simulationPreview = preview.toBool();
     }
     if (video.contains("bindAddress")) {

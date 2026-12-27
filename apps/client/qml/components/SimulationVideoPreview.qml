@@ -5,11 +5,12 @@ import QtMultimedia
 Item {
   id: root
   required property var simulationVideo
+  property string sourceLabel: "本机模拟录屏"
 
   Rectangle {
     objectName: "videoPreviewSurface"
     Accessible.role: Accessible.Graphic
-    Accessible.name: "本机模拟录屏"
+    Accessible.name: root.sourceLabel
     anchors.fill: parent
     color: "#111923"
 
@@ -32,7 +33,9 @@ Item {
     anchors.margins: 8
     Label {
       id: caption
-      text: "本机模拟录屏"
+      objectName: "videoSourceLabel"
+      Accessible.id: objectName
+      text: root.sourceLabel
       padding: 6
       color: "white"
       background: Rectangle { color: "#1e293b" }

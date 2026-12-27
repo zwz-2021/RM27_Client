@@ -78,7 +78,9 @@ ScrollView {
         text: root.viewModel.preview
           ? "内置心跳仅用于界面预览。"
           : root.viewModel.commanderSeat
-            ? "指挥席按空中编号接入。图传和赛事操作尚未开放。"
+            ? root.viewModel.videoReception
+              ? "指挥席按空中编号接入，模拟图传不代表实际机位。赛事操作尚未开放。"
+              : "指挥席按空中编号接入。图传和赛事操作尚未开放。"
             : "订阅就绪后仍需等待数据。请留意各项接收状态。"
         color: "#526078"
         wrapMode: Text.Wrap
@@ -98,7 +100,10 @@ ScrollView {
       Layout.preferredHeight: Math.min(root.availableWidth * 9 / 16, root.height * 0.52)
       active: root.simulationVideo !== null && root.viewModel.videoReception
       visible: active
-      sourceComponent: SimulationVideoPreview { simulationVideo: root.simulationVideo }
+      sourceComponent: SimulationVideoPreview {
+        simulationVideo: root.simulationVideo
+        sourceLabel: root.viewModel.commanderSeat ? "指挥席收到的图传 · 本机模拟录屏" : "本机模拟录屏"
+      }
     }
 
     Loader {
