@@ -13,7 +13,8 @@ _PROCESS_WAIT_SEC = 2
 _THREAD_JOIN_SEC = 2
 
 
-def _stop_process(process, *, close_output: bool) -> None:
+def stop_stream_process(process: subprocess.Popen, *, close_output: bool) -> None:
+    """停止已启动的编码器或探测进程。只有管道的拥有方负责关闭输出。"""
     try:
         if process.poll() is None:
             process.terminate()
@@ -70,7 +71,7 @@ class StreamWorker(VideoSource, ABC):
         for process in (encoder, probe):
             if process is not None:
                 # 探测线程的 communicate 仍持有输出管道，由它在退出时关闭。
-                _stop_process(process, close_output=process is not probe)
+                stop_stream_process(process, close_output=process is not probe)
                 self._log("FFmpeg 进程已停止")
 
     def _close_output(self) -> None:
