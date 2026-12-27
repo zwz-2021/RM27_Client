@@ -48,6 +48,7 @@ class StateManager:
     YELLOW_OFFENDER_RATE = 0.15
     YELLOW_TEAM_RATE = 0.05
 
+    OUTPOST_IDS = {"red": "11", "blue": "111"}  # 事件 2 的参数是前哨编号。
     OUTPOST_HP_MAX = 1000  # RM27 比赛规则 §5.6.1
     BASE_HP_MAX = 10000  # §5.6.1，远程回血也按此上限计算。
     BASE_ATTACK_COOLDOWN_SEC = 5
@@ -1680,44 +1681,79 @@ class StateManager:
     def adjust_base_hp(self, delta, team="red"):
         self.apply_base_change(self._normalize_team(team), int(delta), relative=True)
 
-    def update_outpost_health(self, team, value, *, relative, expected_round, notify_destroyed):
+    def _check_outpost_edit_locked(self, team, expected_round) -> int:
+        if team not in self.TEAM_NAMES:
+            raise ValueError("请选择红方或蓝方前哨站")
+        current_round = self.game_status["current_round"]
+        if expected_round is not None and (type(expected_round) is not int or expected_round != current_round):
+            raise ValueError("局次已变化，请核对后重新修改前哨站血量")
+        return current_round
+
+    def _outpost_hp(self, previous_hp, value, relative) -> int:
+        if not relative:
+            return self._check_basic_uint(value, "前哨站血量", self.OUTPOST_HP_MAX)
+        if type(value) is not int:
+            raise ValueError("前哨站血量增减值须为整数")
+        return max(0, min(self.OUTPOST_HP_MAX, previous_hp + value))
+
+    def _write_outpost_hp_locked(self, team, previous_hp, hp, destroyed) -> None:
+        units = self.global_unit_status
+        status_key = f"{team}_outpost_status"
+        if destroyed:
+            units[status_key] = simulation_frame.OUTPOST_DESTROYED
+            self.stopped_outposts.add(team)
+            self.pending_outpost_stops.pop(team, None)
+        elif previous_hp == 0 and hp > 0:
+            # 编辑恢复血量不能撤销本局已发生的停转。
+            units[status_key] = (
+                simulation_frame.OUTPOST_STOPPED if team in self.stopped_outposts else simulation_frame.OUTPOST_ACTIVE
+            )
+        units[f"{team}_outpost_health"] = hp
+        units[f"{team}_outpost_destroyed"] = hp == 0
+        if team == "red":
+            units["outpost_health"] = hp
+            units["outpost_status"] = units[status_key]
+
+    def update_outpost_health(
+        self, team, value, *, relative, expected_round, notify_destroyed,
+    ) -> bool:
+        """返回本次是否从存活转为摧毁。仅在通知成功后写入状态，保留失败时重试的条件。"""
         with self.lock:
-            if team not in self.TEAM_NAMES:
-                raise ValueError("请选择红方或蓝方前哨站")
-            current_round = self.game_status["current_round"]
-            if expected_round is not None and (type(expected_round) is not int or expected_round != current_round):
-                raise ValueError("局次已变化，请核对后重新修改前哨站血量")
-            key = f"{team}_outpost_health"
-            previous = self.global_unit_status[key]
-            if relative:
-                if type(value) is not int:
-                    raise ValueError("前哨站血量增减值须为整数")
-                hp = max(0, min(self.OUTPOST_HP_MAX, previous + value))
-            else:
-                hp = self._check_basic_uint(value, "前哨站血量", self.OUTPOST_HP_MAX)
-            destroyed = previous > 0 and hp == 0
+            current_round = self._check_outpost_edit_locked(team, expected_round)
+            previous_hp = self.global_unit_status[f"{team}_outpost_health"]
+            hp = self._outpost_hp(previous_hp, value, relative)
+            destroyed = previous_hp > 0 and hp == 0
             if destroyed:
-                param = "11" if team == "red" else "111"
-                # Publish before committing the transition so a rejected edit can be retried.
+                param = self.OUTPOST_IDS[team]
                 notify_destroyed(param, current_round)
-                self.event_queue.append({"id": 2, "param": param})  # legacy UDP consumer
-            status_key = f"{team}_outpost_status"
-            if destroyed:
-                self.global_unit_status[status_key] = 3
-                self.stopped_outposts.add(team)
-                self.pending_outpost_stops.pop(team, None)
-            elif previous == 0 and hp > 0:
-                self.global_unit_status[status_key] = 2 if team in self.stopped_outposts else 1
-            self.global_unit_status[key] = hp
-            self.global_unit_status[f"{team}_outpost_destroyed"] = hp == 0
-            if team == "red":
-                self.global_unit_status["outpost_health"] = hp
-                self.global_unit_status["outpost_status"] = self.global_unit_status[status_key]
-            self.log("Referee", f"Outpost HP ({team}): {previous} -> {hp}")
+                self.event_queue.append({"id": 2, "param": param})  # 旧 UDP 工具队列。
+            self._write_outpost_hp_locked(team, previous_hp, hp, destroyed)
+            self.log("Referee", f"Outpost HP ({team}): {previous_hp} -> {hp}")
             return destroyed
 
-    def update_outpost_status(self, team, status, *, expected_round, expected_robot_id, notify_stopped):
-        """更新前哨装甲的模拟状态；阵地控制由独立的协议字段表示。"""
+    def _apply_outpost_stop_locked(self, team, expected_round, notify_stopped):
+        """返回通知结果和是否需要写回状态。已有待发通知对应的停转已由演示帧写入。"""
+        opponent = team != self._current_team_name()
+        if opponent and team in self.pending_outpost_stops:
+            self._send_pending_stop_locked(team, expected_round, notify_stopped)
+            return "published", False
+        units = self.global_unit_status
+        if (
+            units[f"{team}_outpost_health"] == 0
+            or units[f"{team}_outpost_status"] >= simulation_frame.OUTPOST_DESTROYED
+        ):
+            raise ValueError("前哨站已被摧毁，无法设置停转")
+        if team in self.stopped_outposts:
+            return "already_stopped", False
+        if opponent:
+            notify_stopped(expected_round)
+        self.stopped_outposts.add(team)
+        return ("published" if opponent else "own_team"), True
+
+    def update_outpost_status(
+        self, team, status, *, expected_round, expected_robot_id, notify_stopped,
+    ) -> str:
+        """编辑装甲状态，事件 12 仅通知对方前哨站停转，不改阵地控制。"""
         with self.lock:
             if team not in self.TEAM_NAMES:
                 raise ValueError("请选择红方或蓝方前哨站")
@@ -1726,38 +1762,29 @@ class StateManager:
             if type(expected_robot_id) is not int or expected_robot_id != self.current_robot_id:
                 raise ValueError("请核对当前机器人身份后重新设置前哨站")
             status = self._check_basic_uint(status, "前哨站模拟状态", 5)
-            key = f"{team}_outpost_status"
             result = "updated"
-            if status == 2:
-                if team in self.pending_outpost_stops and team != self._current_team_name():
-                    notify_stopped(expected_round)
-                    del self.pending_outpost_stops[team]
-                    return "published"
-                if self.global_unit_status[f"{team}_outpost_health"] == 0 or self.global_unit_status[key] >= 3:
-                    raise ValueError("前哨站已被摧毁，无法设置停转")
-                if team in self.stopped_outposts:
-                    return "already_stopped"
-                if team != self._current_team_name():
-                    notify_stopped(expected_round)
-                    result = "published"
-                else:
-                    result = "own_team"
-                self.stopped_outposts.add(team)
-            elif status <= 1 and team in self.stopped_outposts:
+            if status == simulation_frame.OUTPOST_STOPPED:
+                result, write_status = self._apply_outpost_stop_locked(team, expected_round, notify_stopped)
+                if not write_status:
+                    return result
+            elif status <= simulation_frame.OUTPOST_ACTIVE and team in self.stopped_outposts:
                 raise ValueError("前哨站已停转，当局不能恢复旋转")
-            self.global_unit_status[key] = status
+            self.global_unit_status[f"{team}_outpost_status"] = status
             if team == "red":
                 self.global_unit_status["outpost_status"] = status
             self.log("Referee", f"Set Outpost Status ({team}): {status} ({result})")
             return result
 
-    def publish_pending_outpost_stop(self, team, ticket, notify_stopped):
+    def _send_pending_stop_locked(self, team, current_round, notify_stopped) -> None:
+        notify_stopped(current_round)
+        del self.pending_outpost_stops[team]
+
+    def publish_pending_outpost_stop(self, team, ticket, notify_stopped) -> bool:
+        """换局或手动提交后旧凭据失效，只有成功发送本次对方停转才返回 True。"""
         with self.lock:
-            # A reset or another submission may have consumed this particular transition.
             if self.pending_outpost_stops.get(team) is not ticket or team == self._current_team_name():
                 return False
-            notify_stopped(self.game_status["current_round"])
-            del self.pending_outpost_stops[team]
+            self._send_pending_stop_locked(team, self.game_status["current_round"], notify_stopped)
             return True
 
     def set_score(self, team, score):
@@ -2839,7 +2866,7 @@ class StateManager:
                 pending_stop = team, ticket
                 self.event_queue.append(simulation_frame.outpost_event(12, "", "outpost_stopped", team))
             for team in destroyed:
-                param = "11" if team == "red" else "111"
+                param = self.OUTPOST_IDS[team]
                 notifications.append((2, param))
                 self.event_queue.append(simulation_frame.outpost_event(2, param, "outpost_destroyed", team))
         self.stopped_outposts.update(destroyed)
