@@ -21,6 +21,8 @@ add_library(rm27_domain STATIC
     AssemblyPrerequisite.h
     CustomControl.h
     DartCommand.h
+    DartConditions.h
+    DartHitTarget.h
     MatchClock.h
     Ammunition.h
     BaseLogistics.h

@@ -204,10 +204,11 @@ std::optional<DartHit> EventData::dartHit() const
         return std::nullopt;
     }
     const auto &code = *param;
-    if ((code[0] != '1' && code[0] != '2') || code[1] != ',' || code[2] < '1' || code[2] > '5') {
+    const auto target = dartTarget(static_cast<std::uint32_t>(code[2] - '0'));
+    if ((code[0] != '1' && code[0] != '2') || code[1] != ',' || !target) {
         return std::nullopt;
     }
-    return DartHit{code[0] == '1' ? Team::Red : Team::Blue, static_cast<DartHitTarget>(code[2] - '0')};
+    return DartHit{code[0] == '1' ? Team::Red : Team::Blue, *target};
 }
 
 bool EventData::isNotification(EventKind expected) const

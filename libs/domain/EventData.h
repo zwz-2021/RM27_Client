@@ -1,5 +1,6 @@
 #pragma once
 
+#include "DartHitTarget.h"
 #include "RobotIdentity.h"
 
 #include <cstdint>
@@ -48,8 +49,6 @@ struct Elimination {
     RobotIdentity victim;
     RobotIdentity winner;
 };
-
-enum class DartHitTarget { Outpost = 1, BaseFixed, BaseRandomFixed, BaseRandomMoving, BaseEndMoving };
 
 struct DartHit {
     Team team;
