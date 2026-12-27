@@ -1,8 +1,8 @@
 #include "BasicCodec.h"
 #include "EventValidation.h"
 #include "MatchFields.h"
-#include "PerformanceFields.h"
 #include "RobotFields.h"
+#include "SeatFields.h"
 #include "WireValidation.h"
 #include "rm27_base.pb.h"
 
@@ -32,45 +32,6 @@ wire::Event toWire(const domain::EventData &source)
     if (source.event_id) result.set_event_id(*source.event_id);
     if (source.param) result.set_param(*source.param);
     return result;
-}
-
-domain::TechCoreMotionStateSync fromWire(const wire::TechCoreMotionStateSync &source)
-{
-    domain::TechCoreMotionStateSync result;
-    if (source.has_maximum_difficulty_level()) result.maximum_difficulty_level = source.maximum_difficulty_level();
-    if (source.has_basic_state()) result.basic_state = source.basic_state();
-    if (source.has_putin_state()) result.putin_state = source.putin_state();
-    if (source.has_move_state()) result.move_state = source.move_state();
-    if (source.has_rotate_state()) result.rotate_state = source.rotate_state();
-    if (source.has_enemy_core_status()) result.enemy_core_status = source.enemy_core_status();
-    if (source.has_remain_time_all()) result.remain_time_all = source.remain_time_all();
-    if (source.has_remain_time_step()) result.remain_time_step = source.remain_time_step();
-    return result;
-}
-
-wire::TechCoreMotionStateSync toWire(const domain::TechCoreMotionStateSync &source)
-{
-    wire::TechCoreMotionStateSync result;
-    if (source.maximum_difficulty_level) result.set_maximum_difficulty_level(*source.maximum_difficulty_level);
-    if (source.basic_state) result.set_basic_state(*source.basic_state);
-    if (source.putin_state) result.set_putin_state(*source.putin_state);
-    if (source.move_state) result.set_move_state(*source.move_state);
-    if (source.rotate_state) result.set_rotate_state(*source.rotate_state);
-    if (source.enemy_core_status) result.set_enemy_core_status(*source.enemy_core_status);
-    if (source.remain_time_all) result.set_remain_time_all(*source.remain_time_all);
-    if (source.remain_time_step) result.set_remain_time_step(*source.remain_time_step);
-    return result;
-}
-
-// §§2.2.23–24 share fields. The topic and message type determine the direction.
-domain::RobotPerformanceSelectionSync fromWire(const wire::RobotPerformanceSelectionSync &source)
-{
-    return detail::performanceFields<domain::RobotPerformanceSelectionSync>(source);
-}
-
-wire::RobotPerformanceSelectionSync toWire(const domain::RobotPerformanceSelectionSync &source)
-{
-    return detail::performanceWire<wire::RobotPerformanceSelectionSync>(source);
 }
 
 domain::RobotPosition fromWire(const wire::RobotPosition &wirePosition)
@@ -147,74 +108,6 @@ wire::CustomByteBlock toWire(const domain::CustomByteBlock &block)
     wire::CustomByteBlock message;
     if (block.data) message.set_data(*block.data);
     return message;
-}
-
-domain::SentryStatusSync fromWire(const wire::SentryStatusSync &source)
-{
-    domain::SentryStatusSync result;
-    if (source.has_posture_id()) result.posture_id = source.posture_id();
-    if (source.has_is_weakened()) result.is_weakened = source.is_weakened();
-    if (source.has_is_powered()) result.is_powered = source.is_powered();
-    return result;
-}
-
-wire::SentryStatusSync toWire(const domain::SentryStatusSync &source)
-{
-    wire::SentryStatusSync result;
-    if (source.posture_id) result.set_posture_id(*source.posture_id);
-    if (source.is_weakened) result.set_is_weakened(*source.is_weakened);
-    if (source.is_powered) result.set_is_powered(*source.is_powered);
-    return result;
-}
-
-domain::DartSelectTargetStatusSync fromWire(const wire::DartSelectTargetStatusSync &source)
-{
-    domain::DartSelectTargetStatusSync result;
-    if (source.has_target_id()) result.target_id = source.target_id();
-    if (source.has_open()) result.open = source.open();
-    return result;
-}
-
-wire::DartSelectTargetStatusSync toWire(const domain::DartSelectTargetStatusSync &source)
-{
-    wire::DartSelectTargetStatusSync result;
-    if (source.target_id) result.set_target_id(*source.target_id);
-    if (source.open) result.set_open(*source.open);
-    return result;
-}
-
-domain::SentryCtrlResult fromWire(const wire::SentryCtrlResult &source)
-{
-    domain::SentryCtrlResult result;
-    if (source.has_command_id()) result.command_id = source.command_id();
-    if (source.has_result_code()) result.result_code = source.result_code();
-    return result;
-}
-
-wire::SentryCtrlResult toWire(const domain::SentryCtrlResult &source)
-{
-    wire::SentryCtrlResult result;
-    if (source.command_id) result.set_command_id(*source.command_id);
-    if (source.result_code) result.set_result_code(*source.result_code);
-    return result;
-}
-
-domain::RuneStatusSync fromWire(const wire::RuneStatusSync &source)
-{
-    domain::RuneStatusSync result;
-    if (source.has_rune_status()) result.rune_status = source.rune_status();
-    if (source.has_activated_arms()) result.activated_arms = source.activated_arms();
-    if (source.has_average_rings()) result.average_rings = source.average_rings();
-    return result;
-}
-
-wire::RuneStatusSync toWire(const domain::RuneStatusSync &source)
-{
-    wire::RuneStatusSync result;
-    if (source.rune_status) result.set_rune_status(*source.rune_status);
-    if (source.activated_arms) result.set_activated_arms(*source.activated_arms);
-    if (source.average_rings) result.set_average_rings(*source.average_rings);
-    return result;
 }
 
 QString validate(const domain::BasicMessage &message)

@@ -13,6 +13,7 @@ add_library(rm27_domain STATIC
     RobotIdentity.h
     RobotStaticData.h
     RobotStatusData.h
+    SeatStatusData.h
     AssemblyCommand.h
     AssemblyPrerequisite.h
     CustomControl.h

@@ -15,6 +15,7 @@ add_library(rm27_protocol STATIC
     EventValidation.cpp EventValidation.h
     OptionalScalar.h MatchFields.cpp MatchFields.h
     RobotFields.cpp RobotFields.h
+    SeatFields.cpp SeatFields.h
     PerformanceFields.h UplinkCodec.cpp
     BasicCodec.cpp BasicCodec.h
     "${base_generated}/rm27_base.pb.cc" "${base_generated}/rm27_base.pb.h")
