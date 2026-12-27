@@ -157,20 +157,12 @@ class MQTTPublisher:
         client_id="rm_simulator",
         current_robot_id=1,
     ):
-        """
-        初始化 MQTT 发布器
-
-        @param state_manager: 状态管理器，提供比赛数据
-        @param broker_host: MQTT Broker 地址
-        @param broker_port: MQTT Broker 端口
-        @param client_id: 客户端 ID
-        """
+        """构造本地发布器，连接与工作线程由 start 启动。当前机器人编号决定下行视角。"""
         self.state_manager = state_manager
         self.broker_host = broker_host
         self.broker_port = broker_port
         self.client_id = client_id
 
-        # 使用在 TYPE_CHECKING 中声明的类型名（字符串前向引用）
         self.client: Optional["MQTTClient"] = None
         self.connected = False
         self.running = False
@@ -179,8 +171,8 @@ class MQTTPublisher:
         self._stopping = False
         # 当前机器人 ID 决定下行视角与“我的机器人”数据来源
         self.current_robot_id: Optional[int] = int(current_robot_id or 1)
-        # Keep anonymous per-robot packets ordered with their sampled identity and round.
-        self.connection_generation = 0  # Local console guard, never added to MQTT payloads.
+        # 本地代次只用于阻止跨连接或跨选席写入，绝不进入线上载荷。
+        self.connection_generation = 0
         self._seat_generation = 0
         self._connection_lock = threading.RLock()
         self._status_publish_lock = threading.Lock()
@@ -196,8 +188,8 @@ class MQTTPublisher:
 
         self._init_client()
 
-    def _init_client(self):
-        """初始化 MQTT 客户端"""
+    def _init_client(self) -> None:
+        """按当前回调签名创建 Paho 客户端，保留旧版本入口。"""
         if mqtt is None:
             print("MQTTPublisher: paho-mqtt 未安装，MQTT 功能禁用")
             return
@@ -211,46 +203,52 @@ class MQTTPublisher:
         self.client.on_subscribe = self._on_subscribe
         self.client.on_message = self._on_message
 
+    def _begin_connection(self) -> None:
+        """先清空旧的局次与身份回执，再让发布线程看到新连接。"""
+        with self._status_publish_lock:
+            self._last_game_status_ok = False
+            self._seat_round.entry = None
+            self._seat_identity.entry = None
+            self._published_round = None
+            self._round_status_receipt = None
+            self._static_identity_receipt = None
+            with self._connection_lock:
+                self._awaiting_replay = self.connection_generation > 0
+                self.connection_generation += 1
+                self.connected = True
+
     def _on_connect(self, client, userdata, flags, rc):
-        """连接回调"""
         if self._stopping:
             client.disconnect()
             return
-        if rc == 0:
-            with self._status_publish_lock:
-                self._last_game_status_ok = False
-                self._seat_round.entry = None
-                self._seat_identity.entry = None
-                self._published_round = None
-                self._round_status_receipt = None
-                self._static_identity_receipt = None
-                with self._connection_lock:
-                    self._awaiting_replay = self.connection_generation > 0
-                    self.connection_generation += 1
-                    self.connected = True
-            print(
-                "MQTTPublisher: 已连接到 "
-                f"{self.broker_host}:{self.broker_port}, current_robot_id={self.current_robot_id}"
-            )
-            # 首连与重连均按同一份处理表订阅，沿用模拟器默认 QoS 0。
-            for topic in REQUEST_ROUTES:
-                client.subscribe(topic)
-        else:
+        if rc != 0:
             print(f"MQTTPublisher: 连接失败, rc={rc}")
+            return
+
+        self._begin_connection()
+        print(
+            "MQTTPublisher: 已连接到 "
+            f"{self.broker_host}:{self.broker_port}, current_robot_id={self.current_robot_id}"
+        )
+        # 首连和重连均按处理表订阅，沿用模拟器默认 QoS 0。
+        for topic in REQUEST_ROUTES:
+            client.subscribe(topic)
 
     def _on_subscribe(self, client, userdata, mid, granted_qos):
-        # Paho resends pending QoS 1 messages *after* on_connect returns. The
-        # network loop cannot process a SUBACK until it has queued that replay.
-        # A grant or refusal both mark this ordering point, not business success.
-        if self._awaiting_replay:
-            with self._status_publish_lock:
-                if client is self.client and self.connected and not self._stopping:
-                    self._awaiting_replay = False
+        # Paho 在重连回调返回后才将旧 QoS 1 包放回队列。首个 SUBACK 标记此步骤已过，
+        # 即使订阅被拒绝也成立，不能据此判断订阅或业务成功。
+        if not self._awaiting_replay:
+            return
+        with self._status_publish_lock:
+            if client is self.client and self.connected and not self._stopping:
+                self._awaiting_replay = False
 
-    def _on_disconnect(self, client, userdata, rc):
-        """断开连接回调"""
+    def _mark_disconnected(self) -> None:
         with self._connection_lock:
             self.connected = False
+
+    def _on_disconnect(self, client, userdata, rc):
+        self._mark_disconnected()
         print(f"MQTTPublisher: 连接断开, rc={rc}")
 
     def console_state(self):
@@ -418,27 +416,29 @@ class MQTTPublisher:
         print(f"MQTTPublisher: CommonCommand cmd_type={command.cmd_type} param={command.param} {detail}")
 
     def connect(self) -> bool:
-        """连接到 MQTT Broker"""
+        """启动网络循环。返回 True 仅表示已发起连接，实际状态以回调为准。"""
         if self.client is None:
             return False
 
         try:
-            self.client.connect(self.broker_host, self.broker_port, keepalive=60)
+            keepalive_seconds = 60
+            self.client.connect(self.broker_host, self.broker_port, keepalive=keepalive_seconds)
             self.client.loop_start()
             return True
         except Exception as e:
             print(f"MQTTPublisher: 连接失败 - {e}")
             return False
 
-    def disconnect(self):
-        """断开连接"""
-        with self._connection_lock:
-            self.connected = False
-        if self.client:
-            try:
-                self.client.disconnect()
-            finally:
-                self.client.loop_stop()
+    def disconnect(self) -> None:
+        """先阻止新发布，再在锁外停止网络循环，避免等待持锁回调。"""
+        self._mark_disconnected()
+        if self.client is None:
+            return
+        try:
+            self.client.disconnect()
+        finally:
+            self.client.loop_stop()
+            with self._connection_lock:
                 self.connected = False
 
     def start(self):
