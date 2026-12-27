@@ -5,19 +5,18 @@
 """RM27 开发模拟器的 FastAPI 与 Socket.IO 入口，保留旧版工具兼容。"""
 
 import asyncio
-import hmac
-import ipaddress
 import os
 import shutil
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import socketio
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from .mqtt_publisher import ELIMINATION_ROBOT_IDS, TRIGGERED_EVENT_IDS, MQTTPublisher
+from .console_status import ConsoleStatus
+from .mqtt_publisher import TRIGGERED_EVENT_IDS, MQTTPublisher
 from .common_command import parse_common_command_data
 from .respawn_tool import apply_respawn_tool
 from .match_simulation_engine import MatchSimulationEngine
@@ -60,30 +59,18 @@ def create_app(args):
         try:
             _prepare_services(resources, args)
             await resources.start()
-            tasks.append(asyncio.create_task(broadcast_state()))
+            tasks.append(asyncio.create_task(console.broadcast()))
             tasks.append(asyncio.create_task(run_match_simulation()))
             yield
         finally:
             await resources.stop(sio, tasks)
 
-    def _build_console_state():
-        """构造 Web 控制台统一状态，确保视频与工业相机状态总是一起返回。"""
-        state = resources.mqtt_publisher.console_state()
-        state["eliminationRobotIds"] = ELIMINATION_ROBOT_IDS
-        state["videos"] = resources.video_streamer.get_available_videos()
-        state["videoStatus"] = resources.video_streamer.get_status()
-        state["industrialCameraStatus"] = resources.industrial_camera_streamer.get_status()
-        return state
-
-
     def _normalize_team_name(team: object) -> str:
         return "blue" if str(team).strip().lower() == "blue" else "red"
-
 
     def _current_operator_team() -> str:
         current_robot_id = getattr(state_manager, "current_robot_id", args.current_robot_id)
         return "blue" if int(current_robot_id or 1) >= 100 else "red"
-
 
     def _apply_rune_scenario(data):
         action = data.get("action")
@@ -102,15 +89,11 @@ def create_app(args):
         else:
             state_manager.end_rune_scenario(**context)
 
-
-    # 初始化 FastAPI 和 SocketIO
-    # 创建异步 SocketIO 服务器，允许跨域
     sio = socketio.AsyncServer(async_mode="asgi", cors_allowed_origins="*")
-    # 创建 FastAPI 应用
     app = FastAPI(title="RM27 basic data simulator (legacy tools retained)", lifespan=lifespan)
     app.state.simulator = resources
-
-    # 配置 CORS 中间件，允许所有来源访问
+    console = ConsoleStatus(resources, sio)
+    console.register(app, args)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
@@ -125,7 +108,6 @@ def create_app(args):
     # 挂载静态文件目录，用于提供 Web 控制台页面
     static_dir = os.path.join(os.path.dirname(__file__), "static")
     project_root = str(Path(__file__).resolve().parents[1])
-
 
     @app.post("/upload")
     async def upload_video(file: UploadFile = File(...)):
@@ -144,7 +126,7 @@ def create_app(args):
                 shutil.copyfileobj(file.file, file_object)
 
             # 广播完整状态，避免前端把局部 update 当成全量状态导致页面崩溃。
-            await sio.emit("update", _build_console_state())
+            await sio.emit("update", console.snapshot())
 
             try:
                 rel_path = os.path.relpath(file_location, project_root)
@@ -155,30 +137,6 @@ def create_app(args):
             raise
         except Exception as e:
             return {"error": str(e)}
-
-
-    @sio.event
-    async def connect(sid, environ):
-        """
-        SocketIO 客户端连接事件
-        当 Web 控制台连接时，发送当前的完整状态和视频列表
-        """
-        print(f"客户端已连接: {sid}")
-        await sio.emit("update", _build_console_state(), to=sid)
-        await sio.emit(
-            "simulation_status",
-            match_simulation_engine.get_status(),
-            to=sid,
-        )
-
-
-    @sio.event
-    async def disconnect(sid):
-        """
-        SocketIO 客户端断开连接事件
-        """
-        print(f"客户端已断开: {sid}")
-
 
     @sio.event
     async def simulation_control(sid, data):
@@ -209,9 +167,8 @@ def create_app(args):
             type="command",
         )
         await sio.emit("simulation_status", status)
-        await sio.emit("update", _build_console_state())
+        await sio.emit("update", console.snapshot())
         return status
-
 
     @sio.event
     async def referee_command(sid, data=None, *extra):
@@ -749,7 +706,7 @@ def create_app(args):
             raise ValueError("控制台指令缺失或无法识别，请刷新后重试")
 
         # 指令执行后立即广播最新状态
-        await sio.emit("update", _build_console_state())
+        await sio.emit("update", console.snapshot())
         return details
 
     @sio.event
@@ -770,17 +727,7 @@ def create_app(args):
             await sio.emit("common_command_response", {"success": False, "error": "not_implemented"}, to=sid)
             return
         await sio.emit("common_command_response", {"success": applied}, to=sid)
-        await sio.emit("update", _build_console_state())
-
-    # 后台状态广播循环
-    async def broadcast_state():
-        """
-        定期向 Web 控制台广播当前状态 (2Hz)
-        """
-        while True:
-            await sio.sleep(0.5)
-            await sio.emit("update", _build_console_state())
-
+        await sio.emit("update", console.snapshot())
 
     async def run_match_simulation():
         """以 10 Hz 推进并广播可选的一键赛事演示。"""
@@ -809,46 +756,7 @@ def create_app(args):
                     match_simulation_engine.get_status(),
                 )
 
-
-
-    @app.get("/api/health")
-    async def health():
-        return {
-            "status": "ok", "protocol": "rm27-base-v1.0.0+legacy-tools",
-            "basicTopics": ["GameStatus", "GlobalUnitStatus", "GlobalLogisticsStatus",
-                            "RobotStaticStatus", "RobotDynamicStatus", "RobotModuleStatus",
-                            "RobotInjuryStat", "RobotRespawnStatus", "GlobalSpecialMechanism"],
-            "triggeredTopics": {"Event": list(TRIGGERED_EVENT_IDS)},
-            "instanceId": os.getenv("RM_SIM_INSTANCE_ID", ""),
-            "mqttConnected": bool(resources.mqtt_publisher and resources.mqtt_publisher.connected),
-            "currentRobotId": state_manager.current_robot_id,
-            "transports": {"mqtt": f"{args.mqtt_host}:{args.mqtt_port}",
-                           "udpEnabled": args.enable_udp_sender},
-        }
-
-    @app.get("/api/state")
-    async def state():
-        return _build_console_state()
-
-    @app.post("/api/shutdown")
-    async def shutdown(request: Request):
-        token = os.getenv("RM_SIM_SHUTDOWN_TOKEN", "")
-        peer = request.client.host if request.client else ""
-        try:
-            local = ipaddress.ip_address(peer).is_loopback
-        except ValueError:
-            local = False
-        if not token or not local or not hmac.compare_digest(
-            request.headers.get("X-Simulator-Token", ""), token,
-        ):
-            raise HTTPException(status_code=403, detail="Invalid local shutdown request")
-        request_exit = getattr(app.state, "request_exit", None)
-        if request_exit is None:
-            raise HTTPException(status_code=409, detail="No managed server lifecycle")
-        asyncio.get_running_loop().call_soon(request_exit)
-        return {"status": "stopping"}
-
-    # Register root static files last so uploads and management routes remain reachable.
+    # 静态根目录最后挂载，避免遮挡上传和服务管理路由。
     app.mount("/", StaticFiles(directory=static_dir, html=True), name="static")
     socket_app.fastapi_app = app
     return socket_app
