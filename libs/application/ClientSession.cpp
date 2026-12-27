@@ -1,5 +1,4 @@
 #include "ClientSession.h"
-#include "domain/MatchClock.h"
 #include "domain/MapClickContent.h"
 #include "domain/MapClickRecipients.h"
 #include <algorithm>
@@ -237,6 +236,12 @@ std::optional<domain::AssemblyPrerequisite> ClientSession::assemblyPrerequisite(
     if (!levels) return std::nullopt;
     if (targetDifficulty < 1 || targetDifficulty > levels->size()) return domain::AssemblyPrerequisite::Unknown;
     return (*levels)[targetDifficulty - 1];
+}
+
+domain::SentrySelectionWindow ClientSession::sentrySelectionWindow() const
+{
+    if (!domain::isCommanderSeat(seat_, robotId_)) return domain::SentrySelectionWindow::Unknown;
+    return domain::sentrySelectionWindow(freshGameForIdentity());
 }
 
 std::optional<unsigned> ClientSession::dartOpportunitiesGenerated() const

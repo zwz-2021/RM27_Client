@@ -34,7 +34,8 @@ async def exercise(exe, folder, robot, scale):
                     await asyncio.to_thread(qt.wait, lambda r: r["sentryStatus"] is not None
                                             and r["sentryStatus"].get("posture_id") == code, "sentry report")
                     texts = {"sentryFreshness": "已收到", "sentryPosture": posture,
-                             "sentryWeakened": weakened, "sentryPowered": powered}
+                             "sentryWeakened": weakened, "sentryPowered": powered,
+                             "sentrySelectionWindow": "哨兵控制方式选择 · 时段未知"}
                     captures.append(await capture(qt, "sentry", scale, size, texts, ["哨兵姿态", "当前姿态", "弱化", "强化"]))
     return captures
 

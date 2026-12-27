@@ -26,6 +26,22 @@ inline std::optional<unsigned> assemblyDifficultyTimeLimit(const GameData *fresh
     return 1u + static_cast<unsigned>(*elapsed) / 60u;
 }
 
+enum class SentrySelectionWindow { Unknown, NotStarted, Preparation, Closed };
+
+// Rules §5.7.2. The stage alone describes the window, never the effective
+// control mode or whether this terminal has permission to select it.
+inline SentrySelectionWindow sentrySelectionWindow(const GameData *freshGame)
+{
+    using Window = SentrySelectionWindow;
+    if (!freshGame || !freshGame->current_stage) return Window::Unknown;
+    switch (*freshGame->current_stage) {
+    case 0: return Window::NotStarted;
+    case 1: return Window::Preparation;
+    case 2: case 3: case 4: case 5: return Window::Closed;
+    default: return Window::Unknown;
+    }
+}
+
 // Rules §5.7.3. The match clock tells us which grants have occurred.
 // It cannot tell us how many have been spent or whether the gate may open.
 inline std::optional<unsigned> dartOpportunitiesGenerated(const GameData *freshGame)

@@ -1067,6 +1067,18 @@ void ClientViewModel::refreshTechCoreReading()
     emit techCoreReadingChanged();
 }
 
+static QString sentrySelectionLabel(domain::SentrySelectionWindow window)
+{
+    using Window = domain::SentrySelectionWindow;
+    switch (window) {
+    case Window::NotStarted: return QStringLiteral("尚未开始");
+    case Window::Preparation: return QStringLiteral("准备期，须在自检前选择");
+    case Window::Closed: return QStringLiteral("已截止");
+    case Window::Unknown: return QStringLiteral("时段未知");
+    }
+    Q_UNREACHABLE();
+}
+
 void ClientViewModel::refreshSentryReading()
 {
     QVariantMap next;
@@ -1096,6 +1108,7 @@ void ClientViewModel::refreshSentryReading()
         };
         next = {{QStringLiteral("freshness"), freshness},
                 {QStringLiteral("attention"), !issue.isEmpty() || sample.stale},
+                {QStringLiteral("selectionWindow"), sentrySelectionLabel(session_.sentrySelectionWindow())},
                 {QStringLiteral("posture"), posture},
                 {QStringLiteral("weakened"), raw ? flag(raw->is_weakened) : missing},
                 {QStringLiteral("powered"), raw ? flag(raw->is_powered) : missing}};

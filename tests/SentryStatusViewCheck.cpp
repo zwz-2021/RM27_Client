@@ -78,6 +78,7 @@ struct Fixture {
                  const QString &weakened = u"—"_s, const QString &powered = u"—"_s)
     {
         expect({{u"freshness"_s, state}, {u"attention"_s, state != u"未收到"_s && state != u"已收到"_s},
+                {u"selectionWindow"_s, u"时段未知"_s},
                 {u"posture"_s, posture}, {u"weakened"_s, weakened}, {u"powered"_s, powered}});
     }
 

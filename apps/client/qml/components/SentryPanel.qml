@@ -15,6 +15,7 @@ Frame {
   }
 
   GridLayout {
+    id: grid
     anchors.fill: parent
     columns: root.availableWidth >= 500 ? 4 : root.availableWidth >= 340 ? 2 : 1
     columnSpacing: 16
@@ -57,6 +58,16 @@ Frame {
       caption: "强化"
       key: "sentryPowered"
       value: root.reading.powered ?? ""
+    }
+    Label {
+      Layout.fillWidth: true
+      Layout.columnSpan: grid.columns
+      objectName: "sentrySelectionWindow"
+      Accessible.id: objectName
+      text: "哨兵控制方式选择 · " + (root.reading.selectionWindow ?? "时段未知")
+      color: "#304d70"
+      font.pixelSize: 14
+      wrapMode: Text.Wrap
     }
   }
 }
