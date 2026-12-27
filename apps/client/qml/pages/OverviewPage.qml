@@ -286,6 +286,18 @@ ScrollView {
       sourceComponent: SentryPanel { reading: root.viewModel.sentryReading }
     }
 
+    Label {
+      objectName: "sentryPositionLabel"
+      Accessible.id: objectName
+      Accessible.name: text
+      Layout.fillWidth: true
+      visible: text.length > 0
+      text: root.viewModel.sentryPositionText
+      textFormat: Text.PlainText
+      color: "#31435f"
+      wrapMode: Text.Wrap
+    }
+
     Loader {
       Layout.fillWidth: true
       Layout.minimumWidth: 0

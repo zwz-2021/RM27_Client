@@ -20,6 +20,20 @@ template<class T> struct BasicSample {
     }
 };
 
+struct PositionReading {
+    enum class Rejection { None, MissingOwner, UnknownOwner, OtherRobot, NonFinite };
+    BasicSample<RobotPosition> sample;
+    Rejection rejection = Rejection::None;
+    std::optional<std::uint32_t> rejectedOwner;
+
+    bool clear()
+    {
+        const bool populated = sample.value || rejection != Rejection::None;
+        *this = {};
+        return populated;
+    }
+};
+
 // Triggered §2.2.32 reports in arrival order. A command kind is not a
 // request ID. Count local observations, including duplicates, not actions.
 struct SentryResultReadings {
@@ -57,6 +71,7 @@ struct BasicState {
     BasicSample<GlobalSpecialMechanismData> globalSpecialMechanism;
     BasicSample<TechCoreMotionStateSync> techCoreMotionState;
     BasicSample<RobotPerformanceSelectionSync> performanceSelection;
+    PositionReading sentryPosition;
     BasicSample<SentryStatusSync> sentryStatus;
     SentryResultReadings sentryResults;
     BasicSample<DartSelectTargetStatusSync> dartStatus;
@@ -81,6 +96,7 @@ struct BasicState {
         bool changed = techCoreMotionState.clear();
         changed |= performanceSelection.clear();
         changed |= rune.clear();
+        changed |= sentryPosition.clear();
         changed |= sentryStatus.clear();
         changed |= sentryResults.clear();
         changed |= dartStatus.clear();

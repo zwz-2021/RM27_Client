@@ -53,11 +53,27 @@ bool refreshRune(domain::BasicState &state, qint64 elapsed)
     return changed || sample.value->phase() != phase;
 }
 
+void acceptPosition(domain::PositionReading &reading, const domain::RobotPosition &report,
+                    std::uint32_t owner, qint64 receivedAt, bool stale)
+{
+    using Reason = domain::PositionReading::Rejection;
+    reading.rejectedOwner = report.robot_id;
+    if (!report.hasFiniteValues()) reading.rejection = Reason::NonFinite;
+    else if (!report.robot_id) reading.rejection = Reason::MissingOwner;
+    else if (*report.robot_id == owner) {
+        reading = {};
+        reading.sample = {report, stale, receivedAt};
+    } else {
+        reading.rejection = domain::identifyRobot(*report.robot_id) ? Reason::OtherRobot : Reason::UnknownOwner;
+    }
+}
+
 bool refreshSeatReadings(domain::BasicState &state, qint64 elapsed)
 {
     bool changed = refreshRune(state, elapsed);
     changed |= refreshAge(state.techCoreMotionState, elapsed, slowSampleMs);
     changed |= refreshAge(state.performanceSelection, elapsed, slowSampleMs);
+    changed |= refreshAge(state.sentryPosition.sample, elapsed, slowSampleMs);
     changed |= refreshAge(state.sentryStatus, elapsed, slowSampleMs);
     changed |= refreshAge(state.dartStatus, elapsed, slowSampleMs);
     return changed;
@@ -481,6 +497,15 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
         return acceptSeatSample(basicState_.techCoreMotionState, *sample, receivesTechCoreMotionState());
     if (const auto *sample = std::get_if<domain::RobotPerformanceSelectionSync>(&message))
         return acceptSeatSample(basicState_.performanceSelection, *sample, receivesPerformanceSelection());
+    if (const auto *report = std::get_if<domain::RobotPosition>(&message);
+        report && receivesSentryPosition()) {
+        // §2.2.13 and P-007. Keep the MQTT identity (6/106) separate from the owner.
+        if (identityReady)
+            acceptPosition(basicState_.sentryPosition, *report, robotId_ == 6 ? 7u : 107u,
+                           now, ageMs >= slowSampleMs);
+        if ((identityReady || readingsChanged) && generation == dataGeneration_) emit basicStateChanged();
+        return;
+    }
     if (const auto *sample = std::get_if<domain::SentryStatusSync>(&message))
         return acceptSeatSample(basicState_.sentryStatus, *sample, receivesSentryStatus());
     if (const auto *sample = std::get_if<domain::DartSelectTargetStatusSync>(&message))

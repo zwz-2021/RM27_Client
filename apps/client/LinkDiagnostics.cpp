@@ -133,6 +133,8 @@ QJsonObject captureLinkDiagnostics(const application::ClientSession &session,
         topics.insert(QStringLiteral("RobotPerformanceSelectionSync"), sampleState(samples.performanceSelection));
     if (mqttAvailable && session.receivesTechCoreMotionState())
         topics.insert(QStringLiteral("TechCoreMotionStateSync"), sampleState(samples.techCoreMotionState));
+    if (mqttAvailable && session.receivesSentryPosition())
+        topics.insert(QStringLiteral("RobotPosition"), sampleState(samples.sentryPosition.sample));
     if (mqttAvailable && session.receivesSentryStatus())
         topics.insert(QStringLiteral("SentryStatusSync"), sampleState(samples.sentryStatus));
     if (mqttAvailable && session.receivesSentryCtrlResult())

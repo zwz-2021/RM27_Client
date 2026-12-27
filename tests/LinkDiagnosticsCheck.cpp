@@ -287,6 +287,8 @@ void checkCapture()
             return child(child(child(capture(), "mqtt"), "topics"), "DartSelectTargetStatusSync");
         };
         auto topics = child(child(commander, "mqtt"), "topics");
+        require(topics.contains("RobotPosition"), "missing commander sentry position");
+        topics.remove("RobotPosition");
         topics.remove("SentryStatusSync");
         topics.remove("SentryCtrlResult");
         topics.remove("DartSelectTargetStatusSync");

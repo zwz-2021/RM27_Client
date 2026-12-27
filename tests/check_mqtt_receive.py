@@ -32,7 +32,7 @@ PERIODIC_TOPICS = {"GameStatus", "GlobalUnitStatus", "GlobalLogisticsStatus", "G
                    "RobotStaticStatus", "RobotDynamicStatus", "RobotModuleStatus", "RobotInjuryStat", "RobotRespawnStatus"}
 TOPICS = PERIODIC_TOPICS | {"Event"}
 HEAVY_TOPICS = TOPICS | {"TechCoreMotionStateSync"}
-COMMANDER_TOPICS = TOPICS | {"SentryStatusSync", "SentryCtrlResult", "DartSelectTargetStatusSync"}
+COMMANDER_TOPICS = TOPICS | {"RobotPosition", "SentryStatusSync", "SentryCtrlResult", "DartSelectTargetStatusSync"}
 PERFORMANCE_TOPIC = "RobotPerformanceSelectionSync"
 INFANTRY_PERIODIC_TOPICS = PERIODIC_TOPICS | {"RuneStatusSync", PERFORMANCE_TOPIC}
 INFANTRY_TOPICS = TOPICS | {"RuneStatusSync", PERFORMANCE_TOPIC}

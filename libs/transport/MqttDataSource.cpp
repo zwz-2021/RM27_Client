@@ -31,7 +31,7 @@ constexpr auto logisticsTopic = "GlobalLogisticsStatus";
 // Preserve ordered game and static packets so an intervening round, identity
 // or life transition cannot disappear. Keep events and the following reports ordered:
 // an invalid report immediately after a valid one must leave that value usable.
-constexpr std::array<ReceiveTopic, 16> topics{{
+constexpr std::array<ReceiveTopic, 17> topics{{
     {"GameStatus", 32, "比赛状态"}, {"GlobalUnitStatus"}, {logisticsTopic},
     {"RobotStaticStatus", 8, "静态身份"}, {dynamicTopic}, {"RobotModuleStatus"},
     {"RobotInjuryStat", 8, "受伤统计"}, {"RobotRespawnStatus", 8, "复活状态"},
@@ -39,6 +39,7 @@ constexpr std::array<ReceiveTopic, 16> topics{{
     {"RuneStatusSync", 8, "能量机关", domain::receivesRuneStatus},
     {"RobotPerformanceSelectionSync", 8, "性能选择", domain::receivesPerformanceSelection},
     {"TechCoreMotionStateSync", 8, "科技核心运动状态", domain::receivesTechCoreMotionState},
+    {"RobotPosition", 8, "位置", domain::receivesPosition},
     {"SentryStatusSync", 8, "哨兵姿态", domain::receivesSentryStatus},
     {"SentryCtrlResult", 32, "哨兵干预结果", domain::receivesSentryCtrlResult},
     {"DartSelectTargetStatusSync", 8, "飞镖状态", domain::receivesDartStatus},

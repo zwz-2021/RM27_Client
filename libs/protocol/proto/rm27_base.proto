@@ -187,6 +187,15 @@ message RuneActivateCommand {
   optional uint32 activate = 1;  // 1 requests activation.
 }
 
+// §2.2.13. The owner of the coordinates can differ from the connected seat.
+message RobotPosition {
+  optional float x = 1;
+  optional float y = 2;
+  optional float z = 3;
+  optional float yaw = 4;
+  optional uint32 robot_id = 5;
+}
+
 // 2.2.27, PDF 72-73. Periodic server report, separate from Event 3 and 4.
 message RuneStatusSync {
   optional uint32 rune_status = 1;  // 1 inactive, 2 activating, 3 activated.

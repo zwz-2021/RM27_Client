@@ -95,6 +95,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString baseEventSummary READ baseEventSummary NOTIFY basicStateChanged)
     Q_PROPERTY(QVariantMap performanceReading READ performanceReading NOTIFY performanceReadingChanged)
     Q_PROPERTY(QVariantMap techCoreReading READ techCoreReading NOTIFY techCoreReadingChanged)
+    Q_PROPERTY(QString sentryPositionText READ sentryPositionText NOTIFY basicStateChanged)
     Q_PROPERTY(QVariantMap sentryReading READ sentryReading NOTIFY sentryReadingChanged)
     Q_PROPERTY(QVariantList sentryCommands READ sentryCommands CONSTANT)
     Q_PROPERTY(QString sentrySurcharge READ sentrySurcharge NOTIFY sentrySurchargeChanged)
@@ -218,6 +219,7 @@ public:
     QString baseEventSummary() const;
     QVariantMap performanceReading() const { return performanceReading_; }
     QVariantMap techCoreReading() const { return techCoreReading_; }
+    QString sentryPositionText() const;
     QVariantMap sentryReading() const { return sentryReading_; }
     QVariantList sentryCommands() const;
     QString sentrySurcharge() const { return sentrySurcharge_; }

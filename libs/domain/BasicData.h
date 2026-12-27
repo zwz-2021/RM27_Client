@@ -261,6 +261,15 @@ struct RuneStatusSync {
     std::optional<float> average_rings;
 };
 
+// §2.2.13. World coordinates (m) and heading (degrees, north = 0).
+struct RobotPosition {
+    std::optional<float> x, y, z, yaw;
+    std::optional<std::uint32_t> robot_id;
+
+    bool hasFiniteValues() const;
+    bool outsideField() const;
+};
+
 // §2.2.28. Keep an unknown ID distinct from an omitted one.
 enum class SentryPosture : std::uint32_t { Attack = 1, Defense = 2, Movement = 3 };
 
@@ -293,7 +302,7 @@ using BasicMessage = std::variant<GameData, GlobalUnitData, LogisticsData,
                                   RobotStaticData, RobotDynamicData, RobotModuleData,
                                   RobotInjuryData, RobotRespawnData, GlobalSpecialMechanismData, EventData,
                                   RuneStatusSync, RobotPerformanceSelectionSync,
-                                  SentryStatusSync, SentryCtrlResult, DartSelectTargetStatusSync,
+                                  RobotPosition, SentryStatusSync, SentryCtrlResult, DartSelectTargetStatusSync,
                                   TechCoreMotionStateSync>;
 
 // Relative slots; blue IDs = red IDs + 100. Health includes both teams.

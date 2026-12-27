@@ -21,11 +21,12 @@ namespace rm27::protocol {
 namespace {
 constexpr auto maxLocalPayloadBytes = 1024 * 1024; // Memory guard, not an official packet size.
 
-constexpr std::array<TopicContract, 16> contracts{{
+constexpr std::array<TopicContract, 17> contracts{{
     {"GameStatus", 5, 1}, {"GlobalUnitStatus", 1, 1},
     {"GlobalLogisticsStatus", 1, 1}, {"RobotStaticStatus", 1, 1},
     {"RobotDynamicStatus", 10, 1}, {"RobotModuleStatus", 1, 1}, {"RobotInjuryStat", 1, 1},
     {"RobotRespawnStatus", 1, 1}, {"GlobalSpecialMechanism", 1, 1}, {"Event", 0, 1},
+    {"RobotPosition", 1, 1},
     {"RuneStatusSync", 1, 1},
     {"TechCoreMotionStateSync", 1, 1},
     {"RobotPerformanceSelectionSync", 1, 1}, {"SentryStatusSync", 1, 1}, {"SentryCtrlResult", 0, 1},
@@ -390,6 +391,28 @@ wire::RobotPerformanceSelectionSync toWire(const domain::RobotPerformanceSelecti
     return performanceWire<wire::RobotPerformanceSelectionSync>(source);
 }
 
+domain::RobotPosition fromWire(const wire::RobotPosition &wirePosition)
+{
+    domain::RobotPosition position;
+    if (wirePosition.has_x()) position.x = wirePosition.x();
+    if (wirePosition.has_y()) position.y = wirePosition.y();
+    if (wirePosition.has_z()) position.z = wirePosition.z();
+    if (wirePosition.has_yaw()) position.yaw = wirePosition.yaw();
+    if (wirePosition.has_robot_id()) position.robot_id = wirePosition.robot_id();
+    return position;
+}
+
+wire::RobotPosition toWire(const domain::RobotPosition &position)
+{
+    wire::RobotPosition report;
+    if (position.x) report.set_x(*position.x);
+    if (position.y) report.set_y(*position.y);
+    if (position.z) report.set_z(*position.z);
+    if (position.yaw) report.set_yaw(*position.yaw);
+    if (position.robot_id) report.set_robot_id(*position.robot_id);
+    return report;
+}
+
 domain::SentryStatusSync fromWire(const wire::SentryStatusSync &source)
 {
     domain::SentryStatusSync result;
@@ -543,6 +566,8 @@ QString validate(const domain::BasicMessage &message)
             if ((value.current_heat && !std::isfinite(*value.current_heat))
                 || (value.last_projectile_fire_rate && !std::isfinite(*value.last_projectile_fire_rate)))
                 return QStringLiteral("机器人热量或射速不是有限数值。");
+        } else if constexpr (std::is_same_v<T, domain::RobotPosition>) {
+            if (!value.hasFiniteValues()) return QStringLiteral("RobotPosition 坐标和朝向须为有限数值。");
         } else if constexpr (std::is_same_v<T, domain::RuneStatusSync>) {
             // The wire has no small/large discriminator. Leave applicability
             // to the reader. Do not silently change an unusual report to zero.
@@ -683,6 +708,10 @@ DecodeResult parse(const QByteArray &payload)
     } else if constexpr (std::is_same_v<Wire, wire::TechCoreMotionStateSync>) {
         const auto error = validateWireFields(payload, *Wire::descriptor(),
             Wire::kMaximumDifficultyLevelFieldNumber, Wire::kRemainTimeStepFieldNumber);
+        if (!error.isEmpty()) return {std::nullopt, error};
+    } else if constexpr (std::is_same_v<Wire, wire::RobotPosition>) {
+        const auto error = validateWireFields(payload, *Wire::descriptor(),
+            Wire::kXFieldNumber, Wire::kRobotIdFieldNumber);
         if (!error.isEmpty()) return {std::nullopt, error};
     } else if constexpr (std::is_same_v<Wire, wire::SentryStatusSync>) {
         const auto error = validateWireFields(payload, *Wire::descriptor(),
@@ -1000,6 +1029,7 @@ DecodeResult decode(const QString &topic, const QByteArray &payload)
     if (topic == QLatin1String("RobotRespawnStatus")) return parse<wire::RobotRespawnStatus>(payload);
     if (topic == QLatin1String("TechCoreMotionStateSync")) return parse<wire::TechCoreMotionStateSync>(payload);
     if (topic == QLatin1String("RobotPerformanceSelectionSync")) return parse<wire::RobotPerformanceSelectionSync>(payload);
+    if (topic == QLatin1String("RobotPosition")) return parse<wire::RobotPosition>(payload);
     if (topic == QLatin1String("SentryStatusSync")) return parse<wire::SentryStatusSync>(payload);
     if (topic == QLatin1String("DartSelectTargetStatusSync")) return parse<wire::DartSelectTargetStatusSync>(payload);
     if (topic == QLatin1String("SentryCtrlResult")) return parse<wire::SentryCtrlResult>(payload);
@@ -1028,6 +1058,7 @@ EncodeResult encode(const domain::BasicMessage &message)
         if constexpr (std::is_same_v<T, domain::RobotModuleData>) topic = QStringLiteral("RobotModuleStatus");
         if constexpr (std::is_same_v<T, domain::RobotInjuryData>) topic = QStringLiteral("RobotInjuryStat");
         if constexpr (std::is_same_v<T, domain::RobotRespawnData>) topic = QStringLiteral("RobotRespawnStatus");
+        if constexpr (std::is_same_v<T, domain::RobotPosition>) topic = QStringLiteral("RobotPosition");
         if constexpr (std::is_same_v<T, domain::SentryStatusSync>) topic = QStringLiteral("SentryStatusSync");
         if constexpr (std::is_same_v<T, domain::DartSelectTargetStatusSync>) topic = QStringLiteral("DartSelectTargetStatusSync");
         if constexpr (std::is_same_v<T, domain::SentryCtrlResult>) topic = QStringLiteral("SentryCtrlResult");
