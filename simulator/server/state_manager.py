@@ -10,7 +10,8 @@ import time
 from datetime import datetime
 from uuid import uuid4
 
-from . import legacy_role_state, match_result, respawn_tool, robot_readings, simulation_frame, simulation_tick
+from . import legacy_role_state, match_result, respawn_tool, robot_opening, robot_readings
+from . import simulation_frame, simulation_tick
 from ..protocol.sentry_ctrl import checked_sentry_ctrl_command_id, encode_sentry_ctrl_result
 from .commander_samples import CommanderSamples
 from .dart_status_sample import checked_dart_status_sample
@@ -63,28 +64,18 @@ class StateManager:
     ECONOMY_MIN = 0
     ECONOMY_MAX = robot_readings.UINT32_MAX
     TOTAL_ECONOMY_MAX = (1 << 64) - 1
-    # Appendix 2 IDs; robot_health on MQTT is a separate, documented 8-item view.
+    # 附录 2 的完整编号。MQTT 的八项血量另按协议顺序提取。
     BASIC_ROBOT_IDS = (1, 3, 4, 5, 6, 7, 101, 103, 104, 105, 106, 107)
-    # Opening fixtures: heavy, level-1 health-first infantry, automatic sentry.
-    # Rules tables 5-16, 5-17 and 3-6. No static HP is specified for aircraft.
-    OPENING_MAX_HEALTH = {1: 400, 3: 200, 4: 200, 5: 200, 7: 400}
-    # Rules tables 3-6, 5-16 and 5-18. Level-1 default infantry and automatic
-    # sentry only. No opening limit is specified for heavy or aircraft.
-    # Pairs of (max_heat, heat_cooldown_rate per second).
-    OPENING_HEAT = {3: (40, 12.0), 4: (40, 12.0), 5: (40, 12.0), 7: (260, 30.0)}
-    # Chassis limit in W (rules tables 5-16, 5-17, 3-6). Default infantry
-    # chassis is health-first. No opening chassis limit is given for aircraft.
-    OPENING_MAX_POWER = {1: 50, 3: 45, 4: 45, 5: 45, 7: 100}
-    # Rules table 2-1 and §5.1.4, fig. 5-2. Ground robots start at 60 J.
-    # The two samples are independent after initialization.
-    OPENING_BUFFER_ENERGY = dict.fromkeys((1, 3, 4, 5, 7), 60)
-    # Rules tables 3-3, 3-5 and 3-6. No opening allowance is given for the air system.
-    OPENING_REMAINING_AMMO = {1: 0, 3: 0, 4: 0, 5: 0, 7: 300}
-    LEGACY_MAX_HP = 65535  # Compatibility UDP packs a positive simulation limit as uint16.
-    _default_robot_max_hp = 600  # Legacy demo fallback only.
+    # 保留既有工具使用的表名，数值和单位统一在 robot_opening 维护。
+    OPENING_MAX_HEALTH = robot_opening.MAX_HEALTH
+    OPENING_HEAT = robot_opening.HEAT_LIMIT_AND_COOLING_PER_SECOND
+    OPENING_MAX_POWER = robot_opening.MAX_POWER_WATTS
+    OPENING_BUFFER_ENERGY = robot_opening.BUFFER_ENERGY_JOULES
+    OPENING_REMAINING_AMMO = robot_opening.REMAINING_AMMO
+    LEGACY_MAX_HP = 65535  # 旧 UDP 工具按 uint16 保存血量上限。
+    _default_robot_max_hp = 600  # 仅旧面板占位，不作为空中机器人协议上限。
     TEAM_NAMES = ("red", "blue")
-    # Fixed 2027 communication protocol §2.2.12, PDF 63–64. Armor is one
-    # optional scalar; the message does not identify individual armor plates.
+    # 通信 §2.2.12 只有一个可选装甲状态，不区分每块装甲。
     MODULE_STATUS_FIELDS = (
         "power_manager", "rfid", "light_strip", "small_shooter", "big_shooter",
         "uwb", "armor", "video_transmission", "capacitor", "main_controller",
@@ -361,40 +352,12 @@ class StateManager:
             "performance_system_chassis": 1,
             "level": 1,
         }
-        # §2.2.10 未给出底盘能量上限的开局值，未定义的上限一律省略。
-        if role in self.OPENING_MAX_HEALTH:
-            state["max_health"] = self.OPENING_MAX_HEALTH[role]
-        if role in self.OPENING_HEAT:
-            state["max_heat"], state["heat_cooldown_rate"] = self.OPENING_HEAT[role]
-        if role in self.OPENING_MAX_POWER:
-            state["max_power"] = self.OPENING_MAX_POWER[role]
-        if role in self.OPENING_BUFFER_ENERGY:
-            state["max_buffer_energy"] = self.OPENING_BUFFER_ENERGY[role]
+        state.update(robot_opening.static_limits(role))
         return state
 
     def _create_robot_dynamic_status_state(self, robot_id=None) -> dict:
         selected = self.current_robot_id if robot_id is None else robot_id
-        role = selected % 100
-        state = {
-            "current_heat": 0.0,
-            "last_projectile_fire_rate": 0.0,
-            "reserved": 0,
-            # 规则表 2-1 给出开局脱战标志，未给出倒计时。两个许可样本相互独立。
-            "is_out_of_combat": True,
-            "can_remote_heal": True,
-            "can_remote_ammo": True,
-        }
-        if role in self.OPENING_MAX_HEALTH:
-            state["current_health"] = self._opening_hp(selected)
-        if role in self.OPENING_REMAINING_AMMO:
-            state["total_projectiles_fired"] = 0
-            state["remaining_ammo"] = self.OPENING_REMAINING_AMMO[role]
-        if role in self.OPENING_BUFFER_ENERGY:
-            state["current_buffer_energy"] = self.OPENING_BUFFER_ENERGY[role]
-        # 规则表 5-15。步兵经验和升级所需经验可独立编辑。
-        if selected in INFANTRY_IDS:
-            state.update(current_experience=0, experience_for_upgrade=550)
-        return state
+        return robot_opening.dynamic_readings(selected)
 
     @classmethod
     def _create_robot_module_status_state(cls):
@@ -426,7 +389,6 @@ class StateManager:
 
     def _create_global_unit_status_state(self):
         opening_hp = [self._opening_hp(robot_id) for robot_id in self.robot_ids]
-        count = len(opening_hp)
         return {
             "base_max_health": self.BASE_HP_MAX,
             "base_health": self.BASE_HP_MAX,
@@ -447,16 +409,7 @@ class StateManager:
             "blue_outpost_status": 1,
             "red_outpost_destroyed": False,
             "blue_outpost_destroyed": False,
-            "robot_health": opening_hp.copy(),
-            "robot_max_hp": opening_hp,
-            "robot_bullets": [0] * count,
-            "robot_heat": [0.0] * count,
-            "robot_heat_manual_hold": [True] * count,
-            "robot_fire_rate": [0.0] * count,
-            "robot_speed_over_limit": [False] * count,
-            "robot_power_over_limit": [False] * count,
-            "robot_level": [1] * count,
-            "robot_power": [0] * count,
+            **robot_opening.console_columns(opening_hp),
             "total_damage_red": 0,
             "total_damage_blue": 0,
             "total_CP_red": 0,
@@ -547,7 +500,7 @@ class StateManager:
     def _current_team_name(self):
         try:
             return "blue" if int(self.current_robot_id or 1) >= 100 else "red"
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             return "red"
 
     def start(self) -> None:
@@ -666,7 +619,7 @@ class StateManager:
                     )
                 self._check_demo_limit_locked(index, robot_id, "robot_fire_rate", "robot_speed_over_limit", 6)
                 self._check_demo_limit_locked(index, robot_id, "robot_power", "robot_power_over_limit", 4)
-        except Exception as error:
+        except (IndexError, KeyError, TypeError, ValueError, OverflowError) as error:
             self.log("Referee", f"Heat cooldown error: {error}")
 
     def _check_demo_limit_locked(self, index, robot_id, value_key, flag_key, penalty_type) -> None:
@@ -795,16 +748,7 @@ class StateManager:
         opening_hp = [self._opening_hp(robot_id) for robot_id in self.robot_ids]
         units["robot_max_hp"] = opening_hp
         # 原地更新旧工具持有的名单数组，保留其他独立设置。
-        defaults = {
-            "robot_bullets": 0,
-            "robot_heat": 0,
-            "robot_heat_manual_hold": True,
-            "robot_fire_rate": 0,
-            "robot_speed_over_limit": False,
-            "robot_power_over_limit": False,
-            "robot_level": 1,
-            "robot_power": 0,
-        }
+        defaults = robot_opening.console_defaults(reset=True)
         for index in range(len(units["robot_health"])):
             units["robot_health"][index] = int(opening_hp[index])
             for field, default in defaults.items():
@@ -2554,9 +2498,8 @@ class StateManager:
         if len(health) != len(indices):
             raise ValueError("simulation HP count does not match robot count")
         current = self.global_unit_status.get("robot_health", [])
-        limits = self.global_unit_status.get("robot_max_hp", [])
         for index, value in zip(indices, health):
-            maximum = int(limits[index]) if index < len(limits) else self._default_robot_max_hp
+            maximum = self._robot_max_hp_locked(index)
             current[index] = self._clamp(value, 0, maximum)
 
     def _apply_frame_structures_locked(self, frame: dict) -> list[str]:
