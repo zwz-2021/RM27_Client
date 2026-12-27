@@ -14,6 +14,7 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStringList>
+#include <QUrl>
 
 #include <cmath>
 
@@ -112,6 +113,38 @@ QString readProfile(const QJsonObject &object, AppConfig &config)
     return {};
 }
 
+// Qt 也能解释缩写和进制前缀。配置中的 IPv4 只用四段十进制，避免连到意外地址。
+bool isIpv4Literal(const QString &text, const QHostAddress &address)
+{
+    return address.protocol() == QAbstractSocket::IPv4Protocol && address.toString() == text;
+}
+
+bool validBrokerHost(const QString &host)
+{
+    static const QRegularExpression invalidCharacters(QStringLiteral(R"([\s/\\@?#\x00-\x1f])"));
+    if (host.isEmpty() || host.size() > MaxHostCharacters || host.contains(invalidCharacters)) {
+        return false;
+    }
+
+    const QHostAddress address(host);
+    if (!address.isNull()) {
+        if (address.isMulticast() || address == QHostAddress::AnyIPv4 || address == QHostAddress::AnyIPv6
+            || address == QHostAddress::Broadcast) {
+            return false;
+        }
+        // MQTT 适配器在构造连接 URI 时为 IPv6 补方括号。
+        return address.protocol() == QAbstractSocket::IPv6Protocol || isIpv4Literal(host, address);
+    }
+
+    // 只校验名称格式，解析留给传输层的异步 DNS。数字点串不能作为备用域名。
+    static const QRegularExpression numeric(QStringLiteral(R"(^[0-9.]+$)"));
+    if (host.contains(':') || host.contains(numeric)) {
+        return false;
+    }
+    const QByteArray name = QUrl::toAce(host);
+    return !name.isEmpty() && name.size() <= MaxHostCharacters;
+}
+
 QString readVideoSwitch(const QJsonObject &video, AppConfig &config)
 {
     const auto key = QStringLiteral("enabled");
@@ -147,8 +180,9 @@ QString readVideo(const QJsonObject &object, AppConfig &config)
         return error;
     }
     if (video.contains("bindAddress")) {
-        const QHostAddress address(video.value("bindAddress").toString());
-        if (address.protocol() != QAbstractSocket::IPv4Protocol) {
+        const auto text = video.value("bindAddress").toString();
+        const QHostAddress address(text);
+        if (!isIpv4Literal(text, address) || address.isMulticast() || address == QHostAddress::Broadcast) {
             return QStringLiteral("字段 video.bindAddress 必须是本机 IPv4 地址。");
         }
         config.video.bindAddress = address.toString();
@@ -162,6 +196,7 @@ QString checkSeatIdentity(domain::OperatorSeat seat, int robotId)
     if (!error.isEmpty()) {
         return error;
     }
+    // 步兵只读接收编号沿用已有范围。编号不会提升席位，专属数据另按席位匹配。
     if (seat == domain::OperatorSeat::Heavy && !domain::seatIdentityMatches(seat, robotId)) {
         return QStringLiteral("重装席位的 mqtt.robotId 必须为红方 1 或蓝方 101。");
     }
@@ -180,9 +215,8 @@ QString readMqtt(const QJsonObject &object, AppConfig &config)
     }
     if (mqtt.contains("host")) {
         const QString host = mqtt.value("host").toString();
-        if (host.isEmpty() || host.size() > MaxHostCharacters
-            || host.contains(QRegularExpression(QStringLiteral("[\\s/\\\\]")))) {
-            return QStringLiteral("字段 mqtt.host 必须是无空白、无协议前缀的主机名或 IP。");
+        if (!validBrokerHost(host)) {
+            return QStringLiteral("字段 mqtt.host 只填写主机名或 IP，请把端口单独填入 mqtt.port。");
         }
         config.mqtt.host = host;
     }
