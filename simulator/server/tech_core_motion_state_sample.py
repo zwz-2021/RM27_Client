@@ -1,16 +1,16 @@
-"""RM27 §2.2.22. Sparse reports for the local heavy robot, independent of the legacy demo."""
+"""RM27 §2.2.22 重装科技核心状态。两项剩余时间按秒保留，不补缺少的字段。"""
 
 from ..protocol.rm27_base_pb2 import TechCoreMotionStateSync
 from ..protocol.tech_core_motion_state import encode_tech_core_motion_state
 
 
 HEAVY_IDS = (1, 101)
-# Compare complete Python strings, including embedded NULs, on every protobuf backend.
+# 按完整字符串匹配字段名，避免内嵌空字符导致前缀误判。
 _FIELDS = frozenset(TechCoreMotionStateSync.DESCRIPTOR.fields_by_name)
 
 
 def checked_tech_core_motion_state_sample(sample: dict) -> dict[str, int]:
-    """A missing key is absent. Explicit null, legacy aliases and non-uint32 values are invalid."""
+    """返回独立副本，拒绝显式 null、旧状态别名和非 uint32 字段。"""
     if type(sample) is not dict or len(sample) > len(_FIELDS):
         raise ValueError("科技核心运动状态样本应为至多八项的对象")
     fields = sample.copy()

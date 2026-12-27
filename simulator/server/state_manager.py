@@ -1109,20 +1109,29 @@ class StateManager:
             "techCoreMotionState", "科技核心运动状态", checked_tech_core_motion_state_sample,
             robot_ids=HEAVY_IDS, seat="重装")
 
-    def set_tech_core_motion_state_sample(self, sample, *, expected_robot_id, expected_round,
-                                          expected_generation) -> str:
-        """Replace the current heavy robot's report. None clears it, {} saves an empty report."""
+    def set_tech_core_motion_state_sample(
+        self, sample, *, expected_robot_id, expected_round, expected_generation,
+    ) -> str:
+        """仅写入当前重装的下行样本。None 停发，空字典保留为空报文。"""
         with self.lock:
             return self._tech_core_samples.replace(
-                sample, self.current_robot_id, self.game_status["current_round"], expected_robot_id=expected_robot_id,
-                expected_round=expected_round, expected_generation=expected_generation)
+                sample,
+                self.current_robot_id,
+                self.game_status["current_round"],
+                expected_robot_id=expected_robot_id,
+                expected_round=expected_round,
+                expected_generation=expected_generation,
+            )
 
     def submit_tech_core_motion_state_sample(self, snapshot, enqueue):
+        """先核对会话，再由样本表复核局次、席位与内容。锁内只允许非阻塞入队。"""
         with self.lock:
+            # sentryCtrlGeneration 是历史快照键，这里代表整个请求上下文的版本。
             if type(snapshot) is not dict or snapshot.get("sentryCtrlGeneration") != self._request_epoch:
                 raise ValueError("席位或局次已变化，等待下一周期")
             return self._tech_core_samples.submit(
-                snapshot, self.current_robot_id, self.game_status["current_round"], enqueue)
+                snapshot, self.current_robot_id, self.game_status["current_round"], enqueue,
+            )
 
     def set_sentry_status_sample(self, sample, *, expected_robot_id, expected_round, expected_generation) -> str:
         with self.lock:
@@ -2579,47 +2588,33 @@ class StateManager:
         enemy_core_status=None,
         remain_time_all=None,
         remain_time_step=None,
-    ):
+    ) -> None:
+        """编辑旧面板读数，两个剩余时间均为秒。保留旧 status 别名，不写入重装下行样本。"""
+        fields = {
+            "maximum_difficulty_level": maximum_difficulty_level,
+            "basic_state": basic_state if basic_state is not None else status,
+            "putin_state": putin_state,
+            "move_state": move_state,
+            "rotate_state": rotate_state,
+            "enemy_core_status": enemy_core_status,
+            "remain_time_all": remain_time_all,
+            "remain_time_step": remain_time_step,
+        }
         with self.lock:
-            if maximum_difficulty_level is not None:
-                self.tech_core_motion_state["maximum_difficulty_level"] = max(
-                    0, int(maximum_difficulty_level)
-                )
-            next_basic_state = basic_state if basic_state is not None else status
-            if next_basic_state is not None:
-                value = max(0, int(next_basic_state))
-                self.tech_core_motion_state["basic_state"] = value
-                self.tech_core_motion_state["status"] = value
-            if putin_state is not None:
-                self.tech_core_motion_state["putin_state"] = max(0, int(putin_state))
-            if move_state is not None:
-                self.tech_core_motion_state["move_state"] = max(0, int(move_state))
-            if rotate_state is not None:
-                self.tech_core_motion_state["rotate_state"] = max(0, int(rotate_state))
-            if enemy_core_status is not None:
-                self.tech_core_motion_state["enemy_core_status"] = max(
-                    0, int(enemy_core_status)
-                )
-            if remain_time_all is not None:
-                self.tech_core_motion_state["remain_time_all"] = max(
-                    0, int(remain_time_all)
-                )
-            if remain_time_step is not None:
-                self.tech_core_motion_state["remain_time_step"] = max(
-                    0, int(remain_time_step)
-                )
-
+            readings = self.tech_core_motion_state
+            for key, value in fields.items():
+                if value is None:
+                    continue
+                readings[key] = max(0, int(value))
+                if key == "basic_state":
+                    readings["status"] = readings[key]
             self.log(
                 "Referee",
-                "Set TechCoreMotionStateSync: "
-                f"max={self.tech_core_motion_state['maximum_difficulty_level']} "
-                f"basic={self.tech_core_motion_state['basic_state']} "
-                f"putin={self.tech_core_motion_state['putin_state']} "
-                f"move={self.tech_core_motion_state['move_state']} "
-                f"rotate={self.tech_core_motion_state['rotate_state']} "
-                f"enemy={self.tech_core_motion_state['enemy_core_status']} "
-                f"remain_all={self.tech_core_motion_state['remain_time_all']} "
-                f"remain_step={self.tech_core_motion_state['remain_time_step']}",
+                f"Set TechCoreMotionStateSync: max={readings['maximum_difficulty_level']} "
+                f"basic={readings['basic_state']} putin={readings['putin_state']} "
+                f"move={readings['move_state']} rotate={readings['rotate_state']} "
+                f"enemy={readings['enemy_core_status']} remain_all={readings['remain_time_all']} "
+                f"remain_step={readings['remain_time_step']}",
             )
 
     def log_event_publish(self, event_id, param=""):
