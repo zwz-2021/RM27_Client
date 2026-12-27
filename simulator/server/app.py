@@ -1,36 +1,16 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # SPDX-License-Identifier: MIT
-"""
-RoboMaster 2026 模拟服务器入口
+# Copyright (c) 2025 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
+"""RM27 开发模拟器的 FastAPI 与 Socket.IO 入口，保留旧版工具兼容。"""
 
-@file main.py
-@brief FastAPI + SocketIO 模拟服务器，用于无硬件时测试客户端
-@author Fudan EGA Team
-@date 2025-12-07
-@copyright Copyright (c) 2025 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
-
-功能说明:
-    - StateManager: 管理比赛状态（分数、血量、阶段等）
-    - UDPSender: 通过UDP广播协议数据给客户端
-    - UDPReceiver: 接收客户端指令
-    - VideoStreamer: 模拟视频推流
-
-使用方法:
-    python3 main.py --target-ip 127.0.0.1
-    浏览器访问 http://localhost:8000 进入Web控制台
-"""
-
-# Assembly is local to the simulator; RM26 event handlers below are preserved.
 import asyncio
 import hmac
 import ipaddress
-import logging
 import os
 import shutil
 from contextlib import asynccontextmanager
 from pathlib import Path
-from types import SimpleNamespace
 
 import socketio
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
@@ -41,84 +21,58 @@ from .mqtt_publisher import ELIMINATION_ROBOT_IDS, TRIGGERED_EVENT_IDS, MQTTPubl
 from .common_command import parse_common_command_data
 from .respawn_tool import apply_respawn_tool
 from .match_simulation_engine import MatchSimulationEngine
+from .simulator_services import SimulatorServices
 from .state_manager import StateManager
 from .udp_receiver import UDPReceiver
 from .udp_sender import UDPSender
 from .video_streamer import VideoStreamer
 from .industrial_camera_streamer import IndustrialCameraStreamer
 
-LOGGER = logging.getLogger(__name__)
+
+def _prepare_services(resources: SimulatorServices, args) -> None:
+    """逐项登记已创建的组件，后续初始化失败时也能逐项回收。"""
+    state = resources.state_manager
+    resources.mqtt_publisher = MQTTPublisher(
+        state,
+        broker_host=args.mqtt_host,
+        broker_port=args.mqtt_port,
+        current_robot_id=args.current_robot_id,
+        client_id=f"rm27_simulator_{os.getpid()}",
+    )
+    resources.video_streamer = VideoStreamer(target_ip=args.target_ip)
+    resources.industrial_camera_streamer = IndustrialCameraStreamer(mqtt_publisher=resources.mqtt_publisher)
+    if args.enable_udp_sender:
+        resources.udp_sender = UDPSender(state, host=args.target_ip, current_robot_id=args.current_robot_id)
+    if args.enable_receiver:
+        resources.udp_receiver = UDPReceiver(state, host=args.web_host)
 
 
 def create_app(args):
-    """Assemble the preserved upstream server without starting I/O on import."""
+    """装配一个独立应用。导入模块和创建应用时均不启动网络收发。"""
     state_manager = StateManager()
     state_manager.select_robot(args.current_robot_id)
-    mqtt_publisher = udp_sender = udp_receiver = None
-    video_streamer = industrial_camera_streamer = None
     match_simulation_engine = MatchSimulationEngine(state_manager)
-    resources = SimpleNamespace(
-        state_manager=state_manager, match_simulation_engine=match_simulation_engine,
-        mqtt_publisher=None, udp_sender=None, udp_receiver=None,
-        video_streamer=None, industrial_camera_streamer=None,
-    )
+    resources = SimulatorServices(state_manager, match_simulation_engine)
 
     @asynccontextmanager
     async def lifespan(application):
-        nonlocal mqtt_publisher, udp_sender, udp_receiver
-        nonlocal video_streamer, industrial_camera_streamer
         tasks = []
         try:
-            mqtt_publisher = MQTTPublisher(
-                state_manager, broker_host=args.mqtt_host, broker_port=args.mqtt_port,
-                current_robot_id=args.current_robot_id,
-                client_id=f"rm27_simulator_{os.getpid()}",
-            )
-            resources.mqtt_publisher = mqtt_publisher
-            video_streamer = VideoStreamer(target_ip=args.target_ip)
-            resources.video_streamer = video_streamer
-            industrial_camera_streamer = IndustrialCameraStreamer(mqtt_publisher=mqtt_publisher)
-            resources.industrial_camera_streamer = industrial_camera_streamer
-            if args.enable_udp_sender:
-                udp_sender = UDPSender(state_manager, host=args.target_ip,
-                                       current_robot_id=args.current_robot_id)
-                resources.udp_sender = udp_sender
-            if args.enable_receiver:
-                udp_receiver = UDPReceiver(state_manager, host=args.web_host)
-                resources.udp_receiver = udp_receiver
-            if not await asyncio.to_thread(mqtt_publisher.start):
-                print("MQTT unavailable; console is running. Start the Broker and restart the simulator.")
-            match_simulation_engine.mqtt_publisher = mqtt_publisher
-            state_manager.start()
-            for component in (udp_sender, udp_receiver, video_streamer, industrial_camera_streamer):
-                if component is not None:
-                    component.start()
-            tasks = [asyncio.create_task(broadcast_state()),
-                     asyncio.create_task(run_match_simulation())]
+            _prepare_services(resources, args)
+            await resources.start()
+            tasks.append(asyncio.create_task(broadcast_state()))
+            tasks.append(asyncio.create_task(run_match_simulation()))
             yield
         finally:
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-            try:
-                await sio.shutdown()
-            except Exception:
-                LOGGER.exception("Socket.IO shutdown failed")
-            for component in (industrial_camera_streamer, video_streamer, udp_receiver,
-                              udp_sender, mqtt_publisher, state_manager):
-                if component is not None:
-                    try:
-                        await asyncio.to_thread(component.stop)
-                    except Exception:
-                        LOGGER.exception("Could not stop %s", type(component).__name__)
+            await resources.stop(sio, tasks)
 
     def _build_console_state():
         """构造 Web 控制台统一状态，确保视频与工业相机状态总是一起返回。"""
-        state = mqtt_publisher.console_state()
+        state = resources.mqtt_publisher.console_state()
         state["eliminationRobotIds"] = ELIMINATION_ROBOT_IDS
-        state["videos"] = video_streamer.get_available_videos()
-        state["videoStatus"] = video_streamer.get_status()
-        state["industrialCameraStatus"] = industrial_camera_streamer.get_status()
+        state["videos"] = resources.video_streamer.get_available_videos()
+        state["videoStatus"] = resources.video_streamer.get_status()
+        state["industrialCameraStatus"] = resources.industrial_camera_streamer.get_status()
         return state
 
 
@@ -180,7 +134,7 @@ def create_app(args):
         将上传的视频保存到 resources/videos 目录，并通知前端更新视频列表
         """
         try:
-            video_resource_dir = video_streamer.video_resource_path
+            video_resource_dir = resources.video_streamer.video_resource_path
             os.makedirs(video_resource_dir, exist_ok=True)
             safe_name = Path((file.filename or "").replace("\\", "/")).name
             if safe_name in {"", ".", ".."}:
@@ -312,25 +266,25 @@ def create_app(args):
                 value = data.get("delta" if relative else "hp")
                 if type(value) is not int:
                     raise ValueError("请提供整数基地血量或变化量")
-            editor = mqtt_publisher if mqtt_publisher is not None else state_manager
+            editor = resources.mqtt_publisher if resources.mqtt_publisher is not None else state_manager
             details["outcome"] = editor.apply_base_change(
                 team, value, relative=relative, expected_round=data.get("expected_round"),
                 expected_robot_id=data.get("expected_robot_id"))
         elif cmd in ("set_outpost_hp", "adjust_outpost_hp"):
-            if mqtt_publisher is None:
+            if resources.mqtt_publisher is None:
                 raise ValueError("MQTT 未启动，无法提交前哨站血量修改")
             relative = cmd == "adjust_outpost_hp"
-            destroyed = mqtt_publisher.update_outpost_health(
+            destroyed = resources.mqtt_publisher.update_outpost_health(
                 data.get("team", "red"), data.get("delta" if relative else "hp"),
                 relative=relative, expected_round=data.get("expected_round"))
             details["destroyed"] = destroyed
         elif cmd in ("set_outpost_status", "trigger_outpost_stopped"):
-            if mqtt_publisher is None:
+            if resources.mqtt_publisher is None:
                 raise ValueError("MQTT 未启动，无法提交前哨站状态修改")
             if data.get("param", "") != "":
                 raise ValueError("前哨站停转事件无参数")
             status = 2 if cmd == "trigger_outpost_stopped" else data.get("status")
-            details["outcome"] = mqtt_publisher.update_outpost_status(
+            details["outcome"] = resources.mqtt_publisher.update_outpost_status(
                 data.get("team"), status, expected_round=data.get("expected_round"),
                 expected_robot_id=data.get("expected_robot_id"))
         elif cmd == "adjust_robot_hp":
@@ -383,7 +337,7 @@ def create_app(args):
             # 拖拽位置先写入统一状态，再立即通过 MQTT 发布雷达位置。
             state_manager.set_robot_position(robot_index, x, y, angle)
 
-            if mqtt_publisher:
+            if resources.mqtt_publisher:
                 angle = 0.0
                 # 当前模拟器统一使用左下角为原点，前后端保持同一坐标系。
                 y_for_mqtt = y
@@ -399,7 +353,7 @@ def create_app(args):
                     angle = 0.0
                     y_for_mqtt = y
 
-                ok = mqtt_publisher.publish_radar_info_to_client(
+                ok = resources.mqtt_publisher.publish_radar_info_to_client(
                     robot_index=robot_index,
                     x=x,
                     y=y_for_mqtt,
@@ -423,9 +377,9 @@ def create_app(args):
         elif cmd == "referee_warning":
             # 裁判警告（黄牌/红牌/双方黄牌）
             state_manager.issue_referee_warning(data.get("level", 2), data.get("robot_id"))
-            if mqtt_publisher:
+            if resources.mqtt_publisher:
                 # 触发式发送 PenaltyInfo，立即通知客户端
-                mqtt_publisher.publish_pending_warnings()
+                resources.mqtt_publisher.publish_pending_warnings()
         elif cmd == "set_robot_detail":
             # 设置机器人详细状态（等级、热量、功率、射速）
             state_manager.set_robot_detail(
@@ -487,8 +441,8 @@ def create_app(args):
                 offset_y=data.get("offset_y", []),
                 sender_id=data.get("sender_id", 0),
             )
-            if mqtt_publisher:
-                mqtt_publisher._publish_robot_path_plan_info(state_manager.get_state())
+            if resources.mqtt_publisher:
+                resources.mqtt_publisher._publish_robot_path_plan_info(state_manager.get_state())
         elif cmd == "send_robot_static_status":
             # The 1 Hz worker publishes the saved snapshot for both static editors.
             state_manager.set_robot_static_status(data)
@@ -525,9 +479,9 @@ def create_app(args):
             )
 
         elif cmd == "send_sentry_ctrl_result":
-            if not mqtt_publisher:
+            if not resources.mqtt_publisher:
                 raise ValueError("MQTT 未启动，未提交哨兵演示结果")
-            details["outcome"] = mqtt_publisher.submit_sentry_ctrl_result(data)
+            details["outcome"] = resources.mqtt_publisher.submit_sentry_ctrl_result(data)
 
         elif cmd == "send_custom_byte_block":
             try:
@@ -544,8 +498,8 @@ def create_app(args):
                     hex_data=data.get("hex_data", ""),
                     text_data=data.get("text_data", ""),
                 )
-                if mqtt_publisher:
-                    mqtt_publisher.publish_custom_byte_block(payload_bytes)
+                if resources.mqtt_publisher:
+                    resources.mqtt_publisher.publish_custom_byte_block(payload_bytes)
             except Exception as exc:
                 state_manager.log("Referee", f"Publish CustomByteBlock failed: {exc}", "error")
         elif cmd == "send_event":
@@ -561,9 +515,9 @@ def create_app(args):
                 raise ValueError("事件 13 无参数，请在基地护甲状态区选择阵营并展开护甲")
             if event_id in TRIGGERED_EVENT_IDS and type(data.get("expected_round")) is not int:
                 raise ValueError("请使用全局事件通知表单并提交当前局次")
-            if mqtt_publisher is None:
+            if resources.mqtt_publisher is None:
                 raise ValueError("MQTT 未启动，无法发送事件")
-            mqtt_publisher.publish_event(event_id, param if event_id in TRIGGERED_EVENT_IDS else str(param),
+            resources.mqtt_publisher.publish_event(event_id, param if event_id in TRIGGERED_EVENT_IDS else str(param),
                                          expected_round=data.get("expected_round"))
             state_manager.set_last_event_command(event_id, param)
             state_manager.log_event_publish(event_id, param)
@@ -591,9 +545,9 @@ def create_app(args):
                     buff_max_time,
                     buff_left_time,
                 )
-                if mqtt_publisher:
+                if resources.mqtt_publisher:
                     if buff_left_time != 0:
-                        mqtt_publisher.publish_buff(
+                        resources.mqtt_publisher.publish_buff(
                             robot_id,
                             buff_type,
                             buff_level,
@@ -608,9 +562,9 @@ def create_app(args):
                 team = _normalize_team_name(data.get("team", _current_operator_team()))
                 state_manager.set_deploy_mode_status(status, team)
                 state_manager.log_deploy_mode_publish(status, team=team)
-                if mqtt_publisher:
+                if resources.mqtt_publisher:
                     try:
-                        mqtt_publisher.publish_deploy_mode_status_sync(status, team=team)
+                        resources.mqtt_publisher.publish_deploy_mode_status_sync(status, team=team)
                     except Exception as exc:
                         state_manager.log("Referee", f"Publish DeployModeStatusSync via MQTT failed: {exc}", "error")
             except Exception as exc:
@@ -622,11 +576,11 @@ def create_app(args):
         elif cmd == "set_stage_countdown":
             state_manager.set_stage_countdown(data.get("seconds", 0))
         elif cmd == "set_base_protocol_state":
-            if mqtt_publisher is None:
+            if resources.mqtt_publisher is None:
                 raise ValueError("MQTT 未启动，无法提交基地护甲状态修改")
             if data.get("param", "") != "":
                 raise ValueError("基地护甲展开事件无参数")
-            details["outcome"] = mqtt_publisher.update_base_protocol_state(
+            details["outcome"] = resources.mqtt_publisher.update_base_protocol_state(
                 data.get("team"), data.get("status"), data.get("shield"),
                 expected_round=data.get("expected_round"),
                 expected_robot_id=data.get("expected_robot_id"))
@@ -635,23 +589,23 @@ def create_app(args):
             state_manager.skip_to_battle()
         elif cmd == "set_video":
             # 切换当前播放的视频文件
-            video_streamer.set_video_file(data.get("filename"))
+            resources.video_streamer.set_video_file(data.get("filename"))
         elif cmd == "video_control":
             # 视频推流控制（开始、暂停、停止）
             action = data.get("action")
             if action == "start":
-                video_streamer.start_streaming()
+                resources.video_streamer.start_streaming()
             elif action == "pause":
-                video_streamer.pause()
+                resources.video_streamer.pause()
             elif action == "resume":
-                video_streamer.resume()
+                resources.video_streamer.resume()
             elif action == "stop":
-                video_streamer.stop_streaming()
+                resources.video_streamer.stop_streaming()
         elif cmd == "set_custom_url":
             # 设置自定义视频源 URL/路径
             url = data.get("url", "")
             if url:
-                video_streamer.set_video_file(url)
+                resources.video_streamer.set_video_file(url)
         elif cmd == "set_current_robot":
             previous_robot_id = int(
                 getattr(state_manager, "current_robot_id", args.current_robot_id)
@@ -675,34 +629,34 @@ def create_app(args):
                 )
                 await sio.emit("simulation_status", blocked_status, to=sid)
             args.current_robot_id = robot_id
-            if mqtt_publisher:
-                mqtt_publisher.select_robot(robot_id)
+            if resources.mqtt_publisher:
+                resources.mqtt_publisher.select_robot(robot_id)
             else:
                 state_manager.select_robot(robot_id)
-            if udp_sender:
-                udp_sender.current_robot_id = robot_id
+            if resources.udp_sender:
+                resources.udp_sender.current_robot_id = robot_id
             state_manager.log(
                 "WebConsole",
                 "Current robot set: "
                 f"robot_id={robot_id}, "
                 f"state_manager={state_manager.current_robot_id}, "
-                f"mqtt={getattr(mqtt_publisher, 'current_robot_id', robot_id)}, "
-                f"udp={getattr(udp_sender, 'current_robot_id', robot_id) if udp_sender else 'disabled'}",
+                f"mqtt={getattr(resources.mqtt_publisher, 'current_robot_id', robot_id)}, "
+                f"udp={getattr(resources.udp_sender, 'current_robot_id', robot_id) if resources.udp_sender else 'disabled'}",
             )
         elif cmd == "set_industrial_video":
             # 切换工业相机当前播放的视频文件
-            industrial_camera_streamer.set_video_file(data.get("filename"))
+            resources.industrial_camera_streamer.set_video_file(data.get("filename"))
         elif cmd == "industrial_camera_control":
             # 工业相机推流控制（开始、暂停、恢复、停止）
             action = data.get("action")
             if action == "start":
-                industrial_camera_streamer.start_streaming()
+                resources.industrial_camera_streamer.start_streaming()
             elif action == "pause":
-                industrial_camera_streamer.pause()
+                resources.industrial_camera_streamer.pause()
             elif action == "resume":
-                industrial_camera_streamer.resume()
+                resources.industrial_camera_streamer.resume()
             elif action == "stop":
-                industrial_camera_streamer.stop_streaming()
+                resources.industrial_camera_streamer.stop_streaming()
         elif cmd == "kick_all":
             state_manager.kick_all()
         elif cmd == "reset_all":
@@ -725,9 +679,9 @@ def create_app(args):
                     team, expected_round=expected_round, expected_generation=generation,
                 )
             elif cmd == "finish_activate_rune":
-                if mqtt_publisher is None:
+                if resources.mqtt_publisher is None:
                     raise ValueError("MQTT 未启动，无法发送事件")
-                details["submitted_events"] = mqtt_publisher.finish_rune_activation(
+                details["submitted_events"] = resources.mqtt_publisher.finish_rune_activation(
                     data.get("rune_type"), team, expected_round,
                     data.get("activated_arms"), data.get("average_rings"), expected_generation=generation)
             else:
@@ -745,9 +699,9 @@ def create_app(args):
                 int(current_dart_status.get("open", 0)),
                 team_name,
             )
-            if mqtt_publisher:
+            if resources.mqtt_publisher:
                 hit_team = 1 if team_name == "red" else 2
-                mqtt_publisher.publish_event(9, f"{hit_team},{target_id}")
+                resources.mqtt_publisher.publish_event(9, f"{hit_team},{target_id}")
         elif cmd in ("set_dart_gate_status", "set_ally_dart_gate_status"):
             target_id = int(data.get("target_id", 2))
             open_state = int(data.get("open_state", 2))
@@ -757,9 +711,9 @@ def create_app(args):
                 "Referee",
                 f"{str(team_name).upper()} dart gate status sync: target_id={target_id}, open={open_state}",
             )
-            if mqtt_publisher:
+            if resources.mqtt_publisher:
                 if open_state == 2 and team_name != _current_operator_team():
-                    mqtt_publisher.publish_event(10, "")
+                    resources.mqtt_publisher.publish_event(10, "")
         elif cmd == "trigger_air_support_countered":
             team = str(data.get("team", "red")).strip().lower()
             state_manager.counter_air_support(team)
@@ -866,7 +820,7 @@ def create_app(args):
                             "RobotInjuryStat", "RobotRespawnStatus", "GlobalSpecialMechanism"],
             "triggeredTopics": {"Event": list(TRIGGERED_EVENT_IDS)},
             "instanceId": os.getenv("RM_SIM_INSTANCE_ID", ""),
-            "mqttConnected": bool(mqtt_publisher and mqtt_publisher.connected),
+            "mqttConnected": bool(resources.mqtt_publisher and resources.mqtt_publisher.connected),
             "currentRobotId": state_manager.current_robot_id,
             "transports": {"mqtt": f"{args.mqtt_host}:{args.mqtt_port}",
                            "udpEnabled": args.enable_udp_sender},
