@@ -1,4 +1,4 @@
-"""Read each occurrence of known uint32, bool, float and bytes fields in a flat RM27 message."""
+"""RM27 平铺消息的原始字段读取。在生成解析器合并同名字段前逐项检查。"""
 
 from collections.abc import Iterator
 import struct
@@ -6,69 +6,98 @@ import struct
 from google.protobuf.descriptor import Descriptor, FieldDescriptor
 
 
-def known_fields(payload: bytes, descriptor: Descriptor) -> Iterator[tuple[FieldDescriptor, int | float | memoryview]]:
-    """Validate the framing as we go. Callers must exhaust the stream before using the result."""
-    name = descriptor.name
-    if not isinstance(payload, (bytes, bytearray)) or len(payload) > 1024 * 1024:
-        raise ValueError(f"{name} 负载类型或本地 1 MiB 防护上限不符")
-    payload = memoryview(bytes(payload))
-    offset = 0
-    groups = []
+_MAX_PAYLOAD_BYTES = 1024 * 1024
+_MAX_GROUP_DEPTH = 100
+_TAG_BYTES = 5
+_VARINT = 0
+_FIXED64 = 1
+_LENGTH_DELIMITED = 2
+_START_GROUP = 3
+_END_GROUP = 4
+_FIXED32 = 5
+_FLOAT = struct.Struct("<f")
+_FieldValue = int | float | memoryview
 
-    def varint(limit: int = 10) -> int:
-        nonlocal offset
+
+class _FieldReader:
+    def __init__(self, payload: bytes, name: str) -> None:
+        if not isinstance(payload, (bytes, bytearray)) or len(payload) > _MAX_PAYLOAD_BYTES:
+            raise ValueError(f"{name} 负载类型或本地 1 MiB 防护上限不符")
+        # 固定一份不可变快照，返回的字节视图不会随外部 bytearray 改写。
+        self.data = memoryview(bytes(payload))
+        self.name = name
+        self.offset = 0
+        self.groups: list[int] = []
+
+    def varint(self, limit_bytes: int = 10) -> int:
         value = 0
-        for shift in range(0, 7 * limit, 7):
-            if offset == len(payload):
+        for shift in range(0, 7 * limit_bytes, 7):
+            if self.offset == len(self.data):
                 break
-            byte = payload[offset]
-            offset += 1
-            value |= (byte & 127) << shift
-            if byte < 128 and value < 1 << 64:
+            byte = self.data[self.offset]
+            self.offset += 1
+            value |= (byte & 0x7f) << shift
+            if byte < 0x80 and value < 1 << 64:
                 return value
-        raise ValueError(f"{name} 变长整数不完整或溢出")
+        raise ValueError(f"{self.name} 变长整数不完整或溢出")
 
-    while offset < len(payload):
-        tag = varint(5)
-        field, kind = divmod(tag, 8)
-        if not field or tag >= 1 << 32:
-            raise ValueError(f"{name} 字段号无效")
-        item = None if groups else descriptor.fields_by_number.get(field)
-        if item is not None:
-            if item.type == item.TYPE_UINT32 and kind == 0:
-                yield item, varint()
-            elif item.type == item.TYPE_BOOL and kind == 0:
-                value = varint()
-                if value > 1:
-                    raise ValueError(f"{name}.{item.name} 布尔值只能为 0 或 1")
-                yield item, bool(value)
-            elif item.type == item.TYPE_FLOAT and kind == 5:
-                if len(payload) - offset < 4:
-                    raise ValueError(f"{name}.{item.name} 单精度字段不完整")
-                yield item, struct.unpack_from("<f", payload, offset)[0]
-                offset += 4
-            elif item.type == item.TYPE_BYTES and kind == 2:
-                size = varint(5)
-                if size > len(payload) - offset:
-                    raise ValueError(f"{name}.{item.name} 字节字段不完整")
-                yield item, payload[offset:offset + size]
-                offset += size
-            else:
-                raise ValueError(f"{name}.{item.name} 的字段类型错误")
-        elif kind == 0:
-            varint()
-        elif kind == 1:
-            offset += 8
-        elif kind == 2:
-            size = varint(5)
-            offset += size
-        elif kind == 3 and len(groups) < 100:  # Match the C++ protobuf nesting guard.
-            groups.append(field)
-        elif kind == 4 and groups and groups[-1] == field:
-            groups.pop()
-        elif kind == 5:
-            offset += 4
+    def read_known(self, field: FieldDescriptor, kind: int) -> _FieldValue:
+        if field.type == field.TYPE_UINT32 and kind == _VARINT:
+            # 先保留完整整数，调用方可在转 uint32 前指出越界的字段。
+            return self.varint()
+        if field.type == field.TYPE_BOOL and kind == _VARINT:
+            value = self.varint()
+            if value > 1:
+                raise ValueError(f"{self.name}.{field.name} 布尔值只能为 0 或 1")
+            return bool(value)
+        if field.type == field.TYPE_FLOAT and kind == _FIXED32:
+            if len(self.data) - self.offset < _FLOAT.size:
+                raise ValueError(f"{self.name}.{field.name} 单精度字段不完整")
+            value = _FLOAT.unpack_from(self.data, self.offset)[0]
+            self.offset += _FLOAT.size
+            return value
+        if field.type == field.TYPE_BYTES and kind == _LENGTH_DELIMITED:
+            size_bytes = self.varint(_TAG_BYTES)
+            start = self.offset
+            if size_bytes > len(self.data) - start:
+                raise ValueError(f"{self.name}.{field.name} 字节字段不完整")
+            self.offset += size_bytes
+            return self.data[start:self.offset]
+        raise ValueError(f"{self.name}.{field.name} 的字段类型错误")
+
+    def skip_unknown(self, number: int, kind: int) -> None:
+        if kind == _VARINT:
+            self.varint()
+        elif kind == _FIXED64:
+            self.offset += 8
+        elif kind == _LENGTH_DELIMITED:
+            size_bytes = self.varint(_TAG_BYTES)
+            self.offset += size_bytes
+        elif kind == _START_GROUP and len(self.groups) < _MAX_GROUP_DEPTH:
+            self.groups.append(number)
+        elif kind == _END_GROUP and self.groups and self.groups[-1] == number:
+            self.groups.pop()
+        elif kind == _FIXED32:
+            self.offset += 4
         else:
-            raise ValueError(f"{name} 字段类型或分组无效")
-    if groups or offset != len(payload):
-        raise ValueError(f"{name} 扩展字段不完整")
+            raise ValueError(f"{self.name} 字段类型或分组无效")
+
+
+def known_fields(payload: bytes, descriptor: Descriptor) -> Iterator[tuple[FieldDescriptor, _FieldValue]]:
+    """按线上次序返回每个已知字段。必须读完整条消息后再采纳结果，尾部损坏会抛出 ValueError。"""
+    reader = _FieldReader(payload, descriptor.name)
+    while reader.offset < len(reader.data):
+        tag = reader.varint(_TAG_BYTES)
+        number, kind = divmod(tag, 8)
+        if not number or tag >= 1 << 32:
+            raise ValueError(f"{descriptor.name} 字段号无效")
+
+        # 与 C++ 一样，未知分组内的同号字段不属于外层消息。
+        field = None if reader.groups else descriptor.fields_by_number.get(number)
+        if field is None:
+            reader.skip_unknown(number, kind)
+        else:
+            yield field, reader.read_known(field, kind)
+
+    if reader.groups or reader.offset != len(reader.data):
+        raise ValueError(f"{descriptor.name} 扩展字段不完整")
