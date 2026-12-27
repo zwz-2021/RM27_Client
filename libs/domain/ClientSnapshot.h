@@ -4,7 +4,7 @@
 
 namespace rm27::domain {
 
-// 骨架阶段的演示心跳，不代表任何赛季的正式比赛协议。
+// 仅内置预览按本次启动计数。外部 MQTT 会话不生成演示心跳。
 struct ClientSnapshot {
     std::uint64_t sequence = 0;
     int elapsedSeconds = 0;

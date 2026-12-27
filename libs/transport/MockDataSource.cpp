@@ -41,10 +41,11 @@ void MockDataSource::publishSnapshot()
     if (!timer_.isActive()) {
         return;
     }
+    constexpr qint64 millisecondsPerSecond = 1000;
     domain::ClientSnapshot snapshot;
     snapshot.sequence = ++sequence_;
     snapshot.elapsedSeconds = static_cast<int>(qMin<qint64>(
-        elapsed_.elapsed() / 1000, std::numeric_limits<int>::max()));
+        elapsed_.elapsed() / millisecondsPerSecond, std::numeric_limits<int>::max()));
     emit snapshotReceived(snapshot);
 }
 

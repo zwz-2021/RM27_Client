@@ -104,45 +104,59 @@ ClientSession::ClientSession(IDataSource &source, QObject *parent)
     qRegisterMetaType<domain::ClientSnapshot>();
     qRegisterMetaType<domain::ConnectionState>();
     qRegisterMetaType<domain::BasicMessage>();
-    freshnessTimer_.setInterval(250);
+    constexpr int freshnessPollMs = 250;
+    freshnessTimer_.setInterval(freshnessPollMs);
     connect(&freshnessTimer_, &QTimer::timeout, this, &ClientSession::refreshFreshness);
-    connect(&source_, &IDataSource::basicMessageReceived,
-            this, &ClientSession::acceptBasicMessage);
+    connect(&source_, &IDataSource::connectionChanged, this, &ClientSession::acceptConnectionState);
+    connect(&source_, &IDataSource::basicMessageReceived, this, &ClientSession::acceptBasicMessage);
+    connect(&source_, &IDataSource::snapshotReceived, this, &ClientSession::acceptSnapshot);
     connect(&source_, &IDataSource::diagnosticReceived, this, [this](const QString &detail) {
-        if (active_) setDiagnostic(detail);
+        if (active_) {
+            setDiagnostic(detail);
+        }
     });
+}
 
-    connect(&source_, &IDataSource::connectionChanged, this,
-            [this](domain::ConnectionState state, const QString &detail) {
-        if (!active_) {
-            return;
-        }
-        connectionState_ = state;
-        if (state != domain::ConnectionState::Connected) heavyControlInput_.clear();
-        connectionDetail_ = detail;
-        if (state == domain::ConnectionState::RetryWaiting) {
-            // The operator's session stays active, but the failed connection's
-            // identity, data and packet diagnostics do not cross to its successor.
-            clearSessionData();
-        } else if (state == domain::ConnectionState::Unavailable
-            || state == domain::ConnectionState::Disconnected) {
-            active_ = false;
-            freshnessTimer_.stop();
-            clearSessionData();
-        } else if (state == domain::ConnectionState::Connecting) {
-            setActionFeedback({});
-        }
-        emit stateChanged();
-    });
-    connect(&source_, &IDataSource::snapshotReceived, this,
-            [this](const domain::ClientSnapshot &snapshot) {
-        if (!active_ || connectionState_ != domain::ConnectionState::Connected) {
-            return;
-        }
-        snapshot_ = snapshot;
-        hasSnapshot_ = true;
-        emit snapshotChanged();
-    });
+void ClientSession::acceptConnectionState(domain::ConnectionState state, const QString &detail)
+{
+    if (!active_) {
+        return;
+    }
+    connectionState_ = state;
+    connectionDetail_ = detail;
+    using State = domain::ConnectionState;
+    switch (state) {
+    case State::RetryWaiting:
+        // 仍在同一次启动中，但下一条连接必须重新取得身份、报文和操作条件。
+        clearSessionData();
+        break;
+    case State::Unavailable:
+    case State::Disconnected:
+        active_ = false;
+        freshnessTimer_.stop();
+        clearSessionData();
+        break;
+    case State::Connecting:
+        heavyControlInput_.clear();
+        setActionFeedback({});
+        break;
+    case State::Subscribing:
+        heavyControlInput_.clear();
+        break;
+    case State::Connected:
+        break;
+    }
+    emit stateChanged();
+}
+
+void ClientSession::acceptSnapshot(const domain::ClientSnapshot &snapshot)
+{
+    if (!active_ || connectionState_ != domain::ConnectionState::Connected) {
+        return;
+    }
+    snapshot_ = snapshot;
+    hasSnapshot_ = true;
+    emit snapshotChanged();
 }
 
 ClientSession::~ClientSession()
@@ -162,8 +176,10 @@ void ClientSession::start()
     connectionDetail_ = QStringLiteral("正在启动数据源……");
     const auto generation = clearSessionData();
     emit stateChanged();
-    // A direct signal handler can stop or replace this start before it returns.
-    if (active_ && generation == dataGeneration_) source_.start();
+    // 同步槽可能已停止或重启会话，旧的启动请求不能再调用数据源。
+    if (active_ && generation == dataGeneration_) {
+        source_.start();
+    }
 }
 
 void ClientSession::stop()
@@ -189,7 +205,7 @@ quint64 ClientSession::clearSessionData()
 {
     const auto generation = ++dataGeneration_;
     heavyControlInput_.clear();
-    // Finish every state change before notifying synchronous observers.
+    // 先清完所有状态，再通知同步槽，避免观察到新连接与旧读数混在一起。
     const bool notifySnapshot = hasSnapshot_;
     const bool notifyDiagnostic = !diagnostic_.isEmpty();
     const bool notifyAction = !actionFeedback_.isEmpty();
@@ -205,16 +221,26 @@ quint64 ClientSession::clearSessionData()
     diagnostic_.clear();
     actionFeedback_.clear();
     emit basicStateChanged();
-    if (notifySnapshot) emit snapshotChanged();
-    if (notifyDiagnostic) emit diagnosticChanged();
-    if (notifyAction) emit actionFeedbackChanged();
+    if (notifySnapshot) {
+        emit snapshotChanged();
+    }
+    if (notifyDiagnostic) {
+        emit diagnosticChanged();
+    }
+    if (notifyAction) {
+        emit actionFeedbackChanged();
+    }
     return generation;
 }
 
 void ClientSession::configureIdentity(int robotId, const QString &description, domain::OperatorSeat seat)
 {
-    if (active_) return;
-    if (robotId_ == robotId && sourceDescription_ == description && seat_ == seat) return;
+    if (active_) {
+        return;
+    }
+    if (robotId_ == robotId && sourceDescription_ == description && seat_ == seat) {
+        return;
+    }
     heavyControlInput_.clear();
     robotId_ = robotId;
     sourceDescription_ = description;

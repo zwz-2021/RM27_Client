@@ -3,18 +3,20 @@
 #include "HeavyControlInput.h"
 #include "IDataSource.h"
 #include "domain/AssemblyPrerequisite.h"
+#include "domain/BaseLogistics.h"
 #include "domain/DartConditions.h"
 #include "domain/HeavyResources.h"
-#include "domain/ShotHeat.h"
-#include "domain/BaseLogistics.h"
-#include "domain/SentryIntervention.h"
 #include "domain/MapClickCmd.h"
 #include "domain/MatchClock.h"
-#include <variant>
-#include <vector>
 #include "domain/PositionAccess.h"
+#include "domain/SentryIntervention.h"
+#include "domain/ShotHeat.h"
+
 #include <QElapsedTimer>
 #include <QTimer>
+
+#include <variant>
+#include <vector>
 
 namespace rm27::application {
 
@@ -26,8 +28,8 @@ enum class HeavyControlState {
     MissingRound, MissingPause, Paused, MatchInProgress
 };
 
-// 统一保存会话状态；不创建网络连接，也不暴露 QML 属性。
-// 数据源由应用组合根持有，生命周期必须长于 ClientSession。
+// 由所属线程启停和读取。数据源由应用入口持有，生命周期须长于会话。
+// 返回的状态引用只适合当前同步读取，跨通知或跨线程使用时先复制。
 class ClientSession : public QObject {
     Q_OBJECT
 
@@ -35,26 +37,121 @@ public:
     explicit ClientSession(IDataSource &source, QObject *parent = nullptr);
     ~ClientSession() override;
 
-    domain::ConnectionState connectionState() const { return connectionState_; }
-    const QString &connectionDetail() const { return connectionDetail_; }
-    const domain::ClientSnapshot &snapshot() const { return snapshot_; }
-    bool hasSnapshot() const { return hasSnapshot_; }
-    bool active() const { return active_; }
-    const domain::BasicState &basicState() const { return basicState_; }
-    bool identityRejected() const { return identityRejected_; }
-    std::optional<std::uint32_t> rejectedRobotId() const { return rejectedRobotId_; }
-    int robotId() const { return robotId_; }
-    domain::OperatorSeat seat() const { return seat_; }
-    bool receivesTechCoreMotionState() const { return domain::receivesTechCoreMotionState(seat_, robotId_); }
-    bool receivesPerformanceSelection() const { return domain::receivesPerformanceSelection(seat_, robotId_); }
-    bool receivesOwnPosition() const { return domain::receivesOwnPosition(seat_, robotId_); }
-    bool receivesSentryPosition() const { return domain::receivesSentryPosition(seat_, robotId_); }
-    bool receivesSentryStatus() const { return domain::receivesSentryStatus(seat_, robotId_); }
-    bool receivesSentryCtrlResult() const { return domain::receivesSentryCtrlResult(seat_, robotId_); }
-    bool receivesDartStatus() const { return domain::receivesDartStatus(seat_, robotId_); }
-    // Rules table 5-11 only. Never use this limit to authorize an assembly.
+    // 只有停止后才能更换配置身份。连接中断等待重试时仍属活动会话。
+    void configureIdentity(int robotId, const QString &sourceDescription,
+                           domain::OperatorSeat seat = domain::OperatorSeat::Unspecified);
+    void start();
+    void stop();
+
+    domain::ConnectionState connectionState() const
+    {
+        return connectionState_;
+    }
+
+    const QString &connectionDetail() const
+    {
+        return connectionDetail_;
+    }
+
+    const domain::ClientSnapshot &snapshot() const
+    {
+        return snapshot_;
+    }
+
+    bool hasSnapshot() const
+    {
+        return hasSnapshot_;
+    }
+
+    bool active() const
+    {
+        return active_;
+    }
+
+    const domain::BasicState &basicState() const
+    {
+        return basicState_;
+    }
+
+    bool identityRejected() const
+    {
+        return identityRejected_;
+    }
+
+    std::optional<std::uint32_t> rejectedRobotId() const
+    {
+        return rejectedRobotId_;
+    }
+
+    int robotId() const
+    {
+        return robotId_;
+    }
+
+    domain::OperatorSeat seat() const
+    {
+        return seat_;
+    }
+
+    const QString &actionFeedback() const
+    {
+        return actionFeedback_;
+    }
+
+    QString diagnostic() const
+    {
+        return diagnostic_;
+    }
+
+    QString sourceDescription() const
+    {
+        return sourceDescription_;
+    }
+
+    // 这里只判断配置对应的接收范围。数据可用性另看订阅、实收身份和各样本时效。
+    bool receivesTechCoreMotionState() const
+    {
+        return domain::receivesTechCoreMotionState(seat_, robotId_);
+    }
+
+    bool receivesPerformanceSelection() const
+    {
+        return domain::receivesPerformanceSelection(seat_, robotId_);
+    }
+
+    bool receivesOwnPosition() const
+    {
+        return domain::receivesOwnPosition(seat_, robotId_);
+    }
+
+    bool receivesSentryPosition() const
+    {
+        return domain::receivesSentryPosition(seat_, robotId_);
+    }
+
+    bool receivesSentryStatus() const
+    {
+        return domain::receivesSentryStatus(seat_, robotId_);
+    }
+
+    bool receivesSentryCtrlResult() const
+    {
+        return domain::receivesSentryCtrlResult(seat_, robotId_);
+    }
+
+    bool receivesDartStatus() const
+    {
+        return domain::receivesDartStatus(seat_, robotId_);
+    }
+
+    bool receivesRuneStatus() const
+    {
+        return domain::receivesRuneStatus(seat_, robotId_);
+    }
+
+    // 表 5-11 只给出时间上限，不能作为装配许可。
     std::optional<unsigned> assemblyDifficultyTimeLimit() const;
-    // A live heavy identity can have unknown success data. No other seat gets a reading.
+    // 重装身份有效也可能缺少成功记录，其他席位返回空。
     using AssemblyProgress = domain::AssemblyProgress;
     using AssemblyPrerequisites = AssemblyProgress::Prerequisites;
     std::optional<AssemblyProgress> assemblyProgress() const;
@@ -69,16 +166,7 @@ public:
     std::optional<unsigned> dartOpportunitiesGenerated() const;
     domain::DartTargetChange dartTargetChange(std::uint32_t target) const;
     domain::DartLimits dartLimits() const;
-    bool receivesRuneStatus() const { return domain::receivesRuneStatus(seat_, robotId_); }
-    const QString &actionFeedback() const { return actionFeedback_; }
-    QString diagnostic() const { return diagnostic_; }
-    QString sourceDescription() const { return sourceDescription_; }
-    // Only the composition root configures identity, while the session is stopped.
-    void configureIdentity(int robotId, const QString &sourceDescription,
-                           domain::OperatorSeat seat = domain::OperatorSeat::Unspecified);
 
-    void start();
-    void stop();
     HeavyControlState heavyControlState() const;
     // 会话线程借用输入对象，生命周期与本会话相同。
     HeavyControlInput &heavyControlInput()
@@ -104,6 +192,8 @@ signals:
     void actionFeedbackChanged();
 
 private:
+    void acceptConnectionState(domain::ConnectionState state, const QString &detail);
+    void acceptSnapshot(const domain::ClientSnapshot &snapshot);
     bool hasCurrentLifeDynamic() const;
     quint64 clearSessionData();
     void acceptEvent(const domain::EventData &event, qint64 receivedAtMs);
@@ -112,7 +202,7 @@ private:
     const domain::GameData *freshGameForIdentity() const;
     void refreshFreshness();
     void setDiagnostic(const QString &detail);
-    // Empty only means the common prerequisites hold. Each operation still needs permission.
+    // 返回空串仅表示通用前提满足，各动作另查权限。
     QString businessActionPrerequisiteError() const;
     void setActionFeedback(const QString &detail);
 
@@ -125,7 +215,7 @@ private:
     bool active_ = false;
     quint64 dataGeneration_ = 0;
     quint64 draftGeneration_ = 0;
-    // Losing window focus must not reset received heat or remote supply status.
+    // 窗口失焦只作废输入，不能重置热量或远程补给读数。
     quint64 lifeGeneration_ = 0;
     quint64 dynamicLifeGeneration_ = 0;
     domain::BasicState basicState_;
