@@ -12,6 +12,23 @@ Frame {
   readonly property bool wide: rows.length > 0 && availableWidth >= 780
   padding: 16
 
+  function outcomeColor(outcome)
+  {
+    switch (outcome) {
+    case "success": return "#067647"
+    case "failure": return "#a33622"
+    default: return "#526078"
+    }
+  }
+
+  // 同一条回报的操作和结果保持在同一行。只有最上方这一行使用粗体。
+  component ReportCell: Label {
+    required property bool latest
+    Accessible.id: objectName
+    font.pixelSize: 15
+    font.bold: latest
+  }
+
   background: Rectangle {
     color: "#ffffff"
     radius: 8
@@ -108,24 +125,19 @@ Frame {
           Layout.fillWidth: true
           spacing: 12
 
-          Label {
+          ReportCell {
             objectName: "sentryResultCommand" + row.index
-            Accessible.id: objectName
+            latest: row.index === 0
             Layout.preferredWidth: table.commandWidth
             text: row.report?.command ?? ""
             color: "#17243b"
-            font.pixelSize: 15
-            font.bold: row.index === 0
           }
-          Label {
+          ReportCell {
             objectName: "sentryResultCode" + row.index
-            Accessible.id: objectName
+            latest: row.index === 0
             Layout.fillWidth: true
             text: row.report?.result ?? ""
-            color: row.report?.outcome === "success" ? "#067647"
-                 : row.report?.outcome === "failure" ? "#a33622" : "#526078"
-            font.pixelSize: 15
-            font.bold: row.index === 0
+            color: root.outcomeColor(row.report?.outcome)
           }
         }
       }

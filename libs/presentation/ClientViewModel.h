@@ -140,6 +140,15 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString selfCheckSummary READ selfCheckSummary NOTIFY selfCheckChanged)
 
 public:
+    // 费用面板使用协议定义的编号选择显示项。默认高亮进攻姿态不代表选中或执行。
+    enum SentryChoice {
+        SentryAttack = domain::sentryCommand::attack,
+        SentryOrdinaryAmmo = domain::sentryCommand::ordinaryAmmo,
+        SentryRemoteAmmo = domain::sentryCommand::remoteAmmo,
+        SentryRemoteHeal = domain::sentryCommand::remoteHeal
+    };
+    Q_ENUM(SentryChoice)
+
     // 在 UI 线程使用。session 须比本对象存活更久，mode 缺失时只显示配置错误。
     ClientViewModel(application::ClientSession &session,
                     std::optional<domain::RunMode> mode,

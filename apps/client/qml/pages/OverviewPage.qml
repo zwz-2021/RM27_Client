@@ -106,71 +106,7 @@ ScrollView {
       Layout.minimumWidth: 0
       visible: active
       active: root.viewModel.commanderSeat && root.viewModel.sentrySurcharge.length > 0
-      sourceComponent: ColumnLayout {
-        Label {
-          objectName: "sentryStock"
-          Accessible.id: objectName
-          Accessible.name: text
-          text: root.viewModel.sentryStockText
-          Layout.fillWidth: true
-          Layout.minimumWidth: 0
-          wrapMode: Text.Wrap
-        }
-        RowLayout {
-          Button {
-            id: compare
-            objectName: "sentryCompareButton"
-            Accessible.id: objectName
-            checkable: true
-            text: checked ? "收起干预费用" : "核对干预费用"
-          }
-          ComboBox {
-            id: command
-            visible: compare.checked
-            objectName: "sentryFeeCommand"
-            Accessible.id: objectName
-            Accessible.name: "待核对的哨兵操作"
-            model: root.viewModel.sentryCommands
-            textRole: "label"
-            valueRole: "id"
-            implicitContentWidthPolicy: ComboBox.WidestText
-            Component.onCompleted: currentIndex = indexOfValue(7)
-          }
-        }
-        Label {
-          objectName: "sentrySurcharge"
-          Accessible.id: objectName
-          visible: compare.checked
-          Layout.fillWidth: true
-          Layout.minimumWidth: 0
-          wrapMode: Text.Wrap
-          text: root.viewModel.sentrySurcharge
-        }
-        Label {
-          objectName: "sentryCostDetail"
-          Accessible.id: objectName
-          visible: compare.checked
-          Layout.fillWidth: true
-          Layout.minimumWidth: 0
-          wrapMode: Text.Wrap
-          color: "#526078"
-          text: command.currentIndex < 0 ? ""
-                : command.currentValue === 1 || command.currentValue === 3
-                ? (root.viewModel.sentryAmmoTotals[command.currentValue] ?? "")
-                : command.currentValue === 4
-                ? root.viewModel.sentryHealTotal + " 实际方式和哨兵许可未知，不发送指令。"
-                : (root.viewModel.sentryPostureChecks[command.currentValue] ?? "")
-                + command.model[command.currentIndex].detail
-                + " 实际方式未知，仅比较附加费，不发送指令。"
-        }
-        Connections {
-          target: root.viewModel
-          function onDraftContextChanged() {
-            compare.checked = false
-            command.currentIndex = command.indexOfValue(7)
-          }
-        }
-      }
+      sourceComponent: SentryFees { viewModel: root.viewModel }
     }
 
     Loader {
