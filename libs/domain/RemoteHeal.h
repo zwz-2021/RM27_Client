@@ -18,13 +18,39 @@ struct RemoteHeal {
         return 50u + ((420u - *remainingSeconds) * 20u + 59u) / 60u;
     }
 
-    // §5.3.1 and table 5-19. This ratio uses current base health only.
-    // At settlement the cap and the logistics coefficient may have changed.
-    std::optional<double> percent() const
+    // §5.3.1 and table 5-19. Keep the coefficient exact until settlement.
+    static constexpr std::uint32_t logisticsScale = 20000;
+    std::optional<std::uint32_t> scaledPercent() const
     {
         if (!baseHealth || *baseHealth > 10000) return std::nullopt;
-        const auto loss = 10000u - *baseHealth;
-        return nominalPercent * (20000u - loss) / 20000.0;
+        return nominalPercent * (logisticsScale - (10000u - *baseHealth));
+    }
+
+    std::optional<double> percent() const
+    {
+        const auto scaled = scaledPercent();
+        if (!scaled) return std::nullopt;
+        return static_cast<double>(*scaled) / logisticsScale;
+    }
+
+    struct Estimate {
+        std::uint32_t nominal;
+        std::uint32_t gain;
+        std::uint32_t after;
+    };
+
+    // The rules glossary rounds settled HP to the nearest point, halves up.
+    // This is only a quote at the current readings. The cap can change in six seconds.
+    std::optional<Estimate> estimate(std::uint32_t current, std::uint32_t limit) const
+    {
+        const auto scaled = scaledPercent();
+        if (!scaled || !limit || current > limit) return std::nullopt;
+        constexpr auto divisor = 100u * logisticsScale;
+        const auto numerator = static_cast<std::uint64_t>(limit) * *scaled;
+        const auto nominal = static_cast<std::uint32_t>((numerator + divisor / 2) / divisor);
+        const auto room = limit - current;
+        const auto gain = nominal > room ? room : nominal;
+        return Estimate{nominal, gain, current + gain};
     }
 };
 

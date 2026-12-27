@@ -266,6 +266,7 @@ std::optional<domain::HeavyResources> ClientSession::heavyResources() const
     if (const auto *units = freshSample(basicState_.units, now, slowSampleMs))
         resources.heal.baseHealth = units->base_health;
     resources.life = robot.alive_state;
+    resources.maxHealth = robot.max_health;
     if (dynamicLifeGeneration_ && dynamicLifeGeneration_ == lifeGeneration_) {
         if (const auto *dynamic = freshSample(basicState_.robotDynamic, now, fastSampleMs))
             resources.dynamic = *dynamic;

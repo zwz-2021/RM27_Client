@@ -535,7 +535,8 @@ class MatchSimulationEngine:
         full_hp = self.state_manager.OUTPOST_HP_MAX
         outpost_health = {"red": full_hp, "blue": full_hp}
         outpost_status = {"red": 1, "blue": 1}
-        base_health = {"red": 5000, "blue": 5000}
+        capacity = self.state_manager.BASE_HP_MAX
+        base_health = dict.fromkeys(("red", "blue"), capacity)
 
         if battle_progress > 0.48:
             enemy_damage = int((battle_progress - 0.48) * (full_hp / 0.28))
@@ -554,12 +555,12 @@ class MatchSimulationEngine:
         if battle_progress > 0.82:
             base_health[own_team] = max(
                 3400,
-                5000 - int((battle_progress - 0.82) * 9000),
+                capacity - int((battle_progress - 0.82) * 9000),
             )
         if battle_progress > 0.88:
             base_health[enemy_team] = max(
                 2600,
-                5000 - int((battle_progress - 0.88) * 12000),
+                capacity - int((battle_progress - 0.88) * 12000),
             )
         return {
             "red_outpost_health": outpost_health["red"],

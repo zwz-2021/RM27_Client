@@ -38,6 +38,13 @@ struct HeavyResources {
     std::optional<RobotDynamicData> dynamic;
     bool staleDynamic = false;
     RemoteHeal heal;
+    std::optional<std::uint32_t> maxHealth;
+
+    std::optional<RemoteHeal::Estimate> healEstimate() const
+    {
+        if (!dynamic || !dynamic->current_health || !maxHealth) return std::nullopt;
+        return heal.estimate(*dynamic->current_health, *maxHealth);
+    }
 
     ResourceBlock remoteSupplyBlock() const
     {

@@ -41,8 +41,7 @@ class StateManager:
     GAME_SECONDS_MAX = 2147483647
 
     OUTPOST_HP_MAX = 1000  # RM27 比赛规则 §5.6.1
-    BASE_HP_MAX = 5000
-    BASE_HP_STEP = 50
+    BASE_HP_MAX = 10000  # §5.6.1, also the reference for remote healing
     SCORE_MIN = 0
     SCORE_MAX = 999
     ECONOMY_MIN = 0
@@ -485,15 +484,16 @@ class StateManager:
     def _create_global_unit_status_state(self):
         opening_hp = [self._opening_hp(rid) for rid in self.BASIC_ROBOT_IDS]
         return {
-            "base_health": 5000,
+            "base_max_health": self.BASE_HP_MAX,
+            "base_health": self.BASE_HP_MAX,
             "base_status": 0,
             "base_shield": 1,
             "outpost_max_health": self.OUTPOST_HP_MAX,
             "outpost_health": self.OUTPOST_HP_MAX,
             "outpost_status": 1,
             # --- 分队伍数据 ---
-            "red_base_health": 5000,
-            "blue_base_health": 5000,
+            "red_base_health": self.BASE_HP_MAX,
+            "blue_base_health": self.BASE_HP_MAX,
             "red_base_status": 0,
             "blue_base_status": 0,
             "red_base_shield": 1,
@@ -642,8 +642,7 @@ class StateManager:
 
     @classmethod
     def _clamp_base_hp(cls, hp):
-        hp = cls._clamp(hp, 0, cls.BASE_HP_MAX)
-        return int(round(hp / cls.BASE_HP_STEP) * cls.BASE_HP_STEP)
+        return cls._clamp(hp, 0, cls.BASE_HP_MAX)
 
     @staticmethod
     def _normalize_team(team):
@@ -975,13 +974,13 @@ class StateManager:
             self.global_unit_status["robot_power_over_limit"][i] = False
             self.global_unit_status["robot_level"][i] = 1
             self.global_unit_status["robot_power"][i] = 0
-        self.global_unit_status["base_health"] = 5000
+        self.global_unit_status["base_health"] = self.BASE_HP_MAX
         self.global_unit_status["base_status"] = 0
         self.global_unit_status["base_shield"] = 1
         self.global_unit_status["outpost_health"] = self.OUTPOST_HP_MAX
         self.global_unit_status["outpost_status"] = 1
-        self.global_unit_status["red_base_health"] = 5000
-        self.global_unit_status["blue_base_health"] = 5000
+        self.global_unit_status["red_base_health"] = self.BASE_HP_MAX
+        self.global_unit_status["blue_base_health"] = self.BASE_HP_MAX
         self.global_unit_status["red_base_status"] = 0
         self.global_unit_status["blue_base_status"] = 0
         self.global_unit_status["red_base_shield"] = 1
@@ -2947,8 +2946,8 @@ class StateManager:
             if structure:
                 red_outpost = max(0, int(structure.get("red_outpost_health", self.OUTPOST_HP_MAX)))
                 blue_outpost = max(0, int(structure.get("blue_outpost_health", self.OUTPOST_HP_MAX)))
-                red_base = max(0, int(structure.get("red_base_health", 5000)))
-                blue_base = max(0, int(structure.get("blue_base_health", 5000)))
+                red_base = self._clamp_base_hp(structure.get("red_base_health", self.BASE_HP_MAX))
+                blue_base = self._clamp_base_hp(structure.get("blue_base_health", self.BASE_HP_MAX))
                 red_outpost_status = max(
                     0,
                     int(

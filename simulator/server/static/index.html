@@ -569,9 +569,9 @@
                             <label><input type="radio" value="blue" v-model="baseTeam"> 蓝方</label>
                         </div>
                         <div class="hp-bar">
-                            <div class="fill" :style="{ width: (getBaseHp(baseTeam) / 5000 * 100) + '%' }"></div>
+                            <div class="fill" :style="{ width: (getBaseHp(baseTeam) / globalUnitStatus.base_max_health * 100) + '%' }"></div>
                         </div>
-                        <div class="hp-text">{{ getBaseHp(baseTeam) }} / 5000</div>
+                        <div class="hp-text">{{ getBaseHp(baseTeam) }} / {{ globalUnitStatus.base_max_health }}</div>
 
                         <div class="control-line">
                             <label>旧版护盾输入（基础报文不发送）</label>
@@ -583,7 +583,7 @@
                         <div class="actions">
                             <button @click="changeBaseHp(baseTeam, -50)">-50</button>
                             <button @click="changeBaseHp(baseTeam, 50)">+50</button>
-                            <button @click="setBaseHp(baseTeam, 5000)">满血</button>
+                            <button @click="setBaseHp(baseTeam, globalUnitStatus.base_max_health)">满血</button>
                             <button @click="setBaseHp(baseTeam, 2500)">半血</button>
                             <button @click="setBaseHp(baseTeam, 0)">摧毁</button>
                         </div>

@@ -56,9 +56,16 @@ QString remoteHeal(const domain::HeavyResources &resources)
     const auto percent = resources.heal.percent();
     const auto quote = price ? QStringLiteral("需 %1 金币，%2").arg(*price).arg(funding(resources, *price))
                              : QStringLiteral("比赛剩余时间无效或未知，费用未知");
-    const auto effect = percent ? QStringLiteral("按当前基地血量，恢复上限的 %1%，不超过满血")
-                                      .arg(QString::number(*percent, 'g', 5))
-                                : QStringLiteral("己方基地血量无效或未知，回血比例未知");
+    auto effect = percent ? QStringLiteral("按当前基地血量，恢复上限的 %1%，不超过满血")
+                            .arg(QString::number(*percent, 'g', 5))
+                          : QStringLiteral("己方基地血量无效或未知，回血比例未知");
+    if (const auto estimate = resources.healEstimate()) {
+        effect += QStringLiteral("。按当前 %1/%2 试算，原可补 %3 点，封顶后可补 %4 点至 %5")
+            .arg(*resources.dynamic->current_health).arg(*resources.maxHealth)
+            .arg(estimate->nominal).arg(estimate->gain).arg(estimate->after);
+    } else if (percent) {
+        effect += QStringLiteral("。当前血量或上限缺失或异常，暂不估算点数");
+    }
     return QStringLiteral("%1。%2。确认后 %3 秒生效，期间战亡则失效且不退金币。")
         .arg(quote, effect).arg(domain::RemoteHeal::delaySeconds);
 }
