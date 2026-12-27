@@ -15,11 +15,28 @@ window.consoleVideo = function () {
         }
     }
 
+    function uploadError(result) {
+        // 上传路由保留旧版 error，FastAPI 参数校验还可能返回多条 detail。
+        const detail = result?.error || result?.detail;
+        if (Array.isArray(detail)) {
+            return detail.map(item => item?.msg).filter(Boolean).join('，');
+        }
+        return typeof detail === 'string' ? detail : '';
+    }
+
     async function upload(file) {
         const body = new FormData();
         body.append('file', file);
         const response = await fetch('/upload', { method: 'POST', body });
-        return response.json();
+        const result = await response.json().catch(() => null);
+        const reason = uploadError(result);
+        const status = 'HTTP ' + response.status;
+        if (!response.ok) {
+            throw new Error(reason ? status + ' · ' + reason : status);
+        }
+        if (reason || typeof result?.info !== 'string' || !result.info.trim()) {
+            throw new Error(reason || '服务器未返回视频保存结果');
+        }
     }
 
     return {
@@ -52,16 +69,14 @@ window.consoleVideo = function () {
                     return;
                 }
                 try {
-                    const result = await upload(file);
-                    if (result.error) {
-                        alert('Upload failed: ' + result.error);
-                        return;
+                    await upload(file);
+                    // 上传期间允许选择其他文件，不清空后选的文件。
+                    if (input.files[0] === file) {
+                        input.value = '';
                     }
-                    alert('Upload successful!');
-                    input.value = '';
+                    alert('视频上传成功');
                 } catch (error) {
-                    console.error('Error:', error);
-                    alert('Upload error');
+                    alert('视频上传失败 · ' + (error.message || '请检查模拟器连接'));
                 }
             },
             startStreaming() {
