@@ -2,6 +2,7 @@
 
 #include "SampleFreshness.h"
 #include "domain/MatchClock.h"
+#include "protocol/BasicCodec.h"
 
 #include <QStringList>
 
@@ -97,6 +98,29 @@ QString ClientSession::businessActionPrerequisiteError() const
         return seat + QStringLiteral("机器人身份已过期，请等待新的身份数据。");
     }
     return {};
+}
+
+QString ClientSession::submitOperation(domain::Operation action, const protocol::EncodeResult &packet)
+{
+    if (const auto error = operationAccessError(action); !error.isEmpty()) {
+        return error;
+    }
+    if (!packet.error.isEmpty()) {
+        return packet.error;
+    }
+    if (!protocol::uplinkContractFor(packet.topic)) {
+        return QStringLiteral("消息不在终端上行清单内。");
+    }
+    return source_.submitUplink({robotId_, action, packet.topic, packet.payload});
+}
+
+void ClientSession::submitHeavyControl(const QByteArray &data)
+{
+    // 排队期间可能跨过身份或比赛状态的有效期。调度器取样后仍按交付时刻复核。
+    const auto error = heavyControlState() == HeavyControlState::MatchInProgress
+        ? submitOperation(domain::Operation::CustomControl, protocol::encodeCustomControl(data))
+        : QStringLiteral("当前重装身份或比赛阶段不允许发送控制数据。");
+    emit heavyControlSubmitted(error, data);
 }
 
 void ClientSession::discardOperatorDrafts()

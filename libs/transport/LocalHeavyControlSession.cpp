@@ -15,22 +15,13 @@ LocalHeavyControlSession::LocalHeavyControlSession(int port, int robotId, domain
                                                    OnSubmit onSubmit)
     : source_(QStringLiteral("127.0.0.1"), port, robotId, connectTimeoutMs, seat)
 {
-    source_.controlWrites_ = std::make_shared<application::HeavyControlWriteClock>();
-    session_.configureIdentity(robotId, QStringLiteral("本机重装上行联测"), seat);
-    session_.heavyControlInput().setReceiver([this, report = std::move(onSubmit)](QByteArray data) {
-        const auto error = submit(data);
-        if (report) {
-            report(error, data);
-        }
-    }, source_.controlWrites_);
-}
-
-QString LocalHeavyControlSession::submit(const QByteArray &data)
-{
-    if (session_.heavyControlState() != application::HeavyControlState::MatchInProgress) {
-        return QStringLiteral("重装身份或比赛阶段不满足联测条件。");
+    domain::OperationGrants permissions;
+    permissions.record(domain::Operation::CustomControl, seat, robotId);
+    session_.configureAccess(robotId, QStringLiteral("本机重装上行联测"), seat, permissions);
+    if (onSubmit) {
+        QObject::connect(&session_, &application::ClientSession::heavyControlSubmitted,
+                         &session_, std::move(onSubmit));
     }
-    return source_.submitLocalHeavyControl(session_.robotId(), data);
 }
 
 std::optional<std::chrono::steady_clock::time_point> LocalHeavyControlSession::lastWrite() const

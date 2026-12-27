@@ -26,8 +26,6 @@ public:
     bool transportConnected() const;
 
 private:
-    QString submit(const QByteArray &data);
-
     MqttDataSource source_;
     application::ClientSession session_{source_};
 };

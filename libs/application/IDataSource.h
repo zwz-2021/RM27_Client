@@ -3,16 +3,29 @@
 #include "domain/ClientSnapshot.h"
 #include "domain/BasicState.h"
 #include "domain/ConnectionState.h"
+#include "domain/OperationGrants.h"
 
+#include <QByteArray>
 #include <QMetaType>
 #include <QObject>
 #include <QString>
+#include <memory>
 
 Q_DECLARE_METATYPE(rm27::domain::ClientSnapshot)
 Q_DECLARE_METATYPE(rm27::domain::ConnectionState)
 Q_DECLARE_METATYPE(rm27::domain::BasicMessage)
 
 namespace rm27::application {
+
+class HeavyControlWriteClock;
+
+// 会话通过授权检查后才生成。payload 是已编码的完整 MQTT 消息体，不包含传输头。
+struct UplinkSubmission {
+    int robotId;
+    domain::Operation action;
+    QString topic;
+    QByteArray payload;
+};
 
 // 所有信号和启停在对象所属线程处理，异步网络回调先进入连接专属队列。
 // stop() 必须停止产生数据，start()/stop() 均允许重复调用。
@@ -38,6 +51,19 @@ signals:
     // 引用只在回调期间有效，跨回调使用时保留值副本。
     void basicMessageReceived(const rm27::domain::BasicMessage &message, qint64 ageMs = 0);
     void diagnosticReceived(const QString &detail);
+
+private:
+    friend class ClientSession;
+
+    // 只由同线程的会话调用。预览等只读源不提供写出时钟，也不接受业务消息。
+    virtual std::shared_ptr<const HeavyControlWriteClock> controlWriteClock() const
+    {
+        return {};
+    }
+    virtual QString submitUplink(const UplinkSubmission &)
+    {
+        return QStringLiteral("当前数据源不支持业务上行。");
+    }
 };
 
 } // namespace rm27::application

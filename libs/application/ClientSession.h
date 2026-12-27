@@ -20,6 +20,10 @@
 #include <variant>
 #include <vector>
 
+namespace rm27::protocol {
+struct EncodeResult;
+}
+
 namespace rm27::application {
 
 // 只判定本机输入的比赛前提，任何阶段都不能单独授予发送权限。
@@ -226,6 +230,8 @@ public:
                            const std::vector<std::uint32_t> &recipients) const;
 
 signals:
+    // 同线程报告本次控制字节的提交结果。空错误仅表示交给传输层，数据引用在回调期间有效。
+    void heavyControlSubmitted(const QString &error, const QByteArray &data);
     void stateChanged();
     void snapshotChanged();
     void basicStateChanged();
@@ -237,6 +243,8 @@ signals:
     void actionFeedbackChanged();
 
 private:
+    QString submitOperation(domain::Operation action, const protocol::EncodeResult &packet);
+    void submitHeavyControl(const QByteArray &data);
     void acceptConnectionState(domain::ConnectionState state, const QString &detail);
     void acceptSnapshot(const domain::ClientSnapshot &snapshot);
     bool hasCurrentLifeDynamic() const;

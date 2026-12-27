@@ -1,6 +1,7 @@
 #include "MqttDataSource.h"
 
 #include "MqttConnection.h"
+#include "application/HeavyControlWriteClock.h"
 #include "protocol/BasicCodec.h"
 
 #include <QHostAddress>
@@ -23,7 +24,8 @@ constexpr int maxRetryMs = 4000;
 MqttDataSource::MqttDataSource(QString host, int port, int robotId, int connectTimeoutMs,
                              domain::OperatorSeat seat, QObject *parent)
     : IDataSource(parent), host_(std::move(host)), port_(port), robotId_(robotId), seat_(seat),
-      timeoutMs_(connectTimeoutMs), poll_(this), retryTimer_(this)
+      timeoutMs_(connectTimeoutMs), poll_(this), retryTimer_(this),
+      controlWrites_(std::make_shared<application::HeavyControlWriteClock>())
 {
     poll_.setInterval(mailboxPollMs);
     connect(&poll_, &QTimer::timeout, this, &MqttDataSource::drain);
@@ -191,22 +193,27 @@ void MqttDataSource::deliverBatch(MqttBatch &batch)
     }
 }
 
-QString MqttDataSource::submitLocalHeavyControl(int sessionRobotId, const QByteArray &data)
+std::shared_ptr<const application::HeavyControlWriteClock> MqttDataSource::controlWriteClock() const
+{
+    return controlWrites_;
+}
+
+QString MqttDataSource::submitUplink(const application::UplinkSubmission &request)
 {
     Q_ASSERT(QThread::currentThread() == thread());
-    if (!controlWrites_ || host_ != QStringLiteral("127.0.0.1") || port_ < 1 || port_ > 65535
-        || !domain::isHeavySeat(seat_, robotId_) || sessionRobotId != robotId_) {
-        return QStringLiteral("仅允许本机隔离联测的匹配重装席位。");
+    const auto *spec = domain::operationSpec(request.action);
+    if (!spec || spec->seat != seat_ || request.robotId != robotId_
+        || !domain::isOperatorSeat(seat_, robotId_)) {
+        return QStringLiteral("操作席位或身份与当前 MQTT 连接不符。");
     }
     if (!active_ || !ready_ || !connection_) {
         return QStringLiteral("当前 MQTT 连接尚未就绪。");
     }
-
-    const auto packet = protocol::encodeCustomControl(data);
-    if (!packet.error.isEmpty()) {
-        return packet.error;
+    if (request.action != domain::Operation::CustomControl
+        || request.topic != QLatin1String(protocol::customControlContract.name)) {
+        return QStringLiteral("操作与可用的 MQTT 上行主题不符。");
     }
-    return connection_->submitControl(packet.topic.toUtf8(), packet.payload);
+    return connection_->submitControl(request.topic.toUtf8(), request.payload);
 }
 
 void MqttDataSource::releaseAttempt()

@@ -8,6 +8,13 @@ ClientSession::ClientSession(IDataSource &source, QObject *parent)
     qRegisterMetaType<domain::ClientSnapshot>();
     qRegisterMetaType<domain::ConnectionState>();
     qRegisterMetaType<domain::BasicMessage>();
+    // 写出时钟由数据源持有，跨重连仍按上一包的实际写出时间限频。
+    if (const auto writes = source_.controlWriteClock()) {
+        heavyControlInput_.setReceiver([this](const QByteArray &data) {
+            submitHeavyControl(data);
+        }, writes);
+    }
+
     constexpr int freshnessPollMs = 250;
     freshnessTimer_.setInterval(freshnessPollMs);
     connect(&freshnessTimer_, &QTimer::timeout, this, &ClientSession::refreshFreshness);
