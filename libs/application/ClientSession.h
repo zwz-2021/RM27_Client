@@ -125,6 +125,7 @@ private:
     domain::BasicState basicState_;
     std::optional<std::uint32_t> lastKnownRound_;
     bool inControlCountdown_ = false;
+    bool staticFromCurrentRound_ = false;
     bool observedDead_ = false;
     bool identityRejected_ = false;
     std::optional<std::uint32_t> rejectedRobotId_;

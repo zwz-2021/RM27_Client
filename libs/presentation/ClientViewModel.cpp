@@ -78,6 +78,19 @@ QStringList assemblyLimitLabels(const std::optional<AssemblyProgress> &progress)
     return labels;
 }
 
+QString assemblyUpgradeLabel(const std::optional<AssemblyProgress> &progress)
+{
+    if (!progress) return {};
+    if (!progress->upgrade) return QStringLiteral("最高成功难度未知，暂不能核对升级。");
+    const auto &upgrade = *progress->upgrade;
+    auto text = QStringLiteral("最高成功 %1 级 · 重装应为 %2 级 · 全队等级上限 %3 级。")
+                    .arg(upgrade.completed).arg(upgrade.heavyLevel).arg(upgrade.teamLevelCap);
+    if (!upgrade.reportedLevel) return text + QStringLiteral("等待本局实收等级。");
+    text += QStringLiteral("重装实收 %1 级，").arg(*upgrade.reportedLevel);
+    return text + (*upgrade.reportedLevel == upgrade.heavyLevel
+        ? QStringLiteral("与规则相符。") : QStringLiteral("与规则不符，请核对两项同步。"));
+}
+
 QString assemblyChangeLabel(const std::optional<AssemblyProgress> &progress)
 {
     if (!progress || !progress->change) return missing;
@@ -1182,6 +1195,7 @@ void ClientViewModel::refreshTechCoreReading()
                 {QStringLiteral("prerequisites"), prerequisiteLabels(progress)},
                 {QStringLiteral("limits"), assemblyLimitLabels(progress)},
                 {QStringLiteral("changeLimits"), assemblyChangeLabel(progress)},
+                {QStringLiteral("upgrade"), assemblyUpgradeLabel(progress)},
                 {QStringLiteral("levelFourCompletion"), levelFourCompletionLabel(progress)},
                 {QStringLiteral("assemblyResult"), progress ? notice : missing},
                 {QStringLiteral("bufferEntry"), progress ? entry : missing},

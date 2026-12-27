@@ -199,6 +199,7 @@ quint64 ClientSession::clearSessionData()
     snapshot_ = {};
     basicState_ = {};
     lastKnownRound_.reset();
+    staticFromCurrentRound_ = false;
     inControlCountdown_ = false;
     observedDead_ = false;
     identityRejected_ = false;
@@ -309,6 +310,8 @@ std::optional<ClientSession::AssemblyProgress> ClientSession::assemblyProgress()
     for (std::uint32_t i = 0; i < progress.prerequisites.size(); ++i)
         progress.prerequisites[i] = domain::assemblyPrerequisite(i + 1, logistics);
     progress.levelFourCompletion = domain::assemblyLevelFourCompletion(logistics);
+    progress.upgrade = domain::assemblyUpgrade(logistics,
+        staticFromCurrentRound_ ? basicState_.robotStatic.value->level : std::nullopt);
     const auto &modules = basicState_.robotModule;
     const auto *freshModules = freshSample(modules, now, slowSampleMs);
     progress.launcher = domain::launcherCheck(logistics, freshModules, modules.value && !freshModules,
@@ -662,6 +665,8 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
             if (data.current_round && *data.current_round > 0) {
                 if (lastKnownRound_ && lastKnownRound_ != data.current_round) {
                     roundChanged = true;
+                    // The previous ID can still match, but its level belongs to the old round.
+                    staticFromCurrentRound_ = false;
                     // §2.2.12 has no round number. Wait for a new installation permission.
                     if (domain::isHeavySeat(seat_, robotId_)) basicState_.robotModule.clear();
                     ++draftGeneration_;
@@ -730,6 +735,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
                     ++lifeGeneration_;
                 }
                 save(basicState_.robotStatic);
+                staticFromCurrentRound_ = true;
                 heavyControlInput_.revalidate();
                 if (generation != dataGeneration_) return;
                 if (identity.stale) {

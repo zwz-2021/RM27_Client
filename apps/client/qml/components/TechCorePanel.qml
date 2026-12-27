@@ -130,6 +130,18 @@ Frame {
         Label {
           Layout.fillWidth: true
           Layout.minimumWidth: 0
+          objectName: "techCoreUpgrade"
+          Accessible.id: objectName
+          Accessible.name: text
+          text: root.reading.upgrade ?? ""
+          visible: text.length > 0
+          color: "#304d70"
+          font.pixelSize: 14
+          wrapMode: Text.Wrap
+        }
+        Label {
+          Layout.fillWidth: true
+          Layout.minimumWidth: 0
           objectName: "techCoreChangeLimits"
           Accessible.id: objectName
           text: "改档限制 · " + (root.reading.changeLimits ?? "—")

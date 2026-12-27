@@ -101,6 +101,24 @@ inline LauncherCheck launcherCheck(const LogisticsData *logistics, const RobotMo
     return result;
 }
 
+// Rules §5.5.1 and table 5-12. Level four does not undo the level-three
+// upgrade. The observed robot level always comes from a separate report.
+struct AssemblyUpgrade {
+    unsigned completed;
+    unsigned heavyLevel;
+    unsigned teamLevelCap;
+    std::optional<std::uint32_t> reportedLevel;
+};
+
+constexpr std::optional<AssemblyUpgrade> assemblyUpgrade(const LogisticsData *logistics,
+                                                       std::optional<std::uint32_t> reportedLevel)
+{
+    const auto completed = highestCompletedAssemblyDifficulty(logistics);
+    if (!completed) return std::nullopt;
+    const unsigned level = *completed == 1 ? 5u : *completed == 2 ? 7u : 10u;
+    return AssemblyUpgrade{*completed, level, level, reportedLevel};
+}
+
 struct AssemblyProgress {
     using Prerequisites = std::array<AssemblyPrerequisite, 4>;
     Prerequisites prerequisites{};
@@ -108,6 +126,7 @@ struct AssemblyProgress {
     std::optional<unsigned> timeLimit;
     std::optional<AssemblyChangeLimits> change;
     LauncherCheck launcher;
+    std::optional<AssemblyUpgrade> upgrade;
 
     constexpr std::optional<AssemblyRestrictions> restrictionsFor(unsigned target) const
     {
