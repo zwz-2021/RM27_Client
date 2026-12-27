@@ -24,7 +24,7 @@ window.consoleStatusFields = function () {
         if (!optional) {
             return { value: field.step ? vm.toStatusFloat(text, 0) : vm.toNonNegativeInt(text) };
         }
-        if (/^\d+$/.test(text) && Number(text) <= maxUint32) {
+        if (vm.validStatusUint32(text)) {
             return { value: Number(text) };
         }
         return { error: `${label}必须是 0～4294967295 的整数，或留空以省略` };
@@ -32,6 +32,9 @@ window.consoleStatusFields = function () {
 
     return {
         methods: {
+            validStatusUint32(text) {
+                return /^\d+$/.test(text) && Number(text) <= maxUint32;
+            },
             toNonNegativeInt(value) {
                 const normalized = Number(value);
                 if (!Number.isFinite(normalized)) {

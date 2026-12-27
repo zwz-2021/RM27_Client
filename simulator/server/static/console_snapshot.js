@@ -119,18 +119,7 @@ window.consoleSnapshot = function () {
             vm.robotInjuryFeedback = '';
             vm.resetRespawnForm('');
         }
-        vm.robotInjuryPublishing = data.robotInjuryPublishing;
-        vm.respawnPublishing = data.robotRespawnPublishing;
-        if (!vm.respawnDirty) {
-            const fixture = (data.robotRespawnStatuses || {})[vm.statusRobotId] || {};
-            vm.respawnForm = Object.fromEntries(vm.respawnFields.map(({ key }) =>
-                [key, fixture[key] == null ? '' : String(fixture[key])]));
-        }
-        if (!vm.robotInjuryDirty) {
-            const fixture = (data.robotInjuryStats || {})[vm.statusRobotId] || {};
-            vm.robotInjuryForm = Object.fromEntries(vm.robotInjuryFields.map(field =>
-                [field.key, fixture[field.key] == null ? '' : String(fixture[field.key])]));
-        }
+        vm.syncInjurySamples(data);
     }
 
     function syncRobot(vm, data) {
