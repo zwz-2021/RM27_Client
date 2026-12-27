@@ -524,18 +524,10 @@ class StateManager:
             return "未知"
 
     @staticmethod
-    def _normalize_robot_performance_value(value, maximum, default=0):
+    def _normalize_robot_status_uint(value, default=0, minimum=0, maximum=robot_readings.UINT32_MAX):
         try:
             normalized = int(value)
-        except Exception:
-            normalized = int(default)
-        return max(0, min(int(maximum), normalized))
-
-    @staticmethod
-    def _normalize_robot_status_uint(value, default=0, minimum=0, maximum=4294967295):
-        try:
-            normalized = int(value)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             normalized = int(default)
         return max(int(minimum), min(int(maximum), normalized))
 
@@ -543,25 +535,13 @@ class StateManager:
     def _normalize_robot_status_float(value, default=0.0, minimum=None, maximum=None):
         try:
             normalized = float(value)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             normalized = float(default)
         if minimum is not None:
             normalized = max(float(minimum), normalized)
         if maximum is not None:
             normalized = min(float(maximum), normalized)
         return normalized
-
-    @staticmethod
-    def _normalize_robot_status_bool(value, default=False):
-        if isinstance(value, str):
-            normalized = value.strip().lower()
-            if normalized in {"1", "true", "yes", "on"}:
-                return True
-            if normalized in {"0", "false", "no", "off"}:
-                return False
-        if value is None:
-            return bool(default)
-        return bool(value)
 
     def can_pay_for_respawn(self, robot_id, cost) -> bool:
         """旧工具只按后勤余额预览能否付费，不在这里扣款。"""
@@ -1190,16 +1170,21 @@ class StateManager:
         self._performance_samples = {}
         self._performance_generation = uuid4().hex
 
+    def _check_performance_target_locked(self, robot_id, current_round, generation) -> None:
+        if type(robot_id) is not int or robot_id not in INFANTRY_IDS:
+            raise ValueError("性能同步仅支持步兵编号 3、4、5、103、104、105")
+        if (
+            robot_id != self.current_robot_id
+            or type(current_round) is not int or current_round != self.game_status["current_round"]
+            or type(generation) is not str or generation != self._performance_generation
+        ):
+            raise ValueError("席位、局次或性能样本已变更，请核对后重试")
+
     def set_performance_sample(self, sample, *, expected_robot_id, expected_round, expected_generation) -> str:
-        """Replace the selected infantry fixture. None stops it, {} is a valid empty report."""
+        """步兵性能由上游同步。None 停发，空字典发送空报文，返回本次编辑后的版本。"""
         fields = None if sample is None else checked_performance_sample(sample)
         with self.lock:
-            if type(expected_robot_id) is not int or expected_robot_id not in INFANTRY_IDS:
-                raise ValueError("性能同步仅支持步兵编号 3、4、5、103、104、105")
-            if (expected_robot_id != self.current_robot_id
-                    or type(expected_round) is not int or expected_round != self.game_status["current_round"]
-                    or type(expected_generation) is not str or expected_generation != self._performance_generation):
-                raise ValueError("席位、局次或性能样本已变更，请核对后重试")
+            self._check_performance_target_locked(expected_robot_id, expected_round, expected_generation)
             if fields is None:
                 self._performance_samples.pop(expected_robot_id, None)
             else:
@@ -1208,12 +1193,14 @@ class StateManager:
             return self._performance_generation
 
     def submit_performance_sample(self, snapshot, enqueue):
-        """Recheck the sampled revision at enqueue time. Never wait for network I/O here."""
+        """锁内复核取样版本，只调用非阻塞入队函数并返回其结果。"""
         with self.lock:
-            if (snapshot.get("performanceGeneration") != self._performance_generation
-                    or snapshot["currentRobotId"] != self.current_robot_id
-                    or snapshot["gameStatus"]["current_round"] != self.game_status["current_round"]
-                    or snapshot["performanceSample"] != self._performance_samples.get(self.current_robot_id)):
+            if (
+                snapshot.get("performanceGeneration") != self._performance_generation
+                or snapshot["currentRobotId"] != self.current_robot_id
+                or snapshot["gameStatus"]["current_round"] != self.game_status["current_round"]
+                or snapshot["performanceSample"] != self._performance_samples.get(self.current_robot_id)
+            ):
                 raise ValueError("性能同步样本已变更，等待下一周期")
             return enqueue()
 
@@ -1230,30 +1217,23 @@ class StateManager:
             self.log("MQTT", f"{topic} 格式通过，{detail}")
 
     def record_performance_request(self, fields: dict[str, int], *, robot_id, expected_context):
-        """Replace only the legacy inspection table with an already decoded §2.2.23 request."""
+        """§2.2.23 的上行仅更新旧工具记录，不能改写下行步兵性能样本。"""
         with self.lock:
             self._check_request_context_locked(robot_id, expected_context)
             self.robot_performance_selection_sync = dict(fields)
             self.log("MQTT", f"收到 RobotPerformanceSelectionCommand {fields}")
 
-    def set_robot_performance_selection_sync(
-        self, shooter=1, chassis=1, sentry_control=0
-    ):
+    def set_robot_performance_selection_sync(self, shooter=1, chassis=1, sentry_control=0) -> None:
+        """兼容旧工具的三项观察值。此处的范围裁剪不用于协议解码。"""
         with self.lock:
-            self.robot_performance_selection_sync = {
-                "shooter": self._normalize_robot_performance_value(shooter, 4),
-                "chassis": self._normalize_robot_performance_value(chassis, 4),
-                "sentry_control": self._normalize_robot_performance_value(
-                    sentry_control, 1
-                ),
+            fields = {
+                "shooter": self._normalize_robot_status_uint(shooter, maximum=4),
+                "chassis": self._normalize_robot_status_uint(chassis, maximum=4),
+                "sentry_control": self._normalize_robot_status_uint(sentry_control, maximum=1),
             }
-            self.log(
-                "Referee",
-                "Set RobotPerformanceSelectionSync: "
-                f"shooter={self.robot_performance_selection_sync['shooter']}, "
-                f"chassis={self.robot_performance_selection_sync['chassis']}, "
-                f"sentry_control={self.robot_performance_selection_sync['sentry_control']}",
-            )
+            self.robot_performance_selection_sync = fields
+            details = ", ".join(f"{name}={value}" for name, value in fields.items())
+            self.log("Referee", f"Set RobotPerformanceSelectionSync: {details}")
 
     def get_robot_performance_selection_sync(self):
         with self.lock:
@@ -1939,15 +1919,8 @@ class StateManager:
                 self._sync_rune_clock_locked()
             self.log("Referee", "Set RM27 base GameStatus fixture")
 
-    def set_basic_robot_values(self, robot_index, payload):
-        """Manual protocol fixtures have no legacy death/respawn side effects."""
-        if "fire_rate" in payload and (type(robot_index) is not int
-                                       or type(payload.get("expected_round")) is not int
-                                       or type(payload.get("expected_generation")) is not int):
-            raise ValueError("请核对机器人和局次后重新编辑射速")
-        index = int(robot_index)
-        if not 0 <= index < len(self.robot_ids):
-            raise ValueError("机器人索引不存在")
+    def _basic_robot_fields(self, payload) -> dict:
+        # 全队累计弹量是 int32，和机器人动态读数中的 uint32 剩余允许发弹量分开。
         updates = {}
         if "health" in payload:
             updates["robot_health"] = self._check_basic_uint(payload["health"], "当前血量")
@@ -1963,6 +1936,20 @@ class StateManager:
             updates["robot_heat"] = value
         if "fire_rate" in payload:
             updates["robot_fire_rate"] = self._check_status_float32(payload["fire_rate"], "上一次弹丸射速")
+        return updates
+
+    def set_basic_robot_values(self, robot_index, payload) -> None:
+        """只编辑指定下标的协议读数，不触发工具的阵亡、复活或自动散热。"""
+        if "fire_rate" in payload and (
+            type(robot_index) is not int
+            or type(payload.get("expected_round")) is not int
+            or type(payload.get("expected_generation")) is not int
+        ):
+            raise ValueError("请核对机器人和局次后重新编辑射速")
+        index = int(robot_index)
+        if not 0 <= index < len(self.robot_ids):
+            raise ValueError("机器人索引不存在")
+        updates = self._basic_robot_fields(payload)
         with self.lock:
             if "fire_rate" in payload:
                 self._check_game_status_round_locked(payload["expected_round"])
@@ -2540,37 +2527,46 @@ class StateManager:
             self.game_result_queue.clear()
             return results
 
-    def set_robot_detail(self, robot_index, level, heat, power, fire_rate=_NOT_PROVIDED, bullets=0, hold_heat=False):
+    def _sync_console_level_locked(self, index, level) -> None:
+        if index >= len(self.robot_ids):
+            return
+        robot_id = int(self.robot_ids[index] or 0)
+        if robot_id != int(self.current_robot_id or 1):
+            return
+        self.robot_static_status["level"] = max(0, int(level))
+        self.log(
+            "Referee",
+            f"Sync RobotStaticStatus level from robot detail: robot_id={robot_id}, "
+            f"level={self.robot_static_status['level']}",
+        )
+
+    def set_robot_detail(
+        self, robot_index, level, heat, power, fire_rate=_NOT_PROVIDED, bullets=0, hold_heat=False,
+    ) -> None:
+        """按工具下标编辑详情。功率单位 W，最近一次弹丸射速单位 m/s，未传射速保留原值。"""
         with self.lock:
-            if 0 <= robot_index < len(self.global_unit_status["robot_health"]):
-                rates = self.global_unit_status["robot_fire_rate"]
-                fire_rate = (rates[robot_index] if fire_rate is _NOT_PROVIDED
-                             else self._check_status_float32(fire_rate, "上一次弹丸射速"))
-                power = int(power)
-                bullets = self._clamp(int(bullets), -2147483648, 2147483647)
-                self.global_unit_status["robot_level"][robot_index] = int(level)
-                self.global_unit_status["robot_heat"][robot_index] = self._normalize_robot_status_float(heat, 0.0, 0.0)
-                if robot_index < len(self.global_unit_status["robot_heat_manual_hold"]):
-                    self.global_unit_status["robot_heat_manual_hold"][robot_index] = bool(hold_heat)
-                self.global_unit_status["robot_power"][robot_index] = power
-                rates[robot_index] = fire_rate
-                # This global cumulative value is int32; Dynamic.remaining_ammo
-                # is a separate uint32 field and is not silently coerced.
-                self.global_unit_status["robot_bullets"][robot_index] = bullets
-                self.log(
-                    "Referee",
-                    f"Set Robot {robot_index} Detail: Lvl{level} Heat{heat} HoldHeat{bool(hold_heat)} Pwr{power} FireRate{fire_rate} Bullets{bullets}"
-                )
-                current_robot_id = int(self.current_robot_id or 1)
-                if robot_index < len(self.robot_ids):
-                    target_robot_id = int(self.robot_ids[robot_index] or 0)
-                    if target_robot_id == current_robot_id:
-                        self.robot_static_status["level"] = max(0, int(level))
-                        self.log(
-                            "Referee",
-                            "Sync RobotStaticStatus level from robot detail: "
-                            f"robot_id={target_robot_id}, level={self.robot_static_status['level']}"
-                        )
+            units = self.global_unit_status
+            if not 0 <= robot_index < len(units["robot_health"]):
+                return
+            if fire_rate is _NOT_PROVIDED:
+                fire_rate = units["robot_fire_rate"][robot_index]
+            else:
+                fire_rate = self._check_status_float32(fire_rate, "上一次弹丸射速")
+            power = int(power)
+            bullets = self._clamp(int(bullets), -(1 << 31), (1 << 31) - 1)
+            units["robot_level"][robot_index] = int(level)
+            units["robot_heat"][robot_index] = self._normalize_robot_status_float(heat, 0.0, 0.0)
+            if robot_index < len(units["robot_heat_manual_hold"]):
+                units["robot_heat_manual_hold"][robot_index] = bool(hold_heat)
+            units["robot_power"][robot_index] = power
+            units["robot_fire_rate"][robot_index] = fire_rate
+            units["robot_bullets"][robot_index] = bullets
+            self.log(
+                "Referee",
+                f"Set Robot {robot_index} Detail: Lvl{level} Heat{heat} HoldHeat{bool(hold_heat)} "
+                f"Pwr{power} FireRate{fire_rate} Bullets{units['robot_bullets'][robot_index]}",
+            )
+            self._sync_console_level_locked(robot_index, level)
 
     def set_tech_core_motion_state(
         self,
