@@ -46,6 +46,14 @@ ColumnLayout {
     wrapMode: Text.Wrap
     text: "付费复活 · " + root.viewModel.paidRespawnText
   }
+  Label {
+    objectName: "heavyRemoteAmmo"
+    Accessible.id: objectName
+    Layout.fillWidth: true
+    Layout.minimumWidth: 0
+    wrapMode: Text.Wrap
+    text: "远程补弹 · " + root.viewModel.remoteAmmoText
+  }
   Flow {
     Layout.fillWidth: true
     Layout.minimumWidth: 0

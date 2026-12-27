@@ -9,7 +9,8 @@ namespace rm27::domain {
 // Only the synchronized prerequisites. This never grants control of a seat.
 enum class ResourceBlock {
     None, UnknownMatch, OutsideMatch, Paused, UnknownRobot, Disconnected, OffField,
-    UnknownLife, Alive, NoRespawn, StaleRespawn, UnknownPending, NotPending,
+    UnknownLife, Alive, Dead, NoDynamic, StaleDynamic, UnknownCombat, InCombat,
+    NoRespawn, StaleRespawn, UnknownPending, NotPending,
     UnknownProgress, Incomplete, Complete, UnknownPermission, Denied, MissingCost, MissingBalance, Shortfall
 };
 
@@ -26,12 +27,45 @@ inline ResourceBlock resourceBlock(const GameData *game, const RobotStaticData &
     return Block::None;
 }
 
+// Rules tables 5-7 and 5-9. P-006 approves only these two cmd 5
+// parameters. The six seconds start at success, not at a local click.
+struct RemoteAmmo {
+    static constexpr unsigned smallRounds = 100;
+    static constexpr unsigned largeRounds = 10;
+    static constexpr unsigned price = 150;
+    static constexpr unsigned delaySeconds = 6;
+};
+
 struct HeavyResources {
     ResourceBlock common = ResourceBlock::UnknownMatch;
     std::optional<std::uint32_t> life;
     std::optional<RobotRespawnData> respawn;
     bool staleRespawn = false;
     std::optional<std::uint32_t> balance;
+    std::optional<RobotDynamicData> dynamic;
+    bool staleDynamic = false;
+
+    ResourceBlock remoteSupplyBlock() const
+    {
+        using Block = ResourceBlock;
+        if (life == 2) return Block::Dead;
+        if (life != 1) return Block::UnknownLife;
+        if (common != Block::None) return common;
+        if (!dynamic) return staleDynamic ? Block::StaleDynamic : Block::NoDynamic;
+        if (!dynamic->is_out_of_combat) return Block::UnknownCombat;
+        return *dynamic->is_out_of_combat ? Block::None : Block::InCombat;
+    }
+
+    ResourceBlock remoteAmmoBlock() const
+    {
+        using Block = ResourceBlock;
+        const auto block = remoteSupplyBlock();
+        if (block != Block::None) return block;
+        if (!dynamic->can_remote_ammo) return Block::UnknownPermission;
+        if (!*dynamic->can_remote_ammo) return Block::Denied;
+        return paymentBlock(RemoteAmmo::price);
+    }
+
 
     ResourceBlock respawnBlock() const
     {

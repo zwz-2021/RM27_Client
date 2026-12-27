@@ -111,6 +111,7 @@ private:
     bool active_ = false;
     quint64 dataGeneration_ = 0;
     quint64 draftGeneration_ = 0;
+    quint64 dynamicLifeGeneration_ = 0;
     domain::BasicState basicState_;
     std::optional<std::uint32_t> lastKnownRound_;
     bool observedDead_ = false;

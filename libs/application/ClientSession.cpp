@@ -215,6 +215,12 @@ std::optional<domain::HeavyResources> ClientSession::heavyResources() const
     const auto &robot = *basicState_.robotStatic.value;
     resources.common = domain::resourceBlock(freshGame(basicState_, now), robot);
     resources.life = robot.alive_state;
+    if (dynamicLifeGeneration_ && dynamicLifeGeneration_ == draftGeneration_) {
+        if (const auto *dynamic = freshSample(basicState_.robotDynamic, now, fastSampleMs))
+            resources.dynamic = *dynamic;
+        else
+            resources.staleDynamic = basicState_.robotDynamic.value.has_value();
+    }
     if (const auto *respawn = freshSample(basicState_.robotRespawn, now, slowSampleMs))
         resources.respawn = *respawn;
     else
@@ -566,6 +572,8 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
             } else {
                 identityRejected_ = false;
                 rejectedRobotId_.reset();
+                if (data.alive_state != 1 || data.connection_state != 1 || data.field_state != 0)
+                    dynamicLifeGeneration_ = 0;
                 if (data.alive_state == 2) observedDead_ = true;
                 if (data.alive_state == 1 && observedDead_) {
                     basicState_.robotInjury = {};
@@ -589,7 +597,14 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
             if constexpr (std::is_same_v<T, domain::GlobalUnitData>) save(basicState_.units);
             if constexpr (std::is_same_v<T, domain::LogisticsData>) save(basicState_.logistics);
             if constexpr (std::is_same_v<T, domain::GlobalSpecialMechanismData>) save(basicState_.globalSpecialMechanism);
-            if constexpr (std::is_same_v<T, domain::RobotDynamicData>) save(basicState_.robotDynamic);
+            if constexpr (std::is_same_v<T, domain::RobotDynamicData>) {
+                save(basicState_.robotDynamic);
+                // Keep the independent readout. Never carry a permission
+                // across a round change, identity gap or a new life.
+                const auto &robot = *identity.value;
+                dynamicLifeGeneration_ = robot.alive_state == 1 && robot.connection_state == 1
+                    && robot.field_state == 0 ? draftGeneration_ : 0;
+            }
             if constexpr (std::is_same_v<T, domain::RobotModuleData>) save(basicState_.robotModule);
             if constexpr (std::is_same_v<T, domain::RobotInjuryData>) save(basicState_.robotInjury);
             if constexpr (std::is_same_v<T, domain::RobotRespawnData>) save(basicState_.robotRespawn);
