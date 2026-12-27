@@ -44,7 +44,8 @@ const consoleEditors = [
     ['/console_rune.js', window.consoleRune],
     ['/console_sentry.js', window.consoleSentry],
     ['/console_dart.js', window.consoleDart],
-    ['/console_legacy_roles.js', window.consoleLegacyRoles]
+    ['/console_legacy_roles.js', window.consoleLegacyRoles],
+    ['/console_video.js', window.consoleVideo]
 ];
 
 function reportMissingScripts(paths) {
@@ -102,23 +103,6 @@ const consoleOptions = socket && {
         // 每队的英雄部署状态（0 未部署 / 1 已部署）
         teamFireRateEdits: {},
         logs: [],
-        videos: [],
-        selectedVideo: '',
-        customVideoUrl: '',
-        videoStatus: {
-            is_streaming: false,
-            error: '',
-            paused: false,
-            current_video: '',
-            frame_id: 0
-        },
-        selectedIndustrialVideo: '',
-        industrialCameraStatus: {
-            is_streaming: false,
-            paused: false,
-            current_video: '',
-            frame_id: 0
-        },
         logFilters: {
             info: true,
             command: true,
@@ -234,71 +218,8 @@ const consoleOptions = socket && {
             this.sendCommand('set_hp', { robot_id: index, hp: hp });
         },
         // 切换指定队伍的英雄部署（仅当当前用户属于该队时才发送代表己方的 MQTT）
-        setVideo() {
-            if (this.selectedVideo) {
-                this.sendCommand('set_video', { filename: this.selectedVideo });
-            }
-        },
-        setCustomVideo() {
-            if (this.customVideoUrl) {
-                this.sendCommand('set_custom_url', { url: this.customVideoUrl });
-            }
-        },
         // === 推流控制方法 ===
-        startStreaming() {
-            this.sendCommand('video_control', { action: 'start' });
-        },
-        stopStreaming() {
-            this.sendCommand('video_control', { action: 'stop' });
-        },
-        pauseStreaming() {
-            this.sendCommand('video_control', { action: 'pause' });
-        },
-        resumeStreaming() {
-            this.sendCommand('video_control', { action: 'resume' });
-        },
         // === 工业相机推流控制方法 (H.264 over MQTT) ===
-        setIndustrialVideo() {
-            if (this.selectedIndustrialVideo) {
-                this.sendCommand('set_industrial_video', { filename: this.selectedIndustrialVideo });
-            }
-        },
-        startIndustrialCamera() {
-            this.sendCommand('industrial_camera_control', { action: 'start' });
-        },
-        stopIndustrialCamera() {
-            this.sendCommand('industrial_camera_control', { action: 'stop' });
-        },
-        pauseIndustrialCamera() {
-            this.sendCommand('industrial_camera_control', { action: 'pause' });
-        },
-        resumeIndustrialCamera() {
-            this.sendCommand('industrial_camera_control', { action: 'resume' });
-        },
-        async uploadVideo() {
-            const file = this.$refs.fileInput.files[0];
-            if (!file) return;
-
-            const formData = new FormData();
-            formData.append('file', file);
-
-            try {
-                const response = await fetch('/upload', {
-                    method: 'POST',
-                    body: formData
-                });
-                const result = await response.json();
-                if (result.error) {
-                    alert('Upload failed: ' + result.error);
-                } else {
-                    alert('Upload successful!');
-                    this.$refs.fileInput.value = ''; // 清空文件选择
-                }
-            } catch (error) {
-                console.error('Error:', error);
-                alert('Upload error');
-            }
-        },
         toProtocolRobotId(index) {
             const idx = Number(index);
             return Number(this.robotIds[idx] ?? 0);
