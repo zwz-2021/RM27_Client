@@ -27,8 +27,6 @@ import time
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Callable, Optional
 
-from google.protobuf.message import Message
-
 # MQTT 客户端
 try:
     import paho.mqtt.client as mqtt
@@ -46,6 +44,7 @@ from ..protocol import robomaster_pb2 as pb
 from ..protocol import rm27_base_pb2 as base_pb
 from .common_command import decode_common_command
 from .respawn_tool import apply_respawn_tool
+from .publish_log import format_payload
 from .seat_receipts import SeatPrerequisite, wait_for_seat_receipts
 from .request_routes import REQUEST_ROUTES, dispatch_request
 from .map_click_cmd import decode_map_click_cmd
@@ -104,6 +103,14 @@ class MQTTPublisher:
         - Event: 事件通知
     """
 
+    PRESENT_ONLY_LOG_TOPICS = {
+        "RobotPosition",
+        "RuneStatusSync",
+        "SentryCtrlResult",
+        "RobotPerformanceSelectionSync",
+        "SentryStatusSync",
+        "TechCoreMotionStateSync",
+    }
     PERIODIC_LOG_TOPICS = {
         "GameStatus",
         "GlobalUnitStatus",
@@ -559,135 +566,56 @@ class MQTTPublisher:
             if deadline_seconds is None:
                 break
 
-    # =========================================================================
-    # 消息发布方法
-    # =========================================================================
-
     @staticmethod
     def _publish_accepted(result) -> bool:
+        """仅判断 Paho 是否接受入队，发布确认和业务结果由调用方单独判断。"""
         rc = getattr(result, "rc", None)
         return isinstance(rc, int) and not isinstance(rc, bool) and rc == mqtt.MQTT_ERR_SUCCESS
 
     def _publish(self, topic: str, payload: bytes, qos: int = 1):
-        """发布消息到指定 Topic"""
+        """返回原始 Paho 回执，断开时返回 None。按表 2-1 使用 QoS 0 或 1。"""
         should_log = self._should_log_publish(topic)
-        # 高频周期 topic（尤其是 10 Hz 的 RadarInfoToClient）关闭日志后，
-        # 连 Protobuf 转 JSON 的格式化开销也应跳过。
-        payload_log = (
-            self._format_publish_payload_for_log(topic, payload)
-            if should_log
-            else ""
-        )
-        if self.client and self.connected:
-            result = self.client.publish(topic, payload, qos=qos)
+        if not self.client or not self.connected:
             if should_log:
-                if not self._publish_accepted(result):
-                    rc = getattr(result, "rc", None)
-                    print(f"MQTTPublisher: 发布 [{topic}] 失败 rc={rc}")
-                else:
-                    print(f"MQTTPublisher: 发布 [{topic}] qos={qos} payload={payload_log}")
-            return result
-        else:
-            if should_log:
-                print(
-                    f"MQTTPublisher: drop {topic}, MQTT not connected, "
-                    f"payload={payload_log}"
-                )
+                detail = self._format_publish_payload_for_log(topic, payload)
+                print(f"MQTTPublisher: drop {topic}, MQTT not connected, payload={detail}")
+            return None
 
-    # 过滤周期新信息
+        result = self.client.publish(topic, payload, qos=qos)
+        if not should_log:
+            return result
+        if self._publish_accepted(result):
+            detail = self._format_publish_payload_for_log(topic, payload)
+            print(f"MQTTPublisher: 发布 [{topic}] qos={qos} payload={detail}")
+        else:
+            rc = getattr(result, "rc", None)
+            print(f"MQTTPublisher: 发布 [{topic}] 失败 rc={rc}")
+        return result
+
     @contextmanager
     def _periodic_publish_log_scope(self):
-        previous = bool(getattr(self._publish_log_context, "periodic", False))
+        """只屏蔽当前线程的周期输出，退出时恢复外层设置。"""
+        previous = self._is_periodic_publish()
         self._publish_log_context.periodic = True
         try:
             yield
         finally:
             self._publish_log_context.periodic = previous
 
+    def _is_periodic_publish(self) -> bool:
+        return bool(getattr(self._publish_log_context, "periodic", False))
+
     def _should_log_publish(self, topic: str) -> bool:
-        is_periodic_scope = bool(
-            getattr(self._publish_log_context, "periodic", False)
-        )
-        if is_periodic_scope and topic in self.PERIODIC_LOG_TOPICS:
-            return False
-        return True
+        return not (self._is_periodic_publish() and topic in self.PERIODIC_LOG_TOPICS)
+
+    @classmethod
+    def _format_publish_payload_for_log(cls, topic: str, payload: bytes) -> str:
+        return format_payload(topic, payload, present_only=topic in cls.PRESENT_ONLY_LOG_TOPICS)
 
     @staticmethod
     def _normalize_team_name(team) -> str:
         normalized = str(team or "red").strip().lower()
         return "blue" if normalized == "blue" else "red"
-
-    # 发送mqtt消息日志 用于测试
-    @staticmethod
-    def _truncate_log_text(text: str, limit: int = 600) -> str:
-        if len(text) <= limit:
-            return text
-        return text[: limit - 3] + "..."
-
-    @classmethod
-    def _message_field_to_log_value(cls, value):
-        if isinstance(value, Message):
-            return cls._message_to_log_dict(value)
-        if isinstance(value, (bytes, bytearray)):
-            raw = bytes(value)
-            hex_value = raw.hex(" ")
-            if len(raw) > 32:
-                return f"{hex_value[:95]}... ({len(raw)} bytes)"
-            return hex_value
-        if isinstance(value, list):
-            return [cls._message_field_to_log_value(item) for item in value]
-        return value
-
-    @classmethod
-    def _message_to_log_dict(cls, message: Message) -> dict:
-        if isinstance(message, (base_pb.RobotPerformanceSelectionSync, base_pb.SentryStatusSync,
-                                base_pb.TechCoreMotionStateSync)):
-            return cls._sample_fields(message)
-        log_dict = {}
-        for field in message.DESCRIPTOR.fields:
-            value = getattr(message, field.name)
-            is_repeated = getattr(field, "label", None) == getattr(field, "LABEL_REPEATED", None)
-            if not is_repeated:
-                is_repeated = getattr(field, "is_repeated", False)
-
-            if is_repeated:
-                log_dict[field.name] = [
-                    cls._message_field_to_log_value(item) for item in value
-                ]
-            else:
-                log_dict[field.name] = cls._message_field_to_log_value(value)
-        return log_dict
-
-    @staticmethod
-    def _sample_fields(message):
-        # Read back the exact optional fields, including binary32 rounding.
-        return {field.name: list(value) if field.is_repeated or isinstance(value, bytes) else value
-                for field, value in message.ListFields()}
-
-    @classmethod
-    def _format_publish_payload_for_log(cls, topic: str, payload: bytes) -> str:
-        if not isinstance(payload, (bytes, bytearray)):
-            return cls._truncate_log_text(repr(payload))
-
-        if pb is None:
-            return f"<{len(payload)} bytes>"
-
-        message_cls = getattr(base_pb, topic, None) or getattr(pb, topic, None)
-        if message_cls is None:
-            return f"<{len(payload)} bytes>"
-
-        try:
-            message = message_cls()
-            message.ParseFromString(bytes(payload))
-            payload_dict = (cls._sample_fields(message) if topic in ("RobotPosition", "RuneStatusSync", "SentryCtrlResult")
-                            else cls._message_to_log_dict(message))
-            if topic == "Event" and not message.HasField("param"):
-                payload_dict.pop("param", None)
-            return cls._truncate_log_text(
-                json.dumps(payload_dict, ensure_ascii=False, separators=(",", ":"))
-            )
-        except Exception as exc:
-            return f"<{len(payload)} bytes, decode_error={exc}>"
 
     def _publish_game_status(self, state: dict):
         """
@@ -985,7 +913,7 @@ class MQTTPublisher:
             self._static_identity_receipt = receipt
         publish_source = (
             "periodic-1hz"
-            if bool(getattr(self._publish_log_context, "periodic", False))
+            if self._is_periodic_publish()
             else "event"
         )
         if publish_source == "event":
@@ -1463,7 +1391,7 @@ class MQTTPublisher:
             if did_publish:
                 publish_source = (
                     "periodic-1hz"
-                    if bool(getattr(self._publish_log_context, "periodic", False))
+                    if self._is_periodic_publish()
                     else "event"
                 )
                 print(
