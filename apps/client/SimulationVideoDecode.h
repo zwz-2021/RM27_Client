@@ -4,6 +4,8 @@
 #include "video/HevcStreamDecoder.h"
 #include "video/VideoReceiveHealth.h"
 #include "transport/OneSecondCountWindow.h"
+
+#include <QMutex>
 #include <QObject>
 #include <QJsonObject>
 #include <QPointer>
@@ -11,11 +13,14 @@
 #include <QTimer>
 #include <QVideoFrame>
 #include <QVideoSink>
+
 #include <chrono>
 #include <memory>
 #include <optional>
 
-namespace rm27::transport { class UdpVideoReceiver; }
+namespace rm27::transport {
+class UdpVideoReceiver;
+}
 
 namespace rm27::client {
 
@@ -71,8 +76,10 @@ private:
                      quint16 port, Clock::time_point assembledAt);
     bool acceptsSource(const QString &address, quint16 port) const;
     bool frameExpired(const video::HevcStreamStatus &state, Clock::time_point now, bool newFrame) const;
+    video::VideoDeliveryState deliveryState(Clock::time_point now) const;
     FrameRates frameRates();
     void clearFrames();
+    // 解码线程移交像素所有权。界面只取最新帧，不能在持锁时调用控件。
     void queueFrame(video::DecodedVideoFrame frame);
     void presentLatest();
     void deliverCurrentFrame();
@@ -92,7 +99,8 @@ private:
     bool currentFrameDelivered_ = false;
     Clock::time_point lastSinkDelivery_{};
     transport::OneSecondCountWindow presentationRate_;
-    Clock::time_point lastInput_, lastOutput_;
+    Clock::time_point lastInput_;
+    Clock::time_point lastOutput_;
     QString displayStatus_ = QStringLiteral("已停止");
     bool stale_ = false;
     // 只保留最新的待显示画面，界面队列至多留一次唤醒。
