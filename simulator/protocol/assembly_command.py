@@ -1,23 +1,16 @@
-"""RM27 §2.2.21. Raw offline assembly requests, independent of game state."""
+"""通信 §2.2.21。装配请求保留原始数值，席位和操作条件由业务层核对。"""
 
+from .optional_scalars import encode_optional_scalars
 from .optional_uint32 import decode_optional_uint32
 from .rm27_base_pb2 import AssemblyCommand
 
 
 def encode_assembly_command(*, operation: int | None = None, difficulty: int | None = None) -> bytes:
-    """Keep explicit zero and all uint32 codes. Only None omits a field."""
-    request = AssemblyCommand()
-    for name, value in (("operation", operation), ("difficulty", difficulty)):
-        if value is None:
-            continue
-        if type(value) is not int or not 0 <= value < 1 << 32:
-            raise ValueError(f"AssemblyCommand.{name} 应为 uint32")
-        setattr(request, name, value)
-    return request.SerializeToString()
+    return encode_optional_scalars(AssemblyCommand, operation=operation, difficulty=difficulty)
 
 
 def decode_assembly_command(topic: str, payload: bytes) -> dict[str, int]:
-    """Check the topic first. The same field numbers are valid on other topics."""
+    """其他主题也会使用相同字段号，先核对装配请求主题。"""
     if not isinstance(topic, str) or topic != AssemblyCommand.DESCRIPTOR.name:
         raise ValueError("装配请求主题应为 AssemblyCommand")
     return decode_optional_uint32(payload, AssemblyCommand.DESCRIPTOR)

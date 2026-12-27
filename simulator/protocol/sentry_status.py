@@ -1,15 +1,9 @@
-"""Offline RM27 §2.2.28 downlink, independent of the legacy sentry demo."""
+"""通信 §2.2.28。哨兵状态与旧版演示数据分开。"""
 
+from .optional_scalars import decode_optional_scalars
 from .rm27_base_pb2 import SentryStatusSync
-from .wire_fields import known_fields
 
 
 def decode_sentry_status(payload: bytes) -> SentryStatusSync:
-    """Keep present fields only. Validate even occurrences replaced later."""
-    status = SentryStatusSync()
-    for field, value in known_fields(payload, status.DESCRIPTOR):
-        # The wire reader has already checked each bool before conversion.
-        if field.type == field.TYPE_UINT32 and (type(value) is not int or value >= 1 << 32):
-            raise ValueError(f"SentryStatusSync.{field.name} 应为 uint32")
-        setattr(status, field.name, value)
-    return status
+    """仅还原收到的字段，显式 false 与未上报的开关有区别。"""
+    return SentryStatusSync(**decode_optional_scalars(payload, SentryStatusSync.DESCRIPTOR))
