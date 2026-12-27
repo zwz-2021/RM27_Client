@@ -242,6 +242,8 @@ void checkCapture()
         require(topics.contains("Buff"), "missing heavy exchange buff topic");
         topics.remove("Buff");
         require(topics.contains("RobotPosition"), "missing heavy position");
+        require(topics.contains("CustomByteBlock"), "missing operator downlink");
+        topics.remove("CustomByteBlock");
         require(topics.contains("PenaltyInfo"), "missing operator penalty notification");
         topics.remove("PenaltyInfo");
         topics.remove("RobotPosition");
@@ -294,6 +296,8 @@ void checkCapture()
         };
         auto topics = child(child(commander, "mqtt"), "topics");
         require(topics.contains("RobotPosition"), "missing commander sentry position");
+        require(topics.contains("CustomByteBlock"), "missing operator downlink");
+        topics.remove("CustomByteBlock");
         require(topics.contains("PenaltyInfo"), "missing operator penalty notification");
         topics.remove("PenaltyInfo");
         topics.remove("RobotPosition");

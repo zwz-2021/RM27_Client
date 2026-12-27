@@ -107,6 +107,19 @@ ScrollView {
     }
 
     Label {
+      objectName: "operatorByteSummary"
+      Accessible.id: objectName
+      Accessible.name: text
+      Layout.fillWidth: true
+      Layout.minimumWidth: 0
+      visible: root.viewModel.heavySeat || root.viewModel.commanderSeat
+      text: "自定义下行 · " + root.viewModel.customByteSummary
+      textFormat: Text.PlainText
+      wrapMode: Text.Wrap
+      color: "#334155"
+    }
+
+    Label {
       objectName: "operatorPenaltyNotice"
       Accessible.id: objectName
       Accessible.name: text

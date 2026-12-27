@@ -307,6 +307,11 @@ struct PenaltyInfo {
     std::optional<std::uint32_t> total_penalty_num;
 };
 
+struct CustomByteBlock {
+    static constexpr int maxDataBytes = 300;
+    std::optional<std::string> data;
+};
+
 // §2.2.28. Keep an unknown ID distinct from an omitted one.
 enum class SentryPosture : std::uint32_t { Attack = 1, Defense = 2, Movement = 3 };
 
@@ -339,7 +344,7 @@ using BasicMessage = std::variant<GameData, GlobalUnitData, LogisticsData,
                                   RobotStaticData, RobotDynamicData, RobotModuleData,
                                   RobotInjuryData, RobotRespawnData, GlobalSpecialMechanismData, EventData,
                                   RuneStatusSync, RobotPerformanceSelectionSync,
-                                  RobotPosition, Buff, PenaltyInfo, SentryStatusSync, SentryCtrlResult, DartSelectTargetStatusSync,
+                                  RobotPosition, Buff, PenaltyInfo, CustomByteBlock, SentryStatusSync, SentryCtrlResult, DartSelectTargetStatusSync,
                                   TechCoreMotionStateSync>;
 
 // Relative slots; blue IDs = red IDs + 100. Health includes both teams.

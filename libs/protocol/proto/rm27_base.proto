@@ -212,6 +212,11 @@ message PenaltyInfo {
   optional uint32 total_penalty_num = 3;
 }
 
+// §2.2.20. Opaque downlink. Limit the field itself to 2.4 kbit.
+message CustomByteBlock {
+  optional bytes data = 1;
+}
+
 // 2.2.27, PDF 72-73. Periodic server report, separate from Event 3 and 4.
 message RuneStatusSync {
   optional uint32 rune_status = 1;  // 1 inactive, 2 activating, 3 activated.

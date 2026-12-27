@@ -99,6 +99,7 @@ struct BasicState {
     BasicSample<RuneReading> rune;
     BasicSample<EventData> event;
     BasicSample<PenaltyInfo> penaltyInfo;
+    BasicSample<CustomByteBlock> customByteBlock;
     std::optional<Elimination> lastElimination;
     std::optional<AssemblyResult> lastAssemblyResult;
     bool receivedHeavyBufferEntry = false;
@@ -127,6 +128,7 @@ struct BasicState {
         changed |= sentryStatus.clear();
         changed |= sentryResults.clear();
         changed |= dartStatus.clear();
+        changed |= customByteBlock.clear();
         return changed;
     }
 

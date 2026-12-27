@@ -1102,9 +1102,19 @@ QString ClientViewModel::groundHeatText() const
     return {};
 }
 
+QString ClientViewModel::customByteSummary() const
+{
+    const auto &slot = session_.basicState().customByteBlock;
+    if (!slot.value || slot.stale) return status(slot);
+    const auto &data = slot.value->data;
+    if (!data) return QStringLiteral("未提供数据字段");
+    if (data->empty()) return QStringLiteral("0 字节（空）");
+    return QStringLiteral("%1 字节").arg(data->size());
+}
+
 QString ClientViewModel::operatorPenaltyNotice() const
 {
-    if (preview() || !domain::receivesOperatorPenalty(session_.seat(), session_.robotId())
+    if (preview() || !domain::isOperatorSeat(session_.seat(), session_.robotId())
         || !session_.draftGeneration()) return {};
     const auto &penalty = session_.basicState().penaltyInfo.value;
     if (!penalty) return {};
@@ -1744,8 +1754,10 @@ QVariantList ClientViewModel::buildTopicRows(bool includeTiming) const
         entries.append(topicEntry(QStringLiteral("Buff"), state.lastBuff));
     if (session_.receivesTechCoreMotionState())
         entries.append(topicEntry(QStringLiteral("TechCoreMotionStateSync"), state.techCoreMotionState));
-    if (domain::receivesOperatorPenalty(session_.seat(), session_.robotId()))
+    if (domain::isOperatorSeat(session_.seat(), session_.robotId())) {
         entries.append(topicEntry(QStringLiteral("PenaltyInfo"), state.penaltyInfo));
+        entries.append(topicEntry(QStringLiteral("CustomByteBlock"), state.customByteBlock));
+    }
     if (session_.receivesOwnPosition())
         entries.append(topicEntry(QStringLiteral("RobotPosition"), state.robotPosition.sample));
     if (session_.receivesSentryPosition())
