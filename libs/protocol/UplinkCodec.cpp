@@ -1,6 +1,7 @@
 #include "BasicCodec.h"
 
 #include "PerformanceFields.h"
+#include "RequestEncoding.h"
 #include "WireValidation.h"
 #include "domain/SentryIntervention.h"
 #include "rm27_base.pb.h"
@@ -11,18 +12,6 @@
 
 namespace rm27::protocol {
 namespace {
-
-// 只负责命令与载荷转换。空载荷可能表示所有字段缺失，用 error 判断失败。
-template<class Request>
-EncodeResult serializeRequest(const Request &request, const TopicContract &contract)
-{
-    const auto topic = QString::fromLatin1(contract.name);
-    std::string bytes;
-    if (!request.SerializeToString(&bytes)) {
-        return {{}, {}, QStringLiteral("%1 Protobuf 编码失败。").arg(topic)};
-    }
-    return {topic, QByteArray::fromStdString(bytes), {}};
-}
 
 template<class Request>
 QString parseRequest(const QByteArray &payload, Request &request, int firstField, int lastField)
@@ -52,7 +41,7 @@ EncodeResult encodeCustomControl(const std::optional<QByteArray> &data)
         }
         request.set_data(data->constData(), static_cast<std::size_t>(data->size()));
     }
-    return serializeRequest(request, customControlContract);
+    return detail::serializeRequest(request, customControlContract);
 }
 
 CustomControlDecodeResult decodeCustomControl(const QByteArray &payload)
@@ -105,7 +94,7 @@ EncodeResult encodeMapClickCmd(const domain::MapClickCmd &command)
     if (command.map_y) {
         request.set_map_y(*command.map_y);
     }
-    return serializeRequest(request, mapClickCmdContract);
+    return detail::serializeRequest(request, mapClickCmdContract);
 }
 
 MapClickCmdDecodeResult decodeMapClickCmd(const QByteArray &payload)
@@ -151,7 +140,7 @@ EncodeResult encodeRuneActivateCommand()
     // §2.2.26 仅发送激活请求，结果由下行状态确认。
     constexpr std::uint32_t activate = 1;
     request.set_activate(activate);
-    return serializeRequest(request, runeActivateCommandContract);
+    return detail::serializeRequest(request, runeActivateCommandContract);
 }
 
 RuneActivateDecodeResult decodeRuneActivateCommand(const QByteArray &payload)
@@ -178,7 +167,7 @@ EncodeResult encodeAssemblyCommand(const domain::AssemblyCommand &command)
     if (command.difficulty) {
         request.set_difficulty(*command.difficulty);
     }
-    return serializeRequest(request, assemblyCommandContract);
+    return detail::serializeRequest(request, assemblyCommandContract);
 }
 
 AssemblyCommandDecodeResult decodeAssemblyCommand(const QString &topic, const QByteArray &payload)
@@ -206,7 +195,7 @@ AssemblyCommandDecodeResult decodeAssemblyCommand(const QString &topic, const QB
 EncodeResult encodePerformanceCommand(const domain::RobotPerformanceSelectionCommand &command)
 {
     const auto request = detail::performanceWire<wire::RobotPerformanceSelectionCommand>(command);
-    return serializeRequest(request, performanceCommandContract);
+    return detail::serializeRequest(request, performanceCommandContract);
 }
 
 PerformanceCommandDecodeResult decodePerformanceCommand(const QByteArray &payload)
@@ -233,7 +222,7 @@ EncodeResult encodeDartCommand(const domain::DartCommand &command)
     if (command.launch_confirm) {
         request.set_launch_confirm(*command.launch_confirm);
     }
-    return serializeRequest(request, dartCommandContract);
+    return detail::serializeRequest(request, dartCommandContract);
 }
 
 DartCommandDecodeResult decodeDartCommand(const QByteArray &payload)
@@ -265,7 +254,7 @@ EncodeResult encodeSentryCtrlCommand(std::int64_t commandId)
     }
     wire::SentryCtrlCommand request;
     request.set_command_id(static_cast<std::uint32_t>(commandId));
-    return serializeRequest(request, sentryCtrlCommandContract);
+    return detail::serializeRequest(request, sentryCtrlCommandContract);
 }
 
 SentryCtrlCommandDecodeResult decodeSentryCtrlCommand(const QByteArray &payload)

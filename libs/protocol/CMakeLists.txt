@@ -21,6 +21,7 @@ add_library(rm27_protocol STATIC
     SeatFields.cpp SeatFields.h
     PerformanceFields.h UplinkCodec.cpp
     BasicCodec.cpp BasicCodec.h
+    CommonCommandCodec.cpp CommonCommandCodec.h RequestEncoding.h
     "${base_generated}/rm27_base.pb.cc" "${base_generated}/rm27_base.pb.h")
 target_include_directories(rm27_protocol PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/.."
     PRIVATE "${base_generated}")
@@ -104,4 +105,10 @@ if(BUILD_TESTING)
     set_target_properties(RM27_DartCheck PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME protocol_dart COMMAND RM27_DartCheck)
+
+    add_executable(RM27_CommonCommandCheck tests/CommonCommandCheck.cpp)
+    target_link_libraries(RM27_CommonCommandCheck PRIVATE rm27_protocol)
+    set_target_properties(RM27_CommonCommandCheck PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_test(NAME protocol_common_command COMMAND RM27_CommonCommandCheck)
 endif()
