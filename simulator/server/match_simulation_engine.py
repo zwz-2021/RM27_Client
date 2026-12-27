@@ -71,7 +71,6 @@ class MatchSimulationEngine:
         self._recent_events = deque(maxlen=8)
         self._robot_indices = [state_manager.robot_ids.index(rid) for rid in self.DEMO_ROBOT_IDS]
         self._path_profiles = readings.make_paths(self.seed)
-        self._last_stage = 0
         self._operator_team = self._current_operator_team()
         self._sync_status_to_state()
 
@@ -117,7 +116,6 @@ class MatchSimulationEngine:
         self._recent_events.clear()
         if status == "running":
             self._path_profiles = readings.make_paths(self.seed)
-        self._last_stage = 0
         self._operator_team = self._current_operator_team()
         self._status = status
         self.state_manager.reset_match_simulation()
@@ -233,78 +231,87 @@ class MatchSimulationEngine:
         remaining_sec = max(0, math.ceil(self.OFFICIAL_BATTLE_DURATION_SEC - elapsed_sec))
         return DemoPhase(StateManager.BATTLE_STAGE, remaining_sec, int(elapsed_sec), "battle", progress)
 
-    def _apply_current_frame(self):
-        stage, countdown, stage_elapsed, phase, battle_progress = self._timeline_state()
-        robot_health, limits = self.state_manager.demo_robot_health(self._robot_indices)
-        structure_health = None
-        if self._features["hp"]:
-            robot_health = readings.robot_health(battle_progress, self._path_profiles, limits, self._operator_team)
-            structure_health = readings.structure_health(
-                battle_progress, self._operator_team, self.state_manager.OUTPOST_HP_MAX, self.state_manager.BASE_HP_MAX,
-            )
-        events = self._collect_due_events(battle_progress, stage)
+    def _frame_health(self, progress: float):
+        health, limits = self.state_manager.demo_robot_health(self._robot_indices)
+        if not self._features["hp"]:
+            return health, limits, None
+        health = readings.robot_health(progress, self._path_profiles, limits, self._operator_team)
+        structures = readings.structure_health(
+            progress, self._operator_team, self.state_manager.OUTPOST_HP_MAX, self.state_manager.BASE_HP_MAX,
+        )
+        return health, limits, structures
+
+    def _frame_positions(self, progress: float) -> list[dict]:
+        if not self._features["positions"]:
+            positions = self.state_manager.get_positions()
+            return [positions[index] for index in self._robot_indices]
+        elapsed_sec = progress * self.OFFICIAL_BATTLE_DURATION_SEC
+        return [readings.position(index, path, elapsed_sec) for index, path in enumerate(self._path_profiles)]
+
+    def _apply_current_frame(self) -> dict:
+        """先在状态锁内一次提交，再按同一局次发通知，最后交给网页完整帧。"""
+        phase = self._timeline_state()
+        health, limits, structures = self._frame_health(phase.battle_progress)
+        events = self._collect_due_events(phase.battle_progress, phase.stage)
         status = self.get_status()
+        positions = self._frame_positions(phase.battle_progress)
 
-        if self._features["positions"]:
-            elapsed_sec = battle_progress * self.OFFICIAL_BATTLE_DURATION_SEC
-            positions = [
-                readings.position(index, path, elapsed_sec)
-                for index, path in enumerate(self._path_profiles)
-            ]
-        else:
-            current_positions = self.state_manager.get_positions()
-            positions = [current_positions[index] for index in self._robot_indices]
-
-        frame_round, notifications, pending_stop = self.state_manager.apply_match_simulation_frame(
+        # 禁用的读数仍供网页显示，不得用刚读到的旧值覆盖手工操作。
+        receipt = self.state_manager.apply_match_simulation_frame(
             robot_indices=self._robot_indices,
             positions=positions if self._features["positions"] else None,
-            robot_health=robot_health if self._features["hp"] else None,
-            current_stage=stage,
-            stage_countdown_sec=countdown,
-            stage_elapsed_sec=stage_elapsed,
+            robot_health=health if self._features["hp"] else None,
+            current_stage=phase.stage,
+            stage_countdown_sec=phase.countdown_sec,
+            stage_elapsed_sec=phase.elapsed_sec,
             events=events,
             events_enabled=self._features["events"],
-            structure_health=structure_health,
+            structure_health=structures,
             simulation_status=status,
         )
+        self._send_notifications(*receipt)
+        return {
+            **status,
+            "robots": readings.robot_rows(self._robot_indices, positions, health, limits),
+            "recent_events": list(self._recent_events),
+            "sequence_time": round(self._elapsed_sec, 3),
+        }
 
+    def _record_outpost(self, team, key, event_id, param, label) -> None:
+        # 摧毁通知使用编号与演示秒数去重，停转只有一个固定时间点。
+        display_id = f"outpost-{param}-{self._elapsed_sec}" if event_id == 2 else key
+        self._recent_events.append({
+            "key": key, "id": display_id, "event_id": event_id, "param": param,
+            "team": team, "target_team": team, "label": label, "elapsed_sec": round(self._elapsed_sec, 3),
+        })
+
+    def _submit_outpost_stop(self, team, ticket) -> None:
+        label = f"{team_label(team)}前哨站停转"
+        if self.mqtt_publisher is not None:
+            try:
+                self.mqtt_publisher.publish_demo_outpost_stop(team, ticket)
+            except ValueError as error:
+                label += f"（事件 12 未发送：{error}）"
+                self.state_manager.log("MatchSimulation", label, "error")
+        self._record_outpost(team, "outpost_stopped", 12, "", label)
+
+    def _send_notifications(self, frame_round, notifications, pending_stop) -> None:
         if pending_stop:
-            team, ticket = pending_stop
-            label = f"{team_label(team)}前哨站停转"
-            if self.mqtt_publisher is not None:
-                try:
-                    self.mqtt_publisher.publish_demo_outpost_stop(team, ticket)
-                except ValueError as exc:
-                    label += f"（事件 12 未发送：{exc}）"
-                    self.state_manager.log("MatchSimulation", label, "error")
-            self._recent_events.append({
-                "key": "outpost_stopped", "id": "outpost_stopped", "event_id": 12, "param": "",
-                "team": team, "target_team": team, "label": label, "elapsed_sec": round(self._elapsed_sec, 3),
-            })
-
+            self._submit_outpost_stop(*pending_stop)
+        publisher = self.mqtt_publisher
         for event_id, param in notifications:
             if event_id == 2:
-                team = "red" if param == "11" else "blue"
-                self._recent_events.append({
-                    "key": "outpost_destroyed", "id": f"outpost-{param}-{self._elapsed_sec}",
-                    "label": f"{team_label(team)}前哨站被摧毁", "event_id": 2, "param": param,
-                    "team": team, "target_team": team, "elapsed_sec": round(self._elapsed_sec, 3),
-                })
-            if self.mqtt_publisher is not None:
-                try:
-                    if event_id == 11:
-                        self.mqtt_publisher.apply_base_change(self._operator_team, expected_round=frame_round)
-                    else:
-                        self.mqtt_publisher.publish_event(event_id, param, expected_round=frame_round)
-                except ValueError as exc:
-                    self.state_manager.log("MatchSimulation", f"事件 {event_id} 未发送：{exc}", "error")
-
-        frame = dict(status)
-        frame["robots"] = readings.robot_rows(self._robot_indices, positions, robot_health, limits)
-        frame["recent_events"] = list(self._recent_events)
-        frame["sequence_time"] = round(self._elapsed_sec, 3)
-        self._last_stage = stage
-        return frame
+                team = "red" if param == StateManager.OUTPOST_IDS["red"] else "blue"
+                self._record_outpost(team, "outpost_destroyed", 2, param, f"{team_label(team)}前哨站被摧毁")
+            if publisher is None:
+                continue
+            try:
+                if event_id == 11:
+                    publisher.apply_base_change(self._operator_team, expected_round=frame_round)
+                else:
+                    publisher.publish_event(event_id, param, expected_round=frame_round)
+            except ValueError as error:
+                self.state_manager.log("MatchSimulation", f"事件 {event_id} 未发送：{error}", "error")
 
     def _collect_due_events(self, battle_progress: float, stage: int) -> list[dict]:
         # 一帧可能直接跨入结算，仍处理所有刚越过的时间点。
