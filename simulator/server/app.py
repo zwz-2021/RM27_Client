@@ -15,28 +15,17 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from .console_status import ConsoleStatus
-from .dart_commands import apply_dart_command
-from .downlink_commands import apply_downlink_command
-from .mqtt_publisher import MQTTPublisher
-from .common_command import parse_common_command_data
-from .respawn_tool import apply_respawn_tool
-from .map_commands import MapCommands
-from .match_commands import apply_match_command
+from .industrial_camera_streamer import IndustrialCameraStreamer
 from .match_simulation_engine import MatchSimulationEngine
-from .referee_commands import register_referee_commands
-from .robot_commands import apply_robot_command
-from .roster import legacy_panel_team, team_for_robot
-from .rune_commands import apply_rune_command
-from .seat_commands import apply_seat_command
+from .mqtt_publisher import MQTTPublisher
+from .referee_commands import register_console_commands
 from .simulation_control import SimulationControl
 from .simulator_services import SimulatorServices
 from .state_manager import StateManager
-from .structure_commands import apply_structure_command
 from .udp_receiver import UDPReceiver
 from .udp_sender import UDPSender
-from .video_commands import apply_video_command, register_video_upload
+from .video_commands import register_video_upload
 from .video_streamer import VideoStreamer
-from .industrial_camera_streamer import IndustrialCameraStreamer
 
 
 def _prepare_services(resources: SimulatorServices, args) -> None:
@@ -76,10 +65,6 @@ def create_app(args):
         finally:
             await resources.stop(sio, tasks)
 
-    def _current_operator_team() -> str:
-        current_robot_id = getattr(state_manager, "current_robot_id", args.current_robot_id)
-        return team_for_robot(int(current_robot_id or 1))
-
     sio = socketio.AsyncServer(async_mode="asgi", cors_allowed_origins="*")
     app = FastAPI(title="RM27 basic data simulator (legacy tools retained)", lifespan=lifespan)
     app.state.simulator = resources
@@ -93,115 +78,14 @@ def create_app(args):
         allow_headers=["*"],
     )
 
-    # 将 SocketIO 应用挂载到 FastAPI
-    socket_app = socketio.ASGIApp(sio, app)
-
     register_video_upload(app, resources, sio, console)
-    map_commands = MapCommands(resources, sio)
     simulation = SimulationControl(resources, sio, console)
     sio.on("simulation_control", handler=simulation.handle)
+    register_console_commands(sio, resources, console, simulation, args)
 
-    async def _apply_referee_command(sid, cmd, data) -> dict:
-        if apply_match_command(state_manager, cmd, data):
-            return {}
-        for handler in (
-            apply_structure_command, apply_robot_command, apply_seat_command,
-            apply_video_command, apply_rune_command, apply_dart_command,
-        ):
-            result = handler(resources, cmd, data)
-            if result is not None:
-                return result
-        result = await map_commands.apply(cmd, data)
-        if result is not None:
-            return result
-        result = apply_downlink_command(resources, cmd, data, default_robot_id=args.current_robot_id)
-        if result is not None:
-            return result
-        details = {}
-        if cmd == "set_deploy_mode_status":
-            try:
-                status = 1 if int(data.get("status", 0)) == 1 else 0
-                team = legacy_panel_team(data.get("team", _current_operator_team()))
-                state_manager.set_deploy_mode_status(status, team)
-                state_manager.log_deploy_mode_publish(status, team=team)
-                if resources.mqtt_publisher:
-                    try:
-                        resources.mqtt_publisher.publish_deploy_mode_status_sync(status, team=team)
-                    except Exception as exc:
-                        state_manager.log("Referee", f"Publish DeployModeStatusSync via MQTT failed: {exc}", "error")
-            except Exception as exc:
-                state_manager.log(
-                    "Referee",
-                    f"Publish DeployModeStatusSync failed: {exc}",
-                    "error",
-                )
-        elif cmd == "set_current_robot":
-            await simulation.select_robot(sid, data.get("robot_id"), args)
-        elif cmd == "kick_all":
-            state_manager.kick_all()
-        elif cmd == "reset_all":
-            state_manager.reset_all()
-        elif cmd == "trigger_air_support_countered":
-            team = str(data.get("team", "red")).strip().lower()
-            state_manager.counter_air_support(team)
-
-        elif cmd == "trigger_hero_snipe":
-            raise ValueError("旧版狙击事件已停用，RM27 事件 5、6 表示前哨阵地控制变化")
-        elif cmd == "set_air_support_status_sync":
-            team = str(data.get("team", "red")).strip().lower()
-            state_manager.set_air_support_status_sync(
-                team=team,
-                airsupport_status=data.get("airsupport_status"),
-                left_time=data.get("left_time"),
-                cost_coins=data.get("cost_coins"),
-                is_being_targeted=data.get("is_being_targeted"),
-                shooter_status=data.get("shooter_status"),
-            )
-        elif cmd == "start_air_support":
-            team = str(data.get("team", "red")).strip().lower()
-            state_manager.start_air_support(
-                team,
-                data.get("mode", "free"),
-                data.get("duration_sec"),
-            )
-        elif cmd == "set_air_support_duration":
-            team = str(data.get("team", "red")).strip().lower()
-            state_manager.set_air_support_duration(team, data.get("duration_sec", 30))
-        elif cmd == "reset_air_support_cost":
-            team = str(data.get("team", "red")).strip().lower()
-            state_manager.reset_air_support_cost(team)
-        elif cmd == "stop_air_support":
-            state_manager.stop_air_support(data.get("team"))
-        else:
-            raise ValueError("控制台指令缺失或无法识别，请刷新后重试")
-
-        return details
-
-    register_referee_commands(sio, state_manager, console, _apply_referee_command)
-
-    @sio.event
-    async def common_command(sid, data):
-        """只向发起的网页返回工具结果，复活处理完再广播状态。"""
-        try:
-            command = parse_common_command_data(data)
-        except ValueError:
-            await sio.emit("common_command_response", {"success": False, "error": "invalid_payload"}, to=sid)
-            return
-
-        try:
-            applied = apply_respawn_tool(state_manager, command, console=True)
-        except Exception as exc:
-            state_manager.log("SocketIO", f"common_command 执行失败。{exc}")
-            applied = False
-        if applied is None:
-            await sio.emit("common_command_response", {"success": False, "error": "not_implemented"}, to=sid)
-            return
-        await sio.emit("common_command_response", {"success": applied}, to=sid)
-        await sio.emit("update", console.snapshot())
-
-    # 静态根目录最后挂载，避免遮挡上传和服务管理路由。
     # 根路径最后挂载，避免遮住上传和健康检查接口。
     static_dir = Path(__file__).with_name("static")
     app.mount("/", StaticFiles(directory=static_dir, html=True), name="static")
+    socket_app = socketio.ASGIApp(sio, app)
     socket_app.fastapi_app = app
     return socket_app
