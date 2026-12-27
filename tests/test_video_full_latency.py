@@ -30,7 +30,8 @@ def fixture():
     mapping = [dict(inputIndex=i, outputIndex=j, size=42, encodedSha256=sent[i-1]["sha256"],
                     pixelSha256=pictures[j-1]["sha256"])
                for i, j in enumerate([*range(1, 31), 33, 32, 31, 34], 1)]
-    timing = dict(intervals=30, elapsedNs=310, maxGapMs=0.000020, over100ms=0)
+    timing = dict(intervals=30, elapsedNs=310, maxGapMs=0.000020, over100ms=0, lastNs=340,
+                  longest=dict(interval=1, fromOutput=1, toOutput=3, fromNs=30, toNs=50))
     queue = dict(accepted=34, decoded=34, delivered=33, undelivered=1)
     rows = [record("bound", {}), record("input_samples", inputs[:32]),
             *(record("decode_frame", f) for f in pictures[:32]),

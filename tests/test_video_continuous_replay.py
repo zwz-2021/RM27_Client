@@ -128,9 +128,9 @@ class ContinuousTest(unittest.TestCase):
                                      calls=[SimpleNamespace(operation="start"), SimpleNamespace(operation="read")])
         self.sent = [dict(index=i + 1, frameId=(61441 + i) % 65536, bytes=2, sha256=sha256(b"ab").hexdigest())
                      for i in range(4096)]
-        inputs = [dict(row, assembledNs=row["index"] * 10) for row in self.sent]
+        inputs = [dict(row, assembledNs=row["index"] * 16_000_000) for row in self.sent]
         pictures = [dict(index=i, width=1920, height=1080, sha256=f"{i:064x}",
-                         presentedNs=i * 10 + 100 if i != 3900 else None) for i in range(1, 4097)]
+                         presentedNs=i * 16_000_000 + 100 if i != 3900 else None) for i in range(1, 4097)]
         self.view = dict(
             udpLastFrameLabel="最近完整帧 · 帧号 1305 · 长度 2 字节 · 来源 127.0.0.1:55555",
             udpHeaderLabel="最近有效包 · 来源 127.0.0.1:55555 · 整包 10 字节 · 帧号 1305 · 分片号 0 · 整帧 2 字节",
@@ -138,7 +138,9 @@ class ContinuousTest(unittest.TestCase):
                              " · 重复分片 0 · 迟到分片 0\n在途 0 帧 · 缓存 0 字节（0 片）",
             videoDecodeLabel="本机模拟解码 · 等待输入 · 已解码 5401 帧 · 1920×1080 · 排队 0 帧 / 0 字节 · 输入丢弃 0 帧")
         self.queue = dict(accepted=5401, decoded=5401, delivered=5399, undelivered=2)
-        self.timing = dict(intervals=5394, elapsedNs=89_900_000_000, over100ms=0, maxGapMs=20)
+        self.timing = dict(intervals=5394, elapsedNs=89_900_000_000, over100ms=0, maxGapMs=40,
+                           lastNs=89_916_000_100, longest=dict(interval=5010, fromOutput=5011, toOutput=5013,
+                                                             fromNs=82_500_000_000, toNs=82_540_000_000))
         self.report = dict(sourceFrames=3762, decodeQueue=self.queue, window=self.view, displayWhileReceiving=self.timing,
                            readerWaits={"waits": 1})
         self.samples = [dict(video=dict(frame_id=x)) for x in (61441, 1306)]

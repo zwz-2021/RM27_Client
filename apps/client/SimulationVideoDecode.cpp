@@ -386,7 +386,7 @@ QJsonObject SimulationVideoDecode::QueueTrace::summary(const video::HevcStreamSt
             {"decoded", qint64(last.decodedFrames)}, {"delivered", delivered}, {"undelivered", undelivered}};
 }
 
-void SimulationVideoDecode::DisplayTiming::record(Clock::time_point now)
+void SimulationVideoDecode::DisplayTiming::record(Clock::time_point now, int output)
 {
     if (previous) {
         const auto gap = now - *previous;
@@ -394,9 +394,17 @@ void SimulationVideoDecode::DisplayTiming::record(Clock::time_point now)
         elapsed += gap;
         if (gap > std::chrono::milliseconds(100))
             ++over100ms;
-        maxGap = qMax(maxGap, gap);
+        // A tie retains the first interval, even for two equal timestamps.
+        if (intervals == 1 || gap > maxGap) {
+            maxGap = gap;
+            longestInterval = intervals;
+            fromOutput = previousOutput;
+            toOutput = output;
+            gapEnd = now;
+        }
     }
     previous = now;
+    previousOutput = output;
 }
 
 void SimulationVideoDecode::deliverCurrentFrame()
@@ -414,7 +422,7 @@ void SimulationVideoDecode::deliverCurrentFrame()
         presentationRate_.record(std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count());
         if (traceVideo_) {
             ++queueTrace_.delivered;
-            displayTiming_.record(now);
+            displayTiming_.record(now, currentIndex_);
             if (auto *sample = sampleFor(currentIndex_))
                 sample->presentedNs = traceTimeNs(now);
         }
@@ -523,15 +531,28 @@ void SimulationVideoDecode::stop()
         if (traceVideo_) {
             hashWorker_.waitForDone();
             writeSamples(last);
-            traceOrigin_ = {};
             emit logRecord(QStringLiteral("info"), QStringLiteral("video.decode_queue"),
                            QString::fromUtf8(QJsonDocument(queueTrace_.summary(last)).toJson(QJsonDocument::Compact)));
             queueTrace_ = {};
             const auto &timing = timingAtLastInput_;
             const qint64 elapsedNs = std::chrono::duration_cast<std::chrono::nanoseconds>(timing.elapsed).count();
-            const QJsonObject data{{"intervals", timing.intervals}, {"elapsedNs", elapsedNs},
+            QJsonObject data{{"intervals", timing.intervals}, {"elapsedNs", elapsedNs},
                 {"over100ms", timing.over100ms},
                 {"maxGapMs", std::chrono::duration<double, std::milli>(timing.maxGap).count()}};
+            if (samples_.size() == ReplayLimit) {
+                // Freeze both endpoints at the same last accepted input as the
+                // existing counters. Drain deliveries still count in the queue.
+                data["lastNs"] = timing.previous ? QJsonValue(traceTimeNs(*timing.previous)) : QJsonValue::Null;
+                QJsonValue longest = QJsonValue::Null;
+                if (timing.intervals) {
+                    longest = QJsonObject{{"interval", timing.longestInterval},
+                        {"fromOutput", timing.fromOutput}, {"toOutput", timing.toOutput},
+                        {"fromNs", traceTimeNs(timing.gapEnd - timing.maxGap)},
+                        {"toNs", traceTimeNs(timing.gapEnd)}};
+                }
+                data["longest"] = longest;
+            }
+            traceOrigin_ = {};
             emit logRecord(QStringLiteral("info"), QStringLiteral("video.display_timing"),
                            QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact)));
             displayTiming_ = {};

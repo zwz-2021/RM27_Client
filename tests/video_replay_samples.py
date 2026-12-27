@@ -4,6 +4,7 @@ import re
 
 from check_mqtt_receive import require
 from video_delivery_samples import check_deliveries
+from video_delivery_window import TIMING, check_timing
 from video_input_samples import check_inputs
 
 BATCH = 32
@@ -76,9 +77,9 @@ def read_replay(rows, sent, *, allow_legacy=False):
     # Historical logs may be used to reconstruct decoder inputs only. Live
     # replay verification always requires the new evidence, even for zero misses.
     omissions = [] if allow_legacy and MISSES not in events else [MISSES]
-    expected = prefix + [key for key, _, _ in tail] + omissions + [SUMMARY, "video.decode_queue"]
+    expected = prefix + [key for key, _, _ in tail] + omissions + [SUMMARY, "video.decode_queue", TIMING]
     begin = events.index("video.input_samples")
-    require(events[begin:begin + len(expected)] == expected
+    require(events[begin:begin + len(expected)] == expected and events.count(TIMING) == 1
             and sum(key.startswith("video.replay_") for key in events) == len(tail) + len(omissions) + 1,
             "Missing, extra or misplaced replay records")
     first = begin + len(prefix)
@@ -118,4 +119,7 @@ def read_replay(rows, sent, *, allow_legacy=False):
             and nf - delivered <= queue["undelivered"], "Replay samples disagree with totals")
     if omissions:
         summary["undelivered"] = read_undelivered(rows[first + len(tail)], pictures, queue)
+    last_input = inputs[-1]["assembledNs"] if inputs and ni == accepted else None
+    check_timing(rows[begin + len(expected) - 1], pictures, queue, summary.get("undelivered"),
+                 last_input, allow_legacy=allow_legacy)
     return inputs, pictures, summary

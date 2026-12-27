@@ -79,6 +79,7 @@ async def send_bursts(window, target, name, units):
     check(snapshot["decode"]["decoded_frames_total"] == str(count), "Snapshot is from another reception")
     raw = (folder / "link-snapshot.json").read_bytes()
     check(not any(key in raw for key in (b"sha256", b"presentedNs", b"assembledNs", b"replay_",
+                                         b"longest", b"lastNs", b"fromOutput", b"toOutput",
                                          b"omittedInputs", b"omittedPictures", b"omittedTail", b"omittedPrefix",
                                          b"pendingReplaced", b"assembly_peaks", b"frameFragments")), "Trace data leaked into the snapshot")
     await stop_and_check(window, target[1])
@@ -96,9 +97,11 @@ def verify_session(rows, sent, expected, mode):
     peaks = check_serial_peaks(rows, max(row["bytes"] for row in sent), 1)
     queue, = [json.loads(row["detail"]) for row in rows if row["event"] == "video.decode_queue"]
     check_complete_decode(queue, len(sent), max(item["bytes"] for item in sent))
+    timing, = [json.loads(row["detail"]) for row in rows if row["event"] == "video.display_timing"]
     if mode == "replay":
         inputs, pictures, counts = read_replay(rows, sent)
     else:
+        check(set(timing) == {"intervals", "elapsedNs", "over100ms", "maxGapMs"}, "Extended prefix timing")
         check_inputs(rows, [sent[:BATCH]])
         pictures, = check_deliveries(rows)
         inputs, = [json.loads(row["detail"]) for row in rows if row["event"] == "video.input_samples"]
@@ -113,7 +116,7 @@ def verify_session(rows, sent, expected, mode):
     tail = [item["presentedNs"] for item in pictures[BATCH:]]
     if mode == "replay" and len(sent) > LIMIT:
         check(None in tail and any(t is not None for t in tail), "Expected both delivered and replaced tail pictures")
-    return dict(sent=len(sent), sampled=size, trace=counts, queue=queue, assemblyPeaks=peaks,
+    return dict(sent=len(sent), sampled=size, trace=counts, queue=queue, timing=timing, assemblyPeaks=peaks,
                 tailDelivered=len(tail) - tail.count(None), tailUndelivered=tail.count(None))
 
 

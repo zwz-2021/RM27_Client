@@ -70,8 +70,13 @@ private:
     void writeSamples(const video::HevcStreamStatus &last);
     qint64 traceTimeNs(Clock::time_point at) const;
     struct DisplayTiming {
-        void record(Clock::time_point now);
+        void record(Clock::time_point now, int output);
         std::optional<Clock::time_point> previous;
+        int previousOutput = 0;
+        // Keep just one pair. Output ordinals can skip replaced pictures.
+        qint64 longestInterval = 0;
+        int fromOutput = 0, toOutput = 0;
+        Clock::time_point gapEnd;
         qint64 intervals = 0;
         qint64 over100ms = 0;
         Clock::duration elapsed{};

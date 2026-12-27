@@ -47,6 +47,78 @@ private slots:
             QVERIFY(qputenv("PATH", dir + QDir::listSeparator().toLatin1() + qgetenv("PATH")));
     }
 
+    void gapBeyondSamples()
+    {
+        UdpVideoReceiver receiver;
+        SimulationVideoDecode decode(receiver, SimulationVideoDecode::Trace::Replay);
+        QVideoSink sink;
+        decode.setVideoSink(&sink);
+        using Clock = std::chrono::steady_clock;
+        QList<Clock::time_point> deliveries;
+        QList<QJsonObject> timings, queues;
+        connect(&sink, &QVideoSink::videoFrameChanged, this, [&](const QVideoFrame &frame) {
+            if (frame.isValid())
+                deliveries.append(Clock::now());
+        });
+        connect(&decode, &SimulationVideoDecode::logRecord, this,
+                [&](const QString &, const QString &event, const QString &detail) {
+            if (event == QStringLiteral("video.display_timing"))
+                timings.append(QJsonDocument::fromJson(detail.toUtf8()).object());
+            if (event == QStringLiteral("video.decode_queue"))
+                queues.append(QJsonDocument::fromJson(detail.toUtf8()).object());
+        });
+        const auto dispatch = [&] { QCoreApplication::sendPostedEvents(&decode, QEvent::MetaCall); };
+        QVERIFY(receiver.start(loopback, 0, true));
+        QVERIFY(drainWithoutDispatch(receiver, decode, 4097, 4097));
+        dispatch();
+        QCOMPARE(deliveries.size(), 1);
+        QVERIFY(drainWithoutDispatch(receiver, decode, 3, 4100));
+        dispatch();
+        QCOMPARE(deliveries.size(), 2);
+        // This submission freezes the receiving window. A still longer delay
+        // before the last output reaches the sink must not move the maximum.
+        QVERIFY(drainWithoutDispatch(receiver, decode, 2, 4102));
+        const auto gap = deliveries[1] - deliveries[0];
+        const auto wait = gap - (Clock::now() - deliveries[1]);
+        if (wait > Clock::duration::zero())
+            QTest::qSleep(int(std::chrono::duration_cast<std::chrono::milliseconds>(wait).count()) + 10);
+        dispatch();
+        QCOMPARE(deliveries.size(), 3);
+        QVERIFY(deliveries[2] - deliveries[1] > gap);
+        receiver.stop();
+        QCOMPARE(queues.size(), 1);
+        QCOMPARE(queues[0]["delivered"].toInt(), 3);
+        QCOMPARE(timings.size(), 1);
+        const auto timing = timings[0];
+        QCOMPARE(timing["intervals"].toInt(), 1);
+        QCOMPARE(timing["over100ms"].toInt(), 1);
+        const auto longest = timing["longest"].toObject();
+        QCOMPARE(longest["interval"].toInt(), 1);
+        QCOMPARE(longest["fromOutput"].toInt(), 4097);
+        QCOMPARE(longest["toOutput"].toInt(), 4100);
+        const auto start = longest["fromNs"].toInteger(-1);
+        const auto end = longest["toNs"].toInteger(-1);
+        QVERIFY(start > 0 && end > start);
+        QCOMPARE(end, timing["lastNs"].toInteger(-1));
+        QCOMPARE(end - start, timing["elapsedNs"].toInteger(-1));
+        QCOMPARE((end - start) / 1e6, timing["maxGapMs"].toDouble());
+
+        QVERIFY(receiver.start(loopback, 0, true));
+        QVERIFY(drainWithoutDispatch(receiver, decode, 1, 1));
+        dispatch();
+        QVERIFY(drainWithoutDispatch(receiver, decode, 1, 2));
+        receiver.stop();
+        QCOMPARE(timings.size(), 2);
+        QCOMPARE(timings[1]["intervals"].toInt(-1), 0);
+        QVERIFY(timings[1]["lastNs"].toInteger(-1) > 0);
+        QVERIFY(timings[1]["longest"].isNull());
+        QVERIFY(receiver.start(loopback, 0, true));
+        receiver.stop();
+        QCOMPARE(timings.size(), 3);
+        QVERIFY(timings[2]["lastNs"].isNull());
+        QVERIFY(timings[2]["longest"].isNull());
+    }
+
     void pendingAndCurrent()
     {
         UdpVideoReceiver receiver;
