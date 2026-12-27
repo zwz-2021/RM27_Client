@@ -9,6 +9,9 @@ import time
 from collections import deque
 from typing import NamedTuple
 
+from .roster import team_for_robot
+from .rune_scenario import ACTIVE
+from .simulation_events import EVENT_TIMELINE as DEMO_EVENTS, resolve_event, team_label
 from .state_manager import StateManager
 
 
@@ -43,19 +46,7 @@ class MatchSimulationEngine:
         "events": True,
     }
 
-    # progress 表示比赛阶段内的相对进度（0.0 - 1.0），不包含开赛前短倒计时。
-    # 未迁移的旧版事件沿用演示的己方/对方视角。
-    # 阵营参数和文案按演示开始时的操作手视角解析。
-    EVENT_TIMELINE = (
-        ("rune_activated", 0.12, 4, "1", "己方激活小能量机关"),
-        ("air_support", 0.22, None, "", "对方空中支援入场"),
-        ("own_kill", 0.34, 1, "", "己方重装淘汰对方步兵"),
-        ("dart_hit", 0.48, 9, "", "己方飞镖命中对方前哨站"),
-        ("enemy_kill", 0.62, 1, "", "己方空中机器人阵亡"),
-        ("outpost_stopped", 0.68, 12, "", "对方前哨站停转"),
-        ("base_under_attack", 0.84, 11, "", "己方基地遭到攻击"),
-        ("armor_deployed", 0.92, 13, "", "对方基地护甲展开"),
-    )
+    EVENT_TIMELINE = DEMO_EVENTS
 
     def __init__(
         self,
@@ -272,7 +263,7 @@ class MatchSimulationEngine:
 
         if pending_stop:
             team, ticket = pending_stop
-            label = f"{self._team_label(team)}前哨站停转"
+            label = f"{team_label(team)}前哨站停转"
             if self.mqtt_publisher is not None:
                 try:
                     self.mqtt_publisher.publish_demo_outpost_stop(team, ticket)
@@ -289,7 +280,7 @@ class MatchSimulationEngine:
                 team = "red" if param == "11" else "blue"
                 self._recent_events.append({
                     "key": "outpost_destroyed", "id": f"outpost-{param}-{self._elapsed_sec}",
-                    "label": f"{self._team_label(team)}前哨站被摧毁", "event_id": 2, "param": param,
+                    "label": f"{team_label(team)}前哨站被摧毁", "event_id": 2, "param": param,
                     "team": team, "target_team": team, "elapsed_sec": round(self._elapsed_sec, 3),
                 })
             if self.mqtt_publisher is not None:
@@ -308,116 +299,36 @@ class MatchSimulationEngine:
         self._last_stage = stage
         return frame
 
-    def _collect_due_events(self, battle_progress, stage):
-        due_events = []
-        # 循环过慢时可能直接跨入结算阶段；所有跨过的时间线事件都要发送一次，
-        # 不能静默丢弃末尾事件。
-        if stage not in (4, 5):
-            return due_events
-
+    def _collect_due_events(self, battle_progress: float, stage: int) -> list[dict]:
+        # 一帧可能直接跨入结算，仍处理所有刚越过的时间点。
+        if stage not in (StateManager.BATTLE_STAGE, StateManager.SETTLEMENT_STAGE):
+            return []
+        due = []
         for key, threshold, event_id, param, label in self.EVENT_TIMELINE:
             if key in self._fired_events or battle_progress < threshold:
                 continue
+            # 关闭事件时也消耗时间点，重新开启后不重放。
             self._fired_events.add(key)
             if not self._features["events"]:
                 continue
-            if key == "rune_activated" and self.state_manager.get_rune_status(self._operator_team)["rune_status"] == 3:
-                continue
-            event = self._resolve_event(
-                key=key,
-                event_id=event_id,
-                param=param,
-                label=label,
-            )
-            event.update({
-                "key": key,
-                # id 供界面稳定去重，event_id 保留协议值。
-                "id": key,
-                "elapsed_sec": round(self._elapsed_sec, 3),
-            })
-            due_events.append(event)
+            if key == "rune_activated":
+                rune = self.state_manager.get_rune_status(self._operator_team)
+                if rune["rune_status"] == ACTIVE:
+                    continue
+            event = resolve_event(self._operator_team, key=key, event_id=event_id, param=param, label=label)
+            event.update(key=key, id=key, elapsed_sec=round(self._elapsed_sec, 3))
+            due.append(event)
+            # 前哨是否停转以状态提交结果为准，在处理回执时记录。
             if key != "outpost_stopped":
                 self._recent_events.append(dict(event))
-        return due_events
+        return due
 
-    def _current_operator_team(self):
+    def _current_operator_team(self) -> str:
         try:
             robot_id = int(getattr(self.state_manager, "current_robot_id", 1) or 1)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             robot_id = 1
-        return "blue" if robot_id >= 100 else "red"
-
-    @staticmethod
-    def _team_label(team):
-        return "蓝方" if team == "blue" else "红方"
-
-    def _resolve_event(self, *, key, event_id, param, label):
-        own_team = self._operator_team
-        enemy_team = "red" if own_team == "blue" else "blue"
-        own_ids = (
-            {"hero": 101, "infantry": 103, "aerial": 106}
-            if own_team == "blue"
-            else {"hero": 1, "infantry": 3, "aerial": 6}
-        )
-        enemy_ids = (
-            {"hero": 101, "infantry": 103, "aerial": 106}
-            if enemy_team == "blue"
-            else {"hero": 1, "infantry": 3, "aerial": 6}
-        )
-        resolved_param = str(param)
-        resolved_label = str(label)
-        associated_team = ""
-        target_team = ""
-
-        if key == "rune_activated":
-            associated_team = own_team
-            resolved_label = resolved_label.replace("己方", self._team_label(own_team))
-        elif key == "air_support":
-            associated_team = enemy_team
-            resolved_label = resolved_label.replace("对方", self._team_label(enemy_team))
-        elif key == "own_kill":
-            associated_team = own_team
-            target_team = enemy_team
-            resolved_param = "%d,%d" % (enemy_ids["infantry"], own_ids["hero"])
-            resolved_label = "%s重装淘汰%s步兵" % (
-                self._team_label(own_team),
-                self._team_label(enemy_team),
-            )
-        elif key == "dart_hit":
-            associated_team = own_team
-            target_team = enemy_team
-            resolved_param = "%d,1" % (2 if own_team == "blue" else 1)
-            resolved_label = "%s飞镖命中%s前哨站" % (
-                self._team_label(own_team),
-                self._team_label(enemy_team),
-            )
-        elif key == "enemy_kill":
-            associated_team = enemy_team
-            target_team = own_team
-            resolved_param = "%d,%d" % (own_ids["aerial"], enemy_ids["infantry"])
-            resolved_label = "%s空中系统被%s步兵淘汰" % (
-                self._team_label(own_team),
-                self._team_label(enemy_team),
-            )
-        elif key in ("outpost_stopped", "armor_deployed"):
-            associated_team = enemy_team
-            target_team = enemy_team
-            resolved_label = resolved_label.replace("对方", self._team_label(enemy_team))
-        elif key == "base_under_attack":
-            associated_team = own_team
-            target_team = own_team
-            resolved_label = resolved_label.replace("己方", self._team_label(own_team))
-
-        if not target_team:
-            target_team = associated_team
-
-        return {
-            "event_id": event_id,
-            "param": resolved_param,
-            "label": resolved_label,
-            "team": associated_team,
-            "target_team": target_team,
-        }
+        return team_for_robot(robot_id)
 
     def _make_path_profiles(self):
         rng = random.Random(self.seed)
