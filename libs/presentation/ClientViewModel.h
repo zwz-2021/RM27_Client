@@ -296,7 +296,13 @@ public:
     QVariantList moduleRows() const { return moduleRows_; }
     QVariantList visibleTopicRows() const { return visibleTopicRows_; }
     QVariantList topicStates() const;
-    QVariantList selfCheckRows() const { return selfCheckRows_; }
+    // UI 线程读取独立列表。id、label、state、reason、text 分别为行键、标签、状态码、依据和显示文字。
+    // 仅反映本机接收，变化由 selfCheckChanged 通知，不能作为席位或控制授权。
+    QVariantList selfCheckRows() const
+    {
+        return selfCheckRows_;
+    }
+
     QString selfCheckSummary() const;
     void setVideoReceiveHealth(const video::VideoReceiveHealth &health);
 
