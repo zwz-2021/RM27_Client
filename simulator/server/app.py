@@ -16,7 +16,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from .console_status import ConsoleStatus
-from .mqtt_publisher import TRIGGERED_EVENT_IDS, MQTTPublisher
+from .downlink_commands import apply_downlink_command
+from .mqtt_publisher import MQTTPublisher
 from .common_command import parse_common_command_data
 from .respawn_tool import apply_respawn_tool
 from .map_commands import MapCommands
@@ -159,81 +160,11 @@ def create_app(args):
         result = await map_commands.apply(cmd, data)
         if result is not None:
             return result
+        result = apply_downlink_command(resources, cmd, data, default_robot_id=args.current_robot_id)
+        if result is not None:
+            return result
         details = {}
-        if cmd == "send_custom_byte_block":
-            try:
-                encoding = str(data.get("encoding", "hex")).strip().lower()
-                if encoding == "utf8":
-                    payload_bytes = str(data.get("text_data", "")).encode("utf-8")
-                else:
-                    hex_data = str(data.get("hex_data", "")).replace(",", " ")
-                    hex_data = "".join(hex_data.split())
-                    payload_bytes = bytes.fromhex(hex_data) if hex_data else b""
-                state_manager.set_custom_byte_block(
-                    payload_bytes,
-                    encoding=encoding,
-                    hex_data=data.get("hex_data", ""),
-                    text_data=data.get("text_data", ""),
-                )
-                if resources.mqtt_publisher:
-                    resources.mqtt_publisher.publish_custom_byte_block(payload_bytes)
-            except Exception as exc:
-                state_manager.log("Referee", f"Publish CustomByteBlock failed: {exc}", "error")
-        elif cmd == "send_event":
-            event_id = int(str(data.get("event_id", "")))
-            param = data.get("param", "")
-            if event_id == 3:
-                raise ValueError("请在能量机关控制区填写大机关结果并完成激活")
-            if event_id == 11:
-                raise ValueError("事件 11 无参数，请通过基地血量操作触发")
-            if event_id == 12:
-                raise ValueError("事件 12 无参数，请在前哨站状态区设置指定阵营的停转")
-            if event_id == 13:
-                raise ValueError("事件 13 无参数，请在基地护甲状态区选择阵营并展开护甲")
-            if event_id in TRIGGERED_EVENT_IDS and type(data.get("expected_round")) is not int:
-                raise ValueError("请使用全局事件通知表单并提交当前局次")
-            if resources.mqtt_publisher is None:
-                raise ValueError("MQTT 未启动，无法发送事件")
-            resources.mqtt_publisher.publish_event(event_id, param if event_id in TRIGGERED_EVENT_IDS else str(param),
-                                         expected_round=data.get("expected_round"))
-            state_manager.set_last_event_command(event_id, param)
-            state_manager.log_event_publish(event_id, param)
-        elif cmd == "send_buff":
-            try:
-                robot_id = int(data.get("robot_id", args.current_robot_id))
-                if robot_id <= 0:
-                    robot_id = int(getattr(state_manager, "current_robot_id", args.current_robot_id) or args.current_robot_id)
-                buff_type = int(data.get("buff_type", 0))
-                buff_level = int(data.get("buff_level", 1))
-                buff_max_time = int(data.get("buff_max_time", 0))
-                buff_left_time = int(data.get("buff_left_time", 0))
-
-                state_manager.set_buff_status(
-                    robot_id,
-                    buff_type,
-                    buff_level,
-                    buff_max_time,
-                    buff_left_time,
-                )
-                state_manager.log_buff_publish(
-                    robot_id,
-                    buff_type,
-                    buff_level,
-                    buff_max_time,
-                    buff_left_time,
-                )
-                if resources.mqtt_publisher:
-                    if buff_left_time != 0:
-                        resources.mqtt_publisher.publish_buff(
-                            robot_id,
-                            buff_type,
-                            buff_level,
-                            buff_max_time,
-                            buff_left_time,
-                        )
-            except Exception as exc:
-                state_manager.log("Referee", f"Publish Buff failed: {exc}", "error")
-        elif cmd == "set_deploy_mode_status":
+        if cmd == "set_deploy_mode_status":
             try:
                 status = 1 if int(data.get("status", 0)) == 1 else 0
                 team = _normalize_team_name(data.get("team", _current_operator_team()))
