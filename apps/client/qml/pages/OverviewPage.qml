@@ -133,6 +133,15 @@ ScrollView {
       visible: active
       active: root.viewModel.commanderSeat && root.viewModel.sentrySurcharge.length > 0
       sourceComponent: ColumnLayout {
+        Label {
+          objectName: "sentryStock"
+          Accessible.id: objectName
+          Accessible.name: text
+          text: root.viewModel.sentryStockText
+          Layout.fillWidth: true
+          Layout.minimumWidth: 0
+          wrapMode: Text.Wrap
+        }
         RowLayout {
           Button {
             id: compare

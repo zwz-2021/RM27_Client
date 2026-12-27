@@ -1036,11 +1036,11 @@ class MQTTPublisher:
         msg.outpost_B_health = int(status["blue_outpost_health"])
         ally_offset = 100 if ally == "blue" else 0
         enemy_offset = 100 if enemy == "blue" else 0
-        msg.robot_health.extend(health[rid + ally_offset] for rid in (1, 3, 4, 7))
-        msg.robot_health.extend(health[rid + enemy_offset] for rid in (1, 3, 4, 7))
-        # P-002 user instruction: preserve the read RM26 simulator's six slots.
-        # ID 2 is reserved in 2027; keep that slot zero, never invent a robot.
-        msg.robot_bullets.extend(bullets.get(rid + ally_offset, 0) for rid in (1, 2, 3, 4, 6, 7))
+        # P-002: ammunition covers only the allied half of the health roster.
+        roster = (1, 3, 4, 7)
+        msg.robot_health.extend(health[rid + ally_offset] for rid in roster)
+        msg.robot_health.extend(health[rid + enemy_offset] for rid in roster)
+        msg.robot_bullets.extend(bullets[rid + ally_offset] for rid in roster)
         # Control states, damage and CP are outside this basic-data migration.
         # Their optional fields are absent instead of carrying old RM26 values.
         self._publish("GlobalUnitStatus", msg.SerializeToString())

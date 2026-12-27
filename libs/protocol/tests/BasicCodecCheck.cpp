@@ -782,9 +782,9 @@ void selfTest()
     check(dynamic.remaining_ammo == 99 && !dynamic.reserved, "ammo is field 9, field 4 reserved");
     const auto stat = decoded<domain::RobotStaticData>("RobotStaticStatus", "206748d80450f001");
     check(stat.robot_id == 103 && stat.max_health == 600 && stat.max_heat == 240, "static ID/limits");
-    const auto unit = decoded<domain::GlobalUnitData>("GlobalUnitStatus", "5a08010203040506070862060b16212c3742");
+    const auto unit = decoded<domain::GlobalUnitData>("GlobalUnitStatus", "5a08010203040506070862040b212c42");
     check(unit.robot_health == std::vector<std::uint32_t>({1,2,3,4,5,6,7,8}), "eight health slots");
-    check(unit.robot_bullets == std::vector<std::int32_t>({11,22,33,44,55,66}), "P-002 six bullet slots");
+    check(unit.robot_bullets == std::vector<std::int32_t>({11,33,44,66}), "P-002 allied bullet slots");
     const auto logistics = decoded<domain::LogisticsData>("GlobalLogisticsStatus", "080010ffffffffffffffffff01");
     check(logistics.remaining_economy == 0 && logistics.total_economy_obtained == std::numeric_limits<std::uint64_t>::max(),
           "zero economy presence and full uint64 precision");
@@ -901,7 +901,7 @@ void selfTest()
           "signed time preserved");
 
     domain::GlobalUnitData signedAmmo;
-    signedAmmo.robot_bullets = {-1,0,1,2,3,std::numeric_limits<std::int32_t>::min()};
+    signedAmmo.robot_bullets = {-1,0,1,std::numeric_limits<std::int32_t>::min()};
     encoded = protocol::encode(signedAmmo);
     result = protocol::decode(encoded.topic, encoded.payload);
     check(result.message && std::get<domain::GlobalUnitData>(*result.message).robot_bullets == signedAmmo.robot_bullets,
@@ -950,7 +950,7 @@ void selfTest()
 
     check(domain::healthRobotIds(false) == std::array<int,8>{1,3,4,7,101,103,104,107}, "red health IDs");
     check(domain::healthRobotIds(true) == std::array<int,8>{101,103,104,107,1,3,4,7}, "blue health IDs");
-    check(domain::bulletRobotIds(true) == std::array<int,6>{101,102,103,104,106,107}, "blue P-002 IDs");
+    check(domain::bulletRobotIds(true) == std::array<int,4>{101,103,104,107}, "blue P-002 IDs");
     check(domain::identifyRobot(1)->role == domain::RobotRole::Heavy, "2027 heavy ID");
     check(domain::identifyRobot(102)->role == domain::RobotRole::Reserved, "2027 reserved ID");
     check(domain::identifyRobot(105)->role == domain::RobotRole::Infantry, "2027 infantry 5 ID");
@@ -971,7 +971,7 @@ void emitFixtures(const QString &directory)
     game.game_result = 255; game.end_reason = 255;
     domain::GlobalUnitData unit;
     unit.robot_health = {321,322,323,324,325,326,327,328};
-    unit.robot_bullets = {-1,0,333,334,336,337};
+    unit.robot_bullets = {-1,333,334,337};
     unit.outpost_R_health = 123; unit.outpost_B_health = 456;
     unit.total_CP_ally = 12; unit.total_CP_enemy = 34;
     domain::LogisticsData logistics;

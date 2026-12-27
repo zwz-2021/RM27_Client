@@ -377,7 +377,7 @@ def main():
     types = {"uint32": 13, "uint64": 4, "int32": 5, "float": 2, "bool": 8}
     repeated_samples = {
         "robot_health": list(range(321, 329)),
-        "robot_bullets": [-1, 0, 33, 44, 66, 77],
+        "robot_bullets": [-1, 0, 44, 77],
         "mechanism_id": [4294967295, 4, 5, 4],
         "mechanism_time_sec": [-2147483648, 0, 33, 2147483647],
     }
@@ -491,7 +491,7 @@ def main():
             "GameStatus": {"current_stage": 4, "stage_countdown_sec": -1, "is_paused": False,
                            "game_result": 255, "end_reason": 255},
             "GlobalUnitStatus": {"robot_health": list(range(321, 329)),
-                                 "robot_bullets": [-1, 0, 333, 334, 336, 337],
+                                 "robot_bullets": [-1, 333, 334, 337],
                                  "outpost_R_health": 123, "outpost_B_health": 456,
                                  "total_CP_ally": 12, "total_CP_enemy": 34},
             "GlobalLogisticsStatus": {"remaining_economy": 0, "total_economy_obtained": 18446744073709551615},

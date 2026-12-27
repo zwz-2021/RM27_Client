@@ -313,6 +313,11 @@ std::optional<domain::SentryIntervention> ClientSession::sentryIntervention() co
     const auto now = receiveClock_.elapsed();
     if (!freshIdentity(basicState_.robotStatic, robotId_, now)) return std::nullopt;
     domain::SentryIntervention intervention;
+    const auto &units = basicState_.units;
+    if (const auto *report = freshSample(units, now, slowSampleMs))
+        intervention.stock = domain::SentryIntervention::Stock::fromReport(*report);
+    else
+        intervention.stockStale = units.value.has_value();
     if (const auto *game = freshGame(basicState_, now); game && game->current_stage == 4)
         intervention.heal.remainingSeconds = game->stage_countdown_sec;
     if (const auto *logistics = freshSample(basicState_.logistics, now, slowSampleMs))
@@ -505,6 +510,8 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
                                          : basicState_.clearSeatReadings();
     if (!identityReady && domain::isHeavySeat(seat_, robotId_))
         readingsChanged |= basicState_.robotModule.clear();
+    if (!identityReady && domain::isCommanderSeat(seat_, robotId_))
+        readingsChanged |= basicState_.units.clear();
     // A queued message can detect the expired identity before the timer.
     // Report that reason in the same update that drops the readings.
     if (!identityReady && (domain::isCommanderSeat(seat_, robotId_) || domain::isHeavySeat(seat_, robotId_)))
@@ -607,6 +614,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
                     heavyControlInput_.clear();
                     basicState_.clearSeatReadings();
                     // Logistics carries no round number. A previous success must not carry over.
+                    basicState_.units.clear();
                     basicState_.logistics.clear();
                     basicState_.globalSpecialMechanism = {};
                     basicState_.clearEvents();
@@ -773,6 +781,7 @@ void ClientSession::refreshFreshness()
     refresh(basicState_.robotRespawn, slowSampleMs);
     if (basicState_.robotStatic.stale) {
         changed |= basicState_.clearSeatReadings();
+        if (domain::isCommanderSeat(seat_, robotId_)) changed |= basicState_.units.clear();
     } else {
         changed |= refreshSeatReadings(basicState_, now);
     }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Ammunition.h"
+#include "BasicData.h"
 #include "RemoteHeal.h"
 #include <array>
 #include <cstdint>
@@ -26,6 +27,27 @@ struct SentryIntervention {
     static constexpr unsigned postureCooldownSeconds = 5;
     std::optional<std::uint32_t> balance;
     RemoteHeal heal;
+
+    // §2.2.4 and P-002. Both arrays begin with allied 1, 3, 4 and 7.
+    // Neither field reports a permission or a transaction result.
+    struct Stock {
+        std::optional<std::uint32_t> health;
+        std::optional<std::int32_t> cumulativeAmmo;
+
+        static Stock fromReport(const GlobalUnitData &units)
+        {
+            constexpr auto sentry = 3u;
+            static_assert(healthSlots[sentry] == 7 && bulletSlots[sentry] == 7);
+            Stock result;
+            if (units.robot_health.size() == healthSlots.size())
+                result.health = units.robot_health[sentry];
+            if (units.robot_bullets.size() == bulletSlots.size())
+                result.cumulativeAmmo = units.robot_bullets[sentry];
+            return result;
+        }
+    };
+    std::optional<Stock> stock;
+    bool stockStale = false;
 
     struct Totals {
         std::uint32_t base;

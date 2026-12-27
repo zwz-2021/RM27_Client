@@ -177,7 +177,7 @@ def exercise_clients(base_url, mqtt_host, mqtt_port, video_directory):
         wait_message("GlobalUnitStatus", lambda message: bool(message.robot_health)
                      and message.robot_health[0] == 321)
         unit = wait_message("GlobalUnitStatus")
-        require(len(unit.robot_health) == 8 and len(unit.robot_bullets) == 6,
+        require(len(unit.robot_health) == 8 and len(unit.robot_bullets) == 4,
                 "RM27 health/P-002 bullet array lengths differ")
         require(unit.robot_bullets[0] == -7, "Signed P-002 cumulative ammo was lost")
         # Dynamic now reads the same selected HP and is published at 10 Hz.

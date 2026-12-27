@@ -344,15 +344,15 @@ using BasicMessage = std::variant<GameData, GlobalUnitData, LogisticsData,
 
 // Relative slots; blue IDs = red IDs + 100. Health includes both teams.
 inline constexpr std::array<int, 8> healthSlots{1, 3, 4, 7, 101, 103, 104, 107};
-// P-002: the existing simulator/RM26 sending order, not an official array definition.
-inline constexpr std::array<int, 6> bulletSlots{1, 2, 3, 4, 6, 7};
+// P-002 uses the allied half of the RM27 health roster.
+inline constexpr std::array<int, 4> bulletSlots{healthSlots[0], healthSlots[1], healthSlots[2], healthSlots[3]};
 
 inline std::array<int, 8> healthRobotIds(bool bluePerspective)
 {
     return bluePerspective ? std::array<int, 8>{101, 103, 104, 107, 1, 3, 4, 7} : healthSlots;
 }
 
-inline std::array<int, 6> bulletRobotIds(bool bluePerspective)
+inline auto bulletRobotIds(bool bluePerspective)
 {
     auto ids = bulletSlots;
     if (bluePerspective) {

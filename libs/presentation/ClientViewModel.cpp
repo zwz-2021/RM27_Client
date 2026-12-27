@@ -696,7 +696,7 @@ QString ClientViewModel::unitsSummary() const
     const bool blue = identity->team == domain::Team::Blue;
     return QStringLiteral("己方基地 %1  ·  敌方基地 %2\n固定 R 前哨 %3  ·  固定 B 前哨 %4\n"
                           "机器人 ID: 血量（前四项己方，后四项敌方）\n%5\n"
-                          "己方 ID: 剩余累计发弹量（P-002 六槽；2/102 为保留槽）\n%6\n"
+                          "己方 ID: 剩余累计发弹量（P-002 己方 1、3、4、7 号）\n%6\n"
                           "总伤害 己 %7 / 敌 %8  ·  累计控制度 己 %9 / 敌 %10")
         .arg(number(value->base_health), number(value->enemy_base_health),
              number(value->outpost_R_health), number(value->outpost_B_health),
@@ -1176,6 +1176,17 @@ static QString sentrySelectionLabel(domain::SentrySelectionWindow window)
     case Window::Unknown: return QStringLiteral("时段未知");
     }
     Q_UNREACHABLE();
+}
+
+QString ClientViewModel::sentryStockText() const
+{
+    const auto policy = session_.sentryIntervention();
+    if (!policy) return {};
+    const auto title = QStringLiteral("己方哨兵 %1 · ").arg(session_.robotId() == 6 ? 7 : 107);
+    if (!policy->stock)
+        return title + (policy->stockStale ? QStringLiteral("全局单位数据已过期") : QStringLiteral("等待全局单位数据"));
+    return title + QStringLiteral("血量 %1 · 剩余累计发弹量 %2")
+        .arg(number(policy->stock->health), number(policy->stock->cumulativeAmmo));
 }
 
 QVariantList ClientViewModel::sentryCommands() const

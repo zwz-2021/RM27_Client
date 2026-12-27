@@ -275,8 +275,8 @@ def exercise_console(executable, evidence, base_url, port, cycles):
             capture.wait("RobotStaticStatus", lambda m: m.robot_id == robot_id and m.robot_type == 3)
             capture.wait("RobotDynamicStatus", lambda m: m.current_health == 321 and m.current_heat == 12.5)
             unit = capture.wait("GlobalUnitStatus", lambda m: len(m.robot_health) == 8 and m.robot_health[1] == 321)
-            require(len(unit.robot_bullets) == 6 and unit.robot_bullets[2] == -7,
-                    "P-002 six-slot signed ammo mapping differs from designated reference")
+            require(len(unit.robot_bullets) == 4 and unit.robot_bullets[1] == -7,
+                    "P-002 signed ammo does not follow the allied roster")
             capture.wait("GlobalLogisticsStatus", lambda m: m.total_economy_obtained == int(TOTAL_ECONOMY))
             capture.wait("GameStatus", lambda m: m.stage_countdown_sec == -1 and m.is_paused)
             require(get_state()["globalLogisticsStatus"][f"{team}_total_economy_obtained"] == TOTAL_ECONOMY,
@@ -309,7 +309,7 @@ def exercise_console(executable, evidence, base_url, port, cycles):
                 require(float(sample["heat"]) == 12.5, "Qt heat lost its fractional part")
                 require(sample["gameCountdown"] == "-1" and sample["paused"] is True,
                         "Qt lost signed game time or pause state")
-                require(sample["unitHealth"][1] == 321 and sample["unitBullets"][2] == -7,
+                require(sample["unitHealth"][1] == 321 and sample["unitBullets"][1] == -7,
                         "Qt global array mapping differs from wire")
                 origin = "console + independent selection" if seat else "console"
                 checks.append(f"{team}: {origin} -> Qt/QML HP 321 and all {len(subscribed)} topics")

@@ -601,8 +601,8 @@ QString validate(const domain::BasicMessage &message)
         if constexpr (std::is_same_v<T, domain::GlobalUnitData>) {
             if (!value.robot_health.empty() && value.robot_health.size() != 8)
                 return QStringLiteral("robot_health 必须为空或为协议规定的 8 项。");
-            if (!value.robot_bullets.empty() && value.robot_bullets.size() != 6)
-                return QStringLiteral("robot_bullets 必须为空或为 P-002 指定基准的 6 项。");
+            if (!value.robot_bullets.empty() && value.robot_bullets.size() != domain::bulletSlots.size())
+                return QStringLiteral("robot_bullets 必须为空或为 P-002 规定的己方四项。");
         } else if constexpr (std::is_same_v<T, domain::PenaltyInfo>) {
             if (value.penalty_type.value_or(0) < 1 || *value.penalty_type > 6)
                 return QStringLiteral("PenaltyInfo 判罚类型须为 1 至 6。");
@@ -739,6 +739,20 @@ QString validateWireFields(QByteArrayView payload, const google::protobuf::Descr
                     .arg(QString::fromStdString(message.name())).arg(field);
             continue;
         }
+        if (descriptor->is_repeated() && wireType == WireFormatLite::WIRETYPE_LENGTH_DELIMITED) {
+            // Packed and individual values may be interleaved. A value cannot
+            // extend past its packed segment, even when the next segment exists.
+            int size = 0;
+            if (!readLength(size)) return malformed();
+            const auto previous = input.PushLimit(size);
+            while (input.BytesUntilLimit() > 0) {
+                if (!readInteger(descriptor->type()))
+                    return QStringLiteral("%1 中的 %2 含无效整数。")
+                        .arg(QString::fromStdString(message.name()), QString::fromStdString(descriptor->name()));
+            }
+            input.PopLimit(previous);
+            continue;
+        }
         if (wireType != WireFormatLite::WIRETYPE_VARINT || !readInteger(descriptor->type()))
             return QStringLiteral("%1 第 %2 字段应为有效的 %3。")
                 .arg(QString::fromStdString(message.name())).arg(field).arg(QString::fromLatin1(descriptor->type_name()));
@@ -753,6 +767,10 @@ DecodeResult parse(const QByteArray &payload)
     if constexpr (std::is_same_v<Wire, wire::RobotPerformanceSelectionSync>) {
         const auto error = validateWireFields(payload, *Wire::descriptor(),
             Wire::kShooterFieldNumber, Wire::kSentryControlFieldNumber);
+        if (!error.isEmpty()) return {std::nullopt, error};
+    } else if constexpr (std::is_same_v<Wire, wire::GlobalUnitStatus>) {
+        const auto error = validateWireFields(payload, *Wire::descriptor(),
+            Wire::kRobotHealthFieldNumber, Wire::kRobotBulletsFieldNumber);
         if (!error.isEmpty()) return {std::nullopt, error};
     } else if constexpr (std::is_same_v<Wire, wire::TechCoreMotionStateSync>) {
         const auto error = validateWireFields(payload, *Wire::descriptor(),
