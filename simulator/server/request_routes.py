@@ -7,6 +7,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from ..protocol import robomaster_pb2 as legacy
+from ..protocol.optional_scalars import decode_optional_scalars
+from ..protocol.rm27_base_pb2 import KeyboardMouseControl
 from .custom_control import decode_custom_control
 
 if TYPE_CHECKING:
@@ -23,13 +25,13 @@ def _custom_control(publisher, client, msg):
 
 
 def _keyboard_mouse(publisher, client, msg):
-    control = legacy.KeyboardMouseControl.FromString(msg.payload)
-    buttons = (control.left_button_down, control.right_button_down, control.mid_button_down)
-    print(
-        "MQTTPublisher: KeyboardMouseControl "
-        f"mouse=({control.mouse_x},{control.mouse_y},{control.mouse_z}) "
-        f"buttons=({buttons[0]},{buttons[1]},{buttons[2]}) keyboard=0x{control.keyboard_value:04x}"
-    )
+    # §2.2.1 记录实收相对量。未填与 false、0 各自保留，不参与控制。
+    fields = decode_optional_scalars(msg.payload, KeyboardMouseControl.DESCRIPTOR)
+    mouse = tuple(fields.get(name) for name in ("mouse_x", "mouse_y", "mouse_z"))
+    buttons = tuple(fields.get(name) for name in ("left_button_down", "right_button_down", "mid_button_down"))
+    mask = fields.get("keyboard_value")
+    keys = "未提供" if mask is None else f"0x{mask:04x}"
+    print(f"MQTTPublisher: KeyboardMouseControl mouse={mouse} buttons={buttons} keyboard={keys}")
 
 
 def _deploy_mode(publisher, client, msg):

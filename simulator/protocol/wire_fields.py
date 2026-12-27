@@ -45,6 +45,14 @@ class _FieldReader:
         if field.type == field.TYPE_UINT32 and kind == _VARINT:
             # 先保留完整整数，调用方可在转 uint32 前指出越界的字段。
             return self.varint()
+        if field.type == field.TYPE_INT32 and kind == _VARINT:
+            # 负 int32 在 Protobuf 中符号扩展到 64 位。拒绝截窄后才落入范围的值。
+            raw = self.varint()
+            if raw < 1 << 31:
+                return raw
+            if raw >= (1 << 64) - (1 << 31):
+                return raw - (1 << 64)
+            raise ValueError(f"{self.name}.{field.name} 超出 int32")
         if field.type == field.TYPE_BOOL and kind == _VARINT:
             value = self.varint()
             if value > 1:

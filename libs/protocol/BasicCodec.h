@@ -4,6 +4,7 @@
 #include "domain/BasicData.h"
 #include "domain/CustomControl.h"
 #include "domain/DartCommand.h"
+#include "domain/KeyboardMouseControl.h"
 #include "domain/MapClickCmd.h"
 #include "domain/PerformanceSelectionCommand.h"
 
@@ -41,6 +42,17 @@ DecodeResult decode(const QString &topic, const QByteArray &payload);
 EncodeResult encode(const domain::BasicMessage &message);
 
 // 上行接口只做同步编解码，调用方负责鉴权、限频与发布。失败由返回值的 error 说明。
+// §2.2.1 发送只使用低 16 位。解码保留完整 uint32 供诊断，不占用官方键鼠来源。
+inline constexpr TopicContract keyboardMouseContract{"KeyboardMouseControl", 75, 1};
+
+struct KeyboardMouseDecodeResult {
+    std::optional<domain::KeyboardMouseControl> control;
+    QString error;
+};
+
+EncodeResult encodeKeyboardMouseControl(const domain::KeyboardMouseControl &control);
+KeyboardMouseDecodeResult decodeKeyboardMouseControl(const QByteArray &payload);
+
 // §2.2.2 缺失与显式空块分开保留。长度上限按 data 字节数计算。
 inline constexpr TopicContract customControlContract{"CustomControl", 75, 1};
 inline constexpr qsizetype customControlMaxDataBytes = domain::customControlMaxDataBytes;

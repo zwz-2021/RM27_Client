@@ -20,6 +20,7 @@ add_library(rm27_protocol STATIC
     RobotFields.cpp RobotFields.h
     SeatFields.cpp SeatFields.h
     PerformanceFields.h UplinkCodec.cpp
+    KeyboardMouseCodec.cpp
     BasicCodec.cpp BasicCodec.h
     CommonCommandCodec.cpp CommonCommandCodec.h RequestEncoding.h
     "${base_generated}/rm27_base.pb.cc" "${base_generated}/rm27_base.pb.h")

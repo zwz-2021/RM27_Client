@@ -22,6 +22,7 @@ add_library(rm27_domain STATIC
     AssemblyLevels.h
     AssemblyPrerequisite.h
     CustomControl.h
+    KeyboardMouseControl.h
     DartCommand.h
     DartConditions.h
     DartHitTarget.h

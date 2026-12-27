@@ -11,26 +11,8 @@
 #include <utility>
 
 namespace rm27::protocol {
-namespace {
 
-template<class Request>
-QString parseRequest(const QByteArray &payload, Request &request, int firstField, int lastField)
-{
-    if (payload.size() > detail::maxLocalPayloadBytes) {
-        return QStringLiteral("负载超过本地 1 MiB 防护上限。");
-    }
-    const auto &descriptor = *Request::descriptor();
-    const auto error = detail::validateWireFields(payload, descriptor, firstField, lastField);
-    if (!error.isEmpty()) {
-        return error;
-    }
-    if (!request.ParseFromArray(payload.constData(), static_cast<int>(payload.size()))) {
-        return QStringLiteral("%1 Protobuf 负载不完整或格式错误。").arg(QString::fromStdString(descriptor.name()));
-    }
-    return {};
-}
-
-} // namespace
+using detail::parseRequest;
 
 EncodeResult encodeCustomControl(const std::optional<QByteArray> &data)
 {

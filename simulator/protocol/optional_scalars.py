@@ -1,4 +1,4 @@
-"""平铺消息的可选 uint32 和 bool。业务层再判断编号、时机与权限。"""
+"""平铺消息的可选 int32、uint32 和 bool。业务层再判断编号、时机与权限。"""
 
 from google.protobuf.descriptor import Descriptor, FieldDescriptor
 from google.protobuf.message import Message
@@ -14,8 +14,12 @@ def _checked_value(field: FieldDescriptor, value: object) -> int | bool:
         if type(value) is not bool:
             raise ValueError(f"{name} 应为 bool")
         return value
+    if field.type == field.TYPE_INT32:
+        if type(value) is not int or not -(1 << 31) <= value < 1 << 31:
+            raise ValueError(f"{name} 应为 int32")
+        return value
     if field.type != field.TYPE_UINT32:
-        raise TypeError(f"{name} 仅支持 uint32 或 bool")
+        raise TypeError(f"{name} 仅支持 int32、uint32 或 bool")
     # Python 的 bool 是 int 的子类，不能将开关误作编号。
     if type(value) is not int or not 0 <= value < 1 << 32:
         raise ValueError(f"{name} 应为 uint32")

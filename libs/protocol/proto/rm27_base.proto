@@ -4,6 +4,17 @@ syntax = "proto3";
 // Package is an internal code namespace; MQTT topic and payload have no wrapper.
 package rm27.wire;
 
+// §2.2.1 操作手提前选择单一键鼠来源。鼠标和滚轮保留有符号原值。
+message KeyboardMouseControl {
+  optional int32 mouse_x = 1;
+  optional int32 mouse_y = 2;
+  optional int32 mouse_z = 3;
+  optional bool left_button_down = 4;
+  optional bool right_button_down = 5;
+  optional uint32 keyboard_value = 6;
+  optional bool mid_button_down = 7;
+}
+
 // 2.2.2, PDF 53. Terminal to robot via the video link (0x0311).
 message CustomControl {
   optional bytes data = 1;  // Up to 60 bytes of opaque data, excluding protobuf framing.
