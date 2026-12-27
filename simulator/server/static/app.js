@@ -29,7 +29,8 @@ const consoleEditors = [
     ['/console_minimap.js', window.consoleMinimap],
     ['/console_path_preview.js', window.consolePathPreview],
     ['/console_path_canvas.js', window.consolePathCanvas],
-    ['/console_match.js', window.consoleMatch]
+    ['/console_match.js', window.consoleMatch],
+    ['/console_logistics.js', window.consoleLogistics]
 ];
 
 function reportMissingScripts(paths) {
@@ -83,19 +84,6 @@ const consoleOptions = socket && {
         runeTeam: 'red',
         runeType: 1,
         dartGateTeam: 'red',
-        isEditingGlobalLogisticsStatus: false,
-        globalLogisticsStatus: {
-            red_economy: 550,
-            blue_economy: 550,
-            red_total_economy_obtained: '550',
-            blue_total_economy_obtained: '550',
-            red_total_damage: 0,
-            blue_total_damage: 0,
-            red_tech_level: 1,
-            blue_tech_level: 1,
-            red_encryption_level: 1,
-            blue_encryption_level: 1
-        },
         refereeInfo: {
             rune_status: 1,
             activated_arms: 0,
@@ -1214,26 +1202,6 @@ const consoleOptions = socket && {
             };
             this.submitEvent({ command, status, team: this.outpostTeam, expected_robot_id: this.currentRobotId },
                 'outpostStatusFeedback', reply => feedback[reply.outcome]);
-        },
-        applyEconomy(team) {
-            const key = team === 'blue' ? 'blue_economy' : 'red_economy';
-            this.sendCommand('set_economy', { team, economy: Number(this.controlValues[key]) });
-        },
-        adjustEconomy(team, delta) {
-            const key = team === 'blue' ? 'blue_economy' : 'red_economy';
-            const current = Number(this.controlValues[key]);
-            const next = Math.max(0, Math.min(4294967295, current + delta));
-            this.sendCommand('adjust_economy', { team, delta: next - current });
-        },
-        setLogisticsProtocolState(team) {
-            const teamName = team === 'blue' ? 'blue' : 'red';
-            this.sendCommand('set_logistics_protocol_state', {
-                team: teamName,
-                total_economy_obtained: String(this.globalLogisticsStatus[`${teamName}_total_economy_obtained`] ?? '0'),
-                total_damage: Number(this.globalLogisticsStatus[`${teamName}_total_damage`] ?? 0),
-                tech_level: Number(this.globalLogisticsStatus[`${teamName}_tech_level`] ?? 0),
-                encryption_level: Number(this.globalLogisticsStatus[`${teamName}_encryption_level`] ?? 0)
-            });
         },
         setAirSupportDuration(team) {
             const teamName = team === 'blue' ? 'blue' : 'red';
