@@ -13,6 +13,9 @@ class HeavyControlWriteClock;
 
 namespace rm27::transport {
 
+class MqttConnection;
+struct MqttBatch;
+
 // MQTT 3.1.1。Qt 所属线程管理启停、订阅和交付，Paho 回调只写本次连接的队列。
 // 每次重连独占上下文。停止后旧消息失效，新的连接要重新取得全部订阅确认。
 class MqttDataSource final : public application::IDataSource {
@@ -33,12 +36,10 @@ private:
     friend class LocalHeavyControlSession;
     QString submitLocalHeavyControl(int sessionRobotId, const QByteArray &data);
 
-    struct Context;
-    struct ReceivedBatch;
     void beginAttempt();
     void connectAddress(const QString &address);
     void drain();
-    void deliverBatch(ReceivedBatch &batch);
+    void deliverBatch(MqttBatch &batch);
     void subscribe();
     void fail(const QString &detail);
     void releaseAttempt();
@@ -53,8 +54,7 @@ private:
     int nextRetryMs_ = 0;
     QElapsedTimer phaseClock_;
     std::shared_ptr<application::HeavyControlWriteClock> controlWrites_;
-    std::unique_ptr<Context> context_;
-    void *client_ = nullptr;
+    std::unique_ptr<MqttConnection> connection_;
     int lookupId_ = -1;
     quint64 generation_ = 0;
     bool active_ = false;

@@ -5,6 +5,9 @@ add_library(rm27_transport STATIC
     UnavailableDataSource.h
     MqttDataSource.cpp
     MqttDataSource.h
+    MqttConnection.cpp
+    MqttConnection.h
+    MqttTopics.h
     OneSecondCountWindow.h
     UdpVideoReceiver.cpp
     UdpVideoReceiver.h

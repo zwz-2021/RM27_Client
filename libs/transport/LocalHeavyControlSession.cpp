@@ -1,7 +1,6 @@
 #include "LocalHeavyControlSession.h"
+#include "MqttConnection.h"
 #include "application/HeavyControlWriteClock.h"
-
-#include <MQTTAsync.h>
 
 #include <utility>
 
@@ -41,7 +40,7 @@ std::optional<std::chrono::steady_clock::time_point> LocalHeavyControlSession::l
 
 bool LocalHeavyControlSession::transportConnected() const
 {
-    return source_.client_ && MQTTAsync_isConnected(source_.client_);
+    return source_.connection_ && source_.connection_->transportConnected();
 }
 
 } // namespace rm27::transport
