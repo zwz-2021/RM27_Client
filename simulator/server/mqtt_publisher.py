@@ -44,6 +44,8 @@ if TYPE_CHECKING:
 # Preserved RM26 protocol messages; no external sim/ import or sys.path mutation.
 from ..protocol import robomaster_pb2 as pb
 from ..protocol import rm27_base_pb2 as base_pb
+from .common_command import decode_common_command
+from .respawn_tool import apply_respawn_tool
 from .custom_control import decode_custom_control
 from .map_click_cmd import decode_map_click_cmd
 from .performance_sync import INFANTRY_IDS, encode_performance_sample
@@ -439,9 +441,9 @@ class MQTTPublisher:
         }:
             return
 
-        cmd_type = None
-        param = None
-        robot_index = None
+        if topic == "CommonCommand":
+            self._receive_common_command(payload)
+            return
 
         if pb is None or not isinstance(payload, (bytes, bytearray)):
             return
@@ -459,16 +461,6 @@ class MQTTPublisher:
             except Exception as e:
                 print(f"MQTTPublisher: KeyboardMouseControl parse error - {e}")
             return
-
-        if topic == "CommonCommand":
-            try:
-                command = pb.CommonCommand()
-                command.ParseFromString(payload)
-                cmd_type = int(command.cmd_type)
-                param = int(command.param)
-            except Exception as e:
-                print(f"MQTTPublisher: CommonCommand parse error - {e}")
-                return
 
         if topic == "HeroDeployModeEventCommand":
             try:
@@ -513,169 +505,20 @@ class MQTTPublisher:
                 print(f"MQTTPublisher: AirSupportCommand parse error - {e}")
             return
 
-        # 2) 解析 param -> robot_index
-        if param is not None:
-            try:
-                idx = int(param)
-            except Exception:
-                idx = None
-
-            robot_ids = []
-            try:
-                robot_ids = getattr(
-                    self.state_manager, "robot_ids", None
-                ) or self.state_manager.get_state().get("robotIds", [])
-            except Exception:
-                robot_ids = []
-
-            if idx is not None and 0 <= idx < len(robot_ids):
-                robot_index = idx
-            else:
-                # 尝试以 param 作为 robot_id 查找索引
-                try:
-                    if robot_ids:
-                        # 容错匹配（字符串/数字）
-                        sval = str(param)
-                        for i, rid in enumerate(robot_ids):
-                            if str(rid) == sval:
-                                robot_index = i
-                                break
-                except Exception:
-                    robot_index = None
-
-        # 3) 处理命令类型
+    def _receive_common_command(self, payload: bytes) -> None:
         try:
-            if int(cmd_type) == 3:
-                # 确认复活
-                if robot_index is None:
-                    print(
-                        "MQTTPublisher: CommonCommand cmd_type=3 received but robot_index unresolved"
-                    )
-                else:
-                    state = self.state_manager.get_state()
-                    respawn_info = state.get("respawnInfo", {})
-                    robot_ids = state.get("robotIds", [])
-                    robot_id = None
-                    if 0 <= robot_index < len(robot_ids):
-                        robot_id = robot_ids[robot_index]
+            command = decode_common_command(payload)
+        except ValueError as exc:
+            print(f"MQTTPublisher: CommonCommand parse error - {exc}")
+            return
 
-                    info = (
-                        respawn_info.get(robot_id, {}) if robot_id is not None else None
-                    )
-                    if info and info.get("is_pending"):
-                        current = int(info.get("current_progress", 0))
-                        total = int(info.get("total_progress", 0))
-                        # 满条时允许执行免费复活，恢复 10% HP
-                        if total > 0 and current >= total:
-                            try:
-                                if hasattr(
-                                    self.state_manager, "global_unit_status"
-                                ) and isinstance(
-                                    self.state_manager.global_unit_status, dict
-                                ):
-                                    hp_list = self.state_manager.global_unit_status.get(
-                                        "robot_health", []
-                                    )
-                                    if 0 <= robot_index < len(hp_list):
-                                        limits = self.state_manager.global_unit_status.get("robot_max_hp", [])
-                                        max_hp = (limits[robot_index] if robot_index < len(limits)
-                                                  else getattr(self.state_manager, "_default_robot_max_hp", 1000))
-                                        hp_list[robot_index] = (max_hp + 5) // 10
-                                        self.state_manager.global_unit_status[
-                                            "robot_health"
-                                        ] = hp_list
-                            except Exception as e:
-                                print(
-                                    f"MQTTPublisher: error setting robot HP on confirm respawn - {e}"
-                                )
-
-                            try:
-                                if hasattr(
-                                    self.state_manager, "respawn_info"
-                                ) and isinstance(self.state_manager.respawn_info, dict):
-                                    rinfo = self.state_manager.respawn_info.get(
-                                        robot_id, {}
-                                    )
-                                    rinfo["is_dead"] = False
-                                    rinfo["is_pending"] = False
-                                    rinfo["current_progress"] = total
-                                    rinfo["can_free"] = False
-                                    rinfo["notified_complete"] = False
-                                    self.state_manager.respawn_info[robot_id] = rinfo
-                                elif hasattr(self.state_manager, "set_respawn_info"):
-                                    self.state_manager.set_respawn_info(
-                                        robot_id,
-                                        {
-                                            "is_dead": False,
-                                            "is_pending": False,
-                                            "current_progress": total,
-                                            "can_free": False,
-                                            "notified_complete": False,
-                                        },
-                                    )
-                            except Exception:
-                                pass
-
-                            ev = {
-                                "type": "robot_respawn_status",
-                                "robot_id": robot_id,
-                                "robot_index": robot_index,
-                                "is_pending": False,
-                                "is_dead": False,
-                                "current_progress": total,
-                                "total_progress": total,
-                                "timestamp": int(time.time() * 1000),
-                            }
-                            try:
-                                if hasattr(
-                                    self.state_manager, "event_queue"
-                                ) and isinstance(self.state_manager.event_queue, list):
-                                    self.state_manager.event_queue.append(ev)
-                                elif hasattr(self.state_manager, "push_event"):
-                                    self.state_manager.push_event(ev)
-                                elif hasattr(self.state_manager, "enqueue_event"):
-                                    self.state_manager.enqueue_event(ev)
-                                else:
-                                    try:
-                                        getattr(
-                                            self.state_manager,
-                                            "get_events",
-                                            lambda: None,
-                                        )()
-                                    except Exception:
-                                        pass
-                            except Exception:
-                                pass
-
-                            print(
-                                f"MQTTPublisher: Confirmed respawn (free) for robot_index={robot_index} robot_id={robot_id}"
-                            )
-
-            elif int(cmd_type) == 4:
-                # 兑换立即复活
-                if robot_index is None:
-                    print(
-                        "MQTTPublisher: CommonCommand cmd_type=4 received but robot_index unresolved"
-                    )
-                else:
-                    try:
-                        res = False
-                        if hasattr(self.state_manager, "exchange_immediate_respawn"):
-                            res = bool(
-                                self.state_manager.exchange_immediate_respawn(
-                                    robot_index
-                                )
-                            )
-                        print(
-                            f"MQTTPublisher: exchange_immediate_respawn(robot_index={robot_index}) -> {res}"
-                        )
-                    except Exception as e:
-                        print(f"MQTTPublisher: exchange_immediate_respawn error - {e}")
-
-        except Exception as e:
-            print(
-                f"MQTTPublisher: Error handling CommonCommand cmd_type={cmd_type} param={param} - {e}"
-            )
+        try:
+            applied = apply_respawn_tool(self.state_manager, command, console=False)
+        except Exception as exc:
+            print(f"MQTTPublisher: CommonCommand cmd_type={command.cmd_type} 执行失败 - {exc}")
+            return
+        detail = "参数已识别，对应兑换业务尚未实现" if applied is None else f"复活工具执行结果 {applied}"
+        print(f"MQTTPublisher: CommonCommand cmd_type={command.cmd_type} param={command.param} {detail}")
 
     def connect(self) -> bool:
         """连接到 MQTT Broker"""

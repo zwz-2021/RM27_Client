@@ -38,6 +38,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from .mqtt_publisher import ELIMINATION_ROBOT_IDS, TRIGGERED_EVENT_IDS, MQTTPublisher
+from .common_command import parse_common_command_data
+from .respawn_tool import apply_respawn_tool
 from .match_simulation_engine import MatchSimulationEngine
 from .state_manager import StateManager
 from .udp_receiver import UDPReceiver
@@ -798,106 +800,23 @@ def create_app(args):
 
     @sio.event
     async def common_command(sid, data):
-        """
-        处理来自客户端的 CommonCommand（用于 QML 中的 sendCommonCommand）
-        预期 data: {"cmd_type": int, "param": int}
-        cmd_type 4 -> exchange_immediate_respawn
-        cmd_type 3 -> confirm respawn (if completed)
-        """
+        """只向发起的网页返回工具结果，复活处理完再广播状态。"""
         try:
-            cmd_type = int(data.get("cmd_type", -1))
-            param = data.get("param", None)
-        except Exception:
-            await sio.emit(
-                "common_command_response",
-                {"success": False, "error": "invalid_payload"},
-                to=sid,
-            )
+            command = parse_common_command_data(data)
+        except ValueError:
+            await sio.emit("common_command_response", {"success": False, "error": "invalid_payload"}, to=sid)
             return
 
-        # 处理命令
-        if cmd_type == 4:
-            # 尝试将 param 解析为 robot_index 或 robot_id
-            robot_index = None
-            try:
-                robot_index = int(param)
-            except Exception:
-                robot_index = None
-            if robot_index is not None and robot_index > 50:
-                try:
-                    robot_index = state_manager.robot_ids.index(robot_index)
-                except Exception:
-                    robot_index = None
-
-            success = False
-            try:
-                if robot_index is None:
-                    # 找到第一个 pending 的机器人
-                    for rid, info in state_manager.respawn_info.items():
-                        if info.get("is_pending"):
-                            robot_index = state_manager.robot_ids.index(rid)
-                            break
-                if robot_index is not None:
-                    success = state_manager.exchange_immediate_respawn(robot_index)
-            except Exception as e:
-                state_manager.log("SocketIO", f"common_command exchange error: {e}")
-
-            await sio.emit("common_command_response", {"success": bool(success)}, to=sid)
-            await sio.emit("update", _build_console_state())
-
-        elif cmd_type == 3:
-            # 确认复活：若完成则触发
-            robot_index = None
-            try:
-                robot_index = int(param)
-            except Exception:
-                robot_index = None
-            if robot_index is not None and robot_index > 50:
-                try:
-                    robot_index = state_manager.robot_ids.index(robot_index)
-                except Exception:
-                    robot_index = None
-
+        try:
+            applied = apply_respawn_tool(state_manager, command, console=True)
+        except Exception as exc:
+            state_manager.log("SocketIO", f"common_command 执行失败。{exc}")
             applied = False
-            try:
-                if robot_index is not None:
-                    rid = state_manager.robot_ids[robot_index]
-                    info = state_manager.respawn_info.get(rid, {})
-                    if info.get("is_pending") and info.get(
-                        "current_progress", 0
-                    ) >= info.get("total_progress", 0):
-                        max_hp = state_manager.global_unit_status["robot_max_hp"][robot_index]
-                        state_manager.global_unit_status["robot_health"][robot_index] = (max_hp + 5) // 10
-                        info["is_dead"] = False
-                        info["is_pending"] = False
-                        info["current_progress"] = info.get("total_progress", 0)
-                        state_manager.event_queue.append(
-                            {
-                                "id": 201,
-                                "robot_id": rid,
-                                "robot_index": robot_index,
-                                "is_pending": False,
-                                "type": "robot_respawn_status",
-                            }
-                        )
-                        state_manager.log(
-                            "SocketIO",
-                            f"common_command confirm respawn applied robot_index={robot_index}",
-                        )
-                        applied = True
-            except Exception as e:
-                state_manager.log("SocketIO", f"common_command confirm error: {e}")
-
-            await sio.emit("common_command_response", {"success": bool(applied)}, to=sid)
-            await sio.emit("update", _build_console_state())
-
-        else:
-            await sio.emit(
-                "common_command_response",
-                {"success": False, "error": "unsupported_cmd"},
-                to=sid,
-            )
-
+        if applied is None:
+            await sio.emit("common_command_response", {"success": False, "error": "not_implemented"}, to=sid)
+            return
+        await sio.emit("common_command_response", {"success": applied}, to=sid)
+        await sio.emit("update", _build_console_state())
 
     # 后台状态广播循环
     async def broadcast_state():
