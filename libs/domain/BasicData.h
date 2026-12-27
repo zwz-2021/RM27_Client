@@ -1,6 +1,8 @@
 #pragma once
 
 #include "FieldBounds.h"
+#include "RobotIdentity.h"
+#include "RobotStaticData.h"
 
 #include <array>
 #include <cstdint>
@@ -10,57 +12,6 @@
 #include <vector>
 
 namespace rm27::domain {
-
-enum class Team { Red, Blue };
-enum class RobotRole { Heavy, Reserved, Infantry, Aerial, Sentry, Dart, Radar, Base, Outpost };
-struct RobotIdentity {
-    std::uint32_t id;
-    Team team;
-    RobotRole role;
-};
-
-// Appendix 2 robot IDs available for the local MQTT receiver configuration.
-inline constexpr std::array<int, 16> mqttRobotIds{
-    1, 3, 4, 5, 6, 7, 8, 9, 101, 103, 104, 105, 106, 107, 108, 109};
-
-// P-003, user instruction 2026-11-01: migrate RM26's static-message convention.
-// These numbers belong to RobotStaticStatus.robot_type, not RobotStatus.type.
-inline std::optional<RobotRole> robotRoleFromStaticType(std::uint32_t type)
-{
-    switch (type) {
-    case 1: return RobotRole::Heavy;
-    case 2: return RobotRole::Reserved;
-    case 3: case 4: case 5: return RobotRole::Infantry;
-    case 6: return RobotRole::Aerial;
-    case 7: return RobotRole::Sentry;
-    case 8: return RobotRole::Dart;
-    case 9: return RobotRole::Radar;
-    default: return std::nullopt;
-    }
-}
-
-// Appendix 2 IDs are independent of the type fallback above. In particular,
-// IDs 10/11 name base/outpost, but no static type 10/11 convention was found.
-inline std::optional<RobotIdentity> identifyRobot(std::uint32_t id)
-{
-    const bool blue = id >= 101 && id <= 111;
-    if (!(id >= 1 && id <= 11) && !blue) return std::nullopt;
-    const auto number = blue ? id - 100 : id;
-    RobotRole role;
-    switch (number) {
-    case 1: role = RobotRole::Heavy; break;
-    case 2: role = RobotRole::Reserved; break;
-    case 3: case 4: case 5: role = RobotRole::Infantry; break;
-    case 6: role = RobotRole::Aerial; break;
-    case 7: role = RobotRole::Sentry; break;
-    case 8: role = RobotRole::Dart; break;
-    case 9: role = RobotRole::Radar; break;
-    case 10: role = RobotRole::Base; break;
-    case 11: role = RobotRole::Outpost; break;
-    default: return std::nullopt;
-    }
-    return RobotIdentity{id, blue ? Team::Blue : Team::Red, role};
-}
 
 // Missing optional values remain unknown; zero is a valid received value.
 struct GameData {
@@ -84,26 +35,6 @@ struct LogisticsData {
     std::optional<std::uint32_t> remaining_economy;
     std::optional<std::uint64_t> total_economy_obtained;
     std::optional<std::uint32_t> tech_level, encryption_level;
-};
-
-struct RobotStaticData {
-    std::optional<std::uint32_t> connection_state, field_state, alive_state, robot_id;
-    // Keep the raw optional number, including zero and unknown future values.
-    std::optional<std::uint32_t> robot_type;
-    std::optional<std::uint32_t> performance_system_shooter, performance_system_chassis, level;
-    std::optional<std::uint32_t> max_health, max_heat;
-    std::optional<float> heat_cooldown_rate;
-    std::optional<std::uint32_t> max_power, max_buffer_energy, max_chassis_energy;
-
-    std::optional<RobotRole> role() const
-    {
-        // Same precedence as the reference client: known ID first, type second.
-        // A type fallback does not invent a robot ID or team.
-        if (robot_id) {
-            if (const auto identity = identifyRobot(*robot_id)) return identity->role;
-        }
-        return robot_type ? robotRoleFromStaticType(*robot_type) : std::nullopt;
-    }
 };
 
 struct RobotDynamicData {
@@ -366,7 +297,9 @@ inline auto bulletRobotIds(bool bluePerspective)
 {
     auto ids = bulletSlots;
     if (bluePerspective) {
-        for (auto &id : ids) id += 100;
+        for (auto &id : ids) {
+            id += blueRobotIdOffset;
+        }
     }
     return ids;
 }

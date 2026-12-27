@@ -1,0 +1,42 @@
+#pragma once
+
+#include "RobotIdentity.h"
+
+#include <cstdint>
+#include <optional>
+
+namespace rm27::domain {
+
+// §2.2.10 公开字段与协议逐一对应。缺失、显式零、未知编号分别保留，不填充连接身份。
+struct RobotStaticData {
+    std::optional<std::uint32_t> connection_state;
+    std::optional<std::uint32_t> field_state;
+    std::optional<std::uint32_t> alive_state;
+    std::optional<std::uint32_t> robot_id;
+    std::optional<std::uint32_t> robot_type;
+    std::optional<std::uint32_t> performance_system_shooter;
+    std::optional<std::uint32_t> performance_system_chassis;
+    std::optional<std::uint32_t> level;
+    std::optional<std::uint32_t> max_health;
+    std::optional<std::uint32_t> max_heat;
+    std::optional<float> heat_cooldown_rate;          // 每秒冷却量
+    std::optional<std::uint32_t> max_power;           // W
+    std::optional<std::uint32_t> max_buffer_energy;   // J
+    std::optional<std::uint32_t> max_chassis_energy;  // 保留原值，单位待确认
+
+    // 只有实收的有效编号能确定身份与阵营。
+    std::optional<RobotIdentity> identity() const
+    {
+        return robot_id ? identifyRobot(*robot_id) : std::nullopt;
+    }
+
+    std::optional<RobotRole> role() const
+    {
+        if (const auto robot = identity()) {
+            return robot->role;
+        }
+        return robot_type ? robotRoleFromStaticType(*robot_type) : std::nullopt;
+    }
+};
+
+} // namespace rm27::domain

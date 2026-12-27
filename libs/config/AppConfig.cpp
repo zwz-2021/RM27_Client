@@ -1,5 +1,5 @@
 #include "AppConfig.h"
-#include "domain/BasicData.h"
+#include "domain/RobotIdentity.h"
 #include "domain/VideoAccess.h"
 
 #include <QCryptographicHash>
@@ -14,7 +14,6 @@
 #include <QSaveFile>
 #include <QStringList>
 
-#include <algorithm>
 #include <cmath>
 
 namespace rm27::config {
@@ -70,8 +69,7 @@ QString readInteger(const QJsonObject &object, const QString &key, const QString
 
 QString checkReceiveId(int robotId)
 {
-    if (std::find(domain::mqttRobotIds.begin(), domain::mqttRobotIds.end(), robotId)
-        == domain::mqttRobotIds.end()) {
+    if (!domain::isMqttRobotId(robotId)) {
         return QStringLiteral("mqtt.robotId 须为机器人 1、3–9 或蓝方对应 +100；本地选择不代表官方授权。");
     }
     return {};
