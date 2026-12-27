@@ -22,6 +22,7 @@ MQTT数据发布器
 import json
 import struct
 import threading
+import math
 import time
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Callable, Optional
@@ -951,7 +952,7 @@ class MQTTPublisher:
         try:
             message = message_cls()
             message.ParseFromString(bytes(payload))
-            payload_dict = (cls._sample_fields(message) if topic in ("RuneStatusSync", "SentryCtrlResult")
+            payload_dict = (cls._sample_fields(message) if topic in ("RobotPosition", "RuneStatusSync", "SentryCtrlResult")
                             else cls._message_to_log_dict(message))
             if topic == "Event" and not message.HasField("param"):
                 payload_dict.pop("param", None)
@@ -1095,28 +1096,6 @@ class MQTTPublisher:
                 or self.current_robot_id != robot_id or owner != robot_id):
             return
         return robot_id
-
-    def _publish_robot_position(self, state: dict):
-        if pb is None:
-            return
-
-        robot_ids = list(state.get("robotIds", []))
-        positions = list(state.get("positions", []))
-        if not robot_ids or not positions:
-            return
-
-        robot_index = self._resolve_current_robot_index(state)
-        if not (0 <= robot_index < len(positions)):
-            return
-
-        pose = positions[robot_index]
-        msg = pb.RobotPosition()
-        msg.x = float(pose.get("x", 0.0))
-        msg.y = float(pose.get("y", 0.0))
-        msg.z = 0.0
-        msg.yaw = float(pose.get("angle", 0.0))
-        msg.robot_id = int(robot_ids[robot_index])
-        self._publish("RobotPosition", msg.SerializeToString())
 
     def _publish_robot_path_plan_info(self, state: dict):
         if pb is None:
@@ -1523,7 +1502,7 @@ class MQTTPublisher:
             return False
 
     def _publish_seat_sync(self, state: dict, round_receipt, identity_receipt) -> None:
-        """All identity-free QoS 0 readings need the same confirmed round and static identity."""
+        """Seat reports use a confirmed round and static identity from the same tick."""
         if round_receipt is None or identity_receipt is None:
             return
         try:
@@ -1531,9 +1510,6 @@ class MQTTPublisher:
             allowed_ids = INFANTRY_IDS + _EPOCH_CHECKED_IDS
             robot_id = self._seat_snapshot_id(state, allowed_ids)
             if type(current_round) is not int or robot_id is None:
-                return
-            if (robot_id in COMMANDER_IDS and state.get("sentryStatusSample") is None
-                    and state.get("dartStatusSample") is None):
                 return
             if robot_id in HEAVY_IDS and state.get("techCoreMotionStateSample") is None:
                 return
@@ -1559,8 +1535,6 @@ class MQTTPublisher:
                         self._publish_seat_sample(
                             state, "sentryStatusSample", "SentryStatusSync",
                             encode_sentry_status_sample, self.state_manager.submit_sentry_status_sample)
-                        if state.get("dartStatusSample") is None:
-                            return
                     # This token tracks the seat/round context for all roles, independently
                     # of sample edits. Returning to the same seat or round changes it too.
                     epoch = state.get("sentryCtrlGeneration")
@@ -1572,6 +1546,7 @@ class MQTTPublisher:
                             state, "techCoreMotionStateSample", "TechCoreMotionStateSync",
                             encode_tech_core_motion_state_sample, self.state_manager.submit_tech_core_motion_state_sample)
                     else:
+                        self._publish_sentry_position(state)
                         self._publish_seat_sample(
                             state, "dartStatusSample", "DartSelectTargetStatusSync",
                             encode_dart_status_sample, self.state_manager.submit_dart_status_sample)
@@ -1583,6 +1558,29 @@ class MQTTPublisher:
                 self._publish_performance_sync(state)
         except Exception as error:
             print(f"MQTTPublisher: 跳过本次席位同步 - {error}")
+
+    def _publish_sentry_position(self, state):
+        """§2.2.13 sends the sentry's pose, even with no posture or dart fixture."""
+        def enqueue(owner, pose):
+            report = base_pb.RobotPosition(robot_id=owner)
+            for key, field in (("x", "x"), ("y", "y"), ("z", "z"), ("angle", "yaw")):
+                value = pose.get(key)
+                if value is None:
+                    continue
+                if type(value) not in (float, int):
+                    raise ValueError(f"{key} 必须是数值")
+                setattr(report, field, float(value))
+                encoded = getattr(report, field)
+                if not math.isfinite(encoded) or (value != 0 and encoded == 0):
+                    raise ValueError(f"{key} 不在 float32 有限范围内")
+            if any(report.HasField(name) for name in ("x", "y", "z", "yaw")):
+                self._publish("RobotPosition", report.SerializeToString(), qos=1)
+
+        try:
+            self.state_manager.submit_sentry_position(state, enqueue)
+        except Exception as error:
+            # A malformed pose must not suppress other independent seat reports.
+            print(f"MQTTPublisher: 跳过哨兵 RobotPosition - {error}")
 
     def _publish_seat_sample(self, state, key, topic, encode, submit):
         """A bad or replaced sample must not suppress the other reading from this tick."""

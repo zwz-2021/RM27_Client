@@ -1286,6 +1286,23 @@ class StateManager:
                 sample, self.current_robot_id, self.game_status["current_round"], expected_robot_id=expected_robot_id,
                 expected_round=expected_round, expected_generation=expected_generation)
 
+    def submit_sentry_position(self, snapshot, enqueue):
+        """Recheck the seat and pose after waiting for the two MQTT receipts."""
+        with self.lock:
+            owner = {6: 7, 106: 107}.get(self.current_robot_id)
+            if (owner is None or snapshot.get("currentRobotId") != self.current_robot_id
+                    or snapshot.get("sentryCtrlGeneration") != self._request_epoch
+                    or snapshot.get("gameStatus", {}).get("current_round") != self.game_status["current_round"]):
+                return
+            ids, positions = snapshot.get("robotIds"), snapshot.get("positions")
+            if (ids != self.robot_ids or ids.count(owner) != 1 or not isinstance(positions, list)
+                    or len(positions) != len(ids) or len(self.positions) != len(ids)):
+                return
+            index = ids.index(owner)
+            pose = positions[index]
+            if isinstance(pose, dict) and pose == self.positions[index]:
+                enqueue(owner, pose)
+
     def submit_sentry_status_sample(self, snapshot, enqueue):
         with self.lock:
             return self._sentry_samples.submit(snapshot, self.current_robot_id, self.game_status["current_round"], enqueue)
