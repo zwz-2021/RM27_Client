@@ -1,5 +1,6 @@
 #include "BasicCodec.h"
 
+#include "CommonCommandCodec.h"
 #include "PerformanceFields.h"
 #include "RequestEncoding.h"
 #include "WireValidation.h"
@@ -13,6 +14,22 @@
 namespace rm27::protocol {
 
 using detail::parseRequest;
+
+const TopicContract *uplinkContractFor(const QString &topic)
+{
+    // 表 2-1 的九个上行共用原编码器的契约，避免在发送层复制频率和名称。
+    static constexpr const TopicContract *entries[] = {
+        &keyboardMouseContract, &customControlContract, &mapClickCmdContract,
+        &assemblyCommandContract, &performanceCommandContract, &commonCommandContract,
+        &runeActivateCommandContract, &dartCommandContract, &sentryCtrlCommandContract
+    };
+    for (const auto *contract : entries) {
+        if (topic == QLatin1String(contract->name)) {
+            return contract;
+        }
+    }
+    return nullptr;
+}
 
 EncodeResult encodeCustomControl(const std::optional<QByteArray> &data)
 {

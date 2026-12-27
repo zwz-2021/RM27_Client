@@ -1,7 +1,6 @@
 #include "CommonCommandCodec.h"
 
 #include "RequestEncoding.h"
-#include "WireValidation.h"
 #include "domain/Ammunition.h"
 #include "rm27_base.pb.h"
 
@@ -87,12 +86,12 @@ EncodeResult encodeCommonCommand(std::int64_t cmdType, std::int64_t param)
 
 CommonCommandDecodeResult decodeCommonCommand(const QByteArray &payload)
 {
-    if (payload.size() > detail::maxLocalPayloadBytes) {
-        return {std::nullopt, QStringLiteral("负载超过本地 1 MiB 防护上限。")};
-    }
-    wire::CommonCommand request;
-    if (!request.ParseFromArray(payload.constData(), static_cast<int>(payload.size()))) {
-        return {std::nullopt, QStringLiteral("CommonCommand Protobuf 负载不完整或格式错误。")};
+    using Request = wire::CommonCommand;
+    Request request;
+    const auto parseError = detail::parseRequest(payload, request,
+        Request::kCmdTypeFieldNumber, Request::kParamFieldNumber);
+    if (!parseError.isEmpty()) {
+        return {std::nullopt, parseError};
     }
     if (!request.has_cmd_type()) {
         return {std::nullopt, QStringLiteral("CommonCommand 缺少 cmd_type。")};

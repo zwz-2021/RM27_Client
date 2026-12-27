@@ -25,6 +25,10 @@ struct TopicContract {
 // 只查询下行主题，精确区分大小写。未知返回空指针，成功结果由静态主题表持有。
 const TopicContract *contractFor(const QString &topic);
 
+// 只查通信表 2-1 的终端上行主题。静态常量由协议库持有，未知及下行主题返回空指针。
+// 返回值用于查方向、频率与 QoS 上限，操作许可由会话独立判断。
+const TopicContract *uplinkContractFor(const QString &topic);
+
 struct DecodeResult {
     std::optional<domain::BasicMessage> message;
     QString error;
