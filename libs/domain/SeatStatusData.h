@@ -32,12 +32,25 @@ struct RuneStatusSync {
 };
 
 enum class SentryPosture : std::uint32_t { Attack = 1, Defense = 2, Movement = 3 };
+enum class SentryStrength { Default, Powered, Weakened };
 
 // §2.2.28 强化与弱化是两个独立值。未知编号保留在 posture_id，不能解释为默认姿态。
 struct SentryStatusSync {
     std::optional<std::uint32_t> posture_id;
     std::optional<bool> is_weakened;
     std::optional<bool> is_powered;
+
+    // 强弱标志缺失或同时为真时，原始值仍保留，但没有可套用的效果。
+    std::optional<SentryStrength> strength() const
+    {
+        if (!is_weakened || !is_powered || (*is_weakened && *is_powered)) {
+            return std::nullopt;
+        }
+        if (*is_weakened) {
+            return SentryStrength::Weakened;
+        }
+        return *is_powered ? SentryStrength::Powered : SentryStrength::Default;
+    }
 
     std::optional<SentryPosture> posture() const
     {

@@ -3,24 +3,47 @@
 #include "Ammunition.h"
 #include "BasicData.h"
 #include "RemoteHeal.h"
+
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 
 namespace rm27::domain {
 
-// Communication §2.2.31. The same set drives the request guard and the local comparison.
-inline constexpr std::array<std::uint32_t, 11> sentryCommands{1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+// §2.2.31 没有编号 2。请求与界面共用此表，收到的未知结果码另行保留。
+namespace sentryCommand {
+inline constexpr std::uint32_t ordinaryAmmo = 1;
+inline constexpr std::uint32_t remoteAmmo = 3;
+inline constexpr std::uint32_t remoteHeal = 4;
+inline constexpr std::uint32_t respawn = 5;
+inline constexpr std::uint32_t paidRespawn = 6;
+inline constexpr std::uint32_t attack = 7;
+inline constexpr std::uint32_t defense = 8;
+inline constexpr std::uint32_t movement = 9;
+inline constexpr std::uint32_t poweredAttack = 10;
+inline constexpr std::uint32_t poweredDefense = 11;
+inline constexpr std::uint32_t poweredMovement = 12;
+} // namespace sentryCommand
+
+inline constexpr std::array<std::uint32_t, 11> sentryCommands{
+    sentryCommand::ordinaryAmmo, sentryCommand::remoteAmmo, sentryCommand::remoteHeal,
+    sentryCommand::respawn, sentryCommand::paidRespawn,
+    sentryCommand::attack, sentryCommand::defense, sentryCommand::movement,
+    sentryCommand::poweredAttack, sentryCommand::poweredDefense, sentryCommand::poweredMovement
+};
 
 constexpr bool validSentryCommand(std::int64_t id)
 {
-    for (const auto command : sentryCommands)
-        if (id == command) return true;
+    for (const auto command : sentryCommands) {
+        if (id == command) {
+            return true;
+        }
+    }
     return false;
 }
 
-// Rules §5.7.2. Neither a missing mode nor a result identifies the effective mode.
-// Quote both possibilities when the underlying operation has a known cost.
+// §5.7.2 干预附加费与操作本身的金币费用分开。实收方式不明时同时报价，不从结果倒推方式。
 struct SentryIntervention {
     static constexpr unsigned automaticFee = 50;
     static constexpr unsigned semiAutomaticFee = 0;
@@ -28,21 +51,22 @@ struct SentryIntervention {
     std::optional<std::uint32_t> balance;
     RemoteHeal heal;
 
-    // §2.2.4 and P-002. Both arrays begin with allied 1, 3, 4 and 7.
-    // Neither field reports a permission or a transaction result.
+    // §2.2.4 和 P-002 两个数组的第 4 项均为己方哨兵。长度不符时单独放弃相应读数。
     struct Stock {
         std::optional<std::uint32_t> health;
         std::optional<std::int32_t> cumulativeAmmo;
 
         static Stock fromReport(const GlobalUnitData &units)
         {
-            constexpr auto sentry = 3u;
-            static_assert(healthSlots[sentry] == 7 && bulletSlots[sentry] == 7);
+            constexpr std::size_t sentryIndex = 3;
+            static_assert(healthSlots[sentryIndex] == 7 && bulletSlots[sentryIndex] == 7);
             Stock result;
-            if (units.robot_health.size() == healthSlots.size())
-                result.health = units.robot_health[sentry];
-            if (units.robot_bullets.size() == bulletSlots.size())
-                result.cumulativeAmmo = units.robot_bullets[sentry];
+            if (units.robot_health.size() == healthSlots.size()) {
+                result.health = units.robot_health[sentryIndex];
+            }
+            if (units.robot_bullets.size() == bulletSlots.size()) {
+                result.cumulativeAmmo = units.robot_bullets[sentryIndex];
+            }
             return result;
         }
     };
@@ -64,11 +88,13 @@ struct SentryIntervention {
     std::optional<Totals> healTotals() const
     {
         const auto cost = heal.price();
-        if (!cost) return std::nullopt;
+        if (!cost) {
+            return std::nullopt;
+        }
         return totals(*cost);
     }
 
-    // §2.2.31 carries no round count. Quote one minimum 17 mm unit only.
+    // §2.2.31 不带发数，只能估算 17 mm 补弹的最小一档。
     struct AmmoQuote {
         std::uint32_t rounds;
         Totals cost;
@@ -76,16 +102,25 @@ struct SentryIntervention {
 
     static std::optional<AmmoQuote> minimumAmmo(std::uint32_t command)
     {
-        if (command == 3) return AmmoQuote{RemoteAmmo::smallRounds, totals(RemoteAmmo::price)};
-        if (command != 1) return std::nullopt;
-        const auto rule = ordinaryAmmo(17);
-        if (!rule) return std::nullopt;
+        if (command == sentryCommand::remoteAmmo) {
+            return AmmoQuote{RemoteAmmo::smallRounds, totals(RemoteAmmo::price)};
+        }
+        if (command != sentryCommand::ordinaryAmmo) {
+            return std::nullopt;
+        }
+        constexpr int sentryCalibreMm = 17;
+        const auto rule = ordinaryAmmo(sentryCalibreMm);
+        if (!rule) {
+            return std::nullopt;
+        }
         return AmmoQuote{rule->unit, totals(rule->unitPrice)};
     }
 
     constexpr std::optional<unsigned> shortfall(std::uint32_t amount) const
     {
-        if (!balance) return std::nullopt;
+        if (!balance) {
+            return std::nullopt;
+        }
         return *balance < amount ? amount - *balance : 0u;
     }
 
@@ -94,24 +129,33 @@ struct SentryIntervention {
         return shortfall(automaticFee);
     }
 
-    static constexpr bool switchesPosture(std::uint32_t id) { return id >= 7 && id <= 12; }
+    static constexpr bool switchesPosture(std::uint32_t id)
+    {
+        return id >= sentryCommand::attack && id <= sentryCommand::poweredMovement;
+    }
 
     enum class Comparison { Unknown, DifferentPosture, DifferentPower, Matches };
     std::optional<SentryStatusSync> postureReport;
 
-    // §2.2.28 and §2.2.31. This compares a proposed target with a reading.
-    // Neither a match nor a change establishes a command result or cooldown.
+    // §2.2.28 与 §2.2.31 两组姿态指令均按进攻、防御、移动排列。
+    // 先比姿态，再看强化。同步相符不能证明指令成功或冷却已结束。
     Comparison comparePosture(std::uint32_t id) const
     {
-        if (!switchesPosture(id) || !postureReport) return Comparison::Unknown;
-        const auto &report = *postureReport;
-        if (!report.posture()) return Comparison::Unknown;
-        const bool powered = id >= 10;
-        const auto target = powered ? id - 9 : id - 6;
-        if (report.posture_id != target) return Comparison::DifferentPosture;
-        if (!report.is_powered || !report.is_weakened || (*report.is_powered && *report.is_weakened))
+        if (!switchesPosture(id) || !postureReport || !postureReport->posture()) {
             return Comparison::Unknown;
-        return *report.is_powered == powered ? Comparison::Matches : Comparison::DifferentPower;
+        }
+        const bool powered = id >= sentryCommand::poweredAttack;
+        const auto firstId = powered ? sentryCommand::poweredAttack : sentryCommand::attack;
+        const auto targetId = id - firstId + static_cast<std::uint32_t>(SentryPosture::Attack);
+        if (postureReport->posture_id != targetId) {
+            return Comparison::DifferentPosture;
+        }
+        const auto strength = postureReport->strength();
+        if (!strength) {
+            return Comparison::Unknown;
+        }
+        const bool currentlyPowered = *strength == SentryStrength::Powered;
+        return currentlyPowered == powered ? Comparison::Matches : Comparison::DifferentPower;
     }
 };
 

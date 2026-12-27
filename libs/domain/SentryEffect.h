@@ -1,15 +1,15 @@
 #pragma once
 
-#include "BasicData.h"
+#include "SeatStatusData.h"
 
 namespace rm27::domain {
 
-// Rules table 5-28. These modifiers describe one posture, not a robot's
-// final attributes after other buffs. The two wire flags are independent.
+// 表 5-28 只说明单项姿态效果，不含其他增益叠加后的最终属性。
 struct SentryEffect {
     enum class Heat { NoHeat, TripleGain, DoubleGain, OneThird };
     enum class Power { Half, Limit200W, Gain150, Gain120 };
-    int defensePercent; // Negative for vulnerability.
+
+    int defensePercent; // 负值为易伤百分比
     Heat heat;
     Power power;
 };
@@ -18,21 +18,45 @@ inline std::optional<SentryEffect> sentryEffect(const SentryStatusSync &report)
 {
     using Heat = SentryEffect::Heat;
     using Power = SentryEffect::Power;
-    const auto posture = report.posture();
-    if (!posture || !report.is_powered || !report.is_weakened) return std::nullopt;
-    const bool boosted = *report.is_powered;
-    const bool weakened = *report.is_weakened;
-    if (boosted && weakened) return std::nullopt;
+    struct Effects {
+        SentryEffect powered;
+        SentryEffect normal;
+        SentryEffect weakened;
+    };
 
+    // 列顺序与表 5-28 一致。只有一种属性随同一姿态的强化、弱化发生变化。
+    constexpr Effects attack{
+        {-25, Heat::NoHeat, Power::Half},
+        {-25, Heat::TripleGain, Power::Half},
+        {-25, Heat::DoubleGain, Power::Half}
+    };
+    constexpr Effects defense{
+        {99, Heat::OneThird, Power::Half},
+        {50, Heat::OneThird, Power::Half},
+        {25, Heat::OneThird, Power::Half}
+    };
+    constexpr Effects movement{
+        {-25, Heat::OneThird, Power::Limit200W},
+        {-25, Heat::OneThird, Power::Gain150},
+        {-25, Heat::OneThird, Power::Gain120}
+    };
+
+    const auto posture = report.posture();
+    const auto strength = report.strength();
+    if (!posture || !strength) {
+        return std::nullopt;
+    }
+
+    const auto select = [strength](const Effects &effects) {
+        if (*strength == SentryStrength::Powered) {
+            return effects.powered;
+        }
+        return *strength == SentryStrength::Weakened ? effects.weakened : effects.normal;
+    };
     switch (*posture) {
-    case SentryPosture::Attack:
-        return SentryEffect{-25, boosted ? Heat::NoHeat : weakened ? Heat::DoubleGain : Heat::TripleGain,
-                            Power::Half};
-    case SentryPosture::Defense:
-        return SentryEffect{boosted ? 99 : weakened ? 25 : 50, Heat::OneThird, Power::Half};
-    case SentryPosture::Movement:
-        return SentryEffect{-25, Heat::OneThird, boosted ? Power::Limit200W
-                                                   : weakened ? Power::Gain120 : Power::Gain150};
+    case SentryPosture::Attack: return select(attack);
+    case SentryPosture::Defense: return select(defense);
+    case SentryPosture::Movement: return select(movement);
     }
     return std::nullopt;
 }
