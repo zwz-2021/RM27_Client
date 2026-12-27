@@ -1,5 +1,5 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2025-2026 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
 """Web 模拟器使用的可重复一键赛事演示引擎。"""
 
 import math
@@ -7,6 +7,19 @@ import random
 import threading
 import time
 from collections import deque
+from typing import NamedTuple
+
+from .state_manager import StateManager
+
+
+class DemoPhase(NamedTuple):
+    """比赛阶段的秒数已折算到规则时长，进度不含演示开场倒数。"""
+
+    stage: int
+    countdown_sec: int
+    elapsed_sec: int
+    name: str
+    battle_progress: float
 
 
 class MatchSimulationEngine:
@@ -14,11 +27,15 @@ class MatchSimulationEngine:
 
     TICK_HZ = 10.0
     QUICK_DURATION_SEC = 90.0
-    FULL_DURATION_SEC = 420.0
-    OFFICIAL_BATTLE_DURATION_SEC = 420.0
-    COUNTDOWN_DURATION_SEC = 5.0
+    # full 的演示总长包含开场倒数，比赛段显示的秒数独立折算。
+    OFFICIAL_BATTLE_DURATION_SEC = float(StateManager.STAGE_SECONDS[StateManager.BATTLE_STAGE])
+    FULL_DURATION_SEC = OFFICIAL_BATTLE_DURATION_SEC
+    COUNTDOWN_DURATION_SEC = float(StateManager.STAGE_SECONDS[3])
+    MIN_SPEED = 0.25
+    MAX_SPEED = 4.0
     DEFAULT_SEED = 2026
-    # Slots used by the existing demo animation, independent of MQTT array order.
+
+    # 动画只选八个单位，位置取自状态表，与 MQTT 的八列顺序无关。
     DEMO_ROBOT_IDS = (1, 3, 6, 7, 101, 103, 106, 107)
     DEFAULT_FEATURES = {
         "positions": True,
@@ -28,7 +45,7 @@ class MatchSimulationEngine:
 
     # progress 表示比赛阶段内的相对进度（0.0 - 1.0），不包含开赛前短倒计时。
     # 未迁移的旧版事件沿用演示的己方/对方视角。
-    # 元组只固定协议 ID 与阈值；队伍相关参数和文案按演示开始时的操作手视角解析。
+    # 阵营参数和文案按演示开始时的操作手视角解析。
     EVENT_TIMELINE = (
         ("rune_activated", 0.12, 4, "1", "己方激活小能量机关"),
         ("air_support", 0.22, None, "", "对方空中支援入场"),
@@ -58,7 +75,7 @@ class MatchSimulationEngine:
         self._speed = 1.0
         self._features = dict(self.DEFAULT_FEATURES)
         self._elapsed_sec = 0.0
-        self._last_clock = None
+        self._last_clock_sec = None
         self._pause_reason = ""
         self._fired_events = set()
         self._recent_events = deque(maxlen=8)
@@ -72,91 +89,60 @@ class MatchSimulationEngine:
         with self._lock:
             self.mqtt_publisher = publisher
 
-    def control(self, action, mode=None, speed=None, features=None):
-        """执行幂等控制动作并返回当前公开状态。"""
-        normalized_action = str(action or "").strip().lower()
+    def control(self, action, mode=None, speed=None, features=None) -> dict:
+        """持锁执行一次控制并返回快照。重复开始只配置，不重置进度，也不恢复暂停。"""
+        action = str(action or "").strip().lower()
         with self._lock:
-            if normalized_action == "configure":
-                self._accrue_elapsed_without_publishing()
-                self._configure(mode=mode, speed=speed, features=features)
-                self._sync_status_to_state()
-                return self.get_status()
-
-            if normalized_action == "start":
-                # 重复 start 只更新配置，不重启正在运行的演示。
-                if self._status in ("running", "paused"):
-                    self._accrue_elapsed_without_publishing()
-                    self._configure(mode=mode, speed=speed, features=features)
-                    self._sync_status_to_state()
+            if action in ("start", "configure"):
+                new_run = action == "start" and self._status not in ("running", "paused")
+                if not new_run:
+                    self._settle_before_change()
+                self._configure(mode, speed, features)
+                if new_run:
+                    self._reset_run("running")
+                    self._apply_current_frame()
+            elif action == "pause":
+                return self.pause()
+            elif action == "resume":
+                if self._status != "paused":
                     return self.get_status()
-
-                self._configure(mode=mode, speed=speed, features=features)
-                self._elapsed_sec = 0.0
-                self._last_clock = float(self.clock())
-                self._pause_reason = ""
-                self._fired_events.clear()
-                self._recent_events.clear()
-                self._path_profiles = self._make_path_profiles()
-                self._last_stage = 0
-                self._operator_team = self._current_operator_team()
                 self._status = "running"
-                self.state_manager.reset_match_simulation()
-                self._apply_current_frame()
-                self._sync_status_to_state()
-                return self.get_status()
-
-            if normalized_action == "pause":
-                return self.pause(reason="user")
-
-            if normalized_action == "resume":
-                if self._status == "paused":
-                    self._status = "running"
-                    self._last_clock = float(self.clock())
-                    self._pause_reason = ""
-                    self._sync_status_to_state()
-                return self.get_status()
-
-            if normalized_action == "stop":
-                if self._status != "stopped":
-                    self._status = "stopped"
-                    self._elapsed_sec = 0.0
-                    self._last_clock = None
-                    self._pause_reason = ""
-                    self._fired_events.clear()
-                    self._recent_events.clear()
-                    self._last_stage = 0
-                    self._operator_team = self._current_operator_team()
-                    self.state_manager.reset_match_simulation()
-                    self._sync_status_to_state()
-                return self.get_status()
-
-            if normalized_action == "reset":
-                self._status = "idle"
-                self._elapsed_sec = 0.0
-                self._last_clock = None
+                self._last_clock_sec = float(self.clock())
                 self._pause_reason = ""
-                self._fired_events.clear()
-                self._recent_events.clear()
-                self._last_stage = 0
-                self._operator_team = self._current_operator_team()
-                self.state_manager.reset_match_simulation()
-                self._sync_status_to_state()
-                return self.get_status()
-
-            raise ValueError("unsupported simulation action: %s" % normalized_action)
-
-    def pause(self, reason="user"):
-        with self._lock:
-            if self._status == "running":
-                self._accrue_elapsed_without_publishing()
-                if self._status != "running":
-                    self._sync_status_to_state()
+            elif action == "stop":
+                if self._status == "stopped":
                     return self.get_status()
+                self._reset_run("stopped")
+            elif action == "reset":
+                self._reset_run("idle")
+            else:
+                raise ValueError(f"unsupported simulation action: {action}")
+            return self._sync_status_to_state()
+
+    def _reset_run(self, status: str) -> None:
+        self._elapsed_sec = 0.0
+        self._last_clock_sec = float(self.clock()) if status == "running" else None
+        self._pause_reason = ""
+        self._fired_events.clear()
+        self._recent_events.clear()
+        if status == "running":
+            self._path_profiles = self._make_path_profiles()
+        self._last_stage = 0
+        self._operator_team = self._current_operator_team()
+        self._status = status
+        self.state_manager.reset_match_simulation()
+
+    def pause(self, reason="user") -> dict:
+        """在当前单调时刻暂停。若此时已到终点，保留最后一帧和完成状态。"""
+        with self._lock:
+            if self._status != "running":
+                return self.get_status()
+            self._settle_before_change()
+            if self._status == "running":
                 self._status = "paused"
-                self._last_clock = None
+                self._last_clock_sec = None
                 self._pause_reason = str(reason or "user")
-                self._sync_status_to_state()
-            return self.get_status()
+            return self._sync_status_to_state()
 
     def pause_for_manual_override(self):
         """应用手动拖拽位置前暂停正在运行的演示。"""
@@ -165,126 +151,97 @@ class MatchSimulationEngine:
             status = self.pause(reason="manual_position")
             return was_running, status
 
+    def _advance_clock(self, now_sec: float) -> None:
+        previous_sec = self._last_clock_sec
+        delta_sec = 0.0 if previous_sec is None else max(0.0, now_sec - previous_sec)
+        self._last_clock_sec = now_sec
+        self._elapsed_sec = min(self._duration_sec, self._elapsed_sec + delta_sec * self._speed)
+        if self._elapsed_sec >= self._duration_sec:
+            self._status = "completed"
+            self._last_clock_sec = None
+
+    def _settle_before_change(self) -> None:
+        # 速度变化前先按旧倍率结算。普通帧留给 tick，只有抵达终点才立即交出末帧。
+        if self._status == "running" and self._last_clock_sec is not None:
+            self._advance_clock(float(self.clock()))
+            if self._status == "completed":
+                self._apply_current_frame()
+
     def tick(self, now=None):
-        """推进一个引擎 tick；测试可传入模拟的单调时间戳。"""
+        """now 是单调时钟秒数。仅运行时应用并返回当前帧，其他状态返回 None。"""
         with self._lock:
             if self._status != "running":
                 return None
-
-            now_value = float(self.clock() if now is None else now)
-            if self._last_clock is None:
-                self._last_clock = now_value
-            delta_sec = max(0.0, now_value - self._last_clock)
-            self._last_clock = now_value
-            self._elapsed_sec = min(
-                self._duration_sec,
-                self._elapsed_sec + delta_sec * self._speed,
-            )
-            if self._elapsed_sec >= self._duration_sec:
-                self._status = "completed"
-                self._last_clock = None
-
+            self._advance_clock(float(self.clock() if now is None else now))
             frame = self._apply_current_frame()
             self._sync_status_to_state()
             return frame
 
-    def get_status(self):
+    def get_status(self) -> dict:
+        """返回网页快照。旧页面使用无单位字段，新页面也可读取对应的 _sec 字段。"""
         with self._lock:
-            remaining = max(0.0, self._duration_sec - self._elapsed_sec)
-            stage, countdown, stage_elapsed, phase, _ = self._timeline_state()
+            phase = self._timeline_state()
+            elapsed_sec = round(self._elapsed_sec, 3)
+            remaining_sec = round(max(0.0, self._duration_sec - self._elapsed_sec), 3)
+            duration_sec = round(self._duration_sec, 3)
             return {
                 "state": self._status,
                 "status": self._status,
                 "mode": self._mode,
                 "speed": self._speed,
                 "features": dict(self._features),
-                "elapsed": round(self._elapsed_sec, 3),
-                "elapsed_sec": round(self._elapsed_sec, 3),
-                "remaining": round(remaining, 3),
-                "remaining_sec": round(remaining, 3),
-                "duration": round(self._duration_sec, 3),
-                "duration_sec": round(self._duration_sec, 3),
-                "current_stage": stage,
-                "stage_countdown_sec": countdown,
-                "stage_elapsed_sec": stage_elapsed,
-                "phase": phase,
+                "elapsed": elapsed_sec,
+                "elapsed_sec": elapsed_sec,
+                "remaining": remaining_sec,
+                "remaining_sec": remaining_sec,
+                "duration": duration_sec,
+                "duration_sec": duration_sec,
+                "current_stage": phase.stage,
+                "stage_countdown_sec": phase.countdown_sec,
+                "stage_elapsed_sec": phase.elapsed_sec,
+                "phase": phase.name,
                 "pause_reason": self._pause_reason,
                 "operator_team": self._operator_team,
                 "recent_events": list(self._recent_events),
             }
 
-    def _configure(self, mode=None, speed=None, features=None):
-        old_duration = self._duration_sec
+    def _configure(self, mode, speed, features) -> None:
         if mode is not None:
-            normalized_mode = str(mode).strip().lower()
-            if normalized_mode not in ("quick", "full"):
+            mode = str(mode).strip().lower()
+            if mode not in ("quick", "full"):
                 raise ValueError("mode must be 'quick' or 'full'")
-            self._mode = normalized_mode
-            self._duration_sec = (
-                self.QUICK_DURATION_SEC
-                if normalized_mode == "quick"
-                else self.FULL_DURATION_SEC
-            )
-            if old_duration > 0 and self._elapsed_sec > 0:
-                progress = min(1.0, self._elapsed_sec / old_duration)
-                self._elapsed_sec = progress * self._duration_sec
-
+            progress = min(1.0, self._elapsed_sec / self._duration_sec)
+            self._mode = mode
+            self._duration_sec = self.QUICK_DURATION_SEC if mode == "quick" else self.FULL_DURATION_SEC
+            self._elapsed_sec = progress * self._duration_sec
         if speed is not None:
-            normalized_speed = float(speed)
-            if not 0.25 <= normalized_speed <= 4.0:
-                raise ValueError("speed must be between 0.25 and 4.0")
-            self._speed = normalized_speed
-
+            speed = float(speed)
+            if not self.MIN_SPEED <= speed <= self.MAX_SPEED:
+                raise ValueError(f"speed must be between {self.MIN_SPEED} and {self.MAX_SPEED}")
+            self._speed = speed
         if features is not None:
             if not isinstance(features, dict):
                 raise ValueError("features must be an object")
-            for feature_name in self.DEFAULT_FEATURES:
-                if feature_name in features:
-                    self._features[feature_name] = bool(features[feature_name])
+            for name in self.DEFAULT_FEATURES:
+                if name in features:
+                    self._features[name] = bool(features[name])
 
-    def _accrue_elapsed_without_publishing(self):
-        if self._status != "running" or self._last_clock is None:
-            return
-        now_value = float(self.clock())
-        delta_sec = max(0.0, now_value - self._last_clock)
-        self._last_clock = now_value
-        self._elapsed_sec = min(
-            self._duration_sec,
-            self._elapsed_sec + delta_sec * self._speed,
-        )
+    def _timeline_state(self) -> DemoPhase:
+        if self._status == "idle" or (self._status == "stopped" and self._elapsed_sec <= 0.0):
+            return DemoPhase(0, 0, 0, "idle", 0.0)
         if self._elapsed_sec >= self._duration_sec:
-            self._status = "completed"
-            self._last_clock = None
-            self._apply_current_frame()
+            return DemoPhase(StateManager.SETTLEMENT_STAGE, 0, 0, "settlement", 1.0)
 
-    def _timeline_state(self):
-        if self._status == "idle" or (
-            self._status == "stopped" and self._elapsed_sec <= 0.0
-        ):
-            return 0, 0, 0, "idle", 0.0
+        if self._elapsed_sec < self.COUNTDOWN_DURATION_SEC:
+            ratio = self._elapsed_sec / self.COUNTDOWN_DURATION_SEC
+            remaining_sec = max(1, math.ceil(self.COUNTDOWN_DURATION_SEC * (1.0 - ratio)))
+            return DemoPhase(3, remaining_sec, 0, "countdown", 0.0)
 
-        duration = max(0.001, self._duration_sec)
-        countdown_duration = min(self.COUNTDOWN_DURATION_SEC, duration)
-        if self._elapsed_sec >= duration:
-            return 5, 0, 0, "settlement", 1.0
-
-        if self._elapsed_sec < countdown_duration:
-            ratio = self._elapsed_sec / max(0.001, countdown_duration)
-            countdown = max(1, int(math.ceil(5.0 * (1.0 - ratio))))
-            return 3, countdown, 0, "countdown", 0.0
-
-        battle_duration = max(0.001, duration - countdown_duration)
-        battle_elapsed = self._elapsed_sec - countdown_duration
-        battle_progress = min(1.0, max(0.0, battle_elapsed / battle_duration))
-        official_elapsed = min(
-            self.OFFICIAL_BATTLE_DURATION_SEC,
-            battle_progress * self.OFFICIAL_BATTLE_DURATION_SEC,
-        )
-        countdown = max(
-            0,
-            int(math.ceil(self.OFFICIAL_BATTLE_DURATION_SEC - official_elapsed)),
-        )
-        return 4, countdown, int(official_elapsed), "battle", battle_progress
+        battle_sec = self._duration_sec - self.COUNTDOWN_DURATION_SEC
+        progress = (self._elapsed_sec - self.COUNTDOWN_DURATION_SEC) / battle_sec
+        elapsed_sec = progress * self.OFFICIAL_BATTLE_DURATION_SEC
+        remaining_sec = max(0, math.ceil(self.OFFICIAL_BATTLE_DURATION_SEC - elapsed_sec))
+        return DemoPhase(StateManager.BATTLE_STAGE, remaining_sec, int(elapsed_sec), "battle", progress)
 
     def _apply_current_frame(self):
         stage, countdown, stage_elapsed, phase, battle_progress = self._timeline_state()
@@ -592,5 +549,7 @@ class MatchSimulationEngine:
             )
         return payload
 
-    def _sync_status_to_state(self):
-        self.state_manager.set_match_simulation_status(self.get_status())
+    def _sync_status_to_state(self) -> dict:
+        status = self.get_status()
+        self.state_manager.set_match_simulation_status(status)
+        return status
