@@ -6,39 +6,35 @@ import os
 import socket
 import subprocess
 import time
-from collections import deque
 from concurrent.futures import ThreadPoolExecutor, wait
 
 from .hevc_annexb import HevcAnnexBFrameExtractor
-from .video_datagrams import send_video_frame
 from .stream_worker import StreamWorker
+from .video_datagrams import FRAME_ID_MODULUS, send_video_frame
+from .video_queue import VideoQueue
 
 
-def hevc_stream_command(filename):
-    """网页模拟器播放本地录像时实际启动的转码命令。"""
-    # 在多核机器上限制编码线程池，给解码、状态下发和界面刷新留出余量。
-    # 可用逻辑处理器数较少或未知时继续由编码器自动选择。
+_SOCKET_BUFFER_BYTES = 1024 * 1024
+_PIPE_BUFFER_BYTES = 1_000_000
+_READ_BYTES = 64 * 1024
+_ENCODER_WAIT_SEC = 2
+_IDLE_WAIT_SEC = 0.1
+_PAUSE_WAIT_SEC = 0.05
+_LOG_INTERVAL_FRAMES = 60
+
+
+def hevc_stream_command(filename) -> list[str]:
+    """循环读取本地录像，输出带参数集的无音频 HEVC Annex B 码流。"""
+    # 禁用前瞻和 B 帧，保留两帧并行。多核机器为客户端解码和状态下发留出余量。
     processors = getattr(os, "process_cpu_count", os.cpu_count)()
-    pool = ":pools=8" if processors and processors > 8 else ""
-    # FFmpeg 命令: 读取视频 -> HEVC 编码 -> 输出原始 HEVC 流到 stdout
-    # 增加 Annex B 格式支持 (bsf hevc_mp4toannexb) 确保码流包含必要头信息
+    options = "keyint=15:min-keyint=15:scenecut=0:rc-lookahead=0:bframes=0:cutree=0:frame-threads=2"
+    if processors and processors > 8:
+        options += ":pools=8"
     return [
-        "ffmpeg",
-        "-re",                       # 按原始帧率读取
-        "-stream_loop", "-1",        # 循环播放
-        # Limit frames held by the input decoder when the recording loops.
-        "-threads", "2",
-        "-i", filename,
-        "-c:v", "libx265",           # HEVC 编码
-        "-preset", "ultrafast",      # 最快编码速度
-        # 本机 x265 的 zerolatency 会强制单帧编码。保留无前瞻、无 B 帧，
-        # 仅让两帧并行，避免一圈回放中转码跟不上 1080p60 输入。
-        "-x265-params", "keyint=15:min-keyint=15:scenecut=0:rc-lookahead=0:bframes=0:cutree=0:frame-threads=2" + pool,
-        "-bsf:v", "hevc_mp4toannexb", # 强制转换为 Annex B 格式 (包含 VPS/SPS/PPS)
-        "-an",                       # 禁用音频
-        "-flush_packets", "1",
-        "-f", "hevc",                # 输出格式为原始 HEVC
-        "-"                          # 输出到 stdout
+        "ffmpeg", "-re", "-stream_loop", "-1",
+        "-threads", "2", "-i", filename,
+        "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", options,
+        "-bsf:v", "hevc_mp4toannexb", "-an", "-flush_packets", "1", "-f", "hevc", "-",
     ]
 
 
@@ -51,9 +47,8 @@ class VideoStreamer(StreamWorker):
         self.port = port
         self.error = ""
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1024 * 1024)
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, _SOCKET_BUFFER_BYTES)
 
-        # 帧计数器
         self.frame_id = 0
         self.frame_extractor = HevcAnnexBFrameExtractor()
 
@@ -61,8 +56,8 @@ class VideoStreamer(StreamWorker):
         if self.sock:
             self.sock.close()
 
-    def start_streaming(self):
-        """开始推流 (由 Web 界面手动触发)"""
+    def start_streaming(self) -> bool:
+        """仅请求后台转码。文件不可读时返回 False，实际转码失败另见 get_status 的 error。"""
         with self._process_lock:
             if self.is_streaming:
                 return True
@@ -83,24 +78,21 @@ class VideoStreamer(StreamWorker):
         self._stop_ffmpeg()
         self._log("推流已停止")
 
-    def pause(self):
-        """暂停推流"""
+    def _set_paused(self, paused: bool) -> None:
         with self._process_lock:
             if not self.is_streaming:
                 return
-            self.paused = True
-        self._log("推流已暂停")
+            self.paused = paused
+        self._log("推流已暂停" if paused else "推流已恢复")
 
-    def resume(self):
-        """恢复推流"""
-        with self._process_lock:
-            if not self.is_streaming:
-                return
-            self.paused = False
-        self._log("推流已恢复")
+    def pause(self) -> None:
+        self._set_paused(True)
 
-    def get_status(self):
-        """获取当前状态"""
+    def resume(self) -> None:
+        self._set_paused(False)
+
+    def get_status(self) -> dict:
+        """网页读数。frame_id 为下一帧的 16 位编号，停止播放时保留错误说明。"""
         with self._process_lock:
             return {
                 "is_streaming": self.is_streaming,
@@ -110,7 +102,7 @@ class VideoStreamer(StreamWorker):
                 "error": self.error,
             }
 
-    def _start_ffmpeg(self):
+    def _start_ffmpeg(self) -> bool:
         """启动 FFmpeg 进程进行 HEVC 转码"""
         if self.ffmpeg_process:
             self._stop_ffmpeg()
@@ -125,7 +117,7 @@ class VideoStreamer(StreamWorker):
                     cmd,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
-                    bufsize=10**6,
+                    bufsize=_PIPE_BUFFER_BYTES,
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
             self.frame_extractor.reset()
@@ -135,7 +127,7 @@ class VideoStreamer(StreamWorker):
             self._fail_stream(None, f"无法启动 FFmpeg，请检查安装和 PATH。{error}")
             return False
 
-    def _fail_stream(self, process, detail):
+    def _fail_stream(self, process, detail: str) -> None:
         # 停止后重启时，旧进程的 EOF/异常不能覆盖新一轮状态。
         with self._process_lock:
             if not self.is_streaming or self.ffmpeg_process is not process:
@@ -146,9 +138,7 @@ class VideoStreamer(StreamWorker):
         self._log(detail)
         self._stop_ffmpeg()
 
-    # 第三份就绪立即发最早一份。启动时每 50 ms 兜底放行一份。
-    # 进入连续发送后若已留足两份，按第 82、164 ms 放行。
-    # 以同一起点计时，第一份唤醒稍晚不会再把第二份顺延。
+    # 旧采样工具也会按秒覆写此间隔。启动时 50 ms 放行，连续满队列按 82、164 ms 放行。
     _PENDING_LIMIT = 2
     _SEND_INTERVAL_LIMIT = 0.050
     _FULL_QUEUE_INTERVAL = 0.082
@@ -157,61 +147,53 @@ class VideoStreamer(StreamWorker):
         while self.running and self.is_streaming and self.ffmpeg_process is process:
             if not self.paused:
                 return True
-            self._stop_event.wait(0.05)
+            self._stop_event.wait(_PAUSE_WAIT_SEC)
         return False
 
     def _wait_for_read(self, reading, timeout):
         # Windows 上一次等满可能晚醒一个调度周期。正常读取仍靠完成通知，
         # 留出末尾 25 ms，用短睡眠复查同一次读取，不自旋、不延长截止时间。
-        deadline = time.monotonic() + timeout
-        coarse = timeout - 0.025
-        if coarse > 0 and wait([reading], timeout=coarse).done:
+        deadline_sec = time.monotonic() + timeout
+        coarse_sec = timeout - 0.025
+        if coarse_sec > 0 and wait([reading], timeout=coarse_sec).done:
             return True
         while not reading.done():
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
+            remaining_sec = deadline_sec - time.monotonic()
+            if remaining_sec <= 0:
                 return False
-            time.sleep(min(remaining, 0.002))
+            time.sleep(min(remaining_sec, 0.002))
         return True
 
+    def _read_with_reserve(self, output, reader, queue: VideoQueue):
+        # 最多一次在读。操作超时先放行已齐的帧，仍须取回原读取，不能跳过部分 NAL。
+        reading = reader.submit(output.read1, _READ_BYTES)
+        while queue.frames:
+            remaining_sec = queue.deadline_sec - time.monotonic()
+            if remaining_sec > 0 and self._wait_for_read(reading, remaining_sec):
+                break
+            yield queue.frames.popleft()
+            queue.after_timeout_send(time.monotonic())
+        return reading.result()
+
     def _frames(self, process, reader):
-        pending = deque()
-        deadline = second_deadline = None
-        sent = False
+        queue = VideoQueue(self._SEND_INTERVAL_LIMIT, self._FULL_QUEUE_INTERVAL)
         while self._ready(process):
-            if not pending:
-                data = process.stdout.read1(64 * 1024)
+            if queue.frames:
+                data = yield from self._read_with_reserve(process.stdout, reader, queue)
             else:
-                # 最多一次在读。超时仍取回同一次读取，不能跳过部分 NAL。
-                reading = reader.submit(process.stdout.read1, 64 * 1024)
-                while pending:
-                    remaining = deadline - time.monotonic()
-                    if remaining > 0 and self._wait_for_read(reading, remaining):
-                        break
-                    yield pending.popleft()
-                    sent = True
-                    deadline = (second_deadline if second_deadline is not None and pending
-                                else time.monotonic() + self._SEND_INTERVAL_LIMIT)
-                    second_deadline = None
-                data = reading.result()
+                data = process.stdout.read1(_READ_BYTES)
             if not self._ready(process):
                 return
             frames = self.frame_extractor.push(data) if data else self.frame_extractor.flush()
             for frame in frames:
-                if len(pending) == self._PENDING_LIMIT:
-                    yield pending.popleft()
-                    now = time.monotonic()
-                    if sent:
-                        deadline = now + self._FULL_QUEUE_INTERVAL
-                        second_deadline = now + 2 * self._FULL_QUEUE_INTERVAL
-                    else:
-                        deadline = now + self._SEND_INTERVAL_LIMIT
-                    sent = True
-                elif deadline is None:
-                    deadline = time.monotonic() + self._SEND_INTERVAL_LIMIT
-                pending.append(frame)
+                if len(queue.frames) == self._PENDING_LIMIT:
+                    yield queue.frames.popleft()
+                    queue.after_full_queue_send(time.monotonic())
+                elif queue.deadline_sec is None:
+                    queue.begin_wait(time.monotonic())
+                queue.frames.append(frame)
             if not data:
-                yield from pending
+                yield from queue.frames
                 return
 
     def _stream_loop(self):
@@ -219,47 +201,42 @@ class VideoStreamer(StreamWorker):
         with ThreadPoolExecutor(max_workers=1, thread_name_prefix="hevc-read") as reader:
             self._run(reader)
 
-    def _run(self, reader):
+    def _run(self, reader) -> None:
         while self.running:
-            # 等待开始推流
-            if not self.is_streaming:
-                self._stop_event.wait(0.1)
+            if not self.is_streaming or self.paused:
+                self._stop_event.wait(_IDLE_WAIT_SEC)
                 continue
-
-            # 暂停状态
-            if self.paused:
-                self._stop_event.wait(0.1)
-                continue
-
             if not self.ffmpeg_process and not self._start_ffmpeg():
                 continue
             process = self.ffmpeg_process
-            if process is None:
-                continue
-            try:
-                sent_frame = False
-                for frame in self._frames(process, reader):
-                    if not self._ready(process):
-                        break
-                    self._send_frame(frame)
-                    sent_frame = True
+            if process is not None:
+                try:
+                    self._send_stream(process, reader)
+                except Exception as error:
+                    self._fail_stream(process, f"图传发送失败：{error}")
 
-                if not self._ready(process):
-                    continue
-                code = process.wait(timeout=2)
-                if code:
-                    self._fail_stream(process, f"FFmpeg 未能完成视频转码（退出码 {code}），请检查视频文件。")
-                elif not sent_frame:
-                    self._fail_stream(process, "FFmpeg 没有输出视频帧，请检查视频文件。")
-                else:
-                    self._stop_ffmpeg()
-            except Exception as e:
-                self._fail_stream(process, f"图传发送失败：{e}")
+    def _send_stream(self, process, reader) -> None:
+        sent_frame = False
+        for frame in self._frames(process, reader):
+            if not self._ready(process):
+                return
+            self._send_frame(frame)
+            sent_frame = True
 
-    def _send_frame(self, data):
+        if not self._ready(process):
+            return
+        code = process.wait(timeout=_ENCODER_WAIT_SEC)
+        if code:
+            self._fail_stream(process, f"FFmpeg 未能完成视频转码（退出码 {code}），请检查视频文件。")
+        elif not sent_frame:
+            self._fail_stream(process, "FFmpeg 没有输出视频帧，请检查视频文件。")
+        else:
+            self._stop_ffmpeg()
+
+    def _send_frame(self, data: bytes) -> None:
+        # 一个访问单元共用一个帧号，分片序号由协议发送器逐帧从 0 编起。
         frame_id = self.frame_id
-        self.frame_id = (self.frame_id + 1) % 65536
+        self.frame_id = (frame_id + 1) % FRAME_ID_MODULUS
         count, _ = send_video_frame(self.sock, (self.target_ip, self.port), frame_id, data)
-
-        if frame_id % 60 == 0:
+        if frame_id % _LOG_INTERVAL_FRAMES == 0:
             self._log(f"已发送帧 {frame_id}, 大小 {len(data)}B, 分片 {count}")
