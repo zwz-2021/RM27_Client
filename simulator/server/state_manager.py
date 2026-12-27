@@ -1354,7 +1354,7 @@ class StateManager:
             raise ValueError("席位或局次已变化，旧请求已丢弃")
 
     def record_observed_request(self, topic: str, detail: str, *, robot_id, expected_context):
-        """§§2.2.21 and 2.2.29. The local view guards log writes, not sender identity."""
+        """§2.2.21、§2.2.29 只在当前选席和局次下记录请求，无法据此识别发送方。"""
         if topic not in ("AssemblyCommand", "DartCommand"):
             raise ValueError("未识别的请求主题")
         with self.lock:
@@ -1659,12 +1659,11 @@ class StateManager:
             return dict(self.sentry_status_sync)
 
     def request_context(self):
-        # Snapshot before parsing or waiting. A seat/round change and back
-        # replaces the token. Editing the independent periodic sample does not.
+        # 席位或局次变化就更换代次，改动独立的周期样本不影响本次请求。
         return self._request_epoch, self.current_robot_id, self.game_status["current_round"]
 
     def submit_sentry_result(self, command_id, result_code, *, robot_id, expected_context, enqueue):
-        """One demo update per accepted local submission. No delivery or permission is implied."""
+        """本地提交通过后更新一次演示状态，不表示已投递或已授权。"""
         command_id = checked_sentry_ctrl_command_id(command_id)
         if result_code is None:
             raise ValueError("哨兵演示须明确填写结果码")
@@ -2462,7 +2461,7 @@ class StateManager:
             return True
 
     def rune_request_context(self, team):
-        """Sample before waiting. Only the comparison under the write lock can authorize an edit."""
+        """等待前读取，写入时在锁内复核本次机关操作是否仍有效。"""
         return self._rune_generation, self._rune_edits[team]
 
     def _record_rune_action_locked(self, team):

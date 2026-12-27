@@ -274,15 +274,46 @@ class MQTTPublisher:
             return "等待当前机器人静态身份的 MQTT 确认，确认后请重新提交。"
         return ""
 
-    def _request_is_current(self, client, connection, seat):
-        # Caller holds the seat and connection locks, in that order.
-        return (not self._stopping and self.connected and client is self.client and client.is_connected()
-                and connection == self.connection_generation and seat == self._seat_generation)
+    def _request_generation(self) -> tuple[int, int]:
+        # 先记录本地代次，再解析报文。换席后切回原编号也视为新会话。
+        return self.connection_generation, self._seat_generation
+
+    @contextmanager
+    def _request_commit(self, client, generation: tuple[int, int]):
+        """先锁选席再锁连接，提交期间保持不变。局次由状态管理器持锁核对。"""
+        with self._status_publish_lock, self._connection_lock:
+            current = (
+                not self._stopping
+                and self.connected
+                and client is self.client
+                and client.is_connected()
+                and generation == self._request_generation()
+            )
+            yield current
+
+    @staticmethod
+    def _observed_fields(topic: str, payload: bytes) -> dict:
+        """只保留实发字段，按协议次序记录。报文没有发送席位或局次。"""
+        if topic == "AssemblyCommand":
+            message = base_pb.AssemblyCommand
+            values = decode_assembly_command(topic, payload)
+        elif topic == "DartCommand":
+            message = base_pb.DartCommand
+            values = decode_dart_command(payload)
+        elif topic == "RobotPerformanceSelectionCommand":
+            message = base_pb.RobotPerformanceSelectionCommand
+            values = decode_performance_command(payload)
+        else:
+            raise ValueError("未识别的请求主题")
+        return {
+            field.name: values[field.name]
+            for field in message.DESCRIPTOR.fields
+            if field.name in values
+        }
 
     def _receive_observed_request(self, client, msg):
-        """Inspect requests with no local gameplay action or immediate reply."""
-        connection = self.connection_generation
-        seat = self._seat_generation
+        """装配、飞镖与性能选择只核对字段，不在此处更新比赛结果。"""
+        generation = self._request_generation()
         context = self.state_manager.request_context()
         topic = msg.topic
         if getattr(msg, "retain", False):
@@ -291,36 +322,25 @@ class MQTTPublisher:
         qos = getattr(msg, "qos", 0)
         if isinstance(qos, bool) or not isinstance(qos, int) or qos not in (0, 1):
             raise ValueError("QoS 超过协议范围")
-        # Parse outside the locks. These requests carry no seat or round.
-        if topic == "AssemblyCommand":
-            message = base_pb.AssemblyCommand
-            values = decode_assembly_command(topic, msg.payload)
-        elif topic == "DartCommand":
-            message = base_pb.DartCommand
-            values = decode_dart_command(msg.payload)
-        elif topic == "RobotPerformanceSelectionCommand":
-            message = base_pb.RobotPerformanceSelectionCommand
-            values = decode_performance_command(msg.payload)
-        else:
-            raise ValueError("未识别的请求主题")
-        fields = {f.name: values[f.name] for f in message.DESCRIPTOR.fields if f.name in values}
+
+        fields = self._observed_fields(topic, msg.payload)
         detail = json.dumps(fields, separators=(",", ":"))
-        with self._status_publish_lock, self._connection_lock:
-            if not self._request_is_current(client, connection, seat):
+        with self._request_commit(client, generation) as current:
+            if not current:
                 raise ValueError("连接或选席已变化，旧请求已丢弃")
             if topic in ("AssemblyCommand", "DartCommand"):
                 self.state_manager.record_observed_request(
-                    topic, detail, robot_id=self.current_robot_id, expected_context=context)
+                    topic, detail, robot_id=self.current_robot_id, expected_context=context
+                )
                 return
             self.state_manager.record_performance_request(
-                fields, robot_id=self.current_robot_id, expected_context=context)
+                fields, robot_id=self.current_robot_id, expected_context=context
+            )
         print(f"MQTTPublisher: RobotPerformanceSelectionCommand 格式通过，{detail}")
 
     def _receive_sentry_request(self, client, msg):
-        # No sender, round or request sequence is present on the wire. Only
-        # fence changes after local receipt, without inferring an authorized seat.
-        connection = self.connection_generation
-        seat = self._seat_generation
+        # 解析前后都检查等待状态，避免等待期间另一个请求已经占用本次回复。
+        generation = self._request_generation()
         context = self.state_manager.request_context()
         if getattr(msg, "retain", False):
             print("MQTTPublisher: 忽略 SentryCtrlCommand 留存报文")
@@ -330,29 +350,30 @@ class MQTTPublisher:
         if reason := self._sentry_ctrl_wait(context):
             raise ValueError(reason)
         command_id = decode_sentry_ctrl_command(msg.payload)
-        with self._status_publish_lock, self._connection_lock:
-            if not self._request_is_current(client, connection, seat):
+        with self._request_commit(client, generation) as current:
+            if not current:
                 raise ValueError("连接或选席已变化，旧请求已丢弃")
             if reason := self._sentry_ctrl_wait(context):
                 raise ValueError(reason)
             effect = self.state_manager.submit_sentry_result(
                 command_id, 0, robot_id=self.current_robot_id, expected_context=context,
-                enqueue=self._enqueue_sentry_result)
+                enqueue=self._enqueue_sentry_result,
+            )
         print(f"MQTTPublisher: SentryCtrlCommand command_id={command_id} name={effect['command_name']}")
 
     def _receive_rune_request(self, client, msg):
-        # The legacy fixture has no seat, round or request ID. Fence changes
-        # after local receipt, including switching away and back while queued.
-        connection = self.connection_generation
-        seat = self._seat_generation
+        generation = self._request_generation()
         team = self._current_team_name()
         context = self.state_manager.rune_request_context(team)
-        if (getattr(msg, "retain", False) or not isinstance(msg.payload, (bytes, bytearray))
-                or msg.payload != RUNE_START_SAMPLE):
+        if (
+            getattr(msg, "retain", False)
+            or not isinstance(msg.payload, (bytes, bytearray))
+            or msg.payload != RUNE_START_SAMPLE
+        ):
             print("MQTTPublisher: 忽略留存或非标准的 RuneActivateCommand 测试包")
             return
-        with self._status_publish_lock, self._connection_lock:
-            if not self._request_is_current(client, connection, seat):
+        with self._request_commit(client, generation) as current:
+            if not current:
                 print("MQTTPublisher: 连接或选席已变化，忽略机关开启请求")
                 return
             self.state_manager.activate_rune(team=team, expected_request=context)
@@ -360,8 +381,7 @@ class MQTTPublisher:
 
     @staticmethod
     def _receive_map_click_cmd(msg):
-        # This trigger has no sender, round or request ID. A retained replay
-        # is not a new click. Never infer authorization or echo MapClickInfo.
+        # 留存报文不算新点击。该请求没有发送者与局号，不能据此授权或回发标记。
         if getattr(msg, "retain", False):
             print("MQTTPublisher: 忽略 MapClickCmd 留存报文")
             return
@@ -371,7 +391,7 @@ class MQTTPublisher:
             print(f"MQTTPublisher: 拒绝 MapClickCmd，{exc}")
             return
 
-        # Log only present fields in protocol order, including all seven IDs.
+        # 按协议顺序记录实发字段，保留七个编号字节。
         ordered = {f.name: fields[f.name] for f in base_pb.MapClickCmd.DESCRIPTOR.fields if f.name in fields}
         if "robot_id" in ordered:
             ordered["robot_id"] = list(ordered["robot_id"])
