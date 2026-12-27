@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from .console_status import ConsoleStatus
+from .dart_commands import apply_dart_command
 from .downlink_commands import apply_downlink_command
 from .mqtt_publisher import MQTTPublisher
 from .common_command import parse_common_command_data
@@ -24,7 +25,7 @@ from .match_commands import apply_match_command
 from .match_simulation_engine import MatchSimulationEngine
 from .referee_commands import register_referee_commands
 from .robot_commands import apply_robot_command
-from .roster import team_for_robot
+from .roster import legacy_panel_team, team_for_robot
 from .rune_commands import apply_rune_command
 from .seat_commands import apply_seat_command
 from .simulation_control import SimulationControl
@@ -75,9 +76,6 @@ def create_app(args):
         finally:
             await resources.stop(sio, tasks)
 
-    def _normalize_team_name(team: object) -> str:
-        return "blue" if str(team).strip().lower() == "blue" else "red"
-
     def _current_operator_team() -> str:
         current_robot_id = getattr(state_manager, "current_robot_id", args.current_robot_id)
         return team_for_robot(int(current_robot_id or 1))
@@ -108,7 +106,7 @@ def create_app(args):
             return {}
         for handler in (
             apply_structure_command, apply_robot_command, apply_seat_command,
-            apply_video_command, apply_rune_command,
+            apply_video_command, apply_rune_command, apply_dart_command,
         ):
             result = handler(resources, cmd, data)
             if result is not None:
@@ -123,7 +121,7 @@ def create_app(args):
         if cmd == "set_deploy_mode_status":
             try:
                 status = 1 if int(data.get("status", 0)) == 1 else 0
-                team = _normalize_team_name(data.get("team", _current_operator_team()))
+                team = legacy_panel_team(data.get("team", _current_operator_team()))
                 state_manager.set_deploy_mode_status(status, team)
                 state_manager.log_deploy_mode_publish(status, team=team)
                 if resources.mqtt_publisher:
@@ -143,30 +141,6 @@ def create_app(args):
             state_manager.kick_all()
         elif cmd == "reset_all":
             state_manager.reset_all()
-        elif cmd == "set_dart_target":
-            target_id = int(data.get("target_id", 2))
-            team_name = _normalize_team_name(data.get("team", "red"))
-            current_dart_status = state_manager.get_dart_status(team_name)
-            state_manager.set_dart_status_sync(
-                target_id,
-                int(current_dart_status.get("open", 0)),
-                team_name,
-            )
-            if resources.mqtt_publisher:
-                hit_team = 1 if team_name == "red" else 2
-                resources.mqtt_publisher.publish_event(9, f"{hit_team},{target_id}")
-        elif cmd in ("set_dart_gate_status", "set_ally_dart_gate_status"):
-            target_id = int(data.get("target_id", 2))
-            open_state = int(data.get("open_state", 2))
-            team_name = _normalize_team_name(data.get("team", "red"))
-            state_manager.set_dart_status_sync(target_id, open_state, team_name)
-            state_manager.log(
-                "Referee",
-                f"{str(team_name).upper()} dart gate status sync: target_id={target_id}, open={open_state}",
-            )
-            if resources.mqtt_publisher:
-                if open_state == 2 and team_name != _current_operator_team():
-                    resources.mqtt_publisher.publish_event(10, "")
         elif cmd == "trigger_air_support_countered":
             team = str(data.get("team", "red")).strip().lower()
             state_manager.counter_air_support(team)
