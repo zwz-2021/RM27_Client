@@ -65,6 +65,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QVariantList receiverChoices READ receiverChoices CONSTANT)
     Q_PROPERTY(QString personalConfigPath READ personalConfigPath NOTIFY personalConfigPathChanged)
     Q_PROPERTY(QString configFeedback READ configFeedback NOTIFY configFeedbackChanged)
+    Q_PROPERTY(QVariantList operationPermissions READ operationPermissions NOTIFY identityChanged)
     Q_PROPERTY(QString actionFeedback READ actionFeedback NOTIFY actionFeedbackChanged)
     Q_PROPERTY(QString diagnosticText READ diagnosticText NOTIFY diagnosticChanged)
     Q_PROPERTY(QString udpBindingText READ udpBindingText NOTIFY udpChanged)
@@ -328,6 +329,10 @@ public:
 
     // UI 线程持有保存回调。传入机器人编号，返回空串表示成功，否则返回失败说明。
     void setPersonalConfigEditor(QString path, std::function<QString(int)> save);
+    // UI 线程读取当前席位清单副本。key 是配置名，configured 只表示已列入本机许可。
+    QVariantList operationPermissions() const;
+    // 同步读取当前公共阻断原因，不发消息。空串不代表业务条件全部满足。
+    Q_INVOKABLE QString operationAccessError(const QString &key) const;
     QString actionFeedback() const;
     QString diagnosticText() const;
     // UI 线程接收统计副本。收包和组帧各取最近一秒，包龄来自本机单调时钟。

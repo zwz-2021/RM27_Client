@@ -1,6 +1,5 @@
 #include "ClientViewModel.h"
 
-
 namespace rm27::presentation {
 
 namespace {
@@ -36,6 +35,30 @@ QString describeHeavyControl(const application::ClientSession &session)
 }
 
 } // namespace
+
+QVariantList ClientViewModel::operationPermissions() const
+{
+    QVariantList rows;
+    if (preview()) {
+        return rows;
+    }
+    for (const auto &spec : domain::operationSpecs) {
+        if (session_.seat() == spec.seat) {
+            rows.append(QVariantMap{
+                {QStringLiteral("key"), QString::fromLatin1(spec.key)},
+                {QStringLiteral("title"), QString::fromUtf8(spec.title)},
+                {QStringLiteral("configured"), session_.hasOperationGrant(spec.action)}
+            });
+        }
+    }
+    return rows;
+}
+
+QString ClientViewModel::operationAccessError(const QString &key) const
+{
+    const auto *spec = domain::operationForKey(key.toStdString());
+    return spec ? session_.operationAccessError(spec->action) : QStringLiteral("未知操作名。");
+}
 
 QString ClientViewModel::seatIdentityIssue() const
 {

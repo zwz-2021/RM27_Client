@@ -152,7 +152,7 @@ void configureIdentity(ClientSession &session, const config::AppConfig &settings
         ? QStringLiteral("内置演示心跳（不连接 MQTT）")
         : QStringLiteral("MQTT %1:%2 · 连接机器人 clientID %3 · 终端 IP 由系统配置")
               .arg(mqtt.host).arg(mqtt.port).arg(mqtt.robotId);
-    session.configureIdentity(mqtt.robotId, source, settings.seat);
+    session.configureAccess(mqtt.robotId, source, settings.seat, settings.permissions);
 }
 
 void bindSessionLog(ClientSession &session, ClientLog &log)

@@ -52,7 +52,7 @@ ColumnLayout {
     }
     Button {
       objectName: "competitionActionButton"
-      text: "赛事操作 (F6)"
+      text: "查看许可 (F6)"
       visible: root.showBusinessAction
       onClicked: root.viewModel.requestBusinessAction()
     }

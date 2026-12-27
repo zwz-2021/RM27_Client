@@ -74,6 +74,11 @@ inline const OperationSpec *operationSpec(Operation action)
 // 一份清单只绑定一个接入编号。会话还要逐次复核身份、时效、阶段与操作条件。
 class OperationGrants {
 public:
+    bool operator==(const OperationGrants &other) const
+    {
+        return robotId_ == other.robotId_ && enabled_ == other.enabled_;
+    }
+
     bool record(Operation action, OperatorSeat seat, int robotId)
     {
         const auto *spec = operationSpec(action);

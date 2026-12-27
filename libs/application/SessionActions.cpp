@@ -3,6 +3,8 @@
 #include "SampleFreshness.h"
 #include "domain/MatchClock.h"
 
+#include <QStringList>
+
 namespace rm27::application {
 namespace {
 
@@ -114,15 +116,42 @@ quint64 ClientSession::draftGeneration() const
     return draftGeneration_;
 }
 
+QString ClientSession::operationAccessError(domain::Operation action) const
+{
+    const auto error = businessActionPrerequisiteError();
+    if (!error.isEmpty()) {
+        return error;
+    }
+    const auto *spec = domain::operationSpec(action);
+    if (!spec || spec->seat != seat_) {
+        return QStringLiteral("当前席位不支持这项操作。");
+    }
+    if (!hasOperationGrant(action)) {
+        return QStringLiteral("本席未配置“%1”许可，请先核对实际授权。").arg(QString::fromUtf8(spec->title));
+    }
+    return {};
+}
+
 bool ClientSession::requestBusinessAction()
 {
-    auto reason = businessActionPrerequisiteError();
-    if (reason.isEmpty()) {
-        reason = seat_ == domain::OperatorSeat::Heavy
-            ? QStringLiteral("重装席暂只接收数据，控制器和赛事操作尚未开放。")
-            : QStringLiteral("指挥席暂只接收数据，地图标记和赛事操作尚未开放。");
+    const auto error = businessActionPrerequisiteError();
+    if (!error.isEmpty()) {
+        setActionFeedback(error);
+        return false;
     }
-    setActionFeedback(reason);
+
+    // F6 只查清单。重复按键不构成确认，也不复用上一次操作的参数。
+    QStringList names;
+    for (const auto &spec : domain::operationSpecs) {
+        if (hasOperationGrant(spec.action)) {
+            names.append(QString::fromUtf8(spec.title));
+        }
+    }
+    const auto seat = seat_ == domain::OperatorSeat::Heavy ? QStringLiteral("重装席") : QStringLiteral("指挥席");
+    const auto detail = names.isEmpty()
+        ? QStringLiteral("未配置操作许可，发送尚未开放。")
+        : QStringLiteral("本机许可清单：%1。请在对应入口核对条件后操作。").arg(names.join(QStringLiteral("、")));
+    setActionFeedback(seat + detail);
     return false;
 }
 

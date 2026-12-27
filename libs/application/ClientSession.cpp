@@ -155,16 +155,23 @@ void ClientSession::notifySampleChanges(quint64 generation, bool readingsChanged
 
 void ClientSession::configureIdentity(int robotId, const QString &description, domain::OperatorSeat seat)
 {
+    configureAccess(robotId, description, seat, {});
+}
+
+void ClientSession::configureAccess(int robotId, const QString &description, domain::OperatorSeat seat,
+                                    const domain::OperationGrants &permissions)
+{
     if (active_) {
         return;
     }
-    if (robotId_ == robotId && sourceDescription_ == description && seat_ == seat) {
+    if (robotId_ == robotId && sourceDescription_ == description && seat_ == seat && permissions_ == permissions) {
         return;
     }
     heavyControlInput_.clear();
     robotId_ = robotId;
     sourceDescription_ = description;
     seat_ = seat;
+    permissions_ = permissions;
     setActionFeedback({});
     emit identityChanged();
 }

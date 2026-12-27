@@ -9,6 +9,7 @@
 #include "domain/HeavyResources.h"
 #include "domain/MapClickCmd.h"
 #include "domain/MatchClock.h"
+#include "domain/OperationGrants.h"
 #include "domain/PositionAccess.h"
 #include "domain/SentryIntervention.h"
 #include "domain/ShotHeat.h"
@@ -41,6 +42,17 @@ public:
     // 只有停止后才能更换配置身份。连接中断等待重试时仍属活动会话。
     void configureIdentity(int robotId, const QString &sourceDescription,
                            domain::OperatorSeat seat = domain::OperatorSeat::Unspecified);
+    // 仅在停止时一次性复制身份与许可。单独调用 configureIdentity 将清空已配置的许可。
+    void configureAccess(int robotId, const QString &sourceDescription, domain::OperatorSeat seat,
+                         const domain::OperationGrants &permissions);
+    bool hasOperationGrant(domain::Operation action) const
+    {
+        return permissions_.allows(action, seat_, robotId_);
+    }
+
+    // 空串表示通过连接、身份与本机清单检查。发送前仍需检查具体动作的业务条件。
+    QString operationAccessError(domain::Operation action) const;
+
     void start();
     void stop();
 
@@ -299,6 +311,7 @@ private:
     bool observedDead_ = false;
     std::optional<domain::RobotStaticData> rejectedRobotStatic_;
     int robotId_ = 1;
+    domain::OperationGrants permissions_;
     domain::OperatorSeat seat_ = domain::OperatorSeat::Unspecified;
     QString actionFeedback_;
     QString sourceDescription_;
