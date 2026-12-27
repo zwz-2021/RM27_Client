@@ -30,6 +30,11 @@ class StateManager:
 
     # 重装收到自身位置，指挥席 P-007 收到同方哨兵位置。
     SEAT_POSITION_OWNERS = {1: 1, 101: 101, 6: 7, 106: 107}
+    CONSOLE_MAX_ROUNDS = 9
+    BATTLE_STAGE = 4
+    SETTLEMENT_STAGE = 5
+    # 旧工具的未开始阶段预置 300 秒。准备、自检、倒计时和比赛时长按 RM27。
+    STAGE_SECONDS = {0: 300, 1: 180, 2: 15, 3: 5, BATTLE_STAGE: 420, SETTLEMENT_STAGE: 0}
     GAME_SECONDS_MIN = -2147483648
     GAME_SECONDS_MAX = 2147483647
 
@@ -495,19 +500,11 @@ class StateManager:
     def _get_robot_power_limit(self, robot_id):
         return simulation_tick.DEMO_POWER_LIMIT_WATTS
 
-    @staticmethod
-    def _stage_default_countdown(stage):
-        defaults = {
-            0: 300,
-            1: 180,
-            2: 15,
-            3: 5,
-            4: 420,
-            5: 0,
-        }
+    @classmethod
+    def _stage_default_countdown(cls, stage) -> int:
         try:
-            return int(defaults.get(int(stage), 0))
-        except Exception:
+            return cls.STAGE_SECONDS.get(int(stage), 0)
+        except (TypeError, ValueError, OverflowError):
             return 0
 
     @staticmethod
@@ -1795,80 +1792,76 @@ class StateManager:
             current = self.global_logistics_status.get(key, 0)
             self.global_logistics_status[key] = self._clamp(current + int(delta), 0, 4294967295)
 
-    def set_round_config(self, total_rounds=None, current_round=None):
+    def _clear_edited_round_locked(self) -> None:
+        """手动改局只清本局样本，保留比分和经济。旧装甲开启状态不能抑制下局首条通知。"""
+        for team in self.TEAM_NAMES:
+            self.global_unit_status[f"{team}_base_status"] = 0
+        self.global_unit_status["base_status"] = 0
+        for team in self.stopped_outposts:
+            if self.global_unit_status[f"{team}_outpost_status"] == 2:
+                self.global_unit_status[f"{team}_outpost_status"] = 1
+        self.global_unit_status["outpost_status"] = self.global_unit_status["red_outpost_status"]
+        self.stopped_outposts.clear()
+        self._base_notice_due.clear()
+        self.pending_outpost_stops.clear()
+        self._reset_life_fixtures_locked()
+        self._clear_mechanism_samples_locked()
+        self._reset_rune_states()
+        self._reset_request_context_locked()
+        self._reset_performance_samples_locked()
+        self._reset_seat_samples_locked()
+
+    def set_round_config(self, total_rounds=None, current_round=None) -> None:
+        """调整模拟器赛制。只改总局数时，将当前局限制在新的范围内。"""
         with self.lock:
             previous_round = int(self.game_status.get("current_round", 1))
             previous_total = int(self.game_status.get("total_rounds", 3))
-
             next_total = previous_total
             if total_rounds is not None:
-                next_total = max(1, min(9, int(total_rounds)))
+                next_total = max(1, min(self.CONSOLE_MAX_ROUNDS, int(total_rounds)))
                 self.game_status["total_rounds"] = next_total
 
-            if current_round is None:
-                next_round = max(
-                    1,
-                    min(int(self.game_status.get("current_round", 1)), next_total),
-                )
-            else:
-                next_round = max(1, min(int(current_round), next_total))
+            requested = previous_round if current_round is None else int(current_round)
+            next_round = max(1, min(requested, next_total))
             if next_round != previous_round:
-                # Base armor is a per-round fixture. Do not carry an old open
-                # state into the next round or suppress its first notification.
-                for team in self.TEAM_NAMES:
-                    self.global_unit_status[f"{team}_base_status"] = 0
-                self.global_unit_status["base_status"] = 0
-                for team in self.stopped_outposts:
-                    if self.global_unit_status[f"{team}_outpost_status"] == 2:
-                        self.global_unit_status[f"{team}_outpost_status"] = 1
-                self.global_unit_status["outpost_status"] = self.global_unit_status["red_outpost_status"]
-                self.stopped_outposts.clear()
-                self._base_notice_due.clear()
-                self.pending_outpost_stops.clear()
-                self._reset_life_fixtures_locked()
-                self._clear_mechanism_samples_locked()
-                self._reset_rune_states()
-                self._reset_request_context_locked()
-                self._reset_performance_samples_locked()
-                self._reset_seat_samples_locked()
+                self._clear_edited_round_locked()
             self.game_status["current_round"] = next_round
-
             self.log(
                 "Referee",
-                "Set RoundConfig: "
-                f"current_round {previous_round} -> {next_round}, "
+                f"Set RoundConfig: current_round {previous_round} -> {next_round}, "
                 f"total_rounds {previous_total} -> {next_total}",
             )
 
-    def set_match_stage(self, stage, countdown_sec=None):
+    def _set_console_countdown_locked(self, remaining_seconds: int) -> None:
+        # 仅手动调比赛时钟才反推已过秒数。直接编辑 GameStatus 时两个字段互相独立。
+        self.game_status["stage_countdown_sec"] = remaining_seconds
+        if int(self.game_status.get("current_stage", 0)) == self.BATTLE_STAGE:
+            duration_seconds = self.STAGE_SECONDS[self.BATTLE_STAGE]
+            self.game_status["stage_elapsed_sec"] = max(0, duration_seconds - remaining_seconds)
+
+    def set_match_stage(self, stage, countdown_sec=None) -> None:
         with self.lock:
             previous_stage = int(self.game_status.get("current_stage", 0))
-            next_stage = max(0, min(5, int(stage)))
-            next_countdown = (
+            next_stage = max(0, min(self.SETTLEMENT_STAGE, int(stage)))
+            remaining_seconds = (
                 self._stage_default_countdown(next_stage)
                 if countdown_sec is None
                 else max(0, int(countdown_sec))
             )
 
-            self.game_status["current_stage"] = next_stage
-            self.game_status["stage_countdown_sec"] = next_countdown
-            self.game_status["is_paused"] = False
-            if next_stage == 4:
-                self.game_status["stage_elapsed_sec"] = max(0, 420 - next_countdown)
-            else:
-                self.game_status["stage_elapsed_sec"] = 0
-                if next_stage != 5:
-                    self.pending_game_result_reason = ""
-                    self.pending_game_result_end_reason = 255
-                    self._game_result_enqueued = False
-
+            self.game_status.update(current_stage=next_stage, is_paused=False, stage_elapsed_sec=0)
+            self._set_console_countdown_locked(remaining_seconds)
+            if next_stage not in (self.BATTLE_STAGE, self.SETTLEMENT_STAGE):
+                self.pending_game_result_reason = ""
+                self.pending_game_result_end_reason = 255
+                self._game_result_enqueued = False
             self._sync_rune_clock_locked()
             self.log(
                 "Referee",
-                f"Set MatchStage: {previous_stage} -> {next_stage}, countdown={next_countdown}",
+                f"Set MatchStage: {previous_stage} -> {next_stage}, countdown={remaining_seconds}",
             )
 
-            if next_stage == 5:
+            if next_stage == self.SETTLEMENT_STAGE:
                 self.pending_game_result_reason = "裁判切换到结算阶段"
                 self.pending_game_result_end_reason = 1
                 self._enqueue_game_result()
@@ -1879,11 +1872,11 @@ class StateManager:
         ):
             raise ValueError("比赛局次已变化，请核对后重新设置")
 
-    def set_base_game_status(self, payload):
-        """Set a reproducible wire fixture without inferring elapsed time."""
+    def _game_status_fields(self, payload) -> dict:
+        """协议样本允许有符号秒数。缺少字段保留原值，显式零值照常写入。"""
         updates = {}
         if "current_stage" in payload:
-            updates["current_stage"] = self._check_basic_uint(payload["current_stage"], "比赛阶段", 5)
+            updates["current_stage"] = self._check_basic_uint(payload["current_stage"], "比赛阶段", self.SETTLEMENT_STAGE)
         for key, label in (("stage_countdown_sec", "阶段剩余秒数"), ("stage_elapsed_sec", "阶段已过秒数")):
             if key not in payload:
                 continue
@@ -1895,6 +1888,11 @@ class StateManager:
             if type(payload["is_paused"]) is not bool:
                 raise ValueError("暂停状态必须明确选择暂停或恢复")
             updates["is_paused"] = payload["is_paused"]
+        return updates
+
+    def set_base_game_status(self, payload) -> None:
+        """先校验完整输入，再在状态锁内核对局次并覆盖指定字段。"""
+        updates = self._game_status_fields(payload)
         with self.lock:
             if "expected_generation" in payload:
                 self._check_scenario_request_locked(payload.get("expected_round"), payload["expected_generation"])
@@ -1988,16 +1986,11 @@ class StateManager:
                     f"Set {team_name.upper()} logistics protocol fields: {', '.join(updates)}",
                 )
 
-    def set_stage_countdown(self, seconds):
+    def set_stage_countdown(self, seconds) -> None:
         with self.lock:
             previous = int(self.game_status.get("stage_countdown_sec", 0))
             next_value = max(0, int(seconds))
-            self.game_status["stage_countdown_sec"] = next_value
-
-            current_stage = int(self.game_status.get("current_stage", 0))
-            if current_stage == 4:
-                self.game_status["stage_elapsed_sec"] = max(0, 420 - next_value)
-
+            self._set_console_countdown_locked(next_value)
             self._sync_rune_clock_locked()
             self.log("Referee", f"Set Stage Countdown: {previous} -> {next_value}")
 
