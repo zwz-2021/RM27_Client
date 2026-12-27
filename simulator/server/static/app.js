@@ -31,7 +31,8 @@ const consoleEditors = [
     ['/console_path_canvas.js', window.consolePathCanvas],
     ['/console_match.js', window.consoleMatch],
     ['/console_logistics.js', window.consoleLogistics],
-    ['/console_structures.js', window.consoleStructures]
+    ['/console_structures.js', window.consoleStructures],
+    ['/console_events.js', window.consoleEvents]
 ];
 
 function reportMissingScripts(paths) {
@@ -179,25 +180,6 @@ const consoleOptions = socket && {
         mechanismPublishing: true,
         mechanismRequestedPublishing: null,
         mechanismFeedback: '',
-        controlEventNames: {
-            1: '比赛淘汰通知',
-            2: '前哨站被摧毁',
-            4: '能量机关已激活',
-            5: '红方前哨阵地',
-            6: '蓝方前哨阵地',
-            7: '红方基地阵地',
-            8: '蓝方基地阵地',
-            14: '重装战亡临时激活，进入强制退出缓冲期',
-            15: '装配结果通知',
-            16: '42 mm 已安装',
-        },
-        controlEventId: 5,
-        controlEventParam: '1',
-        eliminationRobotIds: [],
-        eliminationVictim: '',
-        eliminationKiller: '',
-        controlEventBusy: false,
-        controlEventFeedback: '',
         runeFinishFeedback: '',
         runeEditRevision: 0,
         robotInjuryFields: [
@@ -353,11 +335,6 @@ const consoleOptions = socket && {
             hex_data: '01 02 03 04',
             text_data: 'SIM'
         },
-        eventCommand: {
-            event_id: 14,
-            param: ''
-        },
-        isEditingEventCommand: false,
         buffCommand: {
             robot_id: 0,
             buff_type: 1,
@@ -504,9 +481,6 @@ const consoleOptions = socket && {
         },
         formatNumberList(values) {
             return Array.isArray(values) ? values.join(', ') : '';
-        },
-        eventRobotLabel(id) {
-            return id ? `${this.getRobotLabel(id)}（${id}）` : '未选择';
         },
         getRobotLabel(robotId) {
             const normalized = Number(robotId);
@@ -1200,66 +1174,6 @@ const consoleOptions = socket && {
             // 始终发送到后端以保证 state_manager 能接收到并更新状态
             this.sendCommand('set_deploy_mode_status', { team, status: normalized });
         },
-        sendControlEvent() {
-            const eventId = this.controlEventId;
-            if (eventId === 1 && (!this.eliminationVictim || !this.eliminationKiller)) {
-                this.controlEventFeedback = '请分别选择被淘汰方和淘汰方';
-                return;
-            }
-            const payload = { command: 'send_event', event_id: eventId };
-            const submitted = `已提交第 ${this.gameStatus.current_round} 局事件 ${eventId}`;
-            if (eventId === 14 || eventId === 16) {
-                const description = eventId === 14 ? '：重装战亡临时激活，进入强制退出缓冲期' : '';
-                this.submitEvent(payload, 'controlEventFeedback', submitted + description);
-                return;
-            }
-            payload.param = eventId === 1
-                ? `${this.eliminationVictim},${this.eliminationKiller}` : this.controlEventParam;
-            this.submitEvent(payload, 'controlEventFeedback', `${submitted}，参数 ${payload.param}`);
-        },
-        submitEvent(payload, feedback, success) {
-            if (!socket.connected || this.controlEventBusy) return;
-            const connection = socket.id;
-            const round = this.gameStatus.current_round;
-            const runeGeneration = this.runeScenario.generation;
-            if (feedback === 'runeFinishFeedback') payload.expected_generation = runeGeneration;
-            this.controlEventBusy = true;
-            this[feedback] = '正在提交…';
-            socket.volatile.timeout(5000).emit('referee_command',
-                { ...payload, expected_round: round }, (error, reply) => {
-                    if (socket.id !== connection) return;
-                    this.controlEventBusy = false;
-                    if (this.gameStatus.current_round !== round) return;
-                    if (feedback === 'runeFinishFeedback' && runeGeneration !== this.runeScenario.generation) return;
-                    if (feedback === 'outpostHealthFeedback' && payload.team !== this.outpostTeam) return;
-                    if (feedback === 'outpostStatusFeedback' &&
-                        (payload.team !== this.outpostTeam || payload.expected_robot_id !== this.currentRobotId)) return;
-                    if (feedback === 'baseArmorFeedback' &&
-                        (payload.team !== this.baseTeam || payload.expected_robot_id !== this.currentRobotId)) return;
-                    if (feedback === 'runeFinishFeedback' &&
-                        (payload.team !== this.runeTeam || payload.rune_type !== this.runeType)) return;
-                    if (error || !reply?.ok) {
-                        if (feedback === 'runeFinishFeedback' && payload.command !== 'finish_activate_rune') {
-                            this[feedback] = error ? '回执超时，请核对机关状态' : reply?.error || '机关状态未更新';
-                            return;
-                        }
-                        this[feedback] = error ? '回执超时，请先查看客户端是否收到事件' : reply?.error || '事件提交失败';
-                        return;
-                    }
-                    this[feedback] = typeof success === 'function' ? success(reply) : success;
-                });
-        },
-        sendEvent(eventId = null, param = null) {
-            const resolvedEventId = eventId === null ? this.eventCommand.event_id : eventId;
-            if ([1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 15, 16].includes(Number(resolvedEventId))) return;
-            const resolvedParam = param === null ? this.eventCommand.param : param;
-            this.eventCommand.event_id = Number(resolvedEventId);
-            this.eventCommand.param = String(resolvedParam ?? '');
-            this.sendCommand('send_event', {
-                event_id: this.eventCommand.event_id,
-                param: this.eventCommand.param
-            });
-        },
         sendBuff(overrides = {}) {
             const payload = Object.assign({}, this.buffCommand, overrides);
             payload.robot_id = Math.max(0, Number(payload.robot_id ?? 1));
@@ -1488,31 +1402,6 @@ const consoleOptions = socket && {
         staticFormReady() {
             return this.connected && !this.robotStaticBusy && this.injuryFormGeneration != null
                 && this.robotStaticStatus.robot_id === this.currentRobotId;
-        },
-        controlEventParameters() {
-            switch (this.controlEventId) {
-                case 2:
-                    return { label: '被摧毁的前哨站', options: { 11: '红方前哨站', 111: '蓝方前哨站' } };
-                case 4:
-                    return { label: '机关大小', options: { 1: '小能量机关', 2: '大能量机关' } };
-                case 7:
-                    return { label: '变更后的控制状态', options: { 1: '红方完全控制', 2: '蓝方临时控制' } };
-                case 8:
-                    return { label: '变更后的控制状态', options: { 1: '蓝方完全控制', 2: '红方临时控制' } };
-                case 14:
-                case 16:
-                    return { label: '无需参数', options: { '': '无需参数' } };
-                case 15:
-                    return { label: '装配结果', options: {
-                        0: '成功', 1: '拔出', 2: '超时', 3: '离开装配区过久', 4: '重装战亡',
-                        5: '四级难度未满足完成协作时限', 6: '主动退出',
-                        7: '完成装配但结算时未检测到有能量单元', 8: '缓冲期到期，装配流程强制结束'
-                    } };
-                default:
-                    return { label: '变更后的控制状态', options: {
-                        1: '红方临时控制', 2: '红方完全控制', 3: '蓝方临时控制', 4: '蓝方完全控制'
-                    } };
-            }
         },
         filteredLogs() {
             return this.logs.filter(log => {
