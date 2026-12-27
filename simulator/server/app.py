@@ -25,6 +25,7 @@ from .referee_commands import register_referee_commands
 from .simulation_control import SimulationControl
 from .simulator_services import SimulatorServices
 from .state_manager import StateManager
+from .structure_commands import apply_structure_command
 from .udp_receiver import UDPReceiver
 from .udp_sender import UDPSender
 from .video_streamer import VideoStreamer
@@ -157,42 +158,13 @@ def create_app(args):
     async def _apply_referee_command(sid, cmd, data) -> dict:
         if apply_match_command(state_manager, cmd, data):
             return {}
+        result = apply_structure_command(resources, cmd, data)
+        if result is not None:
+            return result
         details = {}
         if cmd == "set_hp":
             # 设置机器人血量
             state_manager.set_robot_hp(data.get("robot_id"), data.get("hp"))
-        elif cmd in ("set_base_hp", "adjust_base_hp", "trigger_base_under_attack"):
-            if data.get("param", "") != "":
-                raise ValueError("事件 11 无参数")
-            relative = cmd == "adjust_base_hp"
-            team = data.get("team")
-            value = None
-            if cmd != "trigger_base_under_attack":
-                team = data.get("team", "red")
-                value = data.get("delta" if relative else "hp")
-                if type(value) is not int:
-                    raise ValueError("请提供整数基地血量或变化量")
-            editor = resources.mqtt_publisher if resources.mqtt_publisher is not None else state_manager
-            details["outcome"] = editor.apply_base_change(
-                team, value, relative=relative, expected_round=data.get("expected_round"),
-                expected_robot_id=data.get("expected_robot_id"))
-        elif cmd in ("set_outpost_hp", "adjust_outpost_hp"):
-            if resources.mqtt_publisher is None:
-                raise ValueError("MQTT 未启动，无法提交前哨站血量修改")
-            relative = cmd == "adjust_outpost_hp"
-            destroyed = resources.mqtt_publisher.update_outpost_health(
-                data.get("team", "red"), data.get("delta" if relative else "hp"),
-                relative=relative, expected_round=data.get("expected_round"))
-            details["destroyed"] = destroyed
-        elif cmd in ("set_outpost_status", "trigger_outpost_stopped"):
-            if resources.mqtt_publisher is None:
-                raise ValueError("MQTT 未启动，无法提交前哨站状态修改")
-            if data.get("param", "") != "":
-                raise ValueError("前哨站停转事件无参数")
-            status = 2 if cmd == "trigger_outpost_stopped" else data.get("status")
-            details["outcome"] = resources.mqtt_publisher.update_outpost_status(
-                data.get("team"), status, expected_round=data.get("expected_round"),
-                expected_robot_id=data.get("expected_robot_id"))
         elif cmd == "adjust_robot_hp":
             # 增减机器人血量
             state_manager.adjust_robot_hp(data.get("robot_id"), data.get("delta", 0))
@@ -447,16 +419,6 @@ def create_app(args):
                     f"Publish DeployModeStatusSync failed: {exc}",
                     "error",
                 )
-        elif cmd == "set_base_protocol_state":
-            if resources.mqtt_publisher is None:
-                raise ValueError("MQTT 未启动，无法提交基地护甲状态修改")
-            if data.get("param", "") != "":
-                raise ValueError("基地护甲展开事件无参数")
-            details["outcome"] = resources.mqtt_publisher.update_base_protocol_state(
-                data.get("team"), data.get("status"), data.get("shield"),
-                expected_round=data.get("expected_round"),
-                expected_robot_id=data.get("expected_robot_id"))
-
         elif cmd == "set_video":
             # 切换当前播放的视频文件
             resources.video_streamer.set_video_file(data.get("filename"))
