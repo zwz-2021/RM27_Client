@@ -20,27 +20,15 @@ Frame {
     columnSpacing: 16
     rowSpacing: 14
 
-    ColumnLayout {
-      Layout.fillWidth: true
+    ReadingHeader {
       Layout.preferredWidth: 170
       Layout.minimumWidth: 0
       Layout.alignment: Qt.AlignTop
-      spacing: 4
-      Label {
-        Layout.fillWidth: true
-        text: "本方能量机关"
-        color: "#17243b"
-        font.pixelSize: 17
-        font.bold: true
-        wrapMode: Text.Wrap
-      }
-      Label {
-        objectName: "runeFreshness"
-        Accessible.id: objectName
-        text: root.reading.freshness ?? ""
-        color: root.reading.stale ? "#9a4a07" : "#526078"
-        font.pixelSize: 14
-      }
+      title: "本方能量机关"
+      statusKey: "runeFreshness"
+      freshness: root.reading.freshness ?? ""
+      attention: root.reading.stale === true
+      wrapTitle: true
     }
     ReadingValue {
       Layout.alignment: Qt.AlignTop

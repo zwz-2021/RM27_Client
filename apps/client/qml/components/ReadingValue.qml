@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 ColumnLayout {
+  id: root
   required property string caption
   required property string key
   required property string value
@@ -13,7 +14,7 @@ ColumnLayout {
 
   Label {
     Layout.fillWidth: true
-    text: parent.caption
+    text: root.caption
     color: "#526078"
     font.pixelSize: 14
     wrapMode: Text.Wrap
@@ -21,11 +22,11 @@ ColumnLayout {
   Label {
     Layout.fillWidth: true
     Layout.minimumWidth: 0
-    objectName: parent.key
+    objectName: root.key
     Accessible.id: objectName
-    text: parent.value
+    text: root.value
     textFormat: Text.PlainText
-    color: parent.ink
+    color: root.ink
     font.pixelSize: 17
     font.bold: true
     wrapMode: Text.Wrap

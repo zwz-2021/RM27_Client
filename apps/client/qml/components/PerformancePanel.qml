@@ -21,29 +21,15 @@ Frame {
     columnSpacing: 16
     rowSpacing: 12
 
-    GridLayout {
+    ReadingHeader {
       Layout.columnSpan: grid.columns === 3 ? 1 : grid.columns
-      Layout.fillWidth: true
       Layout.preferredWidth: 158
-      columns: grid.columns === 3 ? 1 : 2
-      columnSpacing: 12
-      rowSpacing: 4
-
-      Label {
-        text: "性能选择同步"
-        color: "#17243b"
-        font.pixelSize: 17
-        font.bold: true
-      }
-      Label {
-        objectName: "performanceFreshness"
-        Accessible.id: objectName
-        text: root.reading.freshness ?? ""
-        color: root.reading.stale ? "#9a4a07" : "#526078"
-        font.pixelSize: 14
-      }
+      title: "性能选择同步"
+      statusKey: "performanceFreshness"
+      freshness: root.reading.freshness ?? ""
+      attention: root.reading.stale === true
+      sideBySide: grid.columns !== 3
     }
-
     ReadingValue {
       Layout.preferredWidth: 215
       caption: "底盘性能"
