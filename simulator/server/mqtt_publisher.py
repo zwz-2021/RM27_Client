@@ -29,6 +29,7 @@ from ..protocol.sentry_ctrl import decode_sentry_ctrl_command
 from . import match_reports, robot_reports
 from .commander_samples import COMMANDER_IDS
 from .common_command import decode_common_command
+from .custom_byte_block import validate_data as validate_custom_data
 from .dart_status_sample import encode_dart_status_sample
 from .event_reports import (
     DIRECT_EVENT_IDS,
@@ -889,17 +890,24 @@ class MQTTPublisher:
             print(f"MQTTPublisher: publish Buff failed - {error}")
             return False
 
-    def publish_custom_byte_block(self, data: bytes) -> bool:
-        """原样提交旧工具提供的字节。分片格式由调用方决定，返回值不代表送达。"""
-        if pb is None:
-            return False
+    def publish_custom_byte_block(self, data: Optional[bytes]) -> bool:
+        """保留缺项、空字节串和零字节的差异。"""
+        validate_custom_data(data)
+        with self._connection_lock:
+            return self._send_custom_bytes(data)
+
+    def _send_custom_bytes(self, data: Optional[bytes]) -> bool:
+        """True 只表示本机 Paho 已接受。"""
         try:
-            message = pb.CustomByteBlock()
-            message.data = data
-            self._publish("CustomByteBlock", message.SerializeToString(), qos=0)
-            return True
+            if not self._can_publish_now():
+                return False
+            message = base_pb.CustomByteBlock()
+            if data is not None:
+                message.data = data
+            result = self._publish("CustomByteBlock", message.SerializeToString(), qos=0)
+            return self._publish_accepted(result)
         except Exception as error:
-            print(f"MQTTPublisher: publish CustomByteBlock failed - {error}")
+            print(f"MQTTPublisher: 自定义字节块提交失败 ({type(error).__name__})")
             return False
 
     def publish_deploy_mode_status_sync(

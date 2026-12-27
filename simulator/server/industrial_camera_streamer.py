@@ -6,6 +6,7 @@ import os
 import subprocess
 
 from . import camera_encoder
+from .custom_byte_block import MAX_DATA_BYTES, validate_data
 from .stream_worker import StreamWorker
 
 
@@ -23,7 +24,7 @@ class IndustrialCameraStreamer(StreamWorker):
     """旧面板用 MQTT 传送独立视频样例，不占主图传 UDP 端口。"""
 
     # 分片大小不含末尾的 1 字节序号。
-    FRAGMENT_SIZE = 300
+    FRAGMENT_SIZE = MAX_DATA_BYTES - 1
 
     ENCODER_CANDIDATES = camera_encoder.ENCODER_CANDIDATES
     _has_idr = staticmethod(camera_encoder.has_idr)
@@ -45,9 +46,10 @@ class IndustrialCameraStreamer(StreamWorker):
         """规范化分片大小，避免非法值破坏 CustomByteBlock 分片。"""
         try:
             value = int(fragment_size) if fragment_size is not None else cls.FRAGMENT_SIZE
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             value = cls.FRAGMENT_SIZE
-        return max(1, value)
+        # 只限制切片步长，不截断已经拼好的载荷。
+        return min(cls.FRAGMENT_SIZE, max(1, value))
 
     def start_streaming(self) -> bool:
         """文件和发布器就绪时请求后台推流，失败返回 False 并记录原因。"""
@@ -203,9 +205,9 @@ class IndustrialCameraStreamer(StreamWorker):
                 buffer.extend(data)
                 submitted = self._drain_ready_fragments(buffer)
                 fragments += submitted
-                if fragments > 0 and fragments % _LOG_INTERVAL_FRAGMENTS == 0:
+                if submitted and fragments % _LOG_INTERVAL_FRAGMENTS == 0:
                     self._log(
-                        f"已发送分片 {fragments}, packetId={self.packet_id}, fragment_size={self.fragment_size}"
+                        f"已提交分片 {fragments}, packetId={self.packet_id}, fragment_size={self.fragment_size}"
                     )
             except Exception as error:
                 if self.running and self.is_streaming:
@@ -221,23 +223,24 @@ class IndustrialCameraStreamer(StreamWorker):
         self._stop_ffmpeg()
 
     def _drain_ready_fragments(self, buffer: bytearray) -> int:
-        """就地消费完整分片，仅保留不足一片的尾部，返回切出的片数。"""
+        """就地消费完整分片，仅保留不足一片的尾部，返回提交成功的片数。"""
         count = 0
         while len(buffer) >= self.fragment_size:
             chunk = bytes(buffer[:self.fragment_size])
             del buffer[:self.fragment_size]
-            self._send_fragment(chunk)
-            count += 1
+            if self._send_fragment(chunk):
+                count += 1
         return count
 
     def _build_custom_byte_payload(self, h264_chunk: bytes) -> bytes:
         """片尾一个字节为旧相机演示序号，不属于 RM27 通用消息头。"""
         data = h264_chunk + bytes([self.packet_id])
+        validate_data(data)
         return data
 
-    def _send_fragment(self, h264_chunk: bytes) -> None:
-        """旧工具仅按切出的片数递增序号，计数不说明客户端已经收到。"""
+    def _send_fragment(self, h264_chunk: bytes) -> bool:
+        """返回发布器的提交结果。即使未入队，下一片也使用新序号，不能伪装连续。"""
         data = self._build_custom_byte_payload(h264_chunk)
-        if self.mqtt_publisher:
-            self.mqtt_publisher.publish_custom_byte_block(data)
+        submitted = self.mqtt_publisher is not None and self.mqtt_publisher.publish_custom_byte_block(data)
         self.packet_id = (self.packet_id + 1) % _PACKET_ID_MODULUS
+        return submitted
