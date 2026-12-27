@@ -18,6 +18,7 @@ using BasicMessage = std::variant<
     EventData, RuneStatusSync, RobotPerformanceSelectionSync,
     RobotPosition, Buff, PenaltyInfo,
     CustomByteBlock, SentryStatusSync, SentryCtrlResult,
-    DartSelectTargetStatusSync, TechCoreMotionStateSync>;
+    DartSelectTargetStatusSync, TechCoreMotionStateSync,
+    RobotPathPlanInfo, MapClickInfo, RadarInfoToClient>;
 
 } // namespace rm27::domain

@@ -2,6 +2,8 @@
 
 #include "EventValidation.h"
 #include "WireValidation.h"
+#include "domain/MapClickReading.h"
+#include "domain/PathGeometry.h"
 
 #include <cmath>
 
@@ -70,6 +72,37 @@ QString checkValue(const domain::RobotPosition &value)
 {
     // 有限但超出场地的坐标仍是有效原值，能否落图另行判断。
     return value.hasFiniteValues() ? QString{} : QStringLiteral("RobotPosition 坐标和朝向须为有限数值。");
+}
+
+QString checkValue(const domain::MapClickInfo &value)
+{
+    const auto issue = domain::mapClickProblem(value);
+    if (!issue) {
+        return {};
+    }
+    return *issue == domain::MarkerDataIssue::RecipientSize ? recipientSizeError()
+        : QStringLiteral("MapClickInfo 的地图坐标必须为有限数值。");
+}
+
+QString checkValue(const domain::RadarInfoToClient &value)
+{
+    return value.robot_info.size() == domain::RadarInfoToClient::robotCount ? QString{} : radarCountError();
+}
+
+QString checkValue(const domain::RobotPathPlanInfo &value)
+{
+    const auto problem = domain::pathOffsetProblem(value);
+    if (!problem) {
+        return {};
+    }
+    if (problem->issue == domain::PathIssue::OffsetCount) {
+        return QStringLiteral("RobotPathPlanInfo 的 offset_x、offset_y 必须各有 %1 项。")
+            .arg(domain::RobotPathPlanInfo::offsetCount);
+    }
+    const auto column = problem->issue == domain::PathIssue::OffsetX
+        ? QStringLiteral("offset_x") : QStringLiteral("offset_y");
+    return QStringLiteral("RobotPathPlanInfo 的 %1 第 %2 项必须在 -128 到 127 之间。")
+        .arg(column).arg(problem->index + 1);
 }
 
 QString checkValue(const domain::RuneStatusSync &value)

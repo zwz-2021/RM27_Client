@@ -144,6 +144,54 @@ message RobotModuleStatus {
   optional uint32 modular_42mm = 11;
 }
 
+// 2.2.13. Field metres (P-004), yaw in degrees from north.
+// robot_id identifies the owner of the position, not the receiving client.
+message RobotPosition {
+  optional float x = 1;
+  optional float y = 2;
+  optional float z = 3;
+  optional float yaw = 4;
+  optional uint32 robot_id = 5;
+}
+
+// 2.2.14. One report on gain, then 1 Hz while active. P-004: both times in seconds.
+message Buff {
+  optional uint32 robot_id = 1;
+  optional uint32 buff_type = 2;
+  optional int32 buff_level = 3;
+  optional uint32 buff_max_time = 4;
+  optional uint32 buff_left_time = 5;
+}
+
+// 2.2.15. Triggered report; effect duration is not time remaining.
+message PenaltyInfo {
+  optional uint32 penalty_type = 1;
+  optional uint32 penalty_effect_sec = 2;
+  optional uint32 total_penalty_num = 3;
+}
+
+// §2.2.16 两轴各 49 个分米偏移，取值 -128～127，均相对同一个起点。
+message RobotPathPlanInfo {
+  optional uint32 intention = 1;
+  optional uint32 start_pos_x = 2;
+  optional uint32 start_pos_y = 3;
+  repeated int32 offset_x = 4 [packed = true];
+  repeated int32 offset_y = 5 [packed = true];
+  optional uint32 sender_id = 6;
+}
+
+// §2.2.17 服务端触发下发。P-004 使用场地米坐标，不能用作上行请求的逐条回执。
+message MapClickInfo {
+  optional uint32 is_send_all = 1;
+  optional bytes robot_id = 2;  // Exactly seven bytes when present, including padding.
+  optional uint32 mode = 3;     // Marker kind.
+  optional uint32 enemy_id = 4;
+  optional uint32 ascii = 5;
+  optional uint32 type = 6;     // Map or robot.
+  optional float map_x = 7;
+  optional float map_y = 8;
+}
+
 // 2.2.18, PDF 67-68. Triggered terminal request, separate from MapClickInfo.
 message MapClickCmd {
   optional uint32 is_send_all = 1;
@@ -154,6 +202,22 @@ message MapClickCmd {
   optional uint32 type = 6;     // Map or robot.
   optional float map_x = 7;     // Field metres.
   optional float map_y = 8;
+}
+
+// §2.2.19 外层示例不一致，按 P-001 沿用八个子消息。三项全为零也保留位置。
+message RadarSingleRobotInfo {
+  uint32 target_pos_x = 1;  // cm
+  uint32 target_pos_y = 2;  // cm
+  uint32 is_high_light = 3;
+}
+
+message RadarInfoToClient {
+  repeated RadarSingleRobotInfo robot_info = 1;  // Enemy 1,3,4,7 then allied 1,3,4,7.
+}
+
+// 2.2.20 and 1.4.1. Up to 300 opaque bytes in data, excluding the envelope.
+message CustomByteBlock {
+  optional bytes data = 1;
 }
 
 // 2.2.21, PDF 69. Triggered uplink, at most 10 Hz.
@@ -191,36 +255,6 @@ message RobotPerformanceSelectionSync {
 // 2.2.26, PDF 72. Triggered uplink. A request carries no result or rune size.
 message RuneActivateCommand {
   optional uint32 activate = 1;  // 1 requests activation.
-}
-
-// §2.2.13. The owner of the coordinates can differ from the connected seat.
-message RobotPosition {
-  optional float x = 1;
-  optional float y = 2;
-  optional float z = 3;
-  optional float yaw = 4;
-  optional uint32 robot_id = 5;
-}
-
-// §2.2.14. Type 6 is reported independently of the ammunition count and purchase limit.
-message Buff {
-  optional uint32 robot_id = 1;
-  optional uint32 buff_type = 2;
-  optional int32 buff_level = 3;
-  optional uint32 buff_max_time = 4;
-  optional uint32 buff_left_time = 5;
-}
-
-// §2.2.15. A notification carries neither a recipient ID nor a start time.
-message PenaltyInfo {
-  optional uint32 penalty_type = 1;
-  optional uint32 penalty_effect_sec = 2;
-  optional uint32 total_penalty_num = 3;
-}
-
-// §2.2.20. Opaque downlink. Limit the field itself to 2.4 kbit.
-message CustomByteBlock {
-  optional bytes data = 1;
 }
 
 // 2.2.27, PDF 72-73. Periodic server report, separate from Event 3 and 4.

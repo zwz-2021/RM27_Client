@@ -23,6 +23,16 @@ QString byteBlockSizeError()
     return QStringLiteral("CustomByteBlock.data 不得超过 %1 字节。").arg(domain::CustomByteBlock::maxDataBytes);
 }
 
+QString recipientSizeError()
+{
+    return QStringLiteral("MapClickInfo.robot_id 必须为 %1 字节。").arg(domain::MapClickInfo::recipientBytes);
+}
+
+QString radarCountError()
+{
+    return QStringLiteral("RadarInfoToClient.robot_info 必须为 %1 项。").arg(domain::RadarInfoToClient::robotCount);
+}
+
 namespace {
 
 QString checkByteLength(const google::protobuf::Descriptor &message, qsizetype sizeBytes)
@@ -36,7 +46,29 @@ QString checkByteLength(const google::protobuf::Descriptor &message, qsizetype s
     if (&message == wire::CustomByteBlock::descriptor() && sizeBytes > domain::CustomByteBlock::maxDataBytes) {
         return byteBlockSizeError();
     }
+    if (&message == wire::MapClickInfo::descriptor() && sizeBytes != domain::MapClickInfo::recipientBytes) {
+        return recipientSizeError();
+    }
     return {};
+}
+
+QString checkRadarEntry(ProtobufFieldReader &reader, int ordinal)
+{
+    if (!reader.isLengthDelimited()) {
+        return QStringLiteral("RadarInfoToClient.robot_info 应为雷达子消息。");
+    }
+    if (ordinal > domain::RadarInfoToClient::robotCount) {
+        return radarCountError();
+    }
+    const auto robot = reader.readBytes();
+    if (!robot) {
+        return QStringLiteral("RadarInfoToClient 负载不完整或格式错误。");
+    }
+    // 子消息只借用当前槽位的字节，截断的整数不能跨到下一台机器人。
+    using Robot = wire::RadarSingleRobotInfo;
+    const auto error = validateWireFields(*robot, *Robot::descriptor(),
+        Robot::kTargetPosXFieldNumber, Robot::kIsHighLightFieldNumber);
+    return error.isEmpty() ? QString{} : QStringLiteral("RadarInfoToClient 第 %1 项：%2").arg(ordinal).arg(error);
 }
 
 } // namespace
@@ -50,6 +82,11 @@ QString validateWireFields(QByteArrayView payload, const google::protobuf::Descr
         return QStringLiteral("%1 负载不完整或格式错误。").arg(QString::fromStdString(message.name()));
     };
     ProtobufFieldReader reader(payload);
+    const bool pathPlan = &message == wire::RobotPathPlanInfo::descriptor();
+    const bool radar = &message == wire::RadarInfoToClient::descriptor();
+    int remainingX = domain::RobotPathPlanInfo::offsetCount;
+    int remainingY = domain::RobotPathPlanInfo::offsetCount;
+    int radarCount = 0;
     while (!reader.atEnd()) {
         int number = 0;
         if (!reader.nextField(number)) {
@@ -61,6 +98,13 @@ QString validateWireFields(QByteArrayView payload, const google::protobuf::Descr
         if (!field) {
             if (!reader.skipUnknown()) {
                 return malformed();
+            }
+            continue;
+        }
+        if (radar) {
+            const auto error = checkRadarEntry(reader, ++radarCount);
+            if (!error.isEmpty()) {
+                return error;
             }
             continue;
         }
@@ -87,10 +131,15 @@ QString validateWireFields(QByteArrayView payload, const google::protobuf::Descr
             continue;
         }
 
-        const auto result = reader.readIntegers(*field);
-        if (result == IntegerResult::BadPackedValue) {
-            return QStringLiteral("%1 中的 %2 含无效整数。")
-                .arg(QString::fromStdString(message.name()), QString::fromStdString(field->name()));
+        // 两轴分别累计，生成对象分配数组前即拒绝超长报文。
+        int *remaining = nullptr;
+        if (pathPlan && field->is_repeated()) {
+            remaining = number == wire::RobotPathPlanInfo::kOffsetXFieldNumber ? &remainingX : &remainingY;
+        }
+        const auto result = reader.readIntegers(*field, remaining);
+        if (result == IntegerResult::TooMany) {
+            return QStringLiteral("RobotPathPlanInfo 的 %1 超过 %2 项。")
+                .arg(QString::fromStdString(field->name())).arg(domain::RobotPathPlanInfo::offsetCount);
         }
         if (result == IntegerResult::BadLength) {
             return malformed();

@@ -189,6 +189,47 @@ QJsonObject fieldsFor(const domain::EventData &value)
     return result;
 }
 
+QJsonObject fieldsFor(const domain::RobotPathPlanInfo &value)
+{
+    QJsonObject result;
+    addScalar(result, QStringLiteral("intention"), value.intention);
+    addScalar(result, QStringLiteral("start_pos_x"), value.start_pos_x);
+    addScalar(result, QStringLiteral("start_pos_y"), value.start_pos_y);
+    result.insert(QStringLiteral("offset_x"), numbers(value.offset_x));
+    result.insert(QStringLiteral("offset_y"), numbers(value.offset_y));
+    addScalar(result, QStringLiteral("sender_id"), value.sender_id);
+    return result;
+}
+
+QJsonObject fieldsFor(const domain::MapClickInfo &value)
+{
+    QJsonObject result;
+    addScalar(result, QStringLiteral("is_send_all"), value.is_send_all);
+    if (value.robot_id) {
+        result.insert(QStringLiteral("robot_id"), QString::fromLatin1(QByteArray::fromStdString(*value.robot_id).toHex()));
+    }
+    addScalar(result, QStringLiteral("mode"), value.mode);
+    addScalar(result, QStringLiteral("enemy_id"), value.enemy_id);
+    addScalar(result, QStringLiteral("ascii"), value.ascii);
+    addScalar(result, QStringLiteral("type"), value.type);
+    addScalar(result, QStringLiteral("map_x"), value.map_x);
+    addScalar(result, QStringLiteral("map_y"), value.map_y);
+    return result;
+}
+
+QJsonObject fieldsFor(const domain::RadarInfoToClient &value)
+{
+    QJsonObject result;
+    QJsonArray entries;
+    for (const auto &entry : value.robot_info) {
+        entries.append(QJsonObject{{QStringLiteral("target_pos_x"), qint64(entry.target_pos_x)},
+                                  {QStringLiteral("target_pos_y"), qint64(entry.target_pos_y)},
+                                  {QStringLiteral("is_high_light"), qint64(entry.is_high_light)}});
+    }
+    result.insert(QStringLiteral("robot_info"), entries);
+    return result;
+}
+
 QJsonObject fieldsFor(const domain::SentryStatusSync &value)
 {
     QJsonObject result;

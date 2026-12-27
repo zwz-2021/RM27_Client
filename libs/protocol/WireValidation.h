@@ -21,5 +21,7 @@ QString validateWireFields(QByteArrayView payload, const google::protobuf::Descr
 QString mapClickCmdLengthError();
 QString customControlLengthError();
 QString byteBlockSizeError();
+QString recipientSizeError();
+QString radarCountError();
 
 } // namespace rm27::protocol::detail
