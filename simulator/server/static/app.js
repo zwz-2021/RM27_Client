@@ -1,45 +1,65 @@
-const hasSocketIo = typeof window.io === "function";
-const hasVue = typeof window.Vue === "function";
-
-if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
-    !window.seatSampleEditor || !window.performanceSampleEditor || !window.sentryStatusSampleEditor ||
-    !window.dartStatusSampleEditor || !window.techCoreMotionStateSampleEditor) {
-    window.addEventListener("DOMContentLoaded", () => {
-        const appRoot = document.getElementById("app");
-        if (appRoot) {
-            appRoot.innerHTML = "<section class='panel'><h3>前端依赖加载失败</h3><p>请检查 <code>/vendor/socket.io.min.js</code>、<code>/vendor/vue.min.js</code>、<code>/rune_scenario.js</code>、<code>/seat_sample.js</code>、<code>/performance_sample.js</code>、<code>/sentry_status_sample.js</code>、<code>/dart_status_sample.js</code> 和 <code>/tech_core_motion_state_sample.js</code> 是否可访问。</p></section>";
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2025-2026 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
+// 旧网页允许单独加载。未提供地图脚本时只保留指针缩放换算。
+const mapGeometry = window.MapGeometry || {
+    clientPointToCanvas(clientX, clientY, rect, canvasWidth, canvasHeight) {
+        const cssWidth = Number(rect && rect.width) || 0;
+        const cssHeight = Number(rect && rect.height) || 0;
+        if (cssWidth <= 0 || cssHeight <= 0) {
+            return { x: 0, y: 0 };
         }
-    });
-    console.error("Missing frontend dependencies", {
-        hasSocketIo,
-        hasVue,
-        hasRuneScenario: Boolean(window.runeScenarioEditor),
-        hasSeatSampleEditor: Boolean(window.seatSampleEditor),
-        hasPerformanceEditor: Boolean(window.performanceSampleEditor),
-        hasSentryEditor: Boolean(window.sentryStatusSampleEditor),
-        hasDartEditor: Boolean(window.dartStatusSampleEditor),
-        hasTechCoreEditor: Boolean(window.techCoreMotionStateSampleEditor)
-    });
-} else {
-    const socket = window.io();
-    const mapGeometry = window.MapGeometry || {
-        clientPointToCanvas(clientX, clientY, rect, canvasWidth, canvasHeight) {
-            const cssWidth = Number(rect && rect.width) || 0;
-            const cssHeight = Number(rect && rect.height) || 0;
-            if (cssWidth <= 0 || cssHeight <= 0) {
-                return { x: 0, y: 0 };
-            }
-            return {
-                x: (clientX - rect.left) * canvasWidth / cssWidth,
-                y: (clientY - rect.top) * canvasHeight / cssHeight
-            };
-        }
-    };
+        return {
+            x: (clientX - rect.left) * canvasWidth / cssWidth,
+            y: (clientY - rect.top) * canvasHeight / cssHeight
+        };
+    }
+};
 
-    new window.Vue({
-    mixins: [window.runeScenarioEditor(socket),
-        window.performanceSampleEditor(socket), window.sentryStatusSampleEditor(socket), window.dartStatusSampleEditor(socket),
-        window.techCoreMotionStateSampleEditor(socket)],
+// 顺序与 index.html 一致。编辑器共用一个网页连接，切换面板不重新连接。
+const consoleEditors = [
+    ['/rune_scenario.js', window.runeScenarioEditor],
+    ['/performance_sample.js', window.performanceSampleEditor],
+    ['/sentry_status_sample.js', window.sentryStatusSampleEditor],
+    ['/dart_status_sample.js', window.dartStatusSampleEditor],
+    ['/tech_core_motion_state_sample.js', window.techCoreMotionStateSampleEditor]
+];
+
+function reportMissingScripts(paths) {
+    console.error('Missing frontend dependencies', paths);
+    window.addEventListener('DOMContentLoaded', () => {
+        const root = document.getElementById('app');
+        if (!root) {
+            return;
+        }
+        const panel = document.createElement('section');
+        panel.className = 'panel';
+        const title = document.createElement('h3');
+        title.textContent = '前端依赖加载失败';
+        const detail = document.createElement('p');
+        detail.textContent = '请检查以下脚本是否可访问。' + paths.join('、');
+        panel.append(title, detail);
+        root.replaceChildren(panel);
+    });
+}
+
+function connectConsole() {
+    const dependencies = [
+        ['/vendor/socket.io.min.js', typeof window.io === 'function'],
+        ['/vendor/vue.min.js', typeof window.Vue === 'function'],
+        ['/seat_sample.js', window.seatSampleEditor],
+        ...consoleEditors
+    ];
+    const missing = dependencies.filter(([, loaded]) => !loaded).map(([path]) => path);
+    if (missing.length) {
+        reportMissingScripts(missing);
+        return null;
+    }
+    return window.io();
+}
+
+const socket = connectConsole();
+const consoleOptions = socket && {
+    mixins: consoleEditors.map(([, createEditor]) => createEditor(socket)),
     el: '#app',
     data: {
         connected: false,
@@ -3112,5 +3132,8 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
             });
         }
     }
-    });
+};
+
+if (socket) {
+    new window.Vue(consoleOptions);
 }
