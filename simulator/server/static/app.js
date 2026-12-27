@@ -24,7 +24,8 @@ const consoleEditors = [
     ['/tech_core_motion_state_sample.js', window.techCoreMotionStateSampleEditor],
     ['/console_session.js', window.consoleSession],
     ['/console_snapshot.js', window.consoleSnapshot],
-    ['/console_simulation.js', window.consoleSimulation]
+    ['/console_simulation.js', window.consoleSimulation],
+    ['/console_robots.js', window.consoleRobots]
 ];
 
 function reportMissingScripts(paths) {
@@ -106,21 +107,6 @@ const consoleOptions = socket && {
             blue_tech_level: 1,
             red_encryption_level: 1,
             blue_encryption_level: 1
-        },
-        globalUnitStatus: {
-            robot_health: Array(12).fill(600),
-            robot_max_hp: Array(12).fill(600),
-            robot_bullets: Array(12).fill(0),
-            robot_fire_rate: Array(12).fill(0),
-            robot_level: Array(12).fill(1),
-            robot_heat: Array(12).fill(0),
-            robot_power: Array(12).fill(0),
-            base_health: 10000,
-            base_max_health: 10000,
-            outpost_max_health: 1000,
-            outpost_health: 1000,
-            base_status: 0,
-            base_shield: 1000
         },
         refereeInfo: {
             rune_status: 1,
@@ -211,7 +197,6 @@ const consoleOptions = socket && {
         deployModeStatus: 0,
         // 每队的英雄部署状态（0 未部署 / 1 已部署）
         deployStatusByTeam: { red: 0, blue: 0 },
-        robotIds: [1, 3, 4, 5, 6, 7, 101, 103, 104, 105, 106, 107],
         globalSpecialMechanism: null,
         mechanismIds: '',
         mechanismTimes: '',
@@ -478,9 +463,6 @@ const consoleOptions = socket && {
             { value: 12, label: '12 · 强化移动姿态' }
         ],
         isEditingBuffCommand: false,
-        positions: Array.from({length: 12}, (_, index) => ({
-            x: 2 + (index % 6) * 2, y: index < 6 ? 2 : 10, angle: index < 6 ? 0 : 180
-        })),
         isMapFullscreen: false,
         fullscreenChangeHandler: null,
         windowResizeHandler: null,
@@ -557,109 +539,6 @@ const consoleOptions = socket && {
                     this.baseInputError = reply.error || '基础输入未应用';
                 }
             });
-        },
-        applySimulationRobotFrame(source) {
-            if (Array.isArray(source.positions)) {
-                this.positions = this.mergePositionsPreservingEdits(source.positions);
-            }
-
-            let robots = source.robots ?? source.robot_states ?? source.robotStates;
-            if (!robots || (typeof robots !== 'object' && !Array.isArray(robots))) {
-                return;
-            }
-
-            let entries;
-            if (Array.isArray(robots)) {
-                entries = robots.map((robot, index) => ({ key: index, robot }));
-            } else {
-                entries = Object.entries(robots).map(([key, robot]) => ({ key, robot }));
-            }
-
-            const nextPositions = this.positions.map(position => Object.assign({}, position));
-            const nextHealth = Array.isArray(this.globalUnitStatus.robot_health)
-                ? this.globalUnitStatus.robot_health.slice()
-                : Array(this.robotIds.length).fill(0);
-            const nextMaximum = Array.isArray(this.globalUnitStatus.robot_max_hp)
-                ? this.globalUnitStatus.robot_max_hp.slice()
-                : Array(this.robotIds.length).fill(600);
-            let changedPosition = false;
-            let changedHealth = false;
-
-            entries.forEach(({ key, robot }, fallbackIndex) => {
-                if (!robot || typeof robot !== 'object') {
-                    return;
-                }
-
-                const rawRobotId = robot.robot_id ?? robot.robotId ?? robot.id ?? key;
-                const robotId = Number(rawRobotId);
-                let index = this.robotIds.findIndex(id => Number(id) === robotId);
-                if (index < 0 && Number.isInteger(Number(robot.index))) {
-                    index = Number(robot.index);
-                }
-                if (index < 0 && Array.isArray(robots)) {
-                    index = fallbackIndex;
-                }
-                if (index < 0 || index >= this.robotIds.length) {
-                    return;
-                }
-
-                const pose = robot.position && typeof robot.position === 'object'
-                    ? robot.position
-                    : (robot.pose && typeof robot.pose === 'object' ? robot.pose : robot);
-                const x = Number(pose.x ?? pose.position_x ?? pose.pos_x);
-                const y = Number(pose.y ?? pose.position_y ?? pose.pos_y);
-                const angle = Number(pose.angle ?? pose.yaw ?? pose.heading);
-                if (Number.isFinite(x) && Number.isFinite(y)) {
-                    nextPositions[index] = Object.assign({}, nextPositions[index], {
-                        x,
-                        y,
-                        angle: Number.isFinite(angle) ? angle : Number(nextPositions[index].angle || 0)
-                    });
-                    changedPosition = true;
-                }
-
-                const hp = Number(robot.hp ?? robot.health ?? robot.current_hp ?? robot.current_health);
-                const maxHp = Number(robot.max_hp ?? robot.maximum_hp ?? robot.max_health);
-                if (Number.isFinite(hp)) {
-                    nextHealth[index] = Math.max(0, hp);
-                    changedHealth = true;
-                }
-                if (Number.isFinite(maxHp) && maxHp > 0) {
-                    nextMaximum[index] = maxHp;
-                    changedHealth = true;
-                }
-            });
-
-            if (changedPosition) {
-                this.positions = nextPositions;
-            }
-            if (changedHealth) {
-                this.globalUnitStatus = Object.assign({}, this.globalUnitStatus, {
-                    robot_health: nextHealth,
-                    robot_max_hp: nextMaximum
-                });
-            }
-        },
-        buildTeamHpSummary(team) {
-            const robots = this.getTeamRobotIds(team).map((id) => {
-                const index = this.robotIds.findIndex(robotId => Number(robotId) === Number(id));
-                const current = index >= 0 ? Number(this.globalUnitStatus.robot_health[index] ?? 0) : 0;
-                const maximum = index >= 0 ? Math.max(1, Number(this.globalUnitStatus.robot_max_hp[index] ?? 600)) : 600;
-                return {
-                    id,
-                    current: Math.max(0, Math.round(current)),
-                    maximum: Math.round(maximum),
-                    percent: Math.max(0, Math.min(100, current / maximum * 100))
-                };
-            });
-            const current = robots.reduce((sum, robot) => sum + robot.current, 0);
-            const maximum = robots.reduce((sum, robot) => sum + robot.maximum, 0);
-            return {
-                robots,
-                current,
-                maximum,
-                percent: maximum > 0 ? Math.max(0, Math.min(100, current / maximum * 100)) : 0
-            };
         },
         async toggleMapFullscreen() {
             const stage = document.getElementById('simulationStage');
@@ -799,28 +678,6 @@ const consoleOptions = socket && {
             } else {
                 socket.emit('referee_command', packet, handleReply);
             }
-        },
-        getTeamRobotIds(team) {
-            return team === 'blue'
-                ? [101, 103, 104, 105, 106, 107]
-                : [1, 3, 4, 5, 6, 7];
-        },
-        getTeamRobotCards(team) {
-            return this.getTeamRobotIds(team)
-                .map((robotId) => ({
-                    robotId,
-                    index: this.robotIds.indexOf(robotId)
-                }))
-                .filter((card) => card.index >= 0);
-        },
-        getRobotMaxHp(index) {
-            const values = this.globalUnitStatus.robot_max_hp || [];
-            return Number(values[index] ?? 600);
-        },
-        robotHpPercent(index) {
-            const maximum = this.getRobotMaxHp(index);
-            const current = this.globalUnitStatus.robot_health[index] || 0;
-            return maximum > 0 ? Math.min(100, Math.max(0, current / maximum * 100)) : 0;
         },
         getBaseHp(team) {
             const teamName = team === 'blue' ? 'blue' : 'red';
@@ -2500,12 +2357,6 @@ const consoleOptions = socket && {
                         1: '红方临时控制', 2: '红方完全控制', 3: '蓝方临时控制', 4: '蓝方完全控制'
                     } };
             }
-        },
-        redTeamHpSummary() {
-            return this.buildTeamHpSummary('red');
-        },
-        blueTeamHpSummary() {
-            return this.buildTeamHpSummary('blue');
         },
         filteredLogs() {
             return this.logs.filter(log => {
