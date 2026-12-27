@@ -164,7 +164,12 @@ public:
     QString seatText() const;
     bool infantrySeat() const;
     bool videoReception() const;
-    QString videoLogisticsText() const { return videoLogisticsText_; }
+    // 返回基地血量对应的规则降采样提示和控件交付状态，不测量实际画质。
+    QString videoLogisticsText() const
+    {
+        return videoLogisticsText_;
+    }
+
     bool heavySeat() const;
     bool commanderSeat() const;
     QString draftContext() const
@@ -304,6 +309,7 @@ public:
     }
 
     QString selfCheckSummary() const;
+    // UI 线程接收状态副本，解码出帧与当前视频控件首次收到新帧分别计时。
     void setVideoReceiveHealth(const video::VideoReceiveHealth &health);
 
     // Read-only evidence from the same projection displayed by QML.
@@ -363,6 +369,7 @@ private:
     void refreshSentryResultReading();
     void refreshRuneReading();
     QVariantList buildSelfCheckRows() const;
+    QString currentVideoLogistics() const;
     void appendVideoChecks(QVariantList &rows) const;
     void refreshOverviewRows();
     QVariantList buildTopicRows(bool includeTiming) const;

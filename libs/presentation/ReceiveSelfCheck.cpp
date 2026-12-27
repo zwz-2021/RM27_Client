@@ -1,4 +1,6 @@
 #include "ClientViewModel.h"
+
+#include "ReceiveCheck.h"
 #include "domain/PositionAccess.h"
 
 #include <utility>
@@ -38,12 +40,7 @@ QVariantMap item(const QString &id, const QString &label, const QString &state, 
             {"text", label + QStringLiteral("：") + stateLabel(state) + QStringLiteral(" · ") + reason}};
 }
 
-struct CheckResult {
-    QString state;
-    QString reason;
-};
-
-CheckResult checkMqtt(const application::ClientSession &session)
+ReceiveCheck checkMqtt(const application::ClientSession &session)
 {
     using State = domain::ConnectionState;
     const auto connection = session.connectionState();
@@ -56,7 +53,7 @@ CheckResult checkMqtt(const application::ClientSession &session)
     return {session.active() ? "missing" : "stopped", session.connectionDetail()};
 }
 
-CheckResult checkIdentity(const application::ClientSession &session)
+ReceiveCheck checkIdentity(const application::ClientSession &session)
 {
     if (!session.active()) {
         return {"stopped", QStringLiteral("数据源未运行，身份与旧数据已清除。")};
@@ -77,7 +74,7 @@ CheckResult checkIdentity(const application::ClientSession &session)
     return {"missing", QStringLiteral("等待本会话的 RobotStaticStatus 匹配配置 ID %1。").arg(session.robotId())};
 }
 
-CheckResult checkModule(const QVariantMap &module, const CheckResult &identity, bool infantry)
+ReceiveCheck checkModule(const QVariantMap &module, const ReceiveCheck &identity, bool infantry)
 {
     if (identity.state != "ready") {
         return {identity.state, QStringLiteral("先取得本会话新鲜且匹配的静态身份。")};
@@ -112,7 +109,7 @@ struct ModuleChecks {
     int absent = 0;
     int errors = 0;
 
-    void append(const QVariantMap &module, const CheckResult &result)
+    void append(const QVariantMap &module, const ReceiveCheck &result)
     {
         if (result.state == "ready" || result.state == "reported") {
             ++received;
@@ -122,10 +119,10 @@ struct ModuleChecks {
             ++errors;
         }
         const auto id = "module_" + module.value("field").toString();
-        rows.append(item(id, module.value("label").toString(), result.state, result.reason));
+        rows.append(result.row(id, module.value("label").toString()));
     }
 
-    CheckResult summary(const CheckResult &identity, bool stale, bool infantry) const
+    ReceiveCheck summary(const ReceiveCheck &identity, bool stale, bool infantry) const
     {
         // 先看归属，再看整包新鲜度，最后才汇总适用字段。旧模块不参与本次连接的就绪判断。
         if (identity.state != "ready") {
@@ -149,36 +146,14 @@ struct ModuleChecks {
 
 } // namespace
 
-void ClientViewModel::setVideoReceiveHealth(const video::VideoReceiveHealth &health)
+QVariantMap ReceiveCheck::row(const QString &id, const QString &label) const
 {
-    videoReceiveHealth_ = health;
-    refreshSelfCheck();
-}
-
-static QString videoLogistics(const std::optional<domain::BaseLogistics> &base,
-                              video::VideoDeliveryState delivery)
-{
-    QString report;
-    if (base) {
-        report = QStringLiteral("己方基地 %1 · 后勤系数 %2 · 规则降采样面积为原图 %3%（非实测画质）")
-            .arg(base->health).arg(QString::number(base->coefficient(), 'g', 6))
-            .arg(QString::number(base->pictureAreaPercent(), 'g', 9));
-    } else {
-        report = QStringLiteral("后勤系数未知，等待有效的己方基地血量");
-    }
-    switch (delivery) {
-    case video::VideoDeliveryState::Fresh: return report + QStringLiteral(" · 视频控件最近 1 秒收到新帧");
-    case video::VideoDeliveryState::Stale: return report + QStringLiteral(" · 视频控件末帧已过期");
-    case video::VideoDeliveryState::Waiting: return report + QStringLiteral(" · 视频控件等待新帧");
-    case video::VideoDeliveryState::Detached: return report + QStringLiteral(" · 视频控件未接入");
-    }
-    return report;
+    return item(id, label, state, reason);
 }
 
 void ClientViewModel::refreshSelfCheck()
 {
-    const auto text = videoReception()
-        ? videoLogistics(session_.baseLogistics(), videoReceiveHealth_.delivery) : QString{};
+    const auto text = currentVideoLogistics();
     if (text != videoLogisticsText_) {
         videoLogisticsText_ = text;
         emit videoLogisticsChanged();
@@ -236,8 +211,8 @@ QVariantList ClientViewModel::buildSelfCheckRows() const
 
     const auto mqtt = checkMqtt(session_);
     const auto identity = checkIdentity(session_);
-    add("mqtt", QStringLiteral("MQTT 接收"), mqtt.state, mqtt.reason);
-    add("identity", QStringLiteral("机器人身份"), identity.state, identity.reason);
+    rows.append(mqtt.row("mqtt", QStringLiteral("MQTT 接收")));
+    rows.append(identity.row("identity", QStringLiteral("机器人身份")));
 
     ModuleChecks modules;
     for (const auto &entry : moduleRows_) {
@@ -245,7 +220,7 @@ QVariantList ClientViewModel::buildSelfCheckRows() const
         modules.append(module, checkModule(module, identity, infantrySeat()));
     }
     const auto summary = modules.summary(identity, session_.basicState().robotModule.stale, infantrySeat());
-    add("modules", QStringLiteral("模块接收"), summary.state, summary.reason);
+    rows.append(summary.row("modules", QStringLiteral("模块接收")));
     if (videoReception()) {
         appendVideoChecks(rows);
     }
@@ -270,111 +245,6 @@ QVariantList ClientViewModel::buildSelfCheckRows() const
     add("field_conditions", QStringLiteral("现场条件"), "unverified",
         QStringLiteral("设备清单、电源、布线、控制源及演练安全须按现场清单人工核验。"));
     return rows;
-}
-
-void ClientViewModel::appendVideoChecks(QVariantList &rows) const
-{
-    const bool running = session_.active();
-    QString udpState, udpReason;
-    if (!running) {
-        udpState = QStringLiteral("stopped"); udpReason = QStringLiteral("数据源未运行。");
-    } else if (udpStatus_.state == video::UdpVideoState::BindFailed || udpStatus_.state == video::UdpVideoState::ReadFailed) {
-        udpState = QStringLiteral("error");
-        udpReason = udpStatus_.state == video::UdpVideoState::BindFailed
-            ? QStringLiteral("UDP 绑定失败：") + udpStatus_.error
-            : QStringLiteral("UDP 接收失败：") + udpStatus_.error;
-    } else if (udpStatus_.state != video::UdpVideoState::Bound) {
-        udpState = QStringLiteral("missing"); udpReason = QStringLiteral("接收端尚未绑定。");
-    } else if (!udpStatus_.lastValidPacketAt.isValid()) {
-        udpState = QStringLiteral("missing");
-        udpReason = QStringLiteral("已绑定，尚未收到有效视频包；坏包不计作就绪。");
-    } else if (udpStatus_.lastValidPacketAt.elapsed() >= video::VideoFreshnessMs) {
-        udpState = QStringLiteral("stale"); udpReason = QStringLiteral("超过本机 1 秒未收到有效视频包。");
-    } else {
-        udpState = QStringLiteral("ready"); udpReason = QStringLiteral("最近 1 秒收到有效视频包；不代表已组成或解码画面。");
-    }
-    rows.append(item("udp", QStringLiteral("UDP 有效收包"), udpState, udpReason));
-
-    const bool simulation = mode_ == domain::RunMode::Simulation;
-    QString assemblyState, assemblyReason;
-    if (!simulation) {
-        assemblyState = QStringLiteral("unverified");
-        assemblyReason = QStringLiteral("当前仅验证本机模拟源组帧，官方片号与码流边界待真实样本核验。");
-    } else if (!running || udpState == "error") {
-        assemblyState = udpState; assemblyReason = udpReason;
-    } else if (!udpStatus_.lastCompletedFrameAt.isValid()) {
-        assemblyState = QStringLiteral("missing");
-        assemblyReason = udpState == "ready"
-            ? QStringLiteral("已有有效包，尚无完整帧；等待全部分片，缺片不能进入解码。")
-            : QStringLiteral("本会话尚未组出完整帧；先检查 UDP 收包及分片。");
-    } else if (udpStatus_.lastCompletedFrameAt.elapsed() >= video::VideoFreshnessMs) {
-        assemblyState = QStringLiteral("stale");
-        assemblyReason = QStringLiteral("超过本机 1 秒未组出完整帧；检查停流、缺片或冲突。");
-    } else {
-        assemblyState = QStringLiteral("ready");
-        assemblyReason = QStringLiteral("最近 1 秒组出本机模拟完整帧；不代表已成功解码。");
-    }
-    rows.append(item("assembly", QStringLiteral("完整组帧"), assemblyState, assemblyReason));
-
-    QString decodeState, decodeReason;
-    if (!simulation) {
-        decodeState = QStringLiteral("unverified");
-        decodeReason = QStringLiteral("当前只接入本机模拟解码，官方图源解码尚未验证。");
-    } else if (!running || udpState == "error") {
-        decodeState = udpState; decodeReason = udpReason;
-    } else {
-        switch (videoReceiveHealth_.state) {
-        case video::VideoReceiveState::Error:
-            decodeState = QStringLiteral("error");
-            decodeReason = QStringLiteral("解码失败：") + videoReceiveHealth_.error;
-            break;
-        case video::VideoReceiveState::Playing:
-            decodeState = QStringLiteral("ready");
-            decodeReason = QStringLiteral("已输出新鲜像素画面；物理显示屏与真实图源仍需现场核验。");
-            break;
-        case video::VideoReceiveState::Stale:
-            decodeState = QStringLiteral("stale");
-            decodeReason = videoReceiveHealth_.waitingForPicture
-                ? QStringLiteral("旧画面已过期，等待新的可解码起点（参数集和关键帧）。")
-                : QStringLiteral("画面已过期；需要新的输入及解码画面，历史帧数不代表当前正常。");
-            break;
-        case video::VideoReceiveState::Waiting:
-        case video::VideoReceiveState::Stopped:
-            decodeState = QStringLiteral("missing");
-            decodeReason = videoReceiveHealth_.waitingForPicture
-                ? QStringLiteral("已收到完整帧，但还没有可解码起点（参数集和关键帧）。")
-                : QStringLiteral("尚未输出像素画面；等待完整且可解码的视频输入。");
-            break;
-        }
-    }
-    rows.append(item("decode", QStringLiteral("像素解码"), decodeState, decodeReason));
-
-    using Delivery = video::VideoDeliveryState;
-    const auto delivery = videoReceiveHealth_.delivery;
-    QString deliveryState, deliveryReason;
-    if (!simulation) {
-        deliveryState = QStringLiteral("unverified");
-        deliveryReason = QStringLiteral("官方图源的控件交付待现场核实。");
-    } else if (!running || udpState == "error") {
-        deliveryState = udpState;
-        deliveryReason = udpReason;
-    } else if (delivery == Delivery::Detached) {
-        deliveryState = decodeState == "ready" ? QStringLiteral("error") : QStringLiteral("missing");
-        deliveryReason = QStringLiteral("未接入视频控件，无法交付画面。");
-    } else if (decodeState != "ready") {
-        deliveryState = decodeState;
-        deliveryReason = QStringLiteral("控件已接入，等待新鲜的解码画面。");
-    } else if (delivery == Delivery::Waiting) {
-        deliveryState = QStringLiteral("missing");
-        deliveryReason = QStringLiteral("已有解码画面，当前控件尚未收到新帧。");
-    } else if (delivery == Delivery::Stale) {
-        deliveryState = QStringLiteral("stale");
-        deliveryReason = QStringLiteral("解码仍在更新，最近 1 秒未向当前控件交付新帧。");
-    } else {
-        deliveryState = QStringLiteral("ready");
-        deliveryReason = QStringLiteral("最近 1 秒已向当前控件交付新帧，屏幕实际刷新待现场核实。");
-    }
-    rows.append(item("delivery", QStringLiteral("视频控件交付"), deliveryState, deliveryReason));
 }
 
 } // namespace rm27::presentation
