@@ -7,7 +7,9 @@
 #include <QTimer>
 #include <memory>
 
-namespace rm27::application { class HeavyControlWriteClock; }
+namespace rm27::application {
+class HeavyControlWriteClock;
+}
 
 namespace rm27::transport {
 
@@ -26,7 +28,8 @@ public:
     void stop() override;
 
 private:
-    // 当前隔离样本入口。返回空串仅表示交给 Paho，非空为拒绝原因。
+    // 会话线程同步提交。返回空串表示已交给 Paho，非空为本地拒绝原因。
+    // 调用结束即可释放原数据。写出回调只释放在途位置和更新诊断，不确认业务完成。
     friend class LocalHeavyControlSession;
     QString submitLocalHeavyControl(int sessionRobotId, const QByteArray &data);
 

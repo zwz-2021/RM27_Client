@@ -1,6 +1,6 @@
 #include "MqttDataSource.h"
 
-#include "application/HeavyControlScheduler.h"
+#include "application/HeavyControlWriteClock.h"
 #include "domain/PositionAccess.h"
 #include "protocol/BasicCodec.h"
 #include <MQTTAsync.h>
@@ -163,11 +163,41 @@ struct MqttDataSource::Context {
         return batch;
     }
 
+    // 与回调共用一把锁。原子检查连接、待交付状态和上次写出时间，再占用唯一在途位置。
+    QString reserveControl()
+    {
+        std::lock_guard lock(mutex);
+        if (!accepting || !connected || !failure.isEmpty()) {
+            return QStringLiteral("当前 MQTT 连接已失效。");
+        }
+        if (pendingControlState != 0) {
+            return QStringLiteral("请等待本次身份或比赛状态处理完成。");
+        }
+        if (controlInFlight) {
+            return QStringLiteral("上一份自定义控制数据仍在传输中。");
+        }
+        if (!controlWrites->ready(Clock::now())) {
+            return QStringLiteral("距离上次写出不足 1/75 秒，已丢弃本次样本。");
+        }
+        controlInFlight = true;
+        return {};
+    }
+
+    // Paho 立即拒绝时由调用方直接反馈。异步失败留给 Qt 取走，旧连接不再发诊断。
+    void releaseControl(const QString &error = {})
+    {
+        std::lock_guard lock(mutex);
+        controlInFlight = false;
+        if (accepting && !error.isEmpty()) {
+            diagnostic = error;
+        }
+    }
+
     static void controlSent(void *data, MQTTAsync_successData *)
     {
         auto &self = *static_cast<Context *>(data);
         std::lock_guard lock(self.mutex);
-        // QoS 0 成功仅表示 Paho 本地写完，不能作 Broker 确认或业务结果。
+        // QoS 0 成功仅表示本地写完。先更新时间再允许下一次提交。
         self.controlWrites->record(Clock::now());
         self.controlInFlight = false;
     }
@@ -175,11 +205,8 @@ struct MqttDataSource::Context {
     static void controlFailed(void *data, MQTTAsync_failureData *response)
     {
         auto &self = *static_cast<Context *>(data);
-        std::lock_guard lock(self.mutex);
-        self.controlInFlight = false;
-        if (self.accepting)
-            self.diagnostic = QStringLiteral("自定义控制数据发送失败：%1")
-                .arg(codeText(response ? response->code : MQTTASYNC_FAILURE));
+        const int code = response ? response->code : MQTTASYNC_FAILURE;
+        self.releaseControl(QStringLiteral("自定义控制数据发送失败：%1").arg(codeText(code)));
     }
 
     static void connectedCallback(void *data, MQTTAsync_successData *)
@@ -534,35 +561,29 @@ QString MqttDataSource::submitLocalHeavyControl(int sessionRobotId, const QByteA
     }
 
     const auto packet = protocol::encodeCustomControl(data);
-    if (!packet.error.isEmpty())
+    if (!packet.error.isEmpty()) {
         return packet.error;
-    {
-        std::lock_guard lock(context_->mutex);
-        if (!context_->accepting || !context_->connected || !context_->failure.isEmpty())
-            return QStringLiteral("当前 MQTT 连接已失效。");
-        if (context_->pendingControlState)
-            return QStringLiteral("请等待本次身份或比赛状态处理完成。");
-        if (context_->controlInFlight)
-            return QStringLiteral("上一份自定义控制数据仍在传输中。");
-        // 调度检查后可能刚好完成上一次写入，持锁复核间隔。
-        if (!context_->controlWrites->ready(Clock::now()))
-            return QStringLiteral("距离上次写出不足 1/75 秒，已丢弃本次样本。");
-        context_->controlInFlight = true;
+    }
+    const auto reason = context_->reserveControl();
+    if (!reason.isEmpty()) {
+        return reason;
     }
 
-    // Paho 在提交时复制数据。调用库函数前必须释放回调锁，不保留离线样本。
+    // Paho 提交时复制字节。调用库前必须释放回调锁，不保留离线样本，也不重试旧控制。
     MQTTAsync_responseOptions options = MQTTAsync_responseOptions_initializer;
     options.context = context_.get();
     options.onSuccess = &Context::controlSent;
     options.onFailure = &Context::controlFailed;
     const auto topic = packet.topic.toUtf8();
+    constexpr int qos = 0;
+    constexpr int retain = 0;
     const int result = MQTTAsync_send(client_, topic.constData(), static_cast<int>(packet.payload.size()),
-                                      packet.payload.constData(), 0, 0, &options);
-    if (result == MQTTASYNC_SUCCESS)
-        return {};
-    std::lock_guard lock(context_->mutex);
-    context_->controlInFlight = false;
-    return QStringLiteral("无法提交自定义控制数据：%1").arg(codeText(result));
+                                      packet.payload.constData(), qos, retain, &options);
+    if (result != MQTTASYNC_SUCCESS) {
+        context_->releaseControl();
+        return QStringLiteral("无法提交自定义控制数据：%1").arg(codeText(result));
+    }
+    return {};
 }
 
 void MqttDataSource::releaseAttempt()
