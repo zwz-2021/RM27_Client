@@ -24,6 +24,7 @@ from .match_commands import apply_match_command
 from .match_simulation_engine import MatchSimulationEngine
 from .referee_commands import register_referee_commands
 from .robot_commands import apply_robot_command
+from .seat_commands import apply_seat_command
 from .simulation_control import SimulationControl
 from .simulator_services import SimulatorServices
 from .state_manager import StateManager
@@ -148,20 +149,10 @@ def create_app(args):
     simulation = SimulationControl(resources, sio, console)
     sio.on("simulation_control", handler=simulation.handle)
 
-    # 面板共用表单，类型、目标席位和版本分别由对应样本表校验。
-    sample_commands = {
-        "set_performance_sample": ("性能同步", "performanceGeneration", state_manager.set_performance_sample),
-        "set_sentry_status_sample": ("哨兵姿态", "sentryStatusGeneration", state_manager.set_sentry_status_sample),
-        "set_dart_status_sample": ("飞镖状态", "dartStatusGeneration", state_manager.set_dart_status_sample),
-        "set_tech_core_motion_state_sample": (
-            "科技核心运动状态", "techCoreMotionStateGeneration", state_manager.set_tech_core_motion_state_sample,
-        ),
-    }
-
     async def _apply_referee_command(sid, cmd, data) -> dict:
         if apply_match_command(state_manager, cmd, data):
             return {}
-        for handler in (apply_structure_command, apply_robot_command):
+        for handler in (apply_structure_command, apply_robot_command, apply_seat_command):
             result = handler(resources, cmd, data)
             if result is not None:
                 return result
@@ -169,59 +160,7 @@ def create_app(args):
         if result is not None:
             return result
         details = {}
-        if cmd == "set_tech_core_motion_state":
-            state_manager.set_tech_core_motion_state(
-                maximum_difficulty_level=data.get("maximum_difficulty_level"),
-                basic_state=data.get("basic_state"),
-                status=data.get("status"),
-                putin_state=data.get("putin_state"),
-                move_state=data.get("move_state"),
-                rotate_state=data.get("rotate_state"),
-                enemy_core_status=data.get("enemy_core_status"),
-                remain_time_all=data.get("remain_time_all"),
-                remain_time_step=data.get("remain_time_step"),
-            )
-            # RM27 Event 14 reports a heavy robot's temporary activation after
-            # defeat. The legacy opponent-core control cannot establish it.
-
-        elif cmd == "set_global_special_mechanism":
-            state_manager.set_global_special_mechanism(
-                data.get("mechanism_id"), data.get("mechanism_time_sec"), data.get("expected_generation")
-            )
-        elif cmd == "set_global_special_mechanism_publishing":
-            state_manager.set_global_special_mechanism_publishing(
-                data.get("enabled"), data.get("expected_generation")
-            )
-
-        elif isinstance(cmd, str) and cmd in sample_commands:
-            label, generation_key, save = sample_commands[cmd]
-            # Only an explicit null clears the sample. {} is a configured empty report.
-            if data.keys() != {"command", "sample", "expected_robot_id", "expected_round", "expected_generation"}:
-                raise ValueError(f"{label}请求字段不完整或含多余字段，请核对后重试")
-            details[generation_key] = save(
-                data["sample"], expected_robot_id=data["expected_robot_id"],
-                expected_round=data["expected_round"], expected_generation=data["expected_generation"],
-            )
-        elif cmd == "set_robot_performance_selection_sync":
-            state_manager.set_robot_performance_selection_sync(
-                shooter=data.get("shooter", 1),
-                chassis=data.get("chassis", 1),
-                sentry_control=data.get("sentry_control", 0),
-            )
-
-        elif cmd == "set_sentry_status_sync":
-            state_manager.set_sentry_status_sync(
-                posture_id=data.get("posture_id", 0),
-                is_weakened=data.get("is_weakened", False),
-                is_powered=data.get("is_powered", False),
-            )
-
-        elif cmd == "send_sentry_ctrl_result":
-            if not resources.mqtt_publisher:
-                raise ValueError("MQTT 未启动，未提交哨兵演示结果")
-            details["outcome"] = resources.mqtt_publisher.submit_sentry_ctrl_result(data)
-
-        elif cmd == "send_custom_byte_block":
+        if cmd == "send_custom_byte_block":
             try:
                 encoding = str(data.get("encoding", "hex")).strip().lower()
                 if encoding == "utf8":
