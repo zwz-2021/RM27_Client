@@ -60,15 +60,7 @@ void ClientSession::clearPreviousRound()
     }
     ++draftGeneration_;
     ++lifeGeneration_;
-    heavyControlInput_.clear();
-    basicState_.clearSeatReadings();
-    basicState_.units.clear();
-    basicState_.logistics.clear();
-    basicState_.globalSpecialMechanism = {};
-    basicState_.clearEvents();
-    basicState_.robotInjury = {};
-    basicState_.robotRespawn = {};
-    observedDead_ = false;
+    clearAttributedReadings();
 }
 
 } // namespace rm27::application

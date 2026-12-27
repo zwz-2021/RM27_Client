@@ -13,6 +13,7 @@ add_library(rm27_application STATIC
     MapClickValidation.cpp
     SampleFreshness.cpp
     SampleFreshness.h
+    SessionIdentity.cpp
     SessionMatch.cpp
 )
 target_include_directories(rm27_application PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")

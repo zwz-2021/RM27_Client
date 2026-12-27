@@ -601,51 +601,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
         if constexpr (std::is_same_v<T, domain::GameData>) {
             acceptGame(data, now, elapsed);
         } else if constexpr (std::is_same_v<T, domain::RobotStaticData>) {
-            // Dynamic/global messages have no robot ID. Bind them only after a
-            // matching static identity in this session, never infer identity from HP.
-            if (data.robot_id != static_cast<std::uint32_t>(robotId_)) {
-                heavyControlInput_.clear();
-                basicState_.clearSeatReadings();
-                identityRejected_ = true;
-                rejectedRobotId_ = data.robot_id;
-                basicState_.units = {};
-                basicState_.logistics = {};
-                basicState_.globalSpecialMechanism = {};
-                basicState_.clearEvents();
-                basicState_.robotDynamic = {};
-                basicState_.robotModule = {};
-                basicState_.robotInjury = {};
-                basicState_.robotRespawn = {};
-                observedDead_ = false;
-                basicState_.robotStatic = {};
-                setDiagnostic(QStringLiteral("静态身份未提供或不匹配：配置机器人 %1，收到 %2；等待身份一致的数据。")
-                    .arg(robotId_).arg(data.robot_id ? QString::number(*data.robot_id) : QStringLiteral("未提供")));
-            } else {
-                identityRejected_ = false;
-                rejectedRobotId_.reset();
-                if (!data.activeOnField()) {
-                    dynamicLifeGeneration_ = 0;
-                }
-                if (data.alive_state == 2) observedDead_ = true;
-                if (data.alive_state == 1 && observedDead_) {
-                    basicState_.robotInjury = {};
-                    basicState_.robotRespawn = {};
-                    observedDead_ = false;
-                }
-                // An expired identity may be replaced before the next freshness tick.
-                if (!identityReady) {
-                    ++draftGeneration_;
-                    ++lifeGeneration_;
-                }
-                save(basicState_.robotStatic);
-                staticFromCurrentRound_ = true;
-                heavyControlInput_.revalidate();
-                if (generation != dataGeneration_) return;
-                if (identity.stale) {
-                    basicState_.clearSeatReadings();
-                }
-                if (diagnostic_.startsWith(QStringLiteral("静态身份"))) setDiagnostic({});
-            }
+            acceptIdentity(data, identityReady, now, elapsed);
         } else if (identityReady) {
             if constexpr (std::is_same_v<T, domain::EventData>) {
                 acceptEvent(data, now);
