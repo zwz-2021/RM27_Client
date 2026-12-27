@@ -61,31 +61,27 @@ QString rejectionReason(video::HevcSubmission::Result result)
     Q_UNREACHABLE();
 }
 
-QByteArray pixelDigest(const QByteArray &bytes, bool replay)
+QByteArray pixelDigest(const QByteArray &bytes)
 {
 #ifdef Q_OS_WIN
-    // A complete 1080p60 replay hashes about 187 MB/s. Use the Windows
-    // SHA-256 provider for this opt-in workload. Each call owns its handles,
-    // including when the decoder and helper hash different pictures at once.
-    if (replay) {
-        QByteArray digest(32, Qt::Uninitialized);
-        BCRYPT_ALG_HANDLE algorithm = nullptr;
-        if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) == 0) {
-            BCRYPT_HASH_HANDLE hash = nullptr;
-            // BCryptHashData takes a non-const pointer to read-only input.
-            auto *data = reinterpret_cast<PUCHAR>(const_cast<char *>(bytes.constData()));
-            const bool ok = BCryptCreateHash(algorithm, &hash, nullptr, 0, nullptr, 0, 0) == 0
-                && BCryptHashData(hash, data, ULONG(bytes.size()), 0) == 0
-                && BCryptFinishHash(hash, reinterpret_cast<PUCHAR>(digest.data()), ULONG(digest.size()), 0) == 0;
-            if (hash)
-                BCryptDestroyHash(hash);
-            BCryptCloseAlgorithmProvider(algorithm, 0);
-            if (ok)
-                return digest;
-        }
+    // Even the 32-picture prefix arrives in a burst at startup. Use the
+    // same provider for every opt-in trace. The decoder and its helper can
+    // hash different pictures concurrently, so each call owns its handles.
+    QByteArray digest(32, Qt::Uninitialized);
+    BCRYPT_ALG_HANDLE algorithm = nullptr;
+    if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) == 0) {
+        BCRYPT_HASH_HANDLE hash = nullptr;
+        // BCryptHashData takes a non-const pointer to read-only input.
+        auto *data = reinterpret_cast<PUCHAR>(const_cast<char *>(bytes.constData()));
+        const bool ok = BCryptCreateHash(algorithm, &hash, nullptr, 0, nullptr, 0, 0) == 0
+            && BCryptHashData(hash, data, ULONG(bytes.size()), 0) == 0
+            && BCryptFinishHash(hash, reinterpret_cast<PUCHAR>(digest.data()), ULONG(digest.size()), 0) == 0;
+        if (hash)
+            BCryptDestroyHash(hash);
+        BCryptCloseAlgorithmProvider(algorithm, 0);
+        if (ok)
+            return digest;
     }
-#else
-    Q_UNUSED(replay);
 #endif
     return QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
 }
@@ -132,8 +128,8 @@ SimulationVideoDecode::SimulationVideoDecode(transport::UdpVideoReceiver &receiv
                 // Hashing 1080p pixels inline can block the decoder past the
                 // input queue budget. Share at most one frame with a helper.
                 // When busy, hash here instead of queuing or skipping samples.
-                const auto record = [sample, entry, frame, replay = extendedTrace()] {
-                    const auto digest = pixelDigest(frame.pixels, replay);
+                const auto record = [sample, entry, frame] {
+                    const auto digest = pixelDigest(frame.pixels);
                     if (sample)
                         sample->picture = {frame.width, frame.height, digest};
                     if (entry)
