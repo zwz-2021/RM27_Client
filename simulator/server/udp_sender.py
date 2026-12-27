@@ -1,30 +1,27 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 # SPDX-License-Identifier: MIT
-"""
-UDP数据发送器
-
-@file udp_sender.py
-@brief 将比赛状态数据通过UDP广播给客户端
-@author Fudan EGA Team
-@date 2025-12-07
-@copyright Copyright (c) 2025 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
-
-功能说明:
-    - 定时发送比赛状态、机器人血量等数据
-    - 构建符合官方协议的数据帧
-    - 支持自定义目标IP和端口
-"""
+# Copyright (c) 2025 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
+"""可选的旧 UDP 3333 状态输出。与 RM27 MQTT、主图传分别启用。"""
 
 import socket
-import time
-import threading
-import sys
-import os
 import struct
+import threading
+import time
 
 from . import protocol
-from . import crc
+
+
+_SEND_INTERVAL_SEC = 0.1
+_JOIN_TIMEOUT_SEC = 2
+_SEQUENCE_MODULUS = 1 << 8
+
+
+def _warning_byte(value, default: int) -> int:
+    """旧警告只传低八位，无法转换时使用该字段的旧默认值。"""
+    try:
+        return int(value) & 0xFF
+    except (TypeError, ValueError, OverflowError):
+        return default
+
 
 class UDPSender:
     def __init__(self, state_manager, host="127.0.0.1", port=3333, current_robot_id=1):
@@ -39,7 +36,7 @@ class UDPSender:
         self.seq = 0
         self._skipped_health_packets = set()
 
-    def start(self):
+    def start(self) -> None:
         if self.running:
             return
         self._stop_event.clear()
@@ -47,52 +44,43 @@ class UDPSender:
         self._worker = threading.Thread(target=self._send_loop, daemon=True)
         self._worker.start()
 
-    def stop(self):
+    def stop(self) -> None:
+        """唤醒等待的工作线程并关闭自有套接字，停止后不复用。"""
         self.running = False
         self._stop_event.set()
         self.sock.close()
         if self._worker is not None and self._worker is not threading.current_thread():
-            self._worker.join(timeout=2)
+            self._worker.join(timeout=_JOIN_TIMEOUT_SEC)
 
-    def _send_loop(self):
+    def _send_loop(self) -> None:
         while self.running:
             try:
-                state = self.state_manager.get_state()
-                self._send_game_status(
-                    state["gameStatus"],
-                    state.get("globalLogisticsStatus", state["gameStatus"]),
-                )
-                self._send_global_unit_status(state["globalUnitStatus"])  # 基地/前哨站血量
-                self._send_robot_status(state["globalUnitStatus"])
-                self._send_power_heat(state["globalUnitStatus"])
-                self._send_game_result_events()  # 0x0002
-                self._send_warning_events()      # 0x0104
-                self._send_event_data_events()   # 0x0101
-                # 位置数据由 MQTT（RadarInfoToClient）即时发布，UDP 不再重复发送。
-            except Exception as e:
+                self._send_snapshot(self.state_manager.get_state())
+                self._send_game_result_events()
+                self._send_warning_events()
+                self._send_event_data_events()
+            except Exception as error:
                 if self.running:
-                    print(f"UDP Send Error: {e}")
+                    print(f"UDP Send Error: {error}")
+            self._stop_event.wait(_SEND_INTERVAL_SEC)
 
-            self._stop_event.wait(0.1) # 10Hz
+    def _send_snapshot(self, state: dict) -> None:
+        """状态来自同一快照。位置由 MQTT 单独发布，旧周期循环不重复发送。"""
+        game = state["gameStatus"]
+        self._send_game_status(game, state.get("globalLogisticsStatus", game))
+        units = state["globalUnitStatus"]
+        self._send_global_unit_status(units)
+        self._send_robot_status(units)
+        self._send_power_heat(units)
 
-    def _send_packet(self, cmd_id, data):
-        """
-        构造并发送简化协议帧 (自定义客户端协议)
-
-        帧结构: CmdID(2B) + Length(2B) + Data(NB)
-        无 CRC 校验
-        """
-        data_len = len(data)
-
-        # 1. 构造简化帧头
-        header = protocol.pack_simple_header(cmd_id, data_len)
-
-        # 2. 组合帧头 + 数据
-        frame = header + bytes(data)
-
-        # 3. 发送
+    def _send_datagram(self, frame) -> None:
+        # 两种帧共用序号。简化帧未携带序号，也要在成功发送后递增。
         self.sock.sendto(frame, (self.host, self.port))
-        self.seq = (self.seq + 1) % 256
+        self.seq = (self.seq + 1) % _SEQUENCE_MODULUS
+
+    def _send_packet(self, cmd_id, data) -> None:
+        header = protocol.pack_simple_header(cmd_id, len(data))
+        self._send_datagram(header + bytes(data))
 
     def _send_game_status(self, status, logistics_status):
         # 0x0001：比赛阶段、时间、比分、局数、启停状态、时间戳和双方经济。
@@ -226,33 +214,23 @@ class UDPSender:
 
         self._send_packet(protocol.CmdID.POWER_HEAT, data)
 
-    def _send_event_data_events(self):
-        # 0x0101 场地事件
-        events = self.state_manager.get_events()
-        for evt in events:
-            # <IB64s
-            desc = str(evt.get("param", "")).encode('utf-8')
-            data = struct.pack(protocol.EVENT_DATA_FMT,
-                               evt["id"],
-                               0, # eventData
-                               desc)
+    def _send_event_data_events(self) -> None:
+        for event in self.state_manager.get_events():
+            # 旧说明栏只保留 UTF-8 编码后的前 64 字节，固定宽度由结构定义处理。
+            description = str(event.get("param", "")).encode("utf-8")
+            data = struct.pack(protocol.EVENT_DATA_FMT, event["id"], 0, description)
             self._send_packet(protocol.CmdID.EVENT_DATA, data)
 
-    def _send_warning_events(self):
-        # 0x0104 判罚警告
-        warnings = self.state_manager.get_warning_events()
-        for evt in warnings:
+    def _send_warning_events(self) -> None:
+        for event in self.state_manager.get_warning_events():
             self._send_referee_warning(
-                evt.get("level", 2),
-                evt.get("offending_robot_id", 0),
-                evt.get("count", 0)
+                event.get("level", 2), event.get("offending_robot_id", 0), event.get("count", 0),
             )
 
-    def _send_game_result_events(self):
-        # 0x0002 比赛结果
-        results = self.state_manager.get_game_result_events()
-        for evt in results:
-            self._send_game_result(evt.get("winner", 0))
+    def _send_game_result_events(self) -> None:
+        # 胜负已由状态层判定，不从当前比分再推算一次。
+        for event in self.state_manager.get_game_result_events():
+            self._send_game_result(event.get("winner", 0))
 
     def _send_positions(self):
         # 0x0203 机器人位置：x、y、朝向和机器人编号。
@@ -268,46 +246,18 @@ class UDPSender:
                                robot_id) # robot_id
             self._send_packet(protocol.CmdID.ROBOT_POS, data)
 
-    def _compute_winner(self, state):
-        gs = state.get("gameStatus", {})
-        red = int(gs.get("red_score", 0))
-        blue = int(gs.get("blue_score", 0))
-        if red > blue:
-            return 1
-        if blue > red:
-            return 2
-        return 0
+    def _send_game_result(self, winner) -> None:
+        result = int(winner) & 0xFF
+        sequence = self.seq
+        payload = struct.pack(protocol.GAME_RESULT_FMT, result)
+        self._send_datagram(protocol.pack_frame(protocol.CmdID.GAME_RESULT, payload, sequence))
+        print(f"[UDPSender] 0x0002 sent winner={result} seq={sequence} to {self.host}:{self.port}")
 
-    def _send_game_result(self, winner):
-        # 0x0002 比赛结果
-        payload = struct.pack(protocol.GAME_RESULT_FMT, int(winner) & 0xFF)
-        header = bytearray(protocol.pack_header(len(payload), self.seq, protocol.CmdID.GAME_RESULT))
-        header[4] = crc.get_crc8_check_sum(header, 4, 0xFF)
-        frame = header + payload
-        crc.append_crc16_check_sum(frame)
-        self.sock.sendto(frame, (self.host, self.port))
-        print(f"[UDPSender] 0x0002 sent winner={int(winner) & 0xFF} seq={self.seq} to {self.host}:{self.port}")
-        self.seq = (self.seq + 1) % 256
-
-    def _send_referee_warning(self, level, offending_robot_id, count):
-        # 0x0104 判罚警告：等级、违规机器人编号和累计次数均为 uint8。
-        try:
-            level_u8 = int(level) & 0xFF
-        except Exception:
-            level_u8 = 2
-        try:
-            offending_u8 = int(offending_robot_id) & 0xFF
-        except Exception:
-            offending_u8 = 0
-        try:
-            count_u8 = int(count) & 0xFF
-        except Exception:
-            count_u8 = 0
-
-        payload = struct.pack(protocol.REFEREE_WARNING_FMT, level_u8, offending_u8, count_u8)
-        header = bytearray(protocol.pack_header(len(payload), self.seq, protocol.CmdID.REFEREE_WARNING))
-        header[4] = crc.get_crc8_check_sum(header, 4, 0xFF)
-        frame = header + payload
-        crc.append_crc16_check_sum(frame)
-        self.sock.sendto(frame, (self.host, self.port))
-        self.seq = (self.seq + 1) % 256
+    def _send_referee_warning(self, level, offending_robot_id, count) -> None:
+        payload = struct.pack(
+            protocol.REFEREE_WARNING_FMT,
+            _warning_byte(level, 2),
+            _warning_byte(offending_robot_id, 0),
+            _warning_byte(count, 0),
+        )
+        self._send_datagram(protocol.pack_frame(protocol.CmdID.REFEREE_WARNING, payload, self.seq))
