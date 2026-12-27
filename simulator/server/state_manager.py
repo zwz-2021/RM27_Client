@@ -19,7 +19,7 @@ from .performance_sync import INFANTRY_IDS, checked_performance_sample
 from .rune_result import LARGE_RUNE, rune_metrics
 from .rune_opportunities import BATTLE_DURATION_SECONDS
 from .rune_scenario import ACTIVATING, ACTIVE, INACTIVE, RuneScenario
-from .roster import BASIC_ROBOT_IDS as ROSTER_IDS
+from .roster import BASIC_ROBOT_IDS as ROSTER_IDS, team_for_robot
 from .seat_samples import SeatSamples
 from .sentry_status_sample import checked_sentry_status_sample, console_command_effect
 from .tech_core_motion_state_sample import HEAVY_IDS, checked_tech_core_motion_state_sample
@@ -500,7 +500,7 @@ class StateManager:
 
     def _current_team_name(self):
         try:
-            return "blue" if int(self.current_robot_id or 1) >= 100 else "red"
+            return team_for_robot(int(self.current_robot_id or 1))
         except (TypeError, ValueError, OverflowError):
             return "red"
 
@@ -1192,7 +1192,7 @@ class StateManager:
                 self._reset_request_context_locked()
                 self.life_form_generation += 1
                 self.pending_outpost_stops.clear()
-            if (self.current_robot_id >= 100) != (rid >= 100):
+            if team_for_robot(self.current_robot_id) != team_for_robot(rid):
                 self.mechanism_form_generation += 1
             self.current_robot_id = rid
             self.robot_module_status = self.robot_module_by_id[rid]

@@ -24,6 +24,7 @@ from .match_commands import apply_match_command
 from .match_simulation_engine import MatchSimulationEngine
 from .referee_commands import register_referee_commands
 from .robot_commands import apply_robot_command
+from .roster import team_for_robot
 from .seat_commands import apply_seat_command
 from .simulation_control import SimulationControl
 from .simulator_services import SimulatorServices
@@ -78,7 +79,7 @@ def create_app(args):
 
     def _current_operator_team() -> str:
         current_robot_id = getattr(state_manager, "current_robot_id", args.current_robot_id)
-        return "blue" if int(current_robot_id or 1) >= 100 else "red"
+        return team_for_robot(int(current_robot_id or 1))
 
     def _apply_rune_scenario(data):
         action = data.get("action")
@@ -150,42 +151,7 @@ def create_app(args):
                     "error",
                 )
         elif cmd == "set_current_robot":
-            previous_robot_id = int(
-                getattr(state_manager, "current_robot_id", args.current_robot_id)
-                or args.current_robot_id
-            )
-            robot_id = data.get("robot_id")
-            if type(robot_id) is not int or robot_id not in state_manager.robot_ids:
-                raise ValueError("请从当前机器人列表中选择有效的整数编号")
-            simulation_status = match_simulation_engine.get_status()
-            crosses_team = (previous_robot_id >= 100) != (robot_id >= 100)
-            if crosses_team and simulation_status.get("status") in ("running", "paused"):
-                robot_id = previous_robot_id
-                blocked_status = dict(simulation_status)
-                blocked_status["message"] = (
-                    "赛事演示运行期间不能跨阵营切换当前机器人，请先停止并复位"
-                )
-                state_manager.log(
-                    "MatchSimulation",
-                    "Rejected cross-team operator switch while demonstration is active",
-                    type="error",
-                )
-                await sio.emit("simulation_status", blocked_status, to=sid)
-            args.current_robot_id = robot_id
-            if resources.mqtt_publisher:
-                resources.mqtt_publisher.select_robot(robot_id)
-            else:
-                state_manager.select_robot(robot_id)
-            if resources.udp_sender:
-                resources.udp_sender.current_robot_id = robot_id
-            state_manager.log(
-                "WebConsole",
-                "Current robot set: "
-                f"robot_id={robot_id}, "
-                f"state_manager={state_manager.current_robot_id}, "
-                f"mqtt={getattr(resources.mqtt_publisher, 'current_robot_id', robot_id)}, "
-                f"udp={getattr(resources.udp_sender, 'current_robot_id', robot_id) if resources.udp_sender else 'disabled'}",
-            )
+            await simulation.select_robot(sid, data.get("robot_id"), args)
         elif cmd == "kick_all":
             state_manager.kick_all()
         elif cmd == "reset_all":
