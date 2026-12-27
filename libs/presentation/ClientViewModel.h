@@ -94,6 +94,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString sentrySurcharge READ sentrySurcharge NOTIFY sentrySurchargeChanged)
     Q_PROPERTY(QVariantMap dartReading READ dartReading NOTIFY dartReadingChanged)
     Q_PROPERTY(QStringList dartTargets READ dartTargets CONSTANT)
+    Q_PROPERTY(QString dartLimitsText READ dartLimitsText NOTIFY dartLimitsChanged)
     Q_PROPERTY(QVariantMap sentryResultReading READ sentryResultReading NOTIFY sentryResultReadingChanged)
     Q_PROPERTY(QVariantMap runeReading READ runeReading NOTIFY runeReadingChanged)
     Q_PROPERTY(QString runeEventStatus READ runeEventStatus NOTIFY basicStateChanged)
@@ -207,6 +208,7 @@ public:
     QString sentrySurcharge() const { return sentrySurcharge_; }
     QVariantMap dartReading() const { return dartReading_; }
     QStringList dartTargets() const;
+    QString dartLimitsText() const { return dartLimitsText_; }
     Q_INVOKABLE QString checkDartTarget(int target) const;
     QVariantMap sentryResultReading() const { return sentryResultReading_; }
     QVariantMap runeReading() const { return runeReading_; }
@@ -246,6 +248,7 @@ signals:
     void sentryReadingChanged();
     void sentrySurchargeChanged();
     void dartReadingChanged();
+    void dartLimitsChanged();
     void sentryResultReadingChanged();
     void runeReadingChanged();
     void topicStatesChanged();
@@ -290,6 +293,7 @@ private:
     QVariantMap sentryReading_;
     QString sentrySurcharge_;
     QVariantMap dartReading_;
+    QString dartLimitsText_;
     QVariantMap sentryResultReading_;
     QVariantMap runeReading_;
     std::optional<domain::RunMode> mode_;

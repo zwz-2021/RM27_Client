@@ -1175,8 +1175,40 @@ QString ClientViewModel::checkDartTarget(int target) const
     return QStringLiteral("缺少有效的目标或闸门状态，改选条件未知。");
 }
 
+static QString describeDartLimits(domain::DartLimits limits)
+{
+    using Phase = domain::DartLimits::Phase;
+    using Gate = domain::DartLimits::Gate;
+    QString phase;
+    switch (limits.phase) {
+    case Phase::Unknown: phase = QStringLiteral("比赛条件未知。"); break;
+    case Phase::OutsideMatch: phase = QStringLiteral("非比赛阶段，不能开闸或发射。"); break;
+    case Phase::Paused: phase = QStringLiteral("比赛暂停，暂停操作。"); break;
+    case Phase::BeforeFirstGrant: phase = QStringLiteral("尚未产生首次开闸机会。"); break;
+    case Phase::GrantReached: break;
+    }
+    switch (limits.gate) {
+    case Gate::Closed:
+        if (limits.phase == Phase::GrantReached)
+            phase += QStringLiteral("实际可用次数未知，首次关闸后冷却 %1 秒，剩余未知。")
+                         .arg(limits.firstCloseCooldown);
+        return phase + QStringLiteral("闸门关闭，不能发射。");
+    case Gate::Opening: return phase + QStringLiteral("闸门开启中，不能重复开闸，禁止发射。");
+    case Gate::Open:
+        return phase + QStringLiteral("已开闸，不能重复开闸。完全开启后发射窗 %1 秒、检测窗 %2 秒，剩余时间未知。")
+                           .arg(limits.launchWindow).arg(limits.detectionWindow);
+    case Gate::Unknown: return phase + QStringLiteral("闸门状态未知，无法确认开闸和发射条件。");
+    }
+    return phase;
+}
+
 void ClientViewModel::refreshDartReading()
 {
+    const auto limits = commanderSeat() ? describeDartLimits(session_.dartLimits()) : QString{};
+    if (limits != dartLimitsText_) {
+        dartLimitsText_ = limits;
+        emit dartLimitsChanged();
+    }
     QVariantMap next;
     if (commanderSeat() && session_.receivesDartStatus()) {
         const auto &targets = dartTargetLabels();

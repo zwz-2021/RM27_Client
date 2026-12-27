@@ -59,6 +59,7 @@ public:
     std::optional<domain::SentryIntervention> sentryIntervention() const;
     std::optional<unsigned> dartOpportunitiesGenerated() const;
     domain::DartTargetChange dartTargetChange(std::uint32_t target) const;
+    domain::DartLimits dartLimits() const;
     bool receivesRuneStatus() const { return domain::receivesRuneStatus(seat_, robotId_); }
     const QString &actionFeedback() const { return actionFeedback_; }
     QString diagnostic() const { return diagnostic_; }

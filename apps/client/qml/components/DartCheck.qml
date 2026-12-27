@@ -20,6 +20,15 @@ ColumnLayout {
   }
 
   Label {
+    objectName: "dartActionLimits"
+    Accessible.id: objectName
+    Layout.fillWidth: true
+    Layout.minimumWidth: 0
+    wrapMode: Text.Wrap
+    text: root.viewModel.dartLimitsText
+    color: "#694510"
+  }
+  Label {
     text: "核对飞镖目标 · 仅本地，不发送"
     color: "#526078"
   }

@@ -256,6 +256,14 @@ domain::SentrySelectionWindow ClientSession::sentrySelectionWindow() const
     return domain::sentrySelectionWindow(freshGameForIdentity());
 }
 
+domain::DartLimits ClientSession::dartLimits() const
+{
+    const auto now = receiveClock_.elapsed();
+    if (!active_ || connectionState_ != domain::ConnectionState::Connected || !receivesDartStatus()
+        || !freshIdentity(basicState_.robotStatic, robotId_, now)) return {};
+    return domain::dartLimits(freshGame(basicState_, now), freshSample(basicState_.dartStatus, now, slowSampleMs));
+}
+
 domain::DartTargetChange ClientSession::dartTargetChange(std::uint32_t target) const
 {
     const auto now = receiveClock_.elapsed();
