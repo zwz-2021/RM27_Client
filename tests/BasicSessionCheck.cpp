@@ -13,16 +13,34 @@
 #include <stdexcept>
 
 using namespace rm27;
-void require(bool ok, const char *reason) { if (!ok) throw std::runtime_error(reason); }
+
+void require(bool ok, const char *reason)
+{
+    if (!ok) {
+        throw std::runtime_error(reason);
+    }
+}
+
 class Source : public application::IDataSource {
 public:
     int starts = 0;
-    void start() override {
+
+    void start() override
+    {
         ++starts;
         emit connectionChanged(domain::ConnectionState::Connected, "ready");
     }
-    void stop() override { emit basicMessageReceived(domain::RobotDynamicData{}); }
-    void send(const domain::BasicMessage &message, qint64 ageMs = 0) { emit basicMessageReceived(message, ageMs); }
+
+    void stop() override
+    {
+        // 故意在停止时回调，验证已失效的会话不会重新写入状态。
+        emit basicMessageReceived(domain::RobotDynamicData{});
+    }
+
+    void send(const domain::BasicMessage &message, qint64 ageMs = 0)
+    {
+        emit basicMessageReceived(message, ageMs);
+    }
 };
 
 static void checkHeatSamples()
@@ -509,322 +527,399 @@ static void checkMechanismTimers()
     require(!sample.value, "session restart retained old mechanisms");
 }
 
-static void checkEvents()
+namespace eventCases {
+
+const domain::EventData red{5, "1"}, blue{6, "4"};
+const domain::EventData redDestroyed{2, "11"}, blueDestroyed{2, "111"};
+const domain::EventData stopped{12, std::nullopt};
+const domain::EventData stoppedEmpty{12, ""};
+const domain::EventData redBase{7, "2"}, blueBase{8, "1"};
+const domain::EventData smallRune{4, "1"}, largeRune{4, "2"};
+const domain::EventData runeResult{3, "10,9.6"};
+const domain::EventData blueWin{1, "1,101"}, redWin{1, "101,1"};
+const domain::EventData assemblySuccess{15, "0"}, assemblyTimeout{15, "2"};
+const domain::EventData heavyBuffer{14, std::nullopt}, heavyBufferEmpty{14, ""};
+const domain::EventData baseArmor{13, std::nullopt}, baseArmorEmpty{13, ""};
+const domain::EventData moduleInstalled{16, std::nullopt}, moduleInstalledEmpty{16, ""};
+const domain::EventData nextResult{3, "7,8.7500"};
+const domain::EventData bufferExpired{15, "8"};
+
+// 场景共享一次会话。通知历史、各类最新记录和身份生命周期需在同一时序中观察。
+class EventSequence {
+public:
+    EventSequence()
+    {
+        session_.configureIdentity(3, "test", domain::OperatorSeat::Infantry);
+        session_.start();
+    }
+
+    void checkFirstOutpost();
+    void checkStaleIdentity();
+    void checkRuneAndBase();
+    void checkDuplicates();
+    void checkEliminationAndAssembly();
+    void checkArmorAndModules();
+    void checkRoundChange();
+    void checkSessionReset();
+
+private:
+    bool historyIs(std::initializer_list<domain::EventData> expected) const;
+    bool eventsCleared() const;
+    void sendAll();
+
+    Source source_;
+    application::ClientSession session_{source_};
+    const domain::BasicState &state_ = session_.basicState();
+    domain::RobotStaticData identity_;
+    domain::GameData game_;
+    domain::GlobalUnitData units_;
+};
+
+bool EventSequence::historyIs(std::initializer_list<domain::EventData> expected) const
 {
-    Source source;
-    application::ClientSession session(source);
-    session.configureIdentity(3, "test", domain::OperatorSeat::Infantry);
-    session.start();
-    const domain::EventData red{5, "1"}, blue{6, "4"};
-    const domain::EventData redDestroyed{2, "11"}, blueDestroyed{2, "111"};
-    const domain::EventData stopped{12, std::nullopt};
-    const domain::EventData stoppedEmpty{12, ""};
-    const domain::EventData redBase{7, "2"}, blueBase{8, "1"};
-    const domain::EventData smallRune{4, "1"}, largeRune{4, "2"};
-    const domain::EventData runeResult{3, "10,9.6"};
-    const domain::EventData blueWin{1, "1,101"}, redWin{1, "101,1"};
-    const domain::EventData assemblySuccess{15, "0"}, assemblyTimeout{15, "2"};
-    const domain::EventData heavyBuffer{14, std::nullopt}, heavyBufferEmpty{14, ""};
-    const domain::EventData baseArmor{13, std::nullopt}, baseArmorEmpty{13, ""};
-    const domain::EventData moduleInstalled{16, std::nullopt}, moduleInstalledEmpty{16, ""};
-    const auto &state = session.basicState();
-    const auto historyIs = [&](std::initializer_list<domain::EventData> expected) {
-        return std::equal(state.eventHistory.begin(), state.eventHistory.end(),
-                          expected.begin(), expected.end(), [](const auto &actual, const auto &wanted) {
-            return actual.event_id == wanted.event_id && actual.param == wanted.param;
-        });
-    };
-    const auto eventsCleared = [&] {
-        return !state.event.value && !state.lastElimination && !state.lastAssemblyResult
-               && !state.receivedHeavyBufferEntry && !state.receivedModularLauncherInstalled
-               && !state.receivedOpponentBaseArmorOpen
-               && !state.lastDestroyedOutpost && !state.receivedOpponentOutpostStop
-               && state.eventHistory.empty()
-               && !state.lastOutpostEvent && !state.lastBaseEvent
-               && !state.lastActivatedRune && !state.lastLargeRuneResult;
-    };
-    const auto sendAll = [&] {
-        source.send(moduleInstalled);
-        source.send(baseArmor);
-        source.send(heavyBuffer);
-        source.send(assemblySuccess);
-        source.send(blueWin);
-        source.send(redDestroyed);
-        source.send(stopped);
-        source.send(red);
-        source.send(redBase);
-        source.send(smallRune);
-        source.send(runeResult);
-    };
+    return std::equal(state_.eventHistory.begin(), state_.eventHistory.end(),
+                      expected.begin(), expected.end(), [](const auto &actual, const auto &wanted) {
+        return actual.event_id == wanted.event_id && actual.param == wanted.param;
+    });
+}
+
+bool EventSequence::eventsCleared() const
+{
+    return !state_.event.value && !state_.lastElimination && !state_.lastAssemblyResult
+           && !state_.receivedHeavyBufferEntry && !state_.receivedModularLauncherInstalled
+           && !state_.receivedOpponentBaseArmorOpen
+           && !state_.lastDestroyedOutpost && !state_.receivedOpponentOutpostStop
+           && state_.eventHistory.empty()
+           && !state_.lastOutpostEvent && !state_.lastBaseEvent
+           && !state_.lastActivatedRune && !state_.lastLargeRuneResult;
+}
+
+void EventSequence::sendAll()
+{
+    source_.send(moduleInstalled);
+    source_.send(baseArmor);
+    source_.send(heavyBuffer);
+    source_.send(assemblySuccess);
+    source_.send(blueWin);
+    source_.send(redDestroyed);
+    source_.send(stopped);
+    source_.send(red);
+    source_.send(redBase);
+    source_.send(smallRune);
+    source_.send(runeResult);
+}
+
+void EventSequence::checkFirstOutpost()
+{
     sendAll();
     require(eventsCleared(), "event accepted before identity");
-    domain::RobotStaticData identity;
-    identity.robot_id = 3;
-    source.send(identity);
-    domain::GameData game;
-    game.current_round = 1;
-    source.send(game);
-    source.send(red, 5000);
-    require(state.lastOutpostEvent && state.lastOutpostEvent->positionControl() == domain::PositionControl::RedTemporary
-            && state.event.value && !state.event.stale, "triggered report treated as periodic");
-    domain::GlobalUnitData units;
-    units.outpost_R_health = 0;
-    source.send(units);
-    require(!state.lastDestroyedOutpost, "health or position control fabricated an outpost destruction");
-    source.send(redDestroyed, 5000);
-    require(state.lastDestroyedOutpost == domain::Team::Red && !state.event.stale
-            && state.lastOutpostEvent->event_id == 5, "outpost destruction expired or replaced position control");
-    require(!state.receivedOpponentOutpostStop, "other outpost reports fabricated a stop notification");
-    source.send(stopped, 5000);
-    source.send(stoppedEmpty, 5000);
-    require(state.receivedOpponentOutpostStop && !state.event.stale && state.event.value->param == ""
-            && state.lastDestroyedOutpost == domain::Team::Red && state.lastOutpostEvent->event_id == 5,
+    identity_.robot_id = 3;
+    source_.send(identity_);
+    game_.current_round = 1;
+    source_.send(game_);
+    source_.send(red, 5000);
+    require(state_.lastOutpostEvent && state_.lastOutpostEvent->positionControl() == domain::PositionControl::RedTemporary
+            && state_.event.value && !state_.event.stale, "triggered report treated as periodic");
+    units_.outpost_R_health = 0;
+    source_.send(units_);
+    require(!state_.lastDestroyedOutpost, "health or position control fabricated an outpost destruction");
+    source_.send(redDestroyed, 5000);
+    require(state_.lastDestroyedOutpost == domain::Team::Red && !state_.event.stale
+            && state_.lastOutpostEvent->event_id == 5, "outpost destruction expired or replaced position control");
+    require(!state_.receivedOpponentOutpostStop, "other outpost reports fabricated a stop notification");
+    source_.send(stopped, 5000);
+    source_.send(stoppedEmpty, 5000);
+    require(state_.receivedOpponentOutpostStop && !state_.event.stale && state_.event.value->param == ""
+            && state_.lastDestroyedOutpost == domain::Team::Red && state_.lastOutpostEvent->event_id == 5,
             "repeated stop notifications expired or changed other outpost reports");
     require(historyIs({red, redDestroyed, stopped, stoppedEmpty}), "outpost history lost order or parameter presence");
-    source.send(identity, 3000);
-    source.send(moduleInstalled);
-    source.send(baseArmor);
-    source.send(heavyBuffer);
-    source.send(assemblyTimeout);
-    source.send(blueWin);
-    source.send(blue);
-    source.send(blueDestroyed);
-    source.send(redBase);
-    source.send(largeRune);
-    source.send(runeResult);
-    require(historyIs({red, redDestroyed, stopped, stoppedEmpty}) && state.lastOutpostEvent->event_id == 5
-            && !state.lastActivatedRune && !state.lastLargeRuneResult && !state.lastElimination && !state.lastAssemblyResult
-            && !state.receivedHeavyBufferEntry,
+}
+
+void EventSequence::checkStaleIdentity()
+{
+    source_.send(identity_, 3000);
+    source_.send(moduleInstalled);
+    source_.send(baseArmor);
+    source_.send(heavyBuffer);
+    source_.send(assemblyTimeout);
+    source_.send(blueWin);
+    source_.send(blue);
+    source_.send(blueDestroyed);
+    source_.send(redBase);
+    source_.send(largeRune);
+    source_.send(runeResult);
+    require(historyIs({red, redDestroyed, stopped, stoppedEmpty}) && state_.lastOutpostEvent->event_id == 5
+            && !state_.lastActivatedRune && !state_.lastLargeRuneResult && !state_.lastElimination && !state_.lastAssemblyResult
+            && !state_.receivedHeavyBufferEntry,
             "stale identity accepted or cleared a notification");
-    require(!state.receivedOpponentBaseArmorOpen, "stale identity accepted an armor notification");
-    require(!state.receivedModularLauncherInstalled, "stale identity accepted an installation notification");
-    source.send(identity);
-    source.send(redBase, 5000);
-    require(state.lastBaseEvent && state.lastBaseEvent->positionControl() == domain::PositionControl::BlueTemporary
-            && !state.event.stale && state.lastOutpostEvent->event_id == 5, "base trigger replaced the outpost");
+    require(!state_.receivedOpponentBaseArmorOpen, "stale identity accepted an armor notification");
+    require(!state_.receivedModularLauncherInstalled, "stale identity accepted an installation notification");
+}
+
+void EventSequence::checkRuneAndBase()
+{
+    source_.send(identity_);
+    source_.send(redBase, 5000);
+    require(state_.lastBaseEvent && state_.lastBaseEvent->positionControl() == domain::PositionControl::BlueTemporary
+            && !state_.event.stale && state_.lastOutpostEvent->event_id == 5, "base trigger replaced the outpost");
     require(historyIs({red, redDestroyed, stopped, stoppedEmpty, redBase}), "fifth notification evicted an earlier one");
-    source.send(smallRune, 5000);
+    source_.send(smallRune, 5000);
     require(historyIs({redDestroyed, stopped, stoppedEmpty, redBase, smallRune}),
             "sixth notification did not evict just the oldest on rune activation");
-    require(state.lastActivatedRune == domain::RuneSize::Small && state.event.value->param == "1"
-            && !state.event.stale && state.lastBaseEvent->event_id == 7 && state.lastOutpostEvent->event_id == 5,
+    require(state_.lastActivatedRune == domain::RuneSize::Small && state_.event.value->param == "1"
+            && !state_.event.stale && state_.lastBaseEvent->event_id == 7 && state_.lastOutpostEvent->event_id == 5,
             "rune trigger treated as periodic or replaced position event");
-    require(!state.lastLargeRuneResult, "rune activation fabricated a scoring result");
-    source.send(runeResult, 5000);
-    require(state.lastLargeRuneResult && state.lastLargeRuneResult->activatedArms == 10
-            && state.lastLargeRuneResult->averageRings == "9.6" && !state.event.stale
-            && state.lastActivatedRune == domain::RuneSize::Small, "result replaced the activation or expired");
-    source.send(largeRune);
+    require(!state_.lastLargeRuneResult, "rune activation fabricated a scoring result");
+    source_.send(runeResult, 5000);
+    require(state_.lastLargeRuneResult && state_.lastLargeRuneResult->activatedArms == 10
+            && state_.lastLargeRuneResult->averageRings == "9.6" && !state_.event.stale
+            && state_.lastActivatedRune == domain::RuneSize::Small, "result replaced the activation or expired");
+    source_.send(largeRune);
     require(historyIs({stoppedEmpty, redBase, smallRune, runeResult, largeRune}),
             "large rune result and activation did not occupy two consecutive entries in receipt order");
-    require(state.lastActivatedRune == domain::RuneSize::Large && state.lastLargeRuneResult->activatedArms == 10
-            && state.lastLargeRuneResult->averageRings == "9.6", "activation replaced the scoring result");
-    const domain::EventData nextResult{3, "7,8.7500"};
-    source.send(nextResult);
-    require(state.lastLargeRuneResult->activatedArms == 7 && state.lastLargeRuneResult->averageRings == "8.75",
+    require(state_.lastActivatedRune == domain::RuneSize::Large && state_.lastLargeRuneResult->activatedArms == 10
+            && state_.lastLargeRuneResult->averageRings == "9.6", "activation replaced the scoring result");
+    source_.send(nextResult);
+    require(state_.lastLargeRuneResult->activatedArms == 7 && state_.lastLargeRuneResult->averageRings == "8.75",
             "latest result did not replace both numbers together");
-    source.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：成绩参数错误"));
+    source_.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：成绩参数错误"));
     require(historyIs({redBase, smallRune, runeResult, largeRune, nextResult})
-            && state.lastLargeRuneResult->activatedArms == 7 && state.lastLargeRuneResult->averageRings == "8.75",
+            && state_.lastLargeRuneResult->activatedArms == 7 && state_.lastLargeRuneResult->averageRings == "8.75",
             "a rejected result changed a valid score or its raw history entry");
-    source.send(smallRune);
+    source_.send(smallRune);
     require(historyIs({smallRune, runeResult, largeRune, nextResult, smallRune})
-            && state.lastActivatedRune == domain::RuneSize::Small && state.lastLargeRuneResult->activatedArms == 7
-            && state.lastLargeRuneResult->averageRings == "8.75",
+            && state_.lastActivatedRune == domain::RuneSize::Small && state_.lastLargeRuneResult->activatedArms == 7
+            && state_.lastLargeRuneResult->averageRings == "8.75",
             "small rune activation changed the score or added a result to history");
-    source.send(blue);
+    source_.send(blue);
     require(historyIs({runeResult, largeRune, nextResult, smallRune, blue}),
             "outpost change lost the order of mixed notifications");
-    source.send(blue);
-    require(state.lastOutpostEvent->event_id == 6 && state.lastOutpostEvent->positionControl() == domain::PositionControl::BlueFull
-            && state.lastBaseEvent->event_id == 7 && state.lastDestroyedOutpost == domain::Team::Red,
+    source_.send(blue);
+    require(state_.lastOutpostEvent->event_id == 6 && state_.lastOutpostEvent->positionControl() == domain::PositionControl::BlueFull
+            && state_.lastBaseEvent->event_id == 7 && state_.lastDestroyedOutpost == domain::Team::Red,
             "outpost control replaced a different notification");
-    source.send(blueDestroyed);
-    source.send(blueDestroyed);
-    require(state.lastDestroyedOutpost == domain::Team::Blue && state.lastOutpostEvent->event_id == 6,
+}
+
+void EventSequence::checkDuplicates()
+{
+    source_.send(blueDestroyed);
+    source_.send(blueDestroyed);
+    require(state_.lastDestroyedOutpost == domain::Team::Blue && state_.lastOutpostEvent->event_id == 6,
             "repeated blue destruction changed another notification");
-    source.send(blueBase);
-    source.send(blueBase);
-    require(state.lastBaseEvent->event_id == 8 && state.lastBaseEvent->positionControl() == domain::PositionControl::BlueFull
-            && state.lastOutpostEvent->event_id == 6 && state.lastActivatedRune == domain::RuneSize::Small,
+    source_.send(blueBase);
+    source_.send(blueBase);
+    require(state_.lastBaseEvent->event_id == 8 && state_.lastBaseEvent->positionControl() == domain::PositionControl::BlueFull
+            && state_.lastOutpostEvent->event_id == 6 && state_.lastActivatedRune == domain::RuneSize::Small,
             "duplicate changed the latest notifications");
-    source.send(largeRune);
-    source.send(largeRune);
-    require(state.lastActivatedRune == domain::RuneSize::Large && state.event.value->param == "2"
-            && state.lastLargeRuneResult->activatedArms == 7 && state.lastLargeRuneResult->averageRings == "8.75",
+    source_.send(largeRune);
+    source_.send(largeRune);
+    require(state_.lastActivatedRune == domain::RuneSize::Large && state_.event.value->param == "2"
+            && state_.lastLargeRuneResult->activatedArms == 7 && state_.lastLargeRuneResult->averageRings == "8.75",
             "latest activation did not replace the previous rune");
     const std::string longParam(300, 'x');
-    source.send(domain::EventData{-25, longParam});
-    require(state.event.value->param == longParam && state.lastOutpostEvent->event_id == 6
-            && session.diagnostic().contains("未知编号") && session.diagnostic().size() < 160,
+    source_.send(domain::EventData{-25, longParam});
+    require(state_.event.value->param == longParam && state_.lastOutpostEvent->event_id == 6
+            && session_.diagnostic().contains("未知编号") && session_.diagnostic().size() < 160,
             "unknown event overwritten, mislabelled or displayed without a preview limit");
-    source.send(domain::EventData{10, std::nullopt});
-    require(state.event.value->event_id == 10 && state.lastOutpostEvent->event_id == 6
-            && state.lastBaseEvent->event_id == 8 && state.lastActivatedRune == domain::RuneSize::Large
-            && state.lastDestroyedOutpost == domain::Team::Blue && state.receivedOpponentOutpostStop
-            && state.receivedOpponentDartGateOpened, "opponent gate overwrote a notification");
-    source.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：缺少参数"));
+    source_.send(domain::EventData{10, std::nullopt});
+    require(state_.event.value->event_id == 10 && state_.lastOutpostEvent->event_id == 6
+            && state_.lastBaseEvent->event_id == 8 && state_.lastActivatedRune == domain::RuneSize::Large
+            && state_.lastDestroyedOutpost == domain::Team::Blue && state_.receivedOpponentOutpostStop
+            && state_.receivedOpponentDartGateOpened, "opponent gate overwrote a notification");
+    source_.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：缺少参数"));
     require(historyIs({blueDestroyed, blueBase, blueBase, largeRune, largeRune}),
             "other events or a rejected payload changed the five received notifications");
-    source.send(blueDestroyed);
+    source_.send(blueDestroyed);
     require(historyIs({blueBase, blueBase, largeRune, largeRune, blueDestroyed}),
             "destruction did not advance the shared history");
-    require(session.diagnostic().isEmpty(), "valid outpost destruction retained an event diagnostic");
-    source.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：意外参数"));
-    source.send(stopped);
-    require(session.diagnostic().isEmpty(), "valid stop notification retained an event diagnostic");
-    source.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：缺少参数"));
-    source.send(runeResult);
-    require(session.diagnostic().isEmpty(), "corrected event retained prior event diagnostic");
-    source.diagnosticReceived(QStringLiteral("已丢弃 GameStatus 坏包"));
-    source.send(red);
-    require(session.diagnostic().contains("GameStatus"), "event cleared unrelated topic diagnostic");
-    source.send(domain::GameData{});
-    game.current_round = 0;
-    source.send(game);
-    require(state.lastDestroyedOutpost && state.receivedOpponentOutpostStop && state.lastOutpostEvent
-            && state.lastBaseEvent && state.lastActivatedRune && state.lastLargeRuneResult
+    require(session_.diagnostic().isEmpty(), "valid outpost destruction retained an event diagnostic");
+    source_.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：意外参数"));
+    source_.send(stopped);
+    require(session_.diagnostic().isEmpty(), "valid stop notification retained an event diagnostic");
+    source_.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：缺少参数"));
+    source_.send(runeResult);
+    require(session_.diagnostic().isEmpty(), "corrected event retained prior event diagnostic");
+    source_.diagnosticReceived(QStringLiteral("已丢弃 GameStatus 坏包"));
+    source_.send(red);
+    require(session_.diagnostic().contains("GameStatus"), "event cleared unrelated topic diagnostic");
+    source_.send(domain::GameData{});
+}
+
+void EventSequence::checkEliminationAndAssembly()
+{
+    game_.current_round = 0;
+    source_.send(game_);
+    require(state_.lastDestroyedOutpost && state_.receivedOpponentOutpostStop && state_.lastOutpostEvent
+            && state_.lastBaseEvent && state_.lastActivatedRune && state_.lastLargeRuneResult
             && historyIs({largeRune, blueDestroyed, stopped, runeResult, red}),
             "partial round report erased event");
-    source.send(blueWin);
-    source.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：缺少淘汰方"));
-    require(state.lastElimination && state.lastElimination->victim.id == 1 && state.lastElimination->winner.id == 101
+    source_.send(blueWin);
+    source_.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：缺少淘汰方"));
+    require(state_.lastElimination && state_.lastElimination->victim.id == 1 && state_.lastElimination->winner.id == 101
             && historyIs({blueDestroyed, stopped, runeResult, red, blueWin}), "rejected pair changed elimination or history");
-    source.send(redWin, 5000);
-    require(state.lastElimination->victim.id == 101 && state.lastElimination->winner.id == 1 && !state.event.stale
-            && session.diagnostic().isEmpty() && historyIs({stopped, runeResult, red, blueWin, redWin}),
+    source_.send(redWin, 5000);
+    require(state_.lastElimination->victim.id == 101 && state_.lastElimination->winner.id == 1 && !state_.event.stale
+            && session_.diagnostic().isEmpty() && historyIs({stopped, runeResult, red, blueWin, redWin}),
             "reversed pair or event diagnostic recovery incorrect");
-    source.send(assemblySuccess, 5000);
-    source.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：装配结果事件缺少 param"));
-    require(state.lastAssemblyResult == domain::AssemblyResult::Success && !state.event.stale
+    source_.send(assemblySuccess, 5000);
+    source_.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：装配结果事件缺少 param"));
+    require(state_.lastAssemblyResult == domain::AssemblyResult::Success && !state_.event.stale
             && historyIs({runeResult, red, blueWin, redWin, assemblySuccess}),
             "missing assembly result changed the previously received notification");
-    source.send(assemblyTimeout);
-    require(state.lastAssemblyResult == domain::AssemblyResult::Timeout && session.diagnostic().isEmpty()
+    source_.send(assemblyTimeout);
+    require(state_.lastAssemblyResult == domain::AssemblyResult::Timeout && session_.diagnostic().isEmpty()
             && historyIs({red, blueWin, redWin, assemblySuccess, assemblyTimeout}),
             "new assembly outcome did not update the latest result and history together");
-    require(!state.receivedHeavyBufferEntry, "assembly results fabricated a buffer-entry notification");
-    source.send(heavyBuffer, 5000);
-    require(state.receivedHeavyBufferEntry && !state.event.stale && !state.event.value->param
-            && state.lastAssemblyResult == domain::AssemblyResult::Timeout
+    require(!state_.receivedHeavyBufferEntry, "assembly results fabricated a buffer-entry notification");
+    source_.send(heavyBuffer, 5000);
+    require(state_.receivedHeavyBufferEntry && !state_.event.stale && !state_.event.value->param
+            && state_.lastAssemblyResult == domain::AssemblyResult::Timeout
             && historyIs({blueWin, redWin, assemblySuccess, assemblyTimeout, heavyBuffer}),
             "buffer entry expired or changed the independently received assembly result");
-    source.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：缓冲通知参数错误"));
-    require(state.receivedHeavyBufferEntry && historyIs({blueWin, redWin, assemblySuccess, assemblyTimeout, heavyBuffer}),
+    source_.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：缓冲通知参数错误"));
+    require(state_.receivedHeavyBufferEntry && historyIs({blueWin, redWin, assemblySuccess, assemblyTimeout, heavyBuffer}),
             "invalid buffer-entry payload changed an accepted notification");
-    source.send(heavyBufferEmpty, 5000);
-    require(state.receivedHeavyBufferEntry && !state.event.stale && state.event.value->param == ""
-            && session.diagnostic().isEmpty()
+    source_.send(heavyBufferEmpty, 5000);
+    require(state_.receivedHeavyBufferEntry && !state_.event.stale && state_.event.value->param == ""
+            && session_.diagnostic().isEmpty()
             && historyIs({redWin, assemblySuccess, assemblyTimeout, heavyBuffer, heavyBufferEmpty}),
             "explicit-empty buffer entry lost optional presence or retained the prior diagnostic");
-    const domain::EventData bufferExpired{15, "8"};
-    source.send(bufferExpired);
-    require(state.receivedHeavyBufferEntry && state.lastAssemblyResult == domain::AssemblyResult::BufferExpired
+    source_.send(bufferExpired);
+    require(state_.receivedHeavyBufferEntry && state_.lastAssemblyResult == domain::AssemblyResult::BufferExpired
             && historyIs({assemblySuccess, assemblyTimeout, heavyBuffer, heavyBufferEmpty, bufferExpired}),
             "buffer expiry overwrote entry history or was not independently displayed");
-    require(!state.receivedOpponentBaseArmorOpen, "other base or match reports fabricated armor opening");
-    const auto baseBeforeArmor = state.lastBaseEvent;
-    source.send(baseArmor, 5000);
-    require(state.receivedOpponentBaseArmorOpen && !state.event.stale && !state.event.value->param
-            && state.lastBaseEvent->event_id == baseBeforeArmor->event_id
-            && state.lastBaseEvent->param == baseBeforeArmor->param
+    require(!state_.receivedOpponentBaseArmorOpen, "other base or match reports fabricated armor opening");
+}
+
+void EventSequence::checkArmorAndModules()
+{
+    const auto baseBeforeArmor = state_.lastBaseEvent;
+    source_.send(baseArmor, 5000);
+    require(state_.receivedOpponentBaseArmorOpen && !state_.event.stale && !state_.event.value->param
+            && state_.lastBaseEvent->event_id == baseBeforeArmor->event_id
+            && state_.lastBaseEvent->param == baseBeforeArmor->param
             && historyIs({assemblyTimeout, heavyBuffer, heavyBufferEmpty, bufferExpired, baseArmor}),
             "armor notification expired or replaced base control");
-    source.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：护甲展开应无参数"));
-    require(state.receivedOpponentBaseArmorOpen
+    source_.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：护甲展开应无参数"));
+    require(state_.receivedOpponentBaseArmorOpen
             && historyIs({assemblyTimeout, heavyBuffer, heavyBufferEmpty, bufferExpired, baseArmor}),
             "invalid armor payload changed valid latest notification or history");
-    source.send(baseArmorEmpty, 5000);
-    require(state.receivedOpponentBaseArmorOpen && !state.event.stale && state.event.value->param == ""
-            && session.diagnostic().isEmpty()
+    source_.send(baseArmorEmpty, 5000);
+    require(state_.receivedOpponentBaseArmorOpen && !state_.event.stale && state_.event.value->param == ""
+            && session_.diagnostic().isEmpty()
             && historyIs({heavyBuffer, heavyBufferEmpty, bufferExpired, baseArmor, baseArmorEmpty}),
             "explicit-empty armor notification lost presence, order or diagnostic recovery");
     domain::RobotModuleData modules;
     modules.modular_42mm = 1;
     modules.big_shooter = 1;
-    source.send(modules);
-    require(!state.receivedModularLauncherInstalled,
+    source_.send(modules);
+    require(!state_.receivedModularLauncherInstalled,
             "module status or prior assembly reports fabricated an installation notification");
     modules.modular_42mm = 0;
     modules.big_shooter = 0;
-    source.send(modules);
-    source.send(moduleInstalled, 5000);
-    require(state.receivedModularLauncherInstalled && !state.event.stale && !state.event.value->param
-            && state.lastAssemblyResult == domain::AssemblyResult::BufferExpired
-            && state.robotModule.value && state.robotModule.value->modular_42mm == 0
-            && state.robotModule.value->big_shooter == 0
+    source_.send(modules);
+    source_.send(moduleInstalled, 5000);
+    require(state_.receivedModularLauncherInstalled && !state_.event.stale && !state_.event.value->param
+            && state_.lastAssemblyResult == domain::AssemblyResult::BufferExpired
+            && state_.robotModule.value && state_.robotModule.value->modular_42mm == 0
+            && state_.robotModule.value->big_shooter == 0
             && historyIs({heavyBufferEmpty, bufferExpired, baseArmor, baseArmorEmpty, moduleInstalled}),
             "installation notification expired or replaced an independent result or module status");
-    source.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：重装安装 42 mm 模块事件未定义非空参数"));
-    require(state.receivedModularLauncherInstalled
+    source_.diagnosticReceived(QStringLiteral("已丢弃 Event 坏包：重装安装 42 mm 模块事件未定义非空参数"));
+    require(state_.receivedModularLauncherInstalled
             && historyIs({heavyBufferEmpty, bufferExpired, baseArmor, baseArmorEmpty, moduleInstalled}),
             "invalid installation payload changed valid latest notification or history");
-    source.send(moduleInstalledEmpty, 5000);
-    require(state.receivedModularLauncherInstalled && !state.event.stale && state.event.value->param == ""
-            && session.diagnostic().isEmpty()
+    source_.send(moduleInstalledEmpty, 5000);
+    require(state_.receivedModularLauncherInstalled && !state_.event.stale && state_.event.value->param == ""
+            && session_.diagnostic().isEmpty()
             && historyIs({bufferExpired, baseArmor, baseArmorEmpty, moduleInstalled, moduleInstalledEmpty}),
             "explicit-empty installation notification lost presence, order or diagnostic recovery");
-    game.current_round = 2;
-    source.send(game);
+}
+
+void EventSequence::checkRoundChange()
+{
+    game_.current_round = 2;
+    source_.send(game_);
     require(eventsCleared(), "changed round retained event");
-    source.send(nextResult);
-    require(historyIs({nextResult}) && state.lastLargeRuneResult && state.lastLargeRuneResult->activatedArms == 7
-            && state.lastLargeRuneResult->averageRings == "8.75" && !state.lastActivatedRune,
+    source_.send(nextResult);
+    require(historyIs({nextResult}) && state_.lastLargeRuneResult && state_.lastLargeRuneResult->activatedArms == 7
+            && state_.lastLargeRuneResult->averageRings == "8.75" && !state_.lastActivatedRune,
             "first result of the new round did not start a fresh history");
-    source.send(largeRune);
-    require(historyIs({nextResult, largeRune}) && state.lastActivatedRune == domain::RuneSize::Large,
+    source_.send(largeRune);
+    require(historyIs({nextResult, largeRune}) && state_.lastActivatedRune == domain::RuneSize::Large,
             "first activation of the new round did not follow its result");
     sendAll();
     const domain::EventData redBaseFull{7, "1"}, blueBaseTemporary{8, "2"};
-    source.send(blueBase);
-    source.send(redBaseFull);
-    source.send(blueBaseTemporary);
+    source_.send(blueBase);
+    source_.send(redBaseFull);
+    source_.send(blueBaseTemporary);
     require(historyIs({smallRune, runeResult, blueBase, redBaseFull, blueBaseTemporary}),
             "base control reports did not share one history with rune activations and results");
-    for (int i = 0; i < 5; ++i) source.send(stopped);
-    require(historyIs({stopped, stopped, stopped, stopped, stopped}) && state.lastOutpostEvent
-            && state.lastOutpostEvent->event_id == red.event_id && state.lastOutpostEvent->param == red.param
-            && state.lastBaseEvent && state.lastBaseEvent->event_id == blueBaseTemporary.event_id
-            && state.lastBaseEvent->param == blueBaseTemporary.param
-            && state.lastActivatedRune == domain::RuneSize::Small && state.lastLargeRuneResult
-            && state.lastLargeRuneResult->activatedArms == 10 && state.lastLargeRuneResult->averageRings == "9.6"
-            && state.lastAssemblyResult == domain::AssemblyResult::Success
-            && state.receivedHeavyBufferEntry && state.receivedModularLauncherInstalled
-            && state.receivedOpponentBaseArmorOpen
-            && state.lastElimination && state.lastElimination->victim.id == 1 && state.lastElimination->winner.id == 101,
+    for (int i = 0; i < 5; ++i) {
+        source_.send(stopped);
+    }
+    require(historyIs({stopped, stopped, stopped, stopped, stopped}) && state_.lastOutpostEvent
+            && state_.lastOutpostEvent->event_id == red.event_id && state_.lastOutpostEvent->param == red.param
+            && state_.lastBaseEvent && state_.lastBaseEvent->event_id == blueBaseTemporary.event_id
+            && state_.lastBaseEvent->param == blueBaseTemporary.param
+            && state_.lastActivatedRune == domain::RuneSize::Small && state_.lastLargeRuneResult
+            && state_.lastLargeRuneResult->activatedArms == 10 && state_.lastLargeRuneResult->averageRings == "9.6"
+            && state_.lastAssemblyResult == domain::AssemblyResult::Success
+            && state_.receivedHeavyBufferEntry && state_.receivedModularLauncherInstalled
+            && state_.receivedOpponentBaseArmorOpen
+            && state_.lastElimination && state_.lastElimination->victim.id == 1 && state_.lastElimination->winner.id == 101,
             "evicting events also cleared an independent latest notification");
-    identity.robot_id = 103;
-    source.send(identity);
+}
+
+void EventSequence::checkSessionReset()
+{
+    identity_.robot_id = 103;
+    source_.send(identity_);
     sendAll();
     require(eventsCleared(), "wrong identity received event");
-    identity.robot_id = 3;
-    source.send(identity);
+    identity_.robot_id = 3;
+    source_.send(identity_);
     sendAll();
-    source.connectionChanged(domain::ConnectionState::RetryWaiting, "lost");
+    source_.connectionChanged(domain::ConnectionState::RetryWaiting, "lost");
     require(eventsCleared(), "abandoned connection retained event");
-    source.connectionChanged(domain::ConnectionState::Connected, "reconnected");
+    source_.connectionChanged(domain::ConnectionState::Connected, "reconnected");
     sendAll();
     require(eventsCleared(), "reconnection reused previous identity");
-    source.send(identity);
+    source_.send(identity_);
     sendAll();
-    session.stop();
-    session.start();
+    session_.stop();
+    session_.start();
     require(eventsCleared(), "manual restart retained event");
-    source.send(identity);
-    source.send(bufferExpired);
-    require(!state.receivedHeavyBufferEntry && state.lastAssemblyResult == domain::AssemblyResult::BufferExpired
+    source_.send(identity_);
+    source_.send(bufferExpired);
+    require(!state_.receivedHeavyBufferEntry && state_.lastAssemblyResult == domain::AssemblyResult::BufferExpired
             && historyIs({bufferExpired}), "buffer expiry fabricated an unreceived entry in the new session");
-    source.send(heavyBuffer);
-    require(state.receivedHeavyBufferEntry && historyIs({bufferExpired, heavyBuffer}),
+    source_.send(heavyBuffer);
+    require(state_.receivedHeavyBufferEntry && historyIs({bufferExpired, heavyBuffer}),
             "new session did not record its own buffer-entry notification in arrival order");
-    require(!state.receivedOpponentBaseArmorOpen, "new session retained armor opening without a new event");
-    source.send(baseArmor);
-    require(state.receivedOpponentBaseArmorOpen && historyIs({bufferExpired, heavyBuffer, baseArmor}),
+    require(!state_.receivedOpponentBaseArmorOpen, "new session retained armor opening without a new event");
+    source_.send(baseArmor);
+    require(state_.receivedOpponentBaseArmorOpen && historyIs({bufferExpired, heavyBuffer, baseArmor}),
             "new session did not accept its first armor notification");
-    require(!state.receivedModularLauncherInstalled, "new session retained the previous installation notification");
-    source.send(moduleInstalled);
-    require(state.receivedModularLauncherInstalled && historyIs({bufferExpired, heavyBuffer, baseArmor, moduleInstalled}),
+    require(!state_.receivedModularLauncherInstalled, "new session retained the previous installation notification");
+    source_.send(moduleInstalled);
+    require(state_.receivedModularLauncherInstalled && historyIs({bufferExpired, heavyBuffer, baseArmor, moduleInstalled}),
             "new session did not accept its first installation notification");
+}
+
+} // namespace eventCases
+
+static void checkEvents()
+{
+    eventCases::EventSequence sequence;
+    sequence.checkFirstOutpost();
+    sequence.checkStaleIdentity();
+    sequence.checkRuneAndBase();
+    sequence.checkDuplicates();
+    sequence.checkEliminationAndAssembly();
+    sequence.checkArmorAndModules();
+    sequence.checkRoundChange();
+    sequence.checkSessionReset();
 }
 
 static void checkRespawnStatus()
@@ -937,6 +1032,163 @@ static void checkReadOnlySeat()
     require(session.actionFeedback().isEmpty(), "repeated stop left offline feedback behind");
 }
 
+static void checkReentrantTransitions(Source &source, application::ClientSession &session,
+                                      const domain::GameData &game, const domain::RobotDynamicData &dynamic)
+{
+    const auto &state = session.basicState();
+    const auto beforeStarts = source.starts;
+    QObject::connect(&session, &application::ClientSession::basicStateChanged, &session, [&] {
+        session.stop();
+        session.start();
+    }, Qt::SingleShotConnection);
+    session.start();
+    require(source.starts == beforeStarts + 1 && session.active()
+                && session.connectionState() == domain::ConnectionState::Connected,
+            "replaced start opened the data source twice");
+    emit source.connectionChanged(domain::ConnectionState::RetryWaiting, "retry before stop");
+    QObject::connect(&session, &application::ClientSession::basicStateChanged, &session, [&] {
+        session.start();
+        source.send(game);
+    }, Qt::SingleShotConnection);
+    session.stop();
+    require(source.starts == beforeStarts + 2 && session.active() && state.game.value
+                && session.connectionState() == domain::ConnectionState::Connected,
+            "finishing stop overwrote the new session");
+    for (int i = 0; i < 100; ++i) {
+        session.stop();
+        source.send(dynamic);
+        require(!session.basicState().robotDynamic.value, "stopped callback applied");
+        session.start();
+        require(!session.basicState().robotStatic.value, "identity crossed sessions");
+    }
+    session.stop();
+}
+
+static void checkSessionTransitions()
+{
+    Source source;
+    application::ClientSession session(source);
+    session.configureIdentity(103, "test");
+    session.start();
+    domain::RobotDynamicData dynamic;
+    dynamic.current_health = 321;
+    source.send(dynamic);
+    require(!session.basicState().robotDynamic.value, "unbound dynamic accepted");
+    domain::RobotStaticData identity;
+    identity.robot_id = 103;
+    identity.robot_type = 3;
+    source.send(identity);
+    source.send(dynamic);
+    require(session.basicState().robotDynamic.value->current_health == 321, "HP not applied");
+    domain::GameData game;
+    game.stage_countdown_sec = -3;
+    source.send(game);
+    require(session.basicState().robotDynamic.value->current_health == 321, "other topic erased HP");
+    game.stage_countdown_sec = 42;
+    game.red_score = 0;
+    source.send(game);
+    require(session.basicState().game.value->stage_countdown_sec == 42, "correction refused");
+    dynamic.current_health = 0;
+    source.send(dynamic);
+    require(session.basicState().robotDynamic.value->current_health == 0, "zero lost");
+    source.send(domain::RobotDynamicData{});
+    require(!session.basicState().robotDynamic.value->current_health, "missing optional retains old HP");
+    dynamic.current_health = 321;
+    source.send(dynamic);
+    QEventLoop loop;
+    QTimer::singleShot(1300, &loop, &QEventLoop::quit);
+    loop.exec();
+    require(session.basicState().robotDynamic.stale && !session.basicState().robotStatic.stale,
+            "freshness must be per-topic");
+    source.send(dynamic);
+    require(!session.basicState().robotDynamic.stale, "fresh packet did not recover");
+    source.send(dynamic, 1100);
+    require(session.basicState().robotDynamic.stale, "queued old sample was made fresh");
+
+    source.send(domain::GlobalUnitData{});
+    source.send(domain::LogisticsData{});
+    source.send(dynamic);
+    const auto &state = session.basicState();
+    require(state.game.value && state.units.value && state.logistics.value
+                && state.robotStatic.value && state.robotDynamic.value, "five-topic setup failed");
+    emit source.connectionChanged(domain::ConnectionState::RetryWaiting, "lost");
+    require(session.active() && !state.game.value && !state.units.value && !state.logistics.value
+                && !state.robotStatic.value && !state.robotDynamic.value,
+            "retry must clear all topics and keep the session stoppable");
+    for (auto phase : {domain::ConnectionState::RetryWaiting, domain::ConnectionState::Connecting,
+                       domain::ConnectionState::Subscribing}) {
+        emit source.connectionChanged(phase, "recovering");
+        source.send(game);
+        source.send(identity);
+        source.send(dynamic);
+        require(!state.game.value && !state.robotStatic.value && !state.robotDynamic.value,
+                "message accepted before restored subscriptions");
+    }
+    emit source.connectionChanged(domain::ConnectionState::Connected, "ready again");
+    source.send(domain::GlobalUnitData{});
+    source.send(domain::LogisticsData{});
+    source.send(dynamic);
+    require(!state.units.value && !state.logistics.value && !state.robotDynamic.value,
+            "identity from the lost connection was reused");
+    source.send(identity);
+    require(!state.robotDynamic.value, "pre-identity HP was replayed");
+    source.send(dynamic);
+    require(state.robotDynamic.value && !state.robotDynamic.stale
+                && state.robotDynamic.value->current_health == 321, "fresh recovery failed");
+    identity.robot_id = 3;
+    source.send(identity);
+    require(!session.basicState().robotDynamic.value && !session.diagnostic().isEmpty(),
+            "wrong robot retained own HP");
+    emit source.connectionChanged(domain::ConnectionState::RetryWaiting, "lost again");
+    session.stop();
+    emit source.connectionChanged(domain::ConnectionState::Connected, "late callback");
+    source.send(identity);
+    source.send(game);
+    require(!session.active() && session.connectionState() == domain::ConnectionState::Disconnected
+                && !state.game.value && !state.robotStatic.value, "stopped retry accepted callbacks");
+    checkReentrantTransitions(source, session, game, dynamic);
+}
+
+static void checkConfiguration()
+{
+    QTemporaryDir directory;
+    const auto load = [&](const QByteArray &json) {
+        const auto path = directory.filePath("config.json");
+        QFile file(path);
+        require(file.open(QIODevice::WriteOnly), "temporary config open failed");
+        require(file.write(json) == json.size(), "temporary config write failed");
+        file.close();
+        return config::loadConfig(path);
+    };
+    require(load(R"({"mode":"simulation"})").config->mqtt.host == "127.0.0.1", "simulation host");
+    require(load(R"({"mode":"official"})").config->mqtt.host == "192.168.12.1", "official host");
+    require(bool(load(R"({"mode":"preview"})").config), "preview mode rejected");
+    for (const auto json : {R"({"mode":"official","mqtt":{"robotId":3}})",
+                            R"({"mode":"simulation","seat":"unspecified","mqtt":{"robotId":103}})"}) {
+        const auto result = load(json);
+        require(result.config && result.config->seat == domain::OperatorSeat::Unspecified,
+                "unspecified seat compatibility");
+    }
+    const auto infantry = load(R"({"mode":"simulation","seat":"infantry","mqtt":{"robotId":1}})");
+    require(infantry.config && infantry.config->seat == domain::OperatorSeat::Infantry
+                && infantry.config->mqtt.robotId == 1, "seat was derived from the robot ID");
+    for (const auto json : {R"({"mode":"official","seat":"Infantry"})",
+                            R"({"mode":"official","seat":"pilot"})",
+                            R"({"mode":"simulation","seat":null})",
+                            R"({"mode":"simulation","seat":3})",
+                            R"({"mode":"simulation","seat":""})"}) {
+        const auto result = load(json);
+        require(!result.config && result.error.contains("seat"), "invalid seat silently accepted");
+    }
+    for (const auto &json : {R"({"mode":"simulation","mqtt":{"port":0}})",
+                            R"({"mode":"simulation","mqtt":{"robotId":102}})",
+                            R"({"mode":"simulation","mqtt":{"port":1.5}})",
+                            R"({"mode":"simulation","mqtt":{"host":"tcp://bad"}})",
+                            R"({"mode":"simulation","mqtt":{"unexpected":1}})",
+                            R"({"mode":"simulation","mqtt":{"connectTimeoutMs":0}})"})
+        require(!load(json).config, "invalid config accepted");
+}
+
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
@@ -952,150 +1204,13 @@ int main(int argc, char **argv)
         checkRespawnStatus();
         checkMechanismTimers();
         checkEvents();
-        Source source;
-        application::ClientSession session(source);
-        session.configureIdentity(103, "test");
-        session.start();
-        domain::RobotDynamicData dynamic;
-        dynamic.current_health = 321;
-        source.send(dynamic);
-        require(!session.basicState().robotDynamic.value, "unbound dynamic accepted");
-        domain::RobotStaticData identity;
-        identity.robot_id = 103;
-        identity.robot_type = 3;
-        source.send(identity);
-        source.send(dynamic);
-        require(session.basicState().robotDynamic.value->current_health == 321, "HP not applied");
-        domain::GameData game;
-        game.stage_countdown_sec = -3;
-        source.send(game);
-        require(session.basicState().robotDynamic.value->current_health == 321, "other topic erased HP");
-        game.stage_countdown_sec = 42;
-        game.red_score = 0;
-        source.send(game);
-        require(session.basicState().game.value->stage_countdown_sec == 42, "correction refused");
-        dynamic.current_health = 0;
-        source.send(dynamic);
-        require(session.basicState().robotDynamic.value->current_health == 0, "zero lost");
-        source.send(domain::RobotDynamicData{});
-        require(!session.basicState().robotDynamic.value->current_health, "missing optional retains old HP");
-        dynamic.current_health = 321;
-        source.send(dynamic);
-        QEventLoop loop;
-        QTimer::singleShot(1300, &loop, &QEventLoop::quit);
-        loop.exec();
-        require(session.basicState().robotDynamic.stale && !session.basicState().robotStatic.stale,
-                "freshness must be per-topic");
-        source.send(dynamic);
-        require(!session.basicState().robotDynamic.stale, "fresh packet did not recover");
-        source.send(dynamic, 1100);
-        require(session.basicState().robotDynamic.stale, "queued old sample was made fresh");
-
-        source.send(domain::GlobalUnitData{});
-        source.send(domain::LogisticsData{});
-        source.send(dynamic);
-        const auto &state = session.basicState();
-        require(state.game.value && state.units.value && state.logistics.value
-                    && state.robotStatic.value && state.robotDynamic.value, "five-topic setup failed");
-        emit source.connectionChanged(domain::ConnectionState::RetryWaiting, "lost");
-        require(session.active() && !state.game.value && !state.units.value && !state.logistics.value
-                    && !state.robotStatic.value && !state.robotDynamic.value,
-                "retry must clear all topics and keep the session stoppable");
-        for (auto phase : {domain::ConnectionState::RetryWaiting, domain::ConnectionState::Connecting,
-                           domain::ConnectionState::Subscribing}) {
-            emit source.connectionChanged(phase, "recovering");
-            source.send(game);
-            source.send(identity);
-            source.send(dynamic);
-            require(!state.game.value && !state.robotStatic.value && !state.robotDynamic.value,
-                    "message accepted before restored subscriptions");
-        }
-        emit source.connectionChanged(domain::ConnectionState::Connected, "ready again");
-        source.send(domain::GlobalUnitData{});
-        source.send(domain::LogisticsData{});
-        source.send(dynamic);
-        require(!state.units.value && !state.logistics.value && !state.robotDynamic.value,
-                "identity from the lost connection was reused");
-        source.send(identity);
-        require(!state.robotDynamic.value, "pre-identity HP was replayed");
-        source.send(dynamic);
-        require(state.robotDynamic.value && !state.robotDynamic.stale
-                    && state.robotDynamic.value->current_health == 321, "fresh recovery failed");
-        identity.robot_id = 3;
-        source.send(identity);
-        require(!session.basicState().robotDynamic.value && !session.diagnostic().isEmpty(),
-                "wrong robot retained own HP");
-        emit source.connectionChanged(domain::ConnectionState::RetryWaiting, "lost again");
-        session.stop();
-        emit source.connectionChanged(domain::ConnectionState::Connected, "late callback");
-        source.send(identity);
-        source.send(game);
-        require(!session.active() && session.connectionState() == domain::ConnectionState::Disconnected
-                    && !state.game.value && !state.robotStatic.value, "stopped retry accepted callbacks");
-        const auto beforeStarts = source.starts;
-        QObject::connect(&session, &application::ClientSession::basicStateChanged, &session, [&] {
-            session.stop();
-            session.start();
-        }, Qt::SingleShotConnection);
-        session.start();
-        require(source.starts == beforeStarts + 1 && session.active()
-                    && session.connectionState() == domain::ConnectionState::Connected,
-                "replaced start opened the data source twice");
-        emit source.connectionChanged(domain::ConnectionState::RetryWaiting, "retry before stop");
-        QObject::connect(&session, &application::ClientSession::basicStateChanged, &session, [&] {
-            session.start();
-            source.send(game);
-        }, Qt::SingleShotConnection);
-        session.stop();
-        require(source.starts == beforeStarts + 2 && session.active() && state.game.value
-                    && session.connectionState() == domain::ConnectionState::Connected,
-                "finishing stop overwrote the new session");
-        for (int i=0; i<100; ++i) {
-            session.stop();
-            source.send(dynamic);
-            require(!session.basicState().robotDynamic.value, "stopped callback applied");
-            session.start();
-            require(!session.basicState().robotStatic.value, "identity crossed sessions");
-        }
-        session.stop();
-        QTemporaryDir directory;
-        const auto load = [&](const QByteArray &json) {
-            const auto path = directory.filePath("config.json");
-            QFile file(path);
-            require(file.open(QIODevice::WriteOnly), "temporary config open failed");
-            require(file.write(json) == json.size(), "temporary config write failed");
-            file.close();
-            return config::loadConfig(path);
-        };
-        require(load(R"({"mode":"simulation"})").config->mqtt.host == "127.0.0.1", "simulation host");
-        require(load(R"({"mode":"official"})").config->mqtt.host == "192.168.12.1", "official host");
-        require(bool(load(R"({"mode":"preview"})").config), "preview mode rejected");
-        for (const auto json : {R"({"mode":"official","mqtt":{"robotId":3}})",
-                                R"({"mode":"simulation","seat":"unspecified","mqtt":{"robotId":103}})"}) {
-            const auto result = load(json);
-            require(result.config && result.config->seat == domain::OperatorSeat::Unspecified,
-                    "unspecified seat compatibility");
-        }
-        const auto infantry = load(R"({"mode":"simulation","seat":"infantry","mqtt":{"robotId":1}})");
-        require(infantry.config && infantry.config->seat == domain::OperatorSeat::Infantry
-                    && infantry.config->mqtt.robotId == 1, "seat was derived from the robot ID");
-        for (const auto json : {R"({"mode":"official","seat":"Infantry"})",
-                                R"({"mode":"official","seat":"pilot"})",
-                                R"({"mode":"simulation","seat":null})",
-                                R"({"mode":"simulation","seat":3})",
-                                R"({"mode":"simulation","seat":""})"}) {
-            const auto result = load(json);
-            require(!result.config && result.error.contains("seat"), "invalid seat silently accepted");
-        }
-        for (const auto &json : {R"({"mode":"simulation","mqtt":{"port":0}})",
-                                R"({"mode":"simulation","mqtt":{"robotId":102}})",
-                                R"({"mode":"simulation","mqtt":{"port":1.5}})",
-                                R"({"mode":"simulation","mqtt":{"host":"tcp://bad"}})",
-                                R"({"mode":"simulation","mqtt":{"unexpected":1}})",
-                                R"({"mode":"simulation","mqtt":{"connectTimeoutMs":0}})"})
-            require(!load(json).config, "invalid config accepted");
+        checkSessionTransitions();
+        checkConfiguration();
         std::cout << "PASS: state identity, correction, optional/zero, freshness, retry reset, "
                      "reentrant stop/start, 100 stops, config, independent read-only seat and rejected requests\n";
         return 0;
-    } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
+    } catch (const std::exception &error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
 }
