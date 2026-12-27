@@ -31,7 +31,7 @@ from .seat_samples import SeatSamples
 from .sentry_status_sample import checked_sentry_status_sample
 from .tech_core_motion_state_sample import HEAVY_IDS, checked_tech_core_motion_state_sample
 from .rune_scenario import RuneScenario
-from . import simulation_frame
+from . import simulation_frame, simulation_tick
 from .rune_result import rune_metrics
 
 _NOT_PROVIDED = object()
@@ -525,21 +525,15 @@ class StateManager:
         }
 
     def _get_robot_fire_rate_limit(self, robot_id):
-        """根据机器人类型返回射速上限（m/s）。"""
+        """旧演示的弹丸初速阈值，单位为米每秒。"""
         try:
-            normalized_id = int(robot_id) % 100
-        except Exception:
-            normalized_id = 0
-
-        if normalized_id == 1:
-            return 12.0
-        if normalized_id == 2:
-            return 30.0
-        return 25.0
+            role = int(robot_id) % 100
+        except (TypeError, ValueError, OverflowError):
+            role = 0
+        return simulation_tick.DEMO_SPEED_LIMIT_MPS.get(role, simulation_tick.DEMO_DEFAULT_SPEED_MPS)
 
     def _get_robot_power_limit(self, robot_id):
-        """返回机器人功率超限阈值（W）。"""
-        return 120.0
+        return simulation_tick.DEMO_POWER_LIMIT_WATTS
 
     @staticmethod
     def _stage_default_countdown(stage):
@@ -664,7 +658,8 @@ class StateManager:
         except Exception:
             return "red"
 
-    def start(self):
+    def start(self) -> None:
+        """启动本实例的计时线程，重复调用不会创建第二个线程。"""
         if self.running:
             return
         self._stop_event.clear()
@@ -673,204 +668,148 @@ class StateManager:
         self._worker = threading.Thread(target=self._update_loop, daemon=True)
         self._worker.start()
 
-    def stop(self):
+    def stop(self) -> None:
+        """唤醒并等待计时线程退出，随后清理隔离场景。"""
         self.running = False
         self._stop_event.set()
         if self._worker is not None and self._worker is not threading.current_thread():
-            self._worker.join(timeout=2)
+            self._worker.join(timeout=simulation_tick.JOIN_TIMEOUT_SECONDS)
         with self.lock:
             self._clear_rune_scenario_locked()
         self.log("System", "Simulation Stopped")
 
-    def _update_loop(self):
+    def _update_loop(self) -> None:
         while self.running:
-            if self._stop_event.wait(1) or not self.running:
+            if self._stop_event.wait(simulation_tick.PERIOD_SECONDS) or not self.running:
                 break
             with self.lock:
                 if not self.running:
                     break
-                now = time.time()
-                if self.game_status["is_paused"]:
-                    self._last_respawn_tick = now  # 暂停时不推进复活进度，重置基准时间
+                self._maintain_state_locked(time.time())
+
+    def _advance_game_clock_locked(self) -> None:
+        status = self.game_status
+        stage = status["current_stage"]
+        # 引擎已按帧写入阶段和秒数时，后台不能再扣一次。
+        if self._match_simulation_clock_active or stage not in (1, 2, 3, 4):
+            return
+        status["stage_countdown_sec"] -= 1
+        status["stage_elapsed_sec"] += 1
+        if status["stage_countdown_sec"] <= 0:
+            next_stage = stage + 1
+            status.update(
+                current_stage=next_stage,
+                stage_countdown_sec=self._stage_default_countdown(next_stage),
+                stage_elapsed_sec=0,
+            )
+            labels = {
+                2: "自动进入自检阶段 (Stage 2)",
+                3: "自动进入五秒倒计时 (Stage 3)",
+                4: "比赛开始! (Stage 4)",
+                5: "比赛时间结束，进入结算阶段 (Stage 5)",
+            }
+            if next_stage == 5:
+                status["is_paused"] = False
+            self.log("Referee", labels[next_stage])
+            if next_stage == 5:
+                self.pending_game_result_reason = "比赛时间结束"
+                self.pending_game_result_end_reason = 1
+                self._enqueue_game_result()
+        self._sync_rune_clock_locked()
+
+    def _maintain_state_locked(self, wall_seconds: float) -> None:
+        if self.game_status["is_paused"]:
+            # 读条沿用墙钟基准，暂停时间不能累积进下一次进度。
+            self._last_respawn_tick = wall_seconds
+            return
+        self._advance_game_clock_locked()
+        self._update_demo_limits_locked()
+        self._advance_respawn_locked(wall_seconds)
+        finished_team = simulation_tick.advance_air_support(self.air_support)
+        if finished_team:
+            self.log("Referee", f"Air support finished automatically for {finished_team}")
+        self._advance_demo_buff_locked()
+
+    def _advance_demo_buff_locked(self) -> None:
+        sample = self.last_buff_status
+        remaining_seconds = int(sample.get("buff_left_time", 0))
+        if remaining_seconds <= 0:
+            return
+        sample["buff_left_time"] = remaining_seconds - 1
+        if remaining_seconds == 1:
+            self.log(
+                "Referee",
+                f"Buff expired: robot_id={sample.get('robot_id', 0)} type={sample.get('buff_type', 0)}",
+            )
+
+    def _advance_respawn_locked(self, wall_seconds: float) -> None:
+        elapsed_seconds = int(wall_seconds - self._last_respawn_tick)
+        if elapsed_seconds <= 0:
+            return
+        for robot_id, info in list(self.respawn_info.items()):
+            if not simulation_tick.finish_respawn_bar(info, elapsed_seconds):
+                continue
+            try:
+                index = self.robot_ids.index(robot_id)
+            except ValueError:
+                index = None
+            self.event_queue.append({
+                "id": 201,
+                "robot_id": robot_id,
+                "robot_index": index,
+                "type": "robot_respawn_status",
+                "is_pending": True,
+            })
+            info["notified_complete"] = True
+        # 保留不足一秒的余量。
+        self._last_respawn_tick += elapsed_seconds
+
+    def _update_demo_limits_locked(self) -> None:
+        units = self.global_unit_status
+        heat = units.get("robot_heat", [])
+        manual_hold = units.get("robot_heat_manual_hold", [])
+        try:
+            for index, current in enumerate(heat):
+                value = int(current)
+                held = index < len(manual_hold) and manual_hold[index]
+                if value > 0 and not held:
+                    heat[index] = max(0, value - simulation_tick.DEMO_COOLING_PER_SECOND)
+                if index >= len(self.robot_ids):
                     continue
-
-                stage = self.game_status["current_stage"]
-
-                # 一键赛事演示由单调时钟以 10 Hz 原子写入阶段，避免与这里的 1 Hz
-                # 传统倒计时重复推进；其余热量、复活等后台状态仍沿用本循环。
-                if (
-                    not self._match_simulation_clock_active
-                    and stage in [1, 2, 3, 4]
-                ):  # 有倒计时的阶段
-                    self.game_status["stage_countdown_sec"] -= 1
-                    self.game_status["stage_elapsed_sec"] += 1
-
-                    # 阶段自动转换
-                    if self.game_status["stage_countdown_sec"] <= 0:
-                        if stage == 1:  # 准备阶段结束 -> 自检阶段
-                            self.game_status["current_stage"] = 2
-                            self.game_status["stage_countdown_sec"] = 15
-                            self.game_status["stage_elapsed_sec"] = 0
-                            self.log("Referee", "自动进入自检阶段 (Stage 2)")
-                        elif stage == 2:  # 自检阶段结束 -> 五秒倒计时
-                            self.game_status["current_stage"] = 3
-                            self.game_status["stage_countdown_sec"] = 5
-                            self.game_status["stage_elapsed_sec"] = 0
-                            self.log("Referee", "自动进入五秒倒计时 (Stage 3)")
-                        elif stage == 3:  # 五秒倒计时结束 -> 比赛开始
-                            self.game_status["current_stage"] = 4
-                            self.game_status["stage_countdown_sec"] = 420
-                            self.game_status["stage_elapsed_sec"] = 0
-                            self.log("Referee", "比赛开始! (Stage 4)")
-                        elif stage == 4:  # 比赛时间结束 -> 结算
-                            self.game_status["current_stage"] = 5
-                            self.game_status["stage_countdown_sec"] = 0
-                            self.game_status["stage_elapsed_sec"] = 0
-                            self.game_status["is_paused"] = False
-                            self.log("Referee", "比赛时间结束，进入结算阶段 (Stage 5)")
-                            self.pending_game_result_reason = "比赛时间结束"
-                            self.pending_game_result_end_reason = 1
-                            self._enqueue_game_result()
-                    self._sync_rune_clock_locked()
-
-                # 热量自动冷却：统一 30/s
-                try:
-                    robot_heat = self.global_unit_status.get("robot_heat", [])
-                    robot_fire_rate = self.global_unit_status.get("robot_fire_rate", [])
-                    robot_speed_over_limit = self.global_unit_status.get("robot_speed_over_limit", [])
-                    robot_power = self.global_unit_status.get("robot_power", [])
-                    robot_power_over_limit = self.global_unit_status.get("robot_power_over_limit", [])
-                    robot_heat_manual_hold = self.global_unit_status.get("robot_heat_manual_hold", [])
-                    for i in range(len(robot_heat)):
-                        h = int(robot_heat[i])
-                        is_manual_hold = bool(robot_heat_manual_hold[i]) if i < len(robot_heat_manual_hold) else False
-                        if h > 0 and not is_manual_hold:
-                            robot_heat[i] = max(0, h - 30)
-
-                        # 检查热量上限并发送判罚 (超限)
-                        if robot_heat[i] > 240:
-                            try:
-                                rid = self.robot_ids[i]
-                                self.warning_queue.append({
-                                    "type": "referee_warning",
-                                    "level": 5, # 5 对应 PenaltyInfo penalty_type=5
-                                    "offending_robot_id": rid,
-                                    "count": 1
-                                })
-                                self.log("Referee", f"Robot {rid} overheated! Heat: {robot_heat[i]} > 240. Issuing level 5 penalty.")
-                            except Exception:
-                                pass
-
-                        # 检查射速上限并发送判罚（超限 -> penalty_type=6）
-                        try:
-                            current_fire_rate = float(robot_fire_rate[i]) if i < len(robot_fire_rate) else 0.0
-                            rid = self.robot_ids[i]
-                            fire_rate_limit = self._get_robot_fire_rate_limit(rid)
-                            was_over_limit = bool(robot_speed_over_limit[i]) if i < len(robot_speed_over_limit) else False
-                            is_over_limit = current_fire_rate > fire_rate_limit
-                            if i < len(robot_speed_over_limit):
-                                robot_speed_over_limit[i] = is_over_limit
-                            if is_over_limit and not was_over_limit:
-                                self.warning_queue.append({
-                                    "type": "referee_warning",
-                                    "level": 6,
-                                    "offending_robot_id": rid,
-                                    "count": 1
-                                })
-                                self.log(
-                                    "Referee",
-                                    f"Robot {rid} fire rate over limit! FireRate: {current_fire_rate} > {fire_rate_limit}. Issuing level 6 penalty."
-                                )
-                        except Exception:
-                            pass
-
-                        # 检查功率上限并发送判罚（超限 -> penalty_type=4）
-                        try:
-                            current_power = float(robot_power[i]) if i < len(robot_power) else 0.0
-                            rid = self.robot_ids[i]
-                            power_limit = self._get_robot_power_limit(rid)
-                            was_power_over_limit = bool(robot_power_over_limit[i]) if i < len(robot_power_over_limit) else False
-                            is_power_over_limit = current_power > power_limit
-                            if i < len(robot_power_over_limit):
-                                robot_power_over_limit[i] = is_power_over_limit
-                            if is_power_over_limit and not was_power_over_limit:
-                                self.warning_queue.append({
-                                    "type": "referee_warning",
-                                    "level": 4,
-                                    "offending_robot_id": rid,
-                                    "count": 1
-                                })
-                                self.log(
-                                    "Referee",
-                                    f"Robot {rid} power over limit! Power: {current_power} > {power_limit}. Issuing level 4 penalty."
-                                )
-                        except Exception:
-                            pass
-                except Exception as e:
-                    self.log("Referee", f"Heat cooldown error: {e}")
-
-                # --- 复活进度推进（按时间戳差值计算，每秒推进 1）---
-                delta_sec = int(now - self._last_respawn_tick)
-                if delta_sec > 0:
-                    for rid, info in list(self.respawn_info.items()):
-                        if info.get("is_pending"):
-                            info["current_progress"] += delta_sec * 1
-                            # 检查是否完成：不再自动复活，等待手动确认
-                            if info["current_progress"] >= info.get("total_progress", 0):
-                                info["current_progress"] = info.get("total_progress", info["current_progress"])
-                                info["can_free"] = True  # 读条完成后允许免费复活
-                                # 仅首次读条完成时入队通知，保持 is_pending=True，is_dead=True 由确认指令处理
-                                if not info.get("notified_complete", False):
-                                    robot_index = None
-                                    try:
-                                        robot_index = self.robot_ids.index(rid)
-                                    except ValueError:
-
-                                        robot_index = None
-                                    self.event_queue.append({
-                                        "id": 201,
-                                        "robot_id": rid,
-                                        "robot_index": robot_index,
-                                        "type": "robot_respawn_status",
-                                        "is_pending": True
-                                    })
-                                    info["notified_complete"] = True
-
-                    # 更新基准时间，避免浮点累积
-                    self._last_respawn_tick += delta_sec
-
-                active_team = str(self.air_support.get("active_team", "")).strip().lower()
-                if active_team in ("red", "blue"):
-                    left_key = f"{active_team}_left_time"
-                    status_key = f"{active_team}_status"
-                    cost_key = f"{active_team}_cost_coins"
-                    mode_key = f"{active_team}_mode"
-                    remaining = max(0, int(self.air_support.get(left_key, 0)))
-                    mode_name = str(self.air_support.get(mode_key, "free")).strip().lower()
-                    if remaining > 0:
-                        self.air_support[left_key] = remaining - 1
-                    elif mode_name == "paid":
-                        self.air_support[left_key] = 0
-                        self.air_support[cost_key] = max(
-                            0, int(self.air_support.get(cost_key, 0))
-                        ) + 1
-                    else:
-                        self.air_support[left_key] = 0
-                        self.air_support[status_key] = 0
-                        self.air_support["active_team"] = ""
-                        self.log("Referee", f"Air support finished automatically for {active_team}")
-
-                # Buff 剩余时间倒计时
-                buff_status = self.last_buff_status
-                if int(buff_status.get("buff_left_time", 0)) > 0:
-                    buff_status["buff_left_time"] = max(
-                        0, int(buff_status.get("buff_left_time", 0)) - 1
+                robot_id = self.robot_ids[index]
+                # 旧演示中热量持续超限每秒提示，射速和功率只在首次超限时提示。
+                if heat[index] > simulation_tick.DEMO_HEAT_LIMIT:
+                    self._queue_demo_limit_locked(
+                        robot_id, 5, f"overheated! Heat: {heat[index]} > {simulation_tick.DEMO_HEAT_LIMIT}"
                     )
-                    if buff_status["buff_left_time"] == 0:
-                        self.log(
-                            "Referee",
-                            f"Buff expired: robot_id={buff_status.get('robot_id', 0)} type={buff_status.get('buff_type', 0)}",
-                        )
+                self._check_demo_limit_locked(index, robot_id, "robot_fire_rate", "robot_speed_over_limit", 6)
+                self._check_demo_limit_locked(index, robot_id, "robot_power", "robot_power_over_limit", 4)
+        except Exception as error:
+            self.log("Referee", f"Heat cooldown error: {error}")
+
+    def _check_demo_limit_locked(self, index, robot_id, value_key, flag_key, penalty_type) -> None:
+        try:
+            if penalty_type == 6:
+                limit = self._get_robot_fire_rate_limit(robot_id)
+                label = "fire rate over limit! FireRate"
+            else:
+                limit = self._get_robot_power_limit(robot_id)
+                label = "power over limit! Power"
+            units = self.global_unit_status
+            value = simulation_tick.first_over_limit(units.get(value_key, []), units.get(flag_key, []), index, limit)
+            if value is not None:
+                self._queue_demo_limit_locked(robot_id, penalty_type, f"{label}: {value} > {limit}")
+        except (TypeError, ValueError, OverflowError, IndexError) as error:
+            self.log("Referee", f"跳过机器人 {robot_id} 的 {value_key} 演示判定，{error}")
+
+    def _queue_demo_limit_locked(self, robot_id: int, penalty_type: int, detail: str) -> None:
+        self.warning_queue.append({
+            "type": "referee_warning",
+            "level": penalty_type,
+            "offending_robot_id": robot_id,
+            "count": 1,
+        })
+        self.log("Referee", f"Robot {robot_id} {detail}. Issuing level {penalty_type} penalty.")
 
     # --- 裁判动作 ---
     def start_match(self):
