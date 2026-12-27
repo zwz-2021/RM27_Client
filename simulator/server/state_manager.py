@@ -1608,6 +1608,12 @@ class StateManager:
             self._sync_basic_robot_locked()
             return dict(self.robot_dynamic_status)
 
+    @classmethod
+    def check_module_value(cls, name: str, value) -> int:
+        """§2.2.12 里 42 mm 发射机构是安装许可，只有其他模块允许状态 2。"""
+        maximum = 1 if name == "modular_42mm" else 2
+        return cls._check_basic_uint(value, name, maximum)
+
     def set_robot_module_status(self, payload=None):
         source = dict(payload or {})
         unknown = set(source) - set(self.MODULE_STATUS_FIELDS) - {"command", "expected_robot_id"}
@@ -1617,9 +1623,7 @@ class StateManager:
         for key in normalized:
             value = source.get(key)
             if value is not None:
-                normalized[key] = self._check_basic_uint(
-                    value, key, 1 if key == "modular_42mm" else 2
-                )
+                normalized[key] = self.check_module_value(key, value)
         with self.lock:
             if ("expected_robot_id" in source and
                     self._check_basic_uint(source["expected_robot_id"], "expected_robot_id") != self.current_robot_id):

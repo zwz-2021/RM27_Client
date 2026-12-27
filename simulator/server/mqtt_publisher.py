@@ -44,7 +44,7 @@ from ..protocol import robomaster_pb2 as pb
 from ..protocol import rm27_base_pb2 as base_pb
 from .common_command import decode_common_command
 from .respawn_tool import apply_respawn_tool
-from . import match_reports
+from . import match_reports, robot_reports
 from .publish_log import format_payload
 from .seat_receipts import SeatPrerequisite, wait_for_seat_receipts
 from .request_routes import REQUEST_ROUTES, dispatch_request
@@ -765,124 +765,63 @@ class MQTTPublisher:
         roster = self._global_unit_protocol_robot_ids(team_name)
         return [health.get(i, default_hp) for i in roster], [bullets.get(i, 0) for i in roster]
 
-    def _publish_robot_static_status(self, state: dict):
+    def _publish_robot_static_status(self, state: dict) -> None:
         if pb is None or self._awaiting_replay:
             return
-        static_status = dict(state.get("robotStaticStatus", {}))
-
-        msg = base_pb.RobotStaticStatus()
-        msg.connection_state = max(0, int(static_status.get("connection_state", 1)))
-        msg.field_state = max(0, int(static_status.get("field_state", 0)))
-        msg.alive_state = max(0, int(static_status.get("alive_state", 1)))
-        msg.robot_id = max(1, int(static_status.get("robot_id", self.current_robot_id or 1)))
-        # P-003: use the read RM26 simulator's convention as instructed by user.
-        msg.robot_type = int(static_status.get("robot_type", msg.robot_id % 100))
-        msg.performance_system_shooter = max(
-            0, int(static_status.get("performance_system_shooter", 1))
-        )
-        msg.performance_system_chassis = max(
-            0, int(static_status.get("performance_system_chassis", 1))
-        )
-        msg.level = max(0, int(static_status.get("level", 1)))
-        if "max_health" in static_status:
-            msg.max_health = static_status["max_health"]
-        if "max_heat" in static_status:
-            msg.max_heat = static_status["max_heat"]
-        if "heat_cooldown_rate" in static_status:
-            msg.heat_cooldown_rate = static_status["heat_cooldown_rate"]
-        if "max_power" in static_status:
-            msg.max_power = static_status["max_power"]
-        if "max_buffer_energy" in static_status:
-            msg.max_buffer_energy = static_status["max_buffer_energy"]
-        if "max_chassis_energy" in static_status:
-            msg.max_chassis_energy = static_status["max_chassis_energy"]
+        source = dict(state.get("robotStaticStatus", {}))
+        report = robot_reports.static_status(source, self.current_robot_id)
         receipt = None
         try:
-            receipt = self._publish("RobotStaticStatus", msg.SerializeToString())
+            receipt = self._publish("RobotStaticStatus", report.SerializeToString())
         finally:
-            if (msg.HasField("robot_id") and static_status.get("robot_id") == msg.robot_id == self.current_robot_id
-                    and self._publish_accepted(receipt)):
-                first = self._seat_identity.remember(state.get("sentryCtrlGeneration"), msg.robot_id, receipt)
-                if first and msg.robot_id in _EPOCH_CHECKED_IDS:
+            matches = (
+                report.HasField("robot_id")
+                and report.robot_id == self.current_robot_id
+                and self._publish_accepted(receipt)
+            )
+            # 只有快照明确给出当前编号时，才能作为本席位代次的身份依据。
+            if matches and source.get("robot_id") == report.robot_id:
+                generation = state.get("sentryCtrlGeneration")
+                first = self._seat_identity.remember(generation, report.robot_id, receipt)
+                if first and report.robot_id in _EPOCH_CHECKED_IDS:
                     self._static_identity_receipt = receipt
             else:
                 self._seat_identity.clear()
-        if (not msg.HasField("robot_id") or msg.robot_id != self.current_robot_id
-                or not self._publish_accepted(receipt)):
+
+        if not matches:
             self._static_identity_receipt = None
         elif self._static_identity_receipt is None:
             self._static_identity_receipt = receipt
-        publish_source = (
-            "periodic-1hz"
-            if self._is_periodic_publish()
-            else "event"
-        )
-        if publish_source == "event":
+        if not self._is_periodic_publish() and self._publish_accepted(receipt):
             print(
-                "MQTTPublisher: RobotStaticStatus sent "
-                f"source={publish_source} robot_id={msg.robot_id} "
-                f"level={msg.level} robot_type={msg.robot_type} "
-                f"max_health={static_status.get('max_health')} max_heat={static_status.get('max_heat')}"
+                "MQTTPublisher: RobotStaticStatus sent source=event "
+                f"robot_id={report.robot_id} level={report.level} robot_type={report.robot_type} "
+                f"max_health={source.get('max_health')} max_heat={source.get('max_heat')}"
             )
 
-    def publish_robot_static_status(self, state: Optional[dict] = None):
+    def publish_robot_static_status(self, state: Optional[dict] = None) -> None:
+        """在状态锁内提交静态身份。未指定快照时重新取样。"""
         with self._status_publish_lock:
-            source = state or self.state_manager.get_state()
-            return self._publish_robot_static_status(source)
+            self._publish_robot_static_status(state or self.state_manager.get_state())
 
-    def _publish_robot_dynamic_status(self, state: dict):
+    def _publish_robot_dynamic_status(self, state: dict) -> None:
         if pb is None:
             return
-        dynamic_status = dict(state.get("robotDynamicStatus", {}))
+        report = robot_reports.dynamic_status(dict(state.get("robotDynamicStatus", {})))
+        self._publish("RobotDynamicStatus", report.SerializeToString())
 
-        msg = base_pb.RobotDynamicStatus()
-        if "current_health" in dynamic_status:
-            msg.current_health = dynamic_status["current_health"]
-        msg.current_heat = max(0.0, float(dynamic_status.get("current_heat", 0.0)))
-        if "last_projectile_fire_rate" in dynamic_status:
-            msg.last_projectile_fire_rate = dynamic_status["last_projectile_fire_rate"]
-        # #4 is reserved in 2027 and carries no chassis-energy meaning.
-        msg.reserved = 0
-        if "current_buffer_energy" in dynamic_status:
-            msg.current_buffer_energy = dynamic_status["current_buffer_energy"]
-        if "current_experience" in dynamic_status:
-            msg.current_experience = dynamic_status["current_experience"]
-        if "experience_for_upgrade" in dynamic_status:
-            msg.experience_for_upgrade = dynamic_status["experience_for_upgrade"]
-        if "total_projectiles_fired" in dynamic_status:
-            msg.total_projectiles_fired = dynamic_status["total_projectiles_fired"]
-        if "remaining_ammo" in dynamic_status:
-            msg.remaining_ammo = dynamic_status["remaining_ammo"]
-        if "is_out_of_combat" in dynamic_status:
-            msg.is_out_of_combat = dynamic_status["is_out_of_combat"]
-        if "out_of_combat_countdown" in dynamic_status:
-            msg.out_of_combat_countdown = dynamic_status["out_of_combat_countdown"]
-        if "can_remote_heal" in dynamic_status:
-            msg.can_remote_heal = dynamic_status["can_remote_heal"]
-        if "can_remote_ammo" in dynamic_status:
-            msg.can_remote_ammo = dynamic_status["can_remote_ammo"]
-        self._publish("RobotDynamicStatus", msg.SerializeToString())
+    def publish_robot_dynamic_status(self, state: Optional[dict] = None) -> None:
+        """按传入快照或当前状态发布一次动态数据。"""
+        self._publish_robot_dynamic_status(state or self.state_manager.get_state())
 
-    def publish_robot_dynamic_status(self, state: Optional[dict] = None):
-        source = state or self.state_manager.get_state()
-        return self._publish_robot_dynamic_status(source)
+    def _publish_robot_module_status(self, state: Optional[dict] = None) -> None:
+        source = dict((state or {}).get("robotModuleStatus", {}))
+        report = robot_reports.module_status(source, self.state_manager)
+        self._publish("RobotModuleStatus", report.SerializeToString())
 
-    def _publish_robot_module_status(self, state: Optional[dict] = None):
-        module_status = dict((state or {}).get("robotModuleStatus", {}))
-        msg = base_pb.RobotModuleStatus()
-        for key in self.state_manager.MODULE_STATUS_FIELDS:
-            value = module_status.get(key)
-            if value is not None:
-                # Validate the final publishing boundary as well as console input.
-                value = self.state_manager._check_basic_uint(
-                    value, key, 1 if key == "modular_42mm" else 2
-                )
-                setattr(msg, key, value)
-        self._publish("RobotModuleStatus", msg.SerializeToString())
-
-    def publish_robot_module_status(self, state: Optional[dict] = None):
-        source = state or self.state_manager.get_state()
-        return self._publish_robot_module_status(source)
+    def publish_robot_module_status(self, state: Optional[dict] = None) -> None:
+        """发布一次模块状态，非法模块值抛出 ValueError。"""
+        self._publish_robot_module_status(state or self.state_manager.get_state())
 
     def publish_event(self, event_id: int, param: str = "", *, expected_round=None):
         if event_id in TRIGGERED_EVENT_IDS:
