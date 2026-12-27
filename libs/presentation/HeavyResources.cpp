@@ -24,6 +24,10 @@ QString blockReason(domain::ResourceBlock reason)
     case Block::Incomplete: return QStringLiteral("复活读条未完成");
     case Block::UnknownPermission: return QStringLiteral("未提供本项许可");
     case Block::Denied: return QStringLiteral("裁判系统未许可");
+    case Block::Complete: return QStringLiteral("读条已完成，付费时段已结束");
+    case Block::MissingCost: return QStringLiteral("未提供本次费用");
+    case Block::MissingBalance: return QStringLiteral("当前金币未知");
+    case Block::Shortfall: return QStringLiteral("当前金币不足");
     }
     return QStringLiteral("条件未知");
 }
@@ -34,6 +38,18 @@ QString funding(const domain::HeavyResources &resources, std::uint32_t cost)
     if (!difference) return QStringLiteral("当前金币未知");
     if (*difference) return QStringLiteral("还差 %1 金币").arg(*difference);
     return QStringLiteral("余额可覆盖本次费用");
+}
+
+QString paidRespawn(const domain::HeavyResources &resources)
+{
+    using Block = domain::ResourceBlock;
+    const auto block = resources.paidRespawnBlock();
+    if (block != Block::None && block != Block::Shortfall && block != Block::MissingBalance)
+        return blockReason(block);
+    const auto cost = *resources.respawn->gold_cost_for_respawn;
+    const auto status = block == Block::None ? QStringLiteral("余额足够，未发送，仍待静态存活确认")
+                                             : funding(resources, cost);
+    return QStringLiteral("需 %1 金币，%2").arg(cost).arg(status);
 }
 
 } // namespace
@@ -50,6 +66,11 @@ void ClientViewModel::refreshHeavyResources()
     if (freeText != freeRespawnText_) {
         freeRespawnText_ = freeText;
         emit freeRespawnChanged();
+    }
+    const auto paidText = resources ? paidRespawn(*resources) : QString{};
+    if (paidText != paidRespawnText_) {
+        paidRespawnText_ = paidText;
+        emit paidRespawnChanged();
     }
     const auto balance = resources && resources->balance ? QString::number(*resources->balance) : QStringLiteral("未知");
     if (balance != heavyBalance_) {

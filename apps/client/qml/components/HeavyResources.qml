@@ -38,6 +38,14 @@ ColumnLayout {
     wrapMode: Text.Wrap
     text: "免费复活 · " + root.viewModel.freeRespawnText
   }
+  Label {
+    objectName: "heavyPaidRespawn"
+    Accessible.id: objectName
+    Layout.fillWidth: true
+    Layout.minimumWidth: 0
+    wrapMode: Text.Wrap
+    text: "付费复活 · " + root.viewModel.paidRespawnText
+  }
   Flow {
     Layout.fillWidth: true
     Layout.minimumWidth: 0

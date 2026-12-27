@@ -10,7 +10,7 @@ namespace rm27::domain {
 enum class ResourceBlock {
     None, UnknownMatch, OutsideMatch, Paused, UnknownRobot, Disconnected, OffField,
     UnknownLife, Alive, NoRespawn, StaleRespawn, UnknownPending, NotPending,
-    UnknownProgress, Incomplete, UnknownPermission, Denied
+    UnknownProgress, Incomplete, Complete, UnknownPermission, Denied, MissingCost, MissingBalance, Shortfall
 };
 
 inline ResourceBlock resourceBlock(const GameData *game, const RobotStaticData &robot)
@@ -57,6 +57,26 @@ struct HeavyResources {
         if (*respawn->current_respawn_progress < *respawn->total_respawn_progress) return Block::Incomplete;
         if (!respawn->can_free_respawn) return Block::UnknownPermission;
         return *respawn->can_free_respawn ? Block::None : Block::Denied;
+    }
+
+    ResourceBlock paymentBlock(std::optional<std::uint32_t> cost) const
+    {
+        if (!cost) return ResourceBlock::MissingCost;
+        if (!balance) return ResourceBlock::MissingBalance;
+        return *balance < *cost ? ResourceBlock::Shortfall : ResourceBlock::None;
+    }
+
+    // §2.2.9 fields 5 and 6 are authoritative. The fee is not derived
+    // from the level or a locally extrapolated game clock.
+    ResourceBlock paidRespawnBlock() const
+    {
+        using Block = ResourceBlock;
+        const auto block = respawnBlock();
+        if (block != Block::None) return block;
+        if (*respawn->current_respawn_progress >= *respawn->total_respawn_progress) return Block::Complete;
+        if (!respawn->can_pay_for_respawn) return Block::UnknownPermission;
+        if (!*respawn->can_pay_for_respawn) return Block::Denied;
+        return paymentBlock(respawn->gold_cost_for_respawn);
     }
 
     std::optional<std::uint32_t> shortfall(std::uint32_t cost) const
