@@ -41,7 +41,8 @@ const consoleEditors = [
     ['/console_mechanism.js', window.consoleMechanism],
     ['/console_buff.js', window.consoleBuff],
     ['/console_bytes.js', window.consoleBytes],
-    ['/console_rune.js', window.consoleRune]
+    ['/console_rune.js', window.consoleRune],
+    ['/console_sentry.js', window.consoleSentry]
 ];
 
 function reportMissingScripts(paths) {
@@ -153,27 +154,6 @@ const consoleOptions = socket && {
         // 每队的英雄部署状态（0 未部署 / 1 已部署）
         deployStatusByTeam: { red: 0, blue: 0 },
         teamFireRateEdits: {},
-        sentryStatusSync: {
-            posture_id: 0,
-            is_weakened: false,
-            is_powered: false
-        },
-        sentryStatusForm: {
-            posture_id: 0,
-            is_weakened: 0,
-            is_powered: 0
-        },
-        sentryStatusDirty: false,
-        lastSentryCtrlResult: {},
-        sentryCtrlCommand: '',
-        sentryCtrlCode: '',
-        sentryCtrlGeneration: null,
-        sentryCtrlMqttGeneration: null,
-        sentryCtrlReady: false,
-        sentryCtrlWait: '',
-        sentryCtrlBusy: false,
-        sentryCtrlRequest: 0,
-        sentryCtrlFeedback: '',
         dartStatus: {
             target_id: 2,
             open: 0
@@ -188,24 +168,6 @@ const consoleOptions = socket && {
                 open: 0
             }
         },
-        sentryPostureOptions: [
-            { value: 1, label: '1: 进攻姿态' },
-            { value: 2, label: '2: 防御姿态' },
-            { value: 3, label: '3: 移动姿态' }
-        ],
-        sentryCommandOptions: [
-            { value: 1, label: '1 · 补血点补弹' },
-            { value: 3, label: '3 · 远程补弹' },
-            { value: 4, label: '4 · 远程回血' },
-            { value: 5, label: '5 · 确认复活' },
-            { value: 6, label: '6 · 确认花费金币复活' },
-            { value: 7, label: '7 · 进攻姿态' },
-            { value: 8, label: '8 · 防御姿态' },
-            { value: 9, label: '9 · 移动姿态' },
-            { value: 10, label: '10 · 强化进攻姿态' },
-            { value: 11, label: '11 · 强化防御姿态' },
-            { value: 12, label: '12 · 强化移动姿态' }
-        ],
         logs: [],
         videos: [],
         selectedVideo: '',
@@ -342,14 +304,6 @@ const consoleOptions = socket && {
         getDartTargetName(targetId) {
             return this.dartTargets[Number(targetId)] || `目标 ${Number(targetId) || 0}`;
         },
-        getSentryPostureName(postureId) {
-            const option = this.sentryPostureOptions.find((item) => Number(item.value) === Number(postureId));
-            return option ? option.label.replace(/^\d+:\s*/, '') : `姿态 ${Number(postureId) || 0}`;
-        },
-        getSentryCommandName(commandId) {
-            const option = this.sentryCommandOptions.find((item) => Number(item.value) === Number(commandId));
-            return option ? option.label : `指令 ${Number(commandId) || 0}`;
-        },
         startAirSupport(team, mode = 'free') {
             const teamName = team === 'blue' ? 'blue' : 'red';
             this.sendCommand('start_air_support', {
@@ -415,52 +369,6 @@ const consoleOptions = socket && {
             this.sendCommand('set_dart_target', {
                 team: teamName,
                 target_id: Number(targetId)
-            });
-        },
-        sendSentryStatusSync() {
-            if (!this.connected || !socket.connected) return;
-            this.sentryStatusDirty = false;
-            const sentryMode = Number(this.sentryStatusForm.is_weakened);
-            this.sendCommand('set_sentry_status_sync', {
-                posture_id: Number(this.sentryStatusForm.posture_id),
-                is_weakened: sentryMode === 1,
-                is_powered: sentryMode === 2
-            });
-        },
-        resetSentryResult() {
-            ++this.sentryCtrlRequest;
-            this.sentryCtrlBusy = false;
-            this.sentryCtrlReady = false;
-            this.sentryCtrlWait = '';
-            this.sentryCtrlGeneration = null;
-            this.sentryCtrlMqttGeneration = null;
-            this.sentryCtrlCommand = '';
-            this.sentryCtrlCode = '';
-            this.sentryCtrlFeedback = '';
-            this.lastSentryCtrlResult = {};
-        },
-        sendSentryCtrlResult() {
-            if (!this.canSubmitSentryResult || !socket.connected) return;
-            const connection = socket.id;
-            const request = ++this.sentryCtrlRequest;
-            this.sentryCtrlBusy = true;
-            this.sentryCtrlFeedback = '';
-            socket.volatile.timeout(5000).emit('referee_command', {
-                command: 'send_sentry_ctrl_result',
-                command_id: this.sentryCtrlCommand,
-                result_code: Number(this.sentryCtrlCode),
-                expected_generation: this.sentryCtrlGeneration,
-                expected_mqtt_generation: this.sentryCtrlMqttGeneration
-            }, (error, reply) => {
-                if (request !== this.sentryCtrlRequest || connection !== socket.id) return;
-                this.sentryCtrlBusy = false;
-                if (error) {
-                    this.sentryCtrlFeedback = '提交超时，请核对收件记录。不会自动重发。';
-                } else if (reply?.ok === true && reply.outcome === 'submitted') {
-                    this.sentryCtrlFeedback = '已提交给本机 MQTT。请在订阅端核对收件。';
-                } else {
-                    this.sentryCtrlFeedback = reply?.error || '未确认提交，请核对收件记录。';
-                }
             });
         },
         getAirSupportStatusName(status) {
@@ -719,22 +627,6 @@ const consoleOptions = socket && {
     computed: {
         seatEditors() {
             return [this.performanceEditor, this.sentryEditor, this.dartEditor, this.techCoreEditor];
-        },
-        sentryCtrlCodeValid() {
-            return /^[0-9]+$/.test(this.sentryCtrlCode) && Number(this.sentryCtrlCode) <= 4294967295;
-        },
-        canSubmitSentryResult() {
-            return this.connected && this.sentryCtrlReady && !this.sentryCtrlWait && !this.sentryCtrlBusy &&
-                this.statusRobotId === this.currentRobotId && this.sentryCtrlGeneration != null &&
-                Number.isInteger(this.sentryCtrlMqttGeneration) && this.sentryCtrlCodeValid &&
-                this.sentryCommandOptions.some(option => option.value === this.sentryCtrlCommand);
-        },
-        sentryCtrlHint() {
-            if (!this.connected || !this.sentryCtrlReady) return '未连接到控制台或 MQTT，不能提交演示结果。';
-            if (this.sentryCtrlBusy) return '正在提交演示结果…';
-            if (this.sentryCtrlWait) return this.sentryCtrlWait;
-            if (this.sentryCtrlCode && !this.sentryCtrlCodeValid) return '请输入 0 到 4294967295 的十进制整数。';
-            return this.sentryCtrlFeedback || '0 表示成功，其他值表示失败。仅供本地演示。';
         },
         filteredLogs() {
             return this.logs.filter(log => {

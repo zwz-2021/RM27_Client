@@ -144,29 +144,6 @@ window.consoleSnapshot = function () {
         }
     }
 
-    function syncSentry(vm, data) {
-        vm.sentryStatusSync = data.sentryStatusSync || vm.sentryStatusSync;
-        if (!vm.sentryStatusDirty || vm.sentryCtrlGeneration !== data.sentryCtrlGeneration) {
-            vm.sentryStatusDirty = false;
-            vm.sentryStatusForm.posture_id = Number(vm.sentryStatusSync.posture_id ?? vm.sentryStatusForm.posture_id);
-            const sentryMode = vm.sentryStatusSync.is_powered ? 2 : (vm.sentryStatusSync.is_weakened ? 1 : 0);
-            vm.sentryStatusForm.is_weakened = Number(sentryMode);
-            vm.sentryStatusForm.is_powered = sentryMode === 2 ? 1 : 0;
-        }
-        // 请求只能等待同席位、同连接的结果，过期版本不沿用。
-        if (vm.sentryCtrlGeneration !== data.sentryCtrlGeneration ||
-                vm.sentryCtrlMqttGeneration !== data.mqttGeneration ||
-                vm.sentryCtrlReady !== data.mqttConnected) {
-            vm.resetSentryResult();
-            vm.sentryCtrlGeneration = data.sentryCtrlGeneration;
-            vm.sentryCtrlMqttGeneration = data.mqttGeneration;
-            vm.sentryCtrlReady = data.mqttConnected === true;
-        }
-        vm.sentryCtrlWait = typeof data.sentryCtrlWait === 'string'
-            ? data.sentryCtrlWait : '等待局次和身份确认。';
-        vm.lastSentryCtrlResult = data.lastSentryCtrlResult || {};
-    }
-
     function syncPath(vm, data) {
         vm.robotPathPlanInfo = data.robotPathPlanInfo || vm.robotPathPlanInfo;
         if (vm.robotPathPlanDirty && vm.isRobotPathPlanStateEqual(vm.robotPathPlanInfo)) {
@@ -235,7 +212,7 @@ window.consoleSnapshot = function () {
                 syncMechanism(this, data);
                 syncInjuryAndRespawn(this, data);
                 syncRobot(this, data);
-                syncSentry(this, data);
+                this.syncSentryPanel(data);
                 syncPath(this, data);
                 syncEvents(this, data);
                 syncChannels(this, data);
