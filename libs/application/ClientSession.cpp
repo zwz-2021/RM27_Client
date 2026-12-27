@@ -238,6 +238,15 @@ std::optional<unsigned> ClientSession::assemblyDifficultyTimeLimit() const
     return domain::assemblyDifficultyTimeLimit(freshGameForIdentity());
 }
 
+std::optional<domain::BaseLogistics> ClientSession::baseLogistics() const
+{
+    if (!active_ || connectionState_ != domain::ConnectionState::Connected) return std::nullopt;
+    const auto now = receiveClock_.elapsed();
+    if (!freshIdentity(basicState_.robotStatic, robotId_, now)) return std::nullopt;
+    const auto *units = freshSample(basicState_.units, now, slowSampleMs);
+    return units ? domain::BaseLogistics::fromHealth(units->base_health) : std::nullopt;
+}
+
 std::optional<domain::ShotHeat> ClientSession::groundHeat() const
 {
     if (!active_ || connectionState_ != domain::ConnectionState::Connected
@@ -533,8 +542,8 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
                                          : basicState_.clearSeatReadings();
     if (!identityReady && domain::isHeavySeat(seat_, robotId_))
         readingsChanged |= basicState_.robotModule.clear();
-    if (!identityReady && domain::isCommanderSeat(seat_, robotId_))
-        readingsChanged |= basicState_.units.clear();
+    // The allied base is receiver-relative for all seats.
+    if (!identityReady) readingsChanged |= basicState_.units.clear();
     // A queued message can detect the expired identity before the timer.
     // Report that reason in the same update that drops the readings.
     if (!identityReady && (domain::isCommanderSeat(seat_, robotId_) || domain::isHeavySeat(seat_, robotId_)))
@@ -808,7 +817,7 @@ void ClientSession::refreshFreshness()
     refresh(basicState_.robotRespawn, slowSampleMs);
     if (basicState_.robotStatic.stale) {
         changed |= basicState_.clearSeatReadings();
-        if (domain::isCommanderSeat(seat_, robotId_)) changed |= basicState_.units.clear();
+        changed |= basicState_.units.clear();
     } else {
         changed |= refreshSeatReadings(basicState_, now);
     }

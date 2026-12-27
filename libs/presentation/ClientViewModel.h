@@ -35,6 +35,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString seatText READ seatText NOTIFY identityChanged)
     Q_PROPERTY(bool infantrySeat READ infantrySeat NOTIFY identityChanged)
     Q_PROPERTY(bool videoReception READ videoReception NOTIFY identityChanged)
+    Q_PROPERTY(QString videoLogisticsText READ videoLogisticsText NOTIFY videoLogisticsChanged)
     Q_PROPERTY(bool heavySeat READ heavySeat NOTIFY identityChanged)
     Q_PROPERTY(bool commanderSeat READ commanderSeat NOTIFY identityChanged)
     Q_PROPERTY(QString draftContext READ draftContext NOTIFY draftContextChanged)
@@ -160,6 +161,7 @@ public:
     QString seatText() const;
     bool infantrySeat() const;
     bool videoReception() const;
+    QString videoLogisticsText() const { return videoLogisticsText_; }
     bool heavySeat() const;
     bool commanderSeat() const;
     QString draftContext() const { return draftContext_; }
@@ -316,6 +318,7 @@ signals:
     void configFeedbackChanged();
     void snapshotSaveChanged();
     void selfCheckChanged();
+    void videoLogisticsChanged();
 
 private:
     void refreshDraftContext();
@@ -365,6 +368,7 @@ private:
     video::VideoReceiveHealth videoReceiveHealth_;
     QVariantList moduleRows_;
     QVariantList visibleTopicRows_;
+    QString videoLogisticsText_;
     QVariantList selfCheckRows_;
     QTimer udpPacketAgeRefresh_;
     QString videoDecodeText_;

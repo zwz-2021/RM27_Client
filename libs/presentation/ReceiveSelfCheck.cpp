@@ -34,8 +34,34 @@ void ClientViewModel::setVideoReceiveHealth(const video::VideoReceiveHealth &hea
     refreshSelfCheck();
 }
 
+static QString videoLogistics(const std::optional<domain::BaseLogistics> &base,
+                              video::VideoDeliveryState delivery)
+{
+    QString report;
+    if (base) {
+        report = QStringLiteral("己方基地 %1 · 后勤系数 %2 · 规则降采样面积为原图 %3%（非实测画质）")
+            .arg(base->health).arg(QString::number(base->coefficient(), 'g', 6))
+            .arg(QString::number(base->pictureAreaPercent(), 'g', 9));
+    } else {
+        report = QStringLiteral("后勤系数未知，等待有效的己方基地血量");
+    }
+    switch (delivery) {
+    case video::VideoDeliveryState::Fresh: return report + QStringLiteral(" · 视频控件最近 1 秒收到新帧");
+    case video::VideoDeliveryState::Stale: return report + QStringLiteral(" · 视频控件末帧已过期");
+    case video::VideoDeliveryState::Waiting: return report + QStringLiteral(" · 视频控件等待新帧");
+    case video::VideoDeliveryState::Detached: return report + QStringLiteral(" · 视频控件未接入");
+    }
+    return report;
+}
+
 void ClientViewModel::refreshSelfCheck()
 {
+    const auto text = videoReception()
+        ? videoLogistics(session_.baseLogistics(), videoReceiveHealth_.delivery) : QString{};
+    if (text != videoLogisticsText_) {
+        videoLogisticsText_ = text;
+        emit videoLogisticsChanged();
+    }
     auto rows = buildSelfCheckRows();
     // Network/decoder clocks tick continuously. Rebuild QML rows only when the
     // observable result changes, so a running stream does not churn the layout.

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "BaseLogistics.h"
 #include <cstdint>
 #include <optional>
 
@@ -19,11 +20,12 @@ struct RemoteHeal {
     }
 
     // §5.3.1 and table 5-19. Keep the coefficient exact until settlement.
-    static constexpr std::uint32_t logisticsScale = 20000;
+    static constexpr std::uint32_t logisticsScale = BaseLogistics::scale;
     std::optional<std::uint32_t> scaledPercent() const
     {
-        if (!baseHealth || *baseHealth > 10000) return std::nullopt;
-        return nominalPercent * (logisticsScale - (10000u - *baseHealth));
+        const auto logistics = BaseLogistics::fromHealth(baseHealth);
+        if (!logistics) return std::nullopt;
+        return nominalPercent * logistics->weight();
     }
 
     std::optional<double> percent() const

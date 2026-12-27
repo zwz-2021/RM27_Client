@@ -6,6 +6,7 @@
 #include "domain/DartConditions.h"
 #include "domain/HeavyResources.h"
 #include "domain/ShotHeat.h"
+#include "domain/BaseLogistics.h"
 #include "domain/SentryIntervention.h"
 #include "domain/MapClickCmd.h"
 #include "domain/MatchClock.h"
@@ -59,6 +60,7 @@ public:
     std::optional<AssemblyProgress> assemblyProgress() const;
     std::optional<domain::HeavyResources> heavyResources() const;
     std::optional<domain::ShotHeat> groundHeat() const;
+    std::optional<domain::BaseLogistics> baseLogistics() const;
     std::optional<AssemblyPrerequisites> assemblyPrerequisites() const;
     std::optional<domain::AssemblyPrerequisite> assemblyPrerequisite(std::uint32_t targetDifficulty) const;
     domain::SentrySelectionWindow sentrySelectionWindow() const;

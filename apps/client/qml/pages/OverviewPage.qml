@@ -129,6 +129,18 @@ ScrollView {
       }
     }
 
+    Label {
+      objectName: "videoLogistics"
+      Accessible.id: objectName
+      Accessible.name: text
+      text: root.viewModel.videoLogisticsText
+      visible: root.simulationVideo !== null && text.length > 0
+      Layout.fillWidth: true
+      Layout.minimumWidth: 0
+      color: "#526078"
+      wrapMode: Text.Wrap
+    }
+
     Loader {
       Layout.fillWidth: true
       Layout.minimumWidth: 0
