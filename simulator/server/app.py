@@ -25,6 +25,7 @@ from .match_simulation_engine import MatchSimulationEngine
 from .referee_commands import register_referee_commands
 from .robot_commands import apply_robot_command
 from .roster import team_for_robot
+from .rune_commands import apply_rune_command
 from .seat_commands import apply_seat_command
 from .simulation_control import SimulationControl
 from .simulator_services import SimulatorServices
@@ -81,23 +82,6 @@ def create_app(args):
         current_robot_id = getattr(state_manager, "current_robot_id", args.current_robot_id)
         return team_for_robot(int(current_robot_id or 1))
 
-    def _apply_rune_scenario(data):
-        action = data.get("action")
-        if action not in ("begin", "start", "end"):
-            raise ValueError("请指定开启场景、开始激活或退出场景")
-        fields = {"command", "action", "expected_round", "expected_generation"}
-        if action == "start":
-            fields.update(("team", "rune_type"))
-        if data.keys() != fields:
-            raise ValueError("机关场景请求字段不完整或含多余字段，请刷新后重试")
-        context = dict(expected_round=data["expected_round"], expected_generation=data["expected_generation"])
-        if action == "begin":
-            state_manager.begin_rune_scenario(**context)
-        elif action == "start":
-            state_manager.start_scenario_rune(data["rune_type"], data["team"], **context)
-        else:
-            state_manager.end_rune_scenario(**context)
-
     sio = socketio.AsyncServer(async_mode="asgi", cors_allowed_origins="*")
     app = FastAPI(title="RM27 basic data simulator (legacy tools retained)", lifespan=lifespan)
     app.state.simulator = resources
@@ -122,7 +106,10 @@ def create_app(args):
     async def _apply_referee_command(sid, cmd, data) -> dict:
         if apply_match_command(state_manager, cmd, data):
             return {}
-        for handler in (apply_structure_command, apply_robot_command, apply_seat_command, apply_video_command):
+        for handler in (
+            apply_structure_command, apply_robot_command, apply_seat_command,
+            apply_video_command, apply_rune_command,
+        ):
             result = handler(resources, cmd, data)
             if result is not None:
                 return result
@@ -156,35 +143,6 @@ def create_app(args):
             state_manager.kick_all()
         elif cmd == "reset_all":
             state_manager.reset_all()
-        elif cmd == "rune_scenario":
-            _apply_rune_scenario(data)
-        elif cmd in ("activate_rune", "reset_activate_rune", "set_rune_metrics", "finish_activate_rune"):
-            team = data.get("team")
-            if team not in ("red", "blue"):
-                raise ValueError("请明确选择红方或蓝方能量机关")
-            expected_round = data.get("expected_round")
-            if "expected_round" in data and type(expected_round) is not int:
-                raise ValueError("请核对当前局次后重新操作能量机关")
-            generation = data.get("expected_generation")
-            if "expected_generation" in data and (not isinstance(generation, str) or not generation):
-                raise ValueError("请核对当前机关场景后重新操作")
-            if cmd == "set_rune_metrics":
-                state_manager.set_rune_metrics(
-                    data.get("activated_arms"), data.get("average_rings"),
-                    team, expected_round=expected_round, expected_generation=generation,
-                )
-            elif cmd == "finish_activate_rune":
-                if resources.mqtt_publisher is None:
-                    raise ValueError("MQTT 未启动，无法发送事件")
-                details["submitted_events"] = resources.mqtt_publisher.finish_rune_activation(
-                    data.get("rune_type"), team, expected_round,
-                    data.get("activated_arms"), data.get("average_rings"), expected_generation=generation)
-            else:
-                rune_type = data.get("rune_type")
-                if type(rune_type) is not int or rune_type not in (1, 2):
-                    raise ValueError("请指定小能量机关或大能量机关")
-                apply = state_manager.activate_rune if cmd == "activate_rune" else state_manager.reset_activate_rune
-                apply(rune_type, team, expected_round=expected_round, expected_generation=generation)
         elif cmd == "set_dart_target":
             target_id = int(data.get("target_id", 2))
             team_name = _normalize_team_name(data.get("team", "red"))
