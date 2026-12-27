@@ -327,6 +327,8 @@ std::optional<domain::SentryIntervention> ClientSession::sentryIntervention() co
     const auto now = receiveClock_.elapsed();
     if (!freshIdentity(basicState_.robotStatic, robotId_, now)) return std::nullopt;
     domain::SentryIntervention intervention;
+    if (const auto *posture = freshSample(basicState_.sentryStatus, now, slowSampleMs))
+        intervention.postureReport = *posture;
     const auto &units = basicState_.units;
     if (const auto *report = freshSample(units, now, slowSampleMs))
         intervention.stock = domain::SentryIntervention::Stock::fromReport(*report);

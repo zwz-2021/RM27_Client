@@ -104,6 +104,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString operatorPenaltyNotice READ operatorPenaltyNotice NOTIFY basicStateChanged)
     Q_PROPERTY(QString heavyPositionText READ heavyPositionText NOTIFY basicStateChanged)
     Q_PROPERTY(QString sentryEffectText READ sentryEffectText NOTIFY sentryReadingChanged)
+    Q_PROPERTY(QVariantMap sentryPostureChecks READ sentryPostureChecks NOTIFY sentryReadingChanged)
     Q_PROPERTY(QVariantMap sentryReading READ sentryReading NOTIFY sentryReadingChanged)
     Q_PROPERTY(QVariantList sentryCommands READ sentryCommands CONSTANT)
     Q_PROPERTY(QString sentryStockText READ sentryStockText NOTIFY basicStateChanged)
@@ -239,6 +240,7 @@ public:
     QString operatorPenaltyNotice() const;
     QString heavyPositionText() const;
     QString sentryEffectText() const;
+    QVariantMap sentryPostureChecks() const;
     QVariantMap sentryReading() const { return sentryReading_; }
     QVariantList sentryCommands() const;
     QString sentryStockText() const;

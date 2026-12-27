@@ -94,6 +94,24 @@ struct SentryIntervention {
     }
 
     static constexpr bool switchesPosture(std::uint32_t id) { return id >= 7 && id <= 12; }
+
+    enum class Comparison { Unknown, DifferentPosture, DifferentPower, Matches };
+    std::optional<SentryStatusSync> postureReport;
+
+    // §2.2.28 and §2.2.31. This compares a proposed target with a reading.
+    // Neither a match nor a change establishes a command result or cooldown.
+    Comparison comparePosture(std::uint32_t id) const
+    {
+        if (!switchesPosture(id) || !postureReport) return Comparison::Unknown;
+        const auto &report = *postureReport;
+        if (!report.posture()) return Comparison::Unknown;
+        const bool powered = id >= 10;
+        const auto target = powered ? id - 9 : id - 6;
+        if (report.posture_id != target) return Comparison::DifferentPosture;
+        if (!report.is_powered || !report.is_weakened || (*report.is_powered && *report.is_weakened))
+            return Comparison::Unknown;
+        return *report.is_powered == powered ? Comparison::Matches : Comparison::DifferentPower;
+    }
 };
 
 } // namespace rm27::domain

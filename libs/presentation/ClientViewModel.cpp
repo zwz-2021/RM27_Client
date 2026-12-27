@@ -1211,6 +1211,34 @@ QString ClientViewModel::sentryStockText() const
         .arg(number(policy->stock->health), number(policy->stock->cumulativeAmmo));
 }
 
+QVariantMap ClientViewModel::sentryPostureChecks() const
+{
+    using Comparison = domain::SentryIntervention::Comparison;
+    const auto policy = session_.sentryIntervention();
+    if (!policy) return {};
+    QVariantMap result;
+    for (const auto id : domain::sentryCommands) {
+        if (!domain::SentryIntervention::switchesPosture(id)) continue;
+        QString detail;
+        switch (policy->comparePosture(id)) {
+        case Comparison::Matches:
+            detail = QStringLiteral("当前姿态和强化标记已相符，不代表指令已执行。");
+            break;
+        case Comparison::DifferentPosture:
+            detail = QStringLiteral("与当前姿态不同。");
+            break;
+        case Comparison::DifferentPower:
+            detail = QStringLiteral("姿态相同，强化标记不同。");
+            break;
+        case Comparison::Unknown:
+            detail = QStringLiteral("缺少可判读的最新姿态或强化信息。");
+            break;
+        }
+        result.insert(QString::number(id), sentryCommandLabel(id) + QStringLiteral(" · ") + detail);
+    }
+    return result;
+}
+
 QVariantList ClientViewModel::sentryCommands() const
 {
     using Policy = domain::SentryIntervention;

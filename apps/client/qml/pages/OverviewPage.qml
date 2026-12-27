@@ -196,7 +196,8 @@ ScrollView {
                 ? (root.viewModel.sentryAmmoTotals[command.currentValue] ?? "")
                 : command.currentValue === 4
                 ? root.viewModel.sentryHealTotal + " 实际方式和哨兵许可未知，不发送指令。"
-                : command.model[command.currentIndex].detail
+                : (root.viewModel.sentryPostureChecks[command.currentValue] ?? "")
+                + command.model[command.currentIndex].detail
                 + " 实际方式未知，仅比较附加费，不发送指令。"
         }
         Connections {
