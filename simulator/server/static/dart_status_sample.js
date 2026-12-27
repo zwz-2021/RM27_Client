@@ -1,7 +1,7 @@
 window.dartStatusSampleEditor = function (socket) {
     'use strict';
 
-    // §§2.2.29–30. Only the labels are shared with the manual demo.
+    // 通信 §2.2.29–30。与快捷演示共用名称，样本字段独立保存。
     const targets = Object.freeze({
         1: '前哨站', 2: '基地固定目标', 3: '基地随机固定目标',
         4: '基地随机移动目标', 5: '基地末端移动目标'

@@ -42,7 +42,8 @@ const consoleEditors = [
     ['/console_buff.js', window.consoleBuff],
     ['/console_bytes.js', window.consoleBytes],
     ['/console_rune.js', window.consoleRune],
-    ['/console_sentry.js', window.consoleSentry]
+    ['/console_sentry.js', window.consoleSentry],
+    ['/console_dart.js', window.consoleDart]
 ];
 
 function reportMissingScripts(paths) {
@@ -88,7 +89,6 @@ const consoleOptions = socket && {
         baseInputError: '',
         currentRobotId: 1, // 当前登录机器人 ID
         statusRobotId: 1,
-        dartGateTeam: 'red',
         airSupport: {
             red_status: 0,
             blue_status: 0,
@@ -154,20 +154,6 @@ const consoleOptions = socket && {
         // 每队的英雄部署状态（0 未部署 / 1 已部署）
         deployStatusByTeam: { red: 0, blue: 0 },
         teamFireRateEdits: {},
-        dartStatus: {
-            target_id: 2,
-            open: 0
-        },
-        dartStatusByTeam: {
-            red: {
-                target_id: 2,
-                open: 0
-            },
-            blue: {
-                target_id: 2,
-                open: 0
-            }
-        },
         logs: [],
         videos: [],
         selectedVideo: '',
@@ -297,13 +283,6 @@ const consoleOptions = socket && {
             if (!input.value || !input.reportValidity()) return;
             this.sendCommand('set_basic_robot_values', { robot_index: index, [key]: input.valueAsNumber });
         },
-        getDartStatus(team) {
-            const teamName = team === 'blue' ? 'blue' : 'red';
-            return this.dartStatusByTeam[teamName] || this.dartStatus;
-        },
-        getDartTargetName(targetId) {
-            return this.dartTargets[Number(targetId)] || `目标 ${Number(targetId) || 0}`;
-        },
         startAirSupport(team, mode = 'free') {
             const teamName = team === 'blue' ? 'blue' : 'red';
             this.sendCommand('start_air_support', {
@@ -344,32 +323,6 @@ const consoleOptions = socket && {
             this.sendCommand('trigger_air_support_countered', { team });
             this.airSupport[`${teamName}_shooter_status`] = isCountered ? 1 : 2;
             this.airSupport[`${teamName}_is_being_targeted`] = isCountered ? 0 : 1;
-        },
-        setDartGateStatus(openState = 2, targetId = 2) {
-            // 先在本地保存对应队伍的状态，避免 UI 与 state 不一致
-            const teamName = this.dartGateTeam === 'blue' ? 'blue' : 'red';
-            const next = Object.assign({}, this.dartStatusByTeam[teamName] || this.dartStatus);
-            next.target_id = Number(targetId);
-            next.open = Number(openState);
-            this.dartStatusByTeam = Object.assign({}, this.dartStatusByTeam, { [teamName]: next });
-            // 始终发送到后端以保证 state_manager 能接收到并更新状态
-            this.sendCommand('set_dart_gate_status', {
-                team: teamName,
-                target_id: targetId,
-                open_state: openState
-            });
-        },
-        setDartTarget(targetId) {
-            // 先在本地保存对应队伍的目标选择
-            const teamName = this.dartGateTeam === 'blue' ? 'blue' : 'red';
-            const next = Object.assign({}, this.dartStatusByTeam[teamName] || this.dartStatus);
-            next.target_id = Number(targetId);
-            this.dartStatusByTeam = Object.assign({}, this.dartStatusByTeam, { [teamName]: next });
-            // 始终向后端发送选择的目标以保持 state 的单一来源
-            this.sendCommand('set_dart_target', {
-                team: teamName,
-                target_id: Number(targetId)
-            });
         },
         getAirSupportStatusName(status) {
             const statusMap = {
