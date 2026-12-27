@@ -6,6 +6,9 @@ add_library(rm27_application STATIC
     HeavyControlInput.h
     HeavyControlScheduler.cpp
     HeavyControlScheduler.h
+    HeavyControlWake.cpp
+    HeavyControlWake.h
+    HeavyControlWriteClock.h
     MapClickInterval.h
     MapClickValidation.cpp
 )
