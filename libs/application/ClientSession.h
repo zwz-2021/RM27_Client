@@ -199,6 +199,9 @@ private:
     void acceptEvent(const domain::EventData &event, qint64 receivedAtMs);
     void clearEventDiagnostic();
     void acceptBasicMessage(const domain::BasicMessage &message, qint64 ageMs);
+    void acceptGame(const domain::GameData &game, qint64 receivedAtMs, qint64 nowMs);
+    void updateControlCountdown(const domain::GameData &game, bool roundChanged);
+    void clearPreviousRound();
     const domain::GameData *freshGameForIdentity() const;
     void refreshFreshness();
     void setDiagnostic(const QString &detail);

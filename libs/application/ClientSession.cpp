@@ -588,8 +588,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
     }
     std::visit([&](const auto &data) {
         using T = std::decay_t<decltype(data)>;
-        const qint64 threshold = std::is_same_v<T, domain::GameData>
-            || std::is_same_v<T, domain::RobotDynamicData> ? fastSampleMs : slowSampleMs;
+        const qint64 threshold = std::is_same_v<T, domain::RobotDynamicData> ? fastSampleMs : slowSampleMs;
         const auto save = [&](auto &sample) { sample = {data, ageMs >= threshold, now}; };
         // A replacement must not bridge a stale gap while the refresh timer
         // is delayed. Check the old samples before overwriting either one.
@@ -600,45 +599,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
             if (generation != dataGeneration_) return;
         }
         if constexpr (std::is_same_v<T, domain::GameData>) {
-            bool roundChanged = false;
-            // The round number starts at one. A missing field in a partial
-            // sample carries no evidence that the previous round has ended.
-            if (data.current_round && *data.current_round > 0) {
-                if (lastKnownRound_ && lastKnownRound_ != data.current_round) {
-                    roundChanged = true;
-                    // The previous ID can still match, but its level belongs to the old round.
-                    staticFromCurrentRound_ = false;
-                    // §2.2.12 has no round number. Wait for a new installation permission.
-                    if (domain::isHeavySeat(seat_, robotId_)) basicState_.robotModule.clear();
-                    ++draftGeneration_;
-                    ++lifeGeneration_;
-                    heavyControlInput_.clear();
-                    basicState_.clearSeatReadings();
-                    // Logistics carries no round number. A previous success must not carry over.
-                    basicState_.units.clear();
-                    basicState_.logistics.clear();
-                    basicState_.globalSpecialMechanism = {};
-                    basicState_.clearEvents();
-                    basicState_.robotInjury = {};
-                    basicState_.robotRespawn = {};
-                    observedDead_ = false;
-                }
-                lastKnownRound_ = data.current_round;
-            }
-            // Rule §6.5. Invalidate trial inputs on both edges of the control
-            // restriction. Neither a partial report nor an unknown stage ends it.
-            if (roundChanged) inControlCountdown_ = false;
-            if (data.current_stage && *data.current_stage <= 5) {
-                const bool countdown = *data.current_stage == 3;
-                if (!roundChanged && countdown != inControlCountdown_
-                    && domain::isOperatorSeat(seat_, robotId_)) ++draftGeneration_;
-                inControlCountdown_ = countdown;
-            }
-            save(basicState_.game);
-            heavyControlInput_.revalidate();
-            if (generation != dataGeneration_) return;
-            refreshRune(basicState_, elapsed);
-            if (roundChanged) clearEventDiagnostic();
+            acceptGame(data, now, elapsed);
         } else if constexpr (std::is_same_v<T, domain::RobotStaticData>) {
             // Dynamic/global messages have no robot ID. Bind them only after a
             // matching static identity in this session, never infer identity from HP.
