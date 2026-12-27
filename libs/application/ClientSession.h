@@ -74,15 +74,20 @@ public:
         return basicState_;
     }
 
+    const std::optional<domain::RobotStaticData> &rejectedRobotStatic() const
+    {
+        return rejectedRobotStatic_;
+    }
+
     // 拒绝原因可能是报文没有编号。仅在明确包含编号时报告错配。
     bool identityRejected() const
     {
-        return identityRejected_;
+        return rejectedRobotStatic_.has_value();
     }
 
     std::optional<std::uint32_t> rejectedRobotId() const
     {
-        return rejectedRobotId_;
+        return rejectedRobotStatic_ ? rejectedRobotStatic_->robot_id : std::nullopt;
     }
 
     int robotId() const
@@ -213,6 +218,8 @@ signals:
     void snapshotChanged();
     void basicStateChanged();
     void operatorDraftsDiscarded();
+    // 高频字节块单独通知，避免刷新整个工作台。
+    void customByteBlockChanged();
     void diagnosticChanged();
     void identityChanged();
     void actionFeedbackChanged();
@@ -222,6 +229,7 @@ private:
     void acceptSnapshot(const domain::ClientSnapshot &snapshot);
     bool hasCurrentLifeDynamic() const;
     quint64 clearSessionData();
+    void notifySampleChanges(quint64 generation, bool readingsChanged, bool blockUpdated = false);
     void acceptEvent(const domain::EventData &event, qint64 receivedAtMs);
     void clearEventDiagnostic();
     void acceptBasicMessage(const domain::BasicMessage &message, qint64 ageMs);
@@ -278,6 +286,7 @@ private:
     domain::ClientSnapshot snapshot_;
     bool hasSnapshot_ = false;
     bool active_ = false;
+    bool announcedByteBlock_ = false;
     quint64 dataGeneration_ = 0;
     quint64 draftGeneration_ = 0;
     // 窗口失焦只作废输入，不能重置热量或远程补给读数。
@@ -288,8 +297,7 @@ private:
     bool inControlCountdown_ = false;
     bool staticFromCurrentRound_ = false;
     bool observedDead_ = false;
-    bool identityRejected_ = false;
-    std::optional<std::uint32_t> rejectedRobotId_;
+    std::optional<domain::RobotStaticData> rejectedRobotStatic_;
     int robotId_ = 1;
     domain::OperatorSeat seat_ = domain::OperatorSeat::Unspecified;
     QString actionFeedback_;

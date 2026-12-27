@@ -1,5 +1,7 @@
 #include "ClientViewModel.h"
 
+#include "DisplayText.h"
+
 #include <utility>
 
 namespace rm27::presentation {
@@ -32,6 +34,21 @@ void ClientViewModel::bindSessionSignals()
     refreshOverviewRows();
     connect(this, &ClientViewModel::identityChanged, this, &ClientViewModel::topicStatesChanged);
     connect(this, &ClientViewModel::basicStateChanged, this, &ClientViewModel::topicStatesChanged);
+    // 等长报文仍替换会话原值。状态或摘要改变时才通知对应的 QML 绑定。
+    connect(&session_, &application::ClientSession::customByteBlockChanged, this,
+            [this, previous = status(session_.basicState().customByteBlock),
+             lastSummary = customByteSummary()]() mutable {
+        const auto current = status(session_.basicState().customByteBlock);
+        if (current != previous) {
+            previous = current;
+            emit topicStatesChanged();
+        }
+        const auto summary = customByteSummary();
+        if (summary != lastSummary) {
+            lastSummary = summary;
+            emit customByteSummaryChanged();
+        }
+    });
     connect(&session_, &application::ClientSession::diagnosticChanged,
             this, &ClientViewModel::diagnosticChanged);
     connect(&session_, &application::ClientSession::identityChanged,

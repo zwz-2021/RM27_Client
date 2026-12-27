@@ -22,6 +22,9 @@ void visitSessionTopics(const ClientSession &session, TopicScope scope, Visitor 
     visit(QStringLiteral("RobotModuleStatus"), state.robotModule);
     visit(QStringLiteral("RobotInjuryStat"), state.robotInjury);
     visit(QStringLiteral("RobotRespawnStatus"), state.robotRespawn);
+    visit(QStringLiteral("Buff"), state.buffs.latest());
+    visit(QStringLiteral("PenaltyInfo"), state.penaltyInfo);
+    visit(QStringLiteral("CustomByteBlock"), state.customByteBlock);
 
     if (scope == TopicScope::Common) {
         return;
@@ -44,15 +47,8 @@ void visitSessionTopics(const ClientSession &session, TopicScope scope, Visitor 
     if (session.receivesPerformanceSelection()) {
         visit(QStringLiteral("RobotPerformanceSelectionSync"), state.performanceSelection);
     }
-    if (domain::isHeavySeat(session.seat(), session.robotId())) {
-        visit(QStringLiteral("Buff"), state.lastBuff);
-    }
     if (session.receivesTechCoreMotionState()) {
         visit(QStringLiteral("TechCoreMotionStateSync"), state.techCoreMotionState);
-    }
-    if (domain::isOperatorSeat(session.seat(), session.robotId())) {
-        visit(QStringLiteral("PenaltyInfo"), state.penaltyInfo);
-        visit(QStringLiteral("CustomByteBlock"), state.customByteBlock);
     }
     if (session.receivesSentryPosition()) {
         visit(QStringLiteral("RobotPosition"), state.sentryPosition.sample);

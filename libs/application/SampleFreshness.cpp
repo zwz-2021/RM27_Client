@@ -21,10 +21,13 @@ bool refreshRune(domain::BasicState &state, qint64 nowMs)
 bool refreshBuff(domain::BuffReading &reading, qint64 nowMs)
 {
     auto &sample = reading.sample;
+    if (!sample.value) {
+        return false;
+    }
     const bool changed = refreshAge(sample, nowMs, slowSampleMs);
     std::optional<std::uint32_t> remainingSeconds;
     const auto &report = sample.value;
-    if (report && report->buff_left_time.value_or(0) > 0) {
+    if (report->buff_left_time.value_or(0) > 0) {
         // 先比较截止时间再算整秒，避免极老的排队样本在做减法时溢出。
         constexpr qint64 msPerSecond = 1000;
         const auto durationSeconds = *report->buff_left_time;
@@ -46,13 +49,6 @@ bool refreshSeatReadings(domain::BasicState &state, qint64 nowMs)
     bool changed = refreshRune(state, nowMs);
     changed |= refreshAge(state.techCoreMotionState, nowMs, slowSampleMs);
     changed |= refreshAge(state.performanceSelection, nowMs, slowSampleMs);
-    changed |= refreshAge(state.lastBuff, nowMs, slowSampleMs);
-    for (auto &reading : state.buffs.byType) {
-        changed |= refreshBuff(reading, nowMs);
-    }
-    changed |= refreshBuff(state.buffs.other, nowMs);
-    changed |= refreshAge(state.robotPosition.sample, nowMs, slowSampleMs);
-    changed |= refreshAge(state.customByteBlock, nowMs, fastSampleMs);
     changed |= refreshAge(state.sentryPosition.sample, nowMs, slowSampleMs);
     changed |= refreshAge(state.sentryStatus, nowMs, slowSampleMs);
     changed |= refreshAge(state.dartStatus, nowMs, slowSampleMs);
@@ -91,10 +87,18 @@ void ClientSession::refreshFreshness()
         changed |= state.units.clear();
     } else {
         changed |= refreshSeatReadings(state, nowMs);
+        changed |= refreshAge(state.robotPosition.sample, nowMs, slowSampleMs);
+        for (auto &reading : state.buffs.byType) {
+            changed |= refreshBuff(reading, nowMs);
+        }
+        changed |= refreshBuff(state.buffs.other, nowMs);
     }
-    if (changed) {
-        emit basicStateChanged();
+    auto &block = state.customByteBlock;
+    bool blockChanged = false;
+    if (block.value && !block.stale) {
+        blockChanged = refreshAge(block, nowMs, fastSampleMs);
     }
+    notifySampleChanges(generation, changed, blockChanged);
 }
 
 } // namespace rm27::application

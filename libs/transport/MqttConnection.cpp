@@ -232,7 +232,7 @@ struct MqttConnection::Context {
             return true;
         case Storage::RecentBlocks:
             queue.erase(queue.begin());
-            diagnostic = QStringLiteral("自定义下行积压，已丢弃最早的待处理样本。");
+            diagnostic = QStringLiteral("CustomByteBlock 接收积压，已丢弃最早的待处理样本。");
             return true;
         case Storage::Ordered:
         case Storage::OrderedValid:

@@ -25,21 +25,19 @@ struct BasicState {
 
     BasicSample<TechCoreMotionStateSync> techCoreMotionState;
     BasicSample<RobotPerformanceSelectionSync> performanceSelection;
-    BasicSample<Buff> lastBuff;
-    BuffReadings buffs;
-
-    BasicSample<PathReading> robotPath;
-    BasicSample<MapClickReading> mapClick;
-    BasicSample<RadarReading> radar;
-    PositionReading robotPosition;
     PositionReading sentryPosition;
     BasicSample<SentryStatusSync> sentryStatus;
     SentryResultReadings sentryResults;
     BasicSample<DartSelectTargetStatusSync> dartStatus;
     BasicSample<RuneReading> rune;
+    BasicSample<PathReading> robotPath;
+    BasicSample<MapClickReading> mapClick;
+    BasicSample<RadarReading> radar;
+    PositionReading robotPosition;
+    BuffReadings buffs;
+    BasicSample<CustomByteBlock> customByteBlock;
     BasicSample<EventData> event;
     BasicSample<PenaltyInfo> penaltyInfo;
-    BasicSample<CustomByteBlock> customByteBlock;
 
     // 每类最近一次的解释结果独立保存，不因退出五条历史而丢失。
     std::optional<Elimination> lastElimination;
@@ -69,15 +67,15 @@ struct BasicState {
         bool changed = techCoreMotionState.clear();
         changed |= performanceSelection.clear();
         changed |= rune.clear();
-        changed |= lastBuff.clear();
-        buffs = {};
-        changed |= robotPosition.clear();
-        changed |= clearTriggeredFieldReports();
         changed |= sentryPosition.clear();
         changed |= sentryStatus.clear();
         changed |= sentryResults.clear();
         changed |= dartStatus.clear();
-        changed |= customByteBlock.clear();
+        changed |= buffs.clear();
+        changed |= robotPosition.clear();
+        changed |= clearTriggeredFieldReports();
+        // 字节块用独立信号报告清空，不触发整页更新。
+        customByteBlock.clear();
         return changed;
     }
 
@@ -98,8 +96,7 @@ struct BasicState {
         return changed;
     }
 
-
-    // 清除当前局次的事件与判罚，保留独立更新的周期报文。
+    // 换局或身份明确错配时清除事件与判罚，保留独立更新的周期报文。
     void clearEvents()
     {
         event = {};

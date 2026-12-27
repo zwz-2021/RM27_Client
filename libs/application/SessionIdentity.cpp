@@ -13,8 +13,7 @@ void ClientSession::acceptIdentity(const domain::RobotStaticData &robot, bool pr
         return;
     }
 
-    identityRejected_ = false;
-    rejectedRobotId_.reset();
+    rejectedRobotStatic_.reset();
     observeLife(robot);
     if (!previousReady) {
         // 同号身份也可能隔了一个过期窗口。旧草稿和动态数据不能跨过这段空白。
@@ -57,8 +56,7 @@ void ClientSession::observeLife(const domain::RobotStaticData &robot)
 void ClientSession::rejectIdentity(const domain::RobotStaticData &robot)
 {
     clearAttributedReadings();
-    identityRejected_ = true;
-    rejectedRobotId_ = robot.robot_id;
+    rejectedRobotStatic_ = robot;
     basicState_.robotDynamic = {};
     basicState_.robotModule = {};
     basicState_.robotStatic = {};

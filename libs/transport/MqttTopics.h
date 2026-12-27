@@ -44,13 +44,13 @@ inline constexpr std::array<ReceiveTopic, 23> topics{{
     {"RadarInfoToClient", Storage::OrderedValid, 32, "雷达", domain::receivesRadar},
     {"RuneStatusSync", Storage::OrderedValid, 8, "能量机关", domain::receivesRuneStatus},
     {"RobotPerformanceSelectionSync", Storage::OrderedValid, 8, "性能选择", domain::receivesPerformanceSelection},
-    {"Buff", Storage::OrderedValid, 32, "增益", domain::isHeavySeat},
-    {"PenaltyInfo", Storage::OrderedValid, 32, "判罚", domain::isOperatorSeat},
-    {"CustomByteBlock", Storage::RecentBlocks, 16, "自定义下行", domain::isOperatorSeat},
     {"TechCoreMotionStateSync", Storage::OrderedValid, 8, "科技核心运动状态", domain::receivesTechCoreMotionState},
     {"SentryStatusSync", Storage::OrderedValid, 8, "哨兵姿态", domain::receivesSentryStatus},
     {"SentryCtrlResult", Storage::OrderedValid, 32, "哨兵干预结果", domain::receivesSentryCtrlResult},
     {"DartSelectTargetStatusSync", Storage::OrderedValid, 8, "飞镖状态", domain::receivesDartStatus},
+    {"Buff", Storage::OrderedValid, 32, "增益"},
+    {"PenaltyInfo", Storage::OrderedValid, 32, "判罚"},
+    {"CustomByteBlock", Storage::RecentBlocks, 16, "自定义下行"},
 }};
 
 } // namespace rm27::transport::mqtt

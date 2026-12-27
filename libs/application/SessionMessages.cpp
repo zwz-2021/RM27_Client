@@ -31,9 +31,7 @@ ClientSession::Reception ClientSession::prepareReception(qint64 ageMs)
 
 void ClientSession::finishReading(const Reception &reception, bool changed)
 {
-    if ((changed || reception.readingsChanged) && reception.generation == dataGeneration_) {
-        emit basicStateChanged();
-    }
+    notifySampleChanges(reception.generation, changed || reception.readingsChanged);
 }
 
 void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint64 ageMs)
@@ -96,9 +94,7 @@ bool ClientSession::updateBasicReading(const domain::BasicMessage &message, cons
     if (const auto *event = std::get_if<domain::EventData>(&message)) {
         acceptEvent(*event, reception.receivedAtMs);
     } else if (const auto *penalty = std::get_if<domain::PenaltyInfo>(&message)) {
-        if (domain::isOperatorSeat(seat_, robotId_)) {
-            basicState_.penaltyInfo = {*penalty, false, reception.receivedAtMs};
-        }
+        basicState_.penaltyInfo = {*penalty, false, reception.receivedAtMs};
     } else {
         updatePeriodicReading(message, reception);
     }

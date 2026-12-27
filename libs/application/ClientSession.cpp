@@ -120,11 +120,11 @@ quint64 ClientSession::clearSessionData()
     staticFromCurrentRound_ = false;
     inControlCountdown_ = false;
     observedDead_ = false;
-    identityRejected_ = false;
-    rejectedRobotId_.reset();
+    rejectedRobotStatic_.reset();
     diagnostic_.clear();
     actionFeedback_.clear();
     emit basicStateChanged();
+    notifySampleChanges(generation, false);
     if (notifySnapshot) {
         emit snapshotChanged();
     }
@@ -135,6 +135,22 @@ quint64 ClientSession::clearSessionData()
         emit actionFeedbackChanged();
     }
     return generation;
+}
+
+void ClientSession::notifySampleChanges(quint64 generation, bool readingsChanged, bool blockUpdated)
+{
+    // 清除与通知之间可能发生重连。按上次已通知的值决定是否补一次字节块清空通知。
+    if (generation != dataGeneration_) {
+        return;
+    }
+    const bool hasBlock = basicState_.customByteBlock.value.has_value();
+    if (blockUpdated || hasBlock != announcedByteBlock_) {
+        announcedByteBlock_ = hasBlock;
+        emit customByteBlockChanged();
+    }
+    if (readingsChanged && generation == dataGeneration_) {
+        emit basicStateChanged();
+    }
 }
 
 void ClientSession::configureIdentity(int robotId, const QString &description, domain::OperatorSeat seat)

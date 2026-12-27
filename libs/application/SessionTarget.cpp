@@ -8,7 +8,8 @@ bool ClientSession::acceptPosition(const domain::RobotPosition &report, const Re
 {
     const bool sentry = receivesSentryPosition();
     if (!reception.identityReady || (!sentry && !receivesOwnPosition())) {
-        return false;
+        // 本机坐标沿用基础报文通知，哨兵坐标只在席位读数变化时通知。
+        return !sentry;
     }
 
     // §2.2.13 与 P-007。指挥席 6/106 接收己方 7/107 的位置，不能把连接身份当成坐标归属。
@@ -25,13 +26,12 @@ bool ClientSession::acceptPosition(const domain::RobotPosition &report, const Re
 bool ClientSession::acceptBuff(const domain::Buff &buff, const Reception &reception)
 {
     // §2.2.14 必须由报文明确给出目标，不用当前席位补齐缺失编号。
-    if (!reception.identityReady || !domain::isHeavySeat(seat_, robotId_)
+    if (!reception.identityReady || !buff.robot_id || !domain::identifyRobot(*buff.robot_id)
         || buff.robot_id != basicState_.robotStatic.value->robot_id) {
         return false;
     }
-    basicState_.lastBuff = {buff, reception.expired(slowSampleMs), reception.receivedAtMs};
-    auto &reading = basicState_.buffs.select(buff.buff_type.value_or(0));
-    reading.sample = basicState_.lastBuff;
+    auto &reading = basicState_.buffs.forType(buff.buff_type);
+    reading.sample = {buff, false, reception.receivedAtMs};
     refreshBuff(reading, reception.nowMs);
     return true;
 }

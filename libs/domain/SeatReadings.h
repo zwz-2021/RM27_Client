@@ -38,9 +38,11 @@ struct PositionReading {
 
     bool clear()
     {
-        const bool populated = sample.value || rejection != Rejection::None;
+        if (!sample.value && rejection == Rejection::None) {
+            return false;
+        }
         *this = {};
-        return populated;
+        return true;
     }
 };
 
@@ -63,9 +65,34 @@ struct BuffReadings {
     std::array<BuffReading, typeCount> byType{};
     BuffReading other;
 
-    BuffReading &select(std::uint32_t code)
+    BuffReading &forType(std::optional<std::uint32_t> type)
     {
-        return code >= 1 && code <= byType.size() ? byType[code - 1] : other;
+        if (type && *type >= 1 && *type <= byType.size()) {
+            return byType[*type - 1];
+        }
+        return other;
+    }
+
+    // 主题诊断取接收时间最新的一条，各类型仍独立过期。
+    const BasicSample<Buff> &latest() const
+    {
+        const auto *result = &other.sample;
+        for (const auto &reading : byType) {
+            const auto &sample = reading.sample;
+            if (sample.value && (!result->value || sample.receivedAtMs > result->receivedAtMs)) {
+                result = &sample;
+            }
+        }
+        return *result;
+    }
+
+    bool clear()
+    {
+        if (!latest().value) {
+            return false;
+        }
+        *this = {};
+        return true;
     }
 };
 

@@ -103,7 +103,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QVariantMap techCoreReading READ techCoreReading NOTIFY techCoreReadingChanged)
     Q_PROPERTY(QString sentryPositionText READ sentryPositionText NOTIFY basicStateChanged)
     Q_PROPERTY(QString groundHeatText READ groundHeatText NOTIFY basicStateChanged)
-    Q_PROPERTY(QString customByteSummary READ customByteSummary NOTIFY basicStateChanged)
+    Q_PROPERTY(QString customByteSummary READ customByteSummary NOTIFY customByteSummaryChanged)
     Q_PROPERTY(QString operatorPenaltyNotice READ operatorPenaltyNotice NOTIFY basicStateChanged)
     Q_PROPERTY(QString heavyPositionText READ heavyPositionText NOTIFY basicStateChanged)
     Q_PROPERTY(QString sentryEffectText READ sentryEffectText NOTIFY sentryReadingChanged)
@@ -474,6 +474,7 @@ signals:
     void visibleTopicRowsChanged();
     void moduleRowsChanged();
     void basicStateChanged();
+    void customByteSummaryChanged();
     void diagnosticChanged();
     void udpChanged();
     void udpPacketAgeChanged();
