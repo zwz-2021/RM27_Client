@@ -46,7 +46,7 @@ from ..protocol import robomaster_pb2 as pb
 from ..protocol import rm27_base_pb2 as base_pb
 from .common_command import decode_common_command
 from .respawn_tool import apply_respawn_tool
-from .custom_control import decode_custom_control
+from .request_routes import REQUEST_ROUTES, dispatch_request
 from .map_click_cmd import decode_map_click_cmd
 from .performance_sync import INFANTRY_IDS, encode_performance_sample
 from ..protocol.assembly_command import decode_assembly_command
@@ -232,20 +232,8 @@ class MQTTPublisher:
                 "MQTTPublisher: 已连接到 "
                 f"{self.broker_host}:{self.broker_port}, current_robot_id={self.current_robot_id}"
             )
-            # 每次连接都订阅 RM27 已接入的请求及尚未迁移的工具主题。
-            for topic in (
-                "KeyboardMouseControl",
-                "CustomControl",
-                "MapClickCmd",
-                "AssemblyCommand",
-                "RobotPerformanceSelectionCommand",
-                "CommonCommand",
-                "HeroDeployModeEventCommand",
-                "RuneActivateCommand",
-                "DartCommand",
-                "SentryCtrlCommand",
-                "AirSupportCommand",
-            ):
+            # 首连与重连均按同一份处理表订阅，沿用模拟器默认 QoS 0。
+            for topic in REQUEST_ROUTES:
                 client.subscribe(topic)
         else:
             print(f"MQTTPublisher: 连接失败, rc={rc}")
@@ -391,119 +379,8 @@ class MQTTPublisher:
         print(f"MQTTPublisher: MapClickCmd 格式通过，{detail}")
 
     def _on_message(self, client, userdata, msg):
-        """消息接收回调 - 处理客户端发来的控制指令"""
-        if msg.topic in ("AssemblyCommand", "DartCommand", "RobotPerformanceSelectionCommand"):
-            try:
-                self._receive_observed_request(client, msg)
-            except ValueError as exc:
-                print(f"MQTTPublisher: 拒绝 {msg.topic}，{exc}")
-            except Exception as exc:
-                print(f"MQTTPublisher: 处理 {msg.topic} 请求失败，{exc}")
-            return
-        if msg.topic == "MapClickCmd":
-            self._receive_map_click_cmd(msg)
-            return
-        if msg.topic == "CustomControl":
-            # Only inspect the desktop payload. No controller interpretation or robot action.
-            try:
-                data = decode_custom_control(msg.payload)
-            except ValueError as exc:
-                print(f"MQTTPublisher: 拒绝 CustomControl，{exc}")
-            else:
-                detail = "未提供 data" if data is None else f"data 为 {len(data)} 字节"
-                print(f"MQTTPublisher: CustomControl 格式通过，{detail}")
-            return
-        if msg.topic == "SentryCtrlCommand":
-            try:
-                self._receive_sentry_request(client, msg)
-            except ValueError as exc:
-                print(f"MQTTPublisher: 拒绝 SentryCtrlCommand，{exc}")
-            except Exception as exc:
-                print(f"MQTTPublisher: 处理哨兵干预请求失败，{exc}")
-            return
-        if msg.topic == "RuneActivateCommand":
-            try:
-                self._receive_rune_request(client, msg)
-            except ValueError as exc:
-                print(f"MQTTPublisher: 拒绝机关开启请求，{exc}")
-            except Exception as exc:
-                print(f"MQTTPublisher: 处理机关开启请求失败，{exc}")
-            return
-        print(f"MQTTPublisher: 收到消息 [{msg.topic}]: {len(msg.payload)} bytes")
-        topic = msg.topic
-        payload = msg.payload
-
-        if topic not in {
-            "KeyboardMouseControl",
-            "CommonCommand",
-            "HeroDeployModeEventCommand",
-            "AirSupportCommand",
-        }:
-            return
-
-        if topic == "CommonCommand":
-            self._receive_common_command(payload)
-            return
-
-        if pb is None or not isinstance(payload, (bytes, bytearray)):
-            return
-
-        if topic == "KeyboardMouseControl":
-            try:
-                control = pb.KeyboardMouseControl()
-                control.ParseFromString(payload)
-                print(
-                    "MQTTPublisher: KeyboardMouseControl "
-                    f"mouse=({control.mouse_x},{control.mouse_y},{control.mouse_z}) "
-                    f"buttons=({control.left_button_down},{control.right_button_down},{control.mid_button_down}) "
-                    f"keyboard=0x{control.keyboard_value:04x}"
-                )
-            except Exception as e:
-                print(f"MQTTPublisher: KeyboardMouseControl parse error - {e}")
-            return
-
-        if topic == "HeroDeployModeEventCommand":
-            try:
-                command = pb.HeroDeployModeEventCommand()
-                command.ParseFromString(payload)
-                status = 1 if int(command.mode) == 1 else 0
-                team_name = self._current_team_name()
-                print(
-                    "MQTTPublisher: HeroDeployModeEventCommand "
-                    f"mode={command.mode} -> status={status}"
-                )
-                if hasattr(self.state_manager, "set_deploy_mode_status"):
-                    self.state_manager.set_deploy_mode_status(status, team_name)
-                if hasattr(self.state_manager, "log_deploy_mode_publish"):
-                    self.state_manager.log_deploy_mode_publish(
-                        status, source="MQTT", team=team_name
-                    )
-                self.publish_deploy_mode_status_sync(status, team=team_name)
-            except Exception as e:
-                print(f"MQTTPublisher: HeroDeployModeEventCommand parse error - {e}")
-            return
-
-        if topic == "AirSupportCommand":
-            try:
-                command = pb.AirSupportCommand()
-                command.ParseFromString(payload)
-                if hasattr(self.state_manager, "handle_air_support_command"):
-                    self.state_manager.handle_air_support_command(
-                        self._current_team_name(), command.command_id
-                    )
-                self._publish_air_support_status_sync(self.state_manager.get_state())
-                command_name = {
-                    0: "cancel",
-                    1: "free",
-                    2: "paid",
-                }.get(int(command.command_id), "unknown")
-                print(
-                    "MQTTPublisher: AirSupportCommand "
-                    f"command_id={command.command_id} name={command_name}"
-                )
-            except Exception as e:
-                print(f"MQTTPublisher: AirSupportCommand parse error - {e}")
-            return
+        """由 Paho 网络线程调用，解析和状态更新由对应的请求处理函数完成。"""
+        dispatch_request(self, client, msg)
 
     def _receive_common_command(self, payload: bytes) -> None:
         try:
