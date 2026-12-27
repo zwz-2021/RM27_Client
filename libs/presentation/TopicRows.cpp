@@ -1,6 +1,7 @@
 #include "ClientViewModel.h"
 
 #include "DisplayText.h"
+#include "application/SessionTopics.h"
 
 #include <utility>
 
@@ -50,7 +51,8 @@ QVariantList ClientViewModel::topicStates() const
 
 QVariantList ClientViewModel::buildTopicRows(TopicDetail detail) const
 {
-    const auto topicEntry = [detail](const QString &topic, const auto &sample) {
+    QVariantList entries;
+    const auto append = [&](const QString &topic, const auto &sample) {
         QVariantMap row{
             {QStringLiteral("topic"), topic},
             {QStringLiteral("state"), status(sample)},
@@ -60,54 +62,9 @@ QVariantList ClientViewModel::buildTopicRows(TopicDetail detail) const
         if (detail == TopicDetail::Diagnostics) {
             row.insert(QStringLiteral("receivedAtMs"), static_cast<qlonglong>(sample.receivedAtMs));
         }
-        return row;
+        entries.append(std::move(row));
     };
-
-    // 保持界面和导出的顺序一致。分席报文沿用会话的实际接收范围。
-    const auto &state = session_.basicState();
-    QVariantList entries{
-        topicEntry(QStringLiteral("GameStatus"), state.game),
-        topicEntry(QStringLiteral("GlobalUnitStatus"), state.units),
-        topicEntry(QStringLiteral("GlobalLogisticsStatus"), state.logistics),
-        topicEntry(QStringLiteral("GlobalSpecialMechanism"), state.globalSpecialMechanism),
-        topicEntry(QStringLiteral("Event"), state.event),
-        topicEntry(QStringLiteral("RobotStaticStatus"), state.robotStatic),
-        topicEntry(QStringLiteral("RobotDynamicStatus"), state.robotDynamic),
-        topicEntry(QStringLiteral("RobotModuleStatus"), state.robotModule),
-        topicEntry(QStringLiteral("RobotInjuryStat"), state.robotInjury),
-        topicEntry(QStringLiteral("RobotRespawnStatus"), state.robotRespawn)
-    };
-    if (session_.receivesRuneStatus()) {
-        entries.append(topicEntry(QStringLiteral("RuneStatusSync"), state.rune));
-    }
-    if (session_.receivesPerformanceSelection()) {
-        entries.append(topicEntry(QStringLiteral("RobotPerformanceSelectionSync"), state.performanceSelection));
-    }
-    if (domain::isHeavySeat(session_.seat(), session_.robotId())) {
-        entries.append(topicEntry(QStringLiteral("Buff"), state.lastBuff));
-    }
-    if (session_.receivesTechCoreMotionState()) {
-        entries.append(topicEntry(QStringLiteral("TechCoreMotionStateSync"), state.techCoreMotionState));
-    }
-    if (domain::isOperatorSeat(session_.seat(), session_.robotId())) {
-        entries.append(topicEntry(QStringLiteral("PenaltyInfo"), state.penaltyInfo));
-        entries.append(topicEntry(QStringLiteral("CustomByteBlock"), state.customByteBlock));
-    }
-    if (session_.receivesOwnPosition()) {
-        entries.append(topicEntry(QStringLiteral("RobotPosition"), state.robotPosition.sample));
-    }
-    if (session_.receivesSentryPosition()) {
-        entries.append(topicEntry(QStringLiteral("RobotPosition"), state.sentryPosition.sample));
-    }
-    if (session_.receivesSentryStatus()) {
-        entries.append(topicEntry(QStringLiteral("SentryStatusSync"), state.sentryStatus));
-    }
-    if (session_.receivesSentryCtrlResult()) {
-        entries.append(topicEntry(QStringLiteral("SentryCtrlResult"), state.sentryResults.latest));
-    }
-    if (session_.receivesDartStatus()) {
-        entries.append(topicEntry(QStringLiteral("DartSelectTargetStatusSync"), state.dartStatus));
-    }
+    application::visitSessionTopics(session_, application::TopicScope::ForSeat, append);
     return entries;
 }
 
