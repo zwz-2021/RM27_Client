@@ -17,34 +17,35 @@ Frame {
     border.color: "#dde3ec"
   }
 
+  component CardLabel: Label {
+    Layout.fillWidth: true
+    textFormat: Text.PlainText
+    wrapMode: Text.Wrap
+  }
+
   ColumnLayout {
     anchors.fill: parent
     spacing: 12
-    Label {
-      Layout.fillWidth: true
+    CardLabel {
       text: root.heading
       color: "#526078"
       font.pixelSize: 14
       wrapMode: Text.WrapAnywhere
     }
-    Label {
+    CardLabel {
       objectName: root.valueObjectName
-      Layout.fillWidth: true
+      Accessible.id: objectName
       visible: root.value.length > 0
       text: root.value
       color: "#17243b"
       font.pixelSize: 24
       font.bold: true
-      wrapMode: Text.Wrap
     }
-    Label {
+    CardLabel {
       id: summaryLabel
-      Layout.fillWidth: true
       text: root.description
       Accessible.name: text
-      textFormat: Text.PlainText
       color: "#526078"
-      wrapMode: Text.Wrap
     }
   }
 }

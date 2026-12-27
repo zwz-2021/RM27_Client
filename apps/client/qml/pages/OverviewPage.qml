@@ -13,6 +13,23 @@ ScrollView {
   contentWidth: availableWidth
   clip: true
 
+  component Notice: Label {
+    Accessible.id: objectName
+    Accessible.name: text
+    Layout.fillWidth: true
+    Layout.minimumWidth: 0
+    visible: text.length > 0
+    textFormat: Text.PlainText
+    wrapMode: Text.Wrap
+  }
+
+  // 不适用的面板卸载，草稿也随之失效。
+  component SeatPanel: Loader {
+    Layout.fillWidth: true
+    Layout.minimumWidth: 0
+    visible: active
+  }
+
   ColumnLayout {
     width: root.availableWidth
     spacing: 16
@@ -33,39 +50,21 @@ ScrollView {
       onToggleMark: markEditor.editing = !markEditor.editing
     }
 
-    Label {
+    Notice {
       objectName: "groundHeat"
-      Accessible.id: objectName
-      Accessible.name: text
-      Layout.fillWidth: true
-      Layout.minimumWidth: 0
       text: root.viewModel.groundHeatText
-      visible: text.length > 0
-      wrapMode: Text.Wrap
     }
 
-    Label {
+    Notice {
       objectName: "operatorByteSummary"
-      Accessible.id: objectName
-      Accessible.name: text
-      Layout.fillWidth: true
-      Layout.minimumWidth: 0
       visible: root.viewModel.heavySeat || root.viewModel.commanderSeat
       text: "自定义下行 · " + root.viewModel.customByteSummary
-      textFormat: Text.PlainText
-      wrapMode: Text.Wrap
       color: "#334155"
     }
 
-    Label {
+    Notice {
       objectName: "operatorPenaltyNotice"
-      Accessible.id: objectName
-      Accessible.name: text
-      Layout.fillWidth: true
-      Layout.minimumWidth: 0
       text: root.viewModel.operatorPenaltyNotice
-      visible: text.length > 0
-      wrapMode: Text.Wrap
       color: "#8B3B0F"
     }
 
@@ -80,41 +79,27 @@ ScrollView {
       }
     }
 
-    Label {
+    Notice {
       objectName: "videoLogistics"
-      Accessible.id: objectName
-      Accessible.name: text
       text: root.viewModel.videoLogisticsText
       visible: root.simulationVideo !== null && text.length > 0
-      Layout.fillWidth: true
-      Layout.minimumWidth: 0
       color: "#526078"
-      wrapMode: Text.Wrap
     }
 
-    Loader {
-      Layout.fillWidth: true
-      Layout.minimumWidth: 0
+    SeatPanel {
       active: root.viewModel.heavySeat && root.viewModel.draftContext.length > 0
-      visible: active
       sourceComponent: HeavyResources { viewModel: root.viewModel }
     }
 
-    Loader {
+    SeatPanel {
       id: sentryFees
-      Layout.fillWidth: true
-      Layout.minimumWidth: 0
-      visible: active
       active: root.viewModel.commanderSeat && root.viewModel.sentrySurcharge.length > 0
       sourceComponent: SentryFees { viewModel: root.viewModel }
     }
 
-    Loader {
+    SeatPanel {
       id: markEditor
       property bool editing: false
-      Layout.fillWidth: true
-      Layout.minimumWidth: 0
-      visible: active
       active: editing && root.viewModel.commanderSeat && root.viewModel.draftContext.length > 0
       sourceComponent: MapClickDraft { viewModel: root.viewModel }
       Connections {
@@ -132,143 +117,68 @@ ScrollView {
       viewModel: root.viewModel
     }
 
-    Label {
-      Layout.fillWidth: true
+    Notice {
       objectName: "diagnosticLabel"
-      Accessible.id: "diagnosticLabel"
-      visible: root.viewModel.diagnosticText.length > 0
       text: root.viewModel.diagnosticText
-      textFormat: Text.PlainText
       color: "#b42318"
       wrapMode: Text.WrapAnywhere
     }
 
-    Label {
+    Notice {
       objectName: "operatorEventHistory"
-      Accessible.id: objectName
-      Accessible.name: text
-      Layout.fillWidth: true
-      Layout.minimumWidth: 0
       visible: root.viewModel.operatorEventHistory.length > 0
       text: "本局比赛通知（最近 5 条，旧到新）\n" + root.viewModel.operatorEventHistory
-      textFormat: Text.PlainText
-      wrapMode: Text.Wrap
       color: "#29486b"
     }
 
-    Loader {
-      Layout.fillWidth: true
-      Layout.minimumWidth: 0
+    SeatPanel {
       active: root.viewModel.techCoreReading.freshness !== undefined
-      visible: active
       sourceComponent: TechCorePanel { reading: root.viewModel.techCoreReading }
     }
 
-    Loader {
-      Layout.fillWidth: true
-      Layout.minimumWidth: 0
+    SeatPanel {
       active: root.viewModel.runeReading.freshness !== undefined
-      visible: active
       sourceComponent: RunePanel { reading: root.viewModel.runeReading }
     }
 
-    Loader {
-      Layout.fillWidth: true
-      Layout.minimumWidth: 0
+    SeatPanel {
       active: root.viewModel.performanceReading.freshness !== undefined
-      visible: active
       sourceComponent: PerformancePanel { reading: root.viewModel.performanceReading }
     }
 
-    Loader {
-      Layout.fillWidth: true
-      Layout.minimumWidth: 0
+    SeatPanel {
       active: root.viewModel.sentryReading.freshness !== undefined
-      visible: active
       sourceComponent: SentryPanel {
         reading: root.viewModel.sentryReading
         effectText: root.viewModel.sentryEffectText
       }
     }
 
-    Label {
+    Notice {
       objectName: "sentryPositionLabel"
-      Accessible.id: objectName
-      Accessible.name: text
-      Layout.fillWidth: true
-      visible: text.length > 0
       text: root.viewModel.sentryPositionText
-      textFormat: Text.PlainText
       color: "#31435f"
-      wrapMode: Text.Wrap
     }
 
-    Loader {
-      Layout.fillWidth: true
-      Layout.minimumWidth: 0
+    SeatPanel {
       active: root.viewModel.dartReading.freshness !== undefined
-      visible: active
       sourceComponent: DartPanel { reading: root.viewModel.dartReading }
     }
 
-    Loader {
-      Layout.fillWidth: true
-      Layout.minimumWidth: 0
+    SeatPanel {
       active: root.viewModel.commanderSeat && root.viewModel.draftContext.length > 0
-      visible: active
       sourceComponent: DartCheck { viewModel: root.viewModel }
     }
 
-    Loader {
-      Layout.fillWidth: true
-      Layout.minimumWidth: 0
+    SeatPanel {
       active: root.viewModel.sentryResultReading.freshness !== undefined
-      visible: active
       sourceComponent: SentryResultPanel { reading: root.viewModel.sentryResultReading }
     }
 
-    GridLayout {
+    BasicReadings {
       Layout.fillWidth: true
       visible: !root.viewModel.preview
-      columns: root.availableWidth >= 900 ? 2 : 1
-      columnSpacing: 16
-      rowSpacing: 16
-
-      InfoCard {
-        Layout.fillWidth: true
-        Layout.preferredWidth: 1
-        heading: "当前机器人血量 · " + root.viewModel.dynamicStatusText
-        value: root.viewModel.healthText
-        valueObjectName: "healthValue"
-        description: root.viewModel.dynamicSummary
-        summaryObjectName: "dynamicSummary"
-      }
-      InfoCard {
-        Layout.fillWidth: true
-        Layout.preferredWidth: 1
-        heading: "机器人身份与静态状态"
-        value: root.viewModel.robotIdentityText
-        valueObjectName: "identityValue"
-        description: root.viewModel.staticSummary
-        summaryObjectName: "staticSummary"
-      }
-      InfoCard {
-        Layout.fillWidth: true
-        Layout.preferredWidth: 1
-        heading: "比赛状态"
-        value: root.viewModel.gameText
-        valueObjectName: "gameValue"
-        description: root.viewModel.gameSummary
-        summaryObjectName: "gameSummary"
-      }
-      InfoCard {
-        Layout.fillWidth: true
-        Layout.preferredWidth: 1
-        heading: "己方当前经济"
-        value: root.viewModel.economyText
-        valueObjectName: "economyValue"
-        description: root.viewModel.logisticsSummary
-      }
+      viewModel: root.viewModel
     }
 
     ModuleStatusPanel {
@@ -298,15 +208,9 @@ ScrollView {
       viewModel: root.viewModel
     }
 
-    Label {
+    Notice {
       objectName: "baseDefenseCheck"
-      Accessible.id: objectName
-      Accessible.name: text
-      Layout.fillWidth: true
-      Layout.minimumWidth: 0
       text: root.viewModel.baseDefenseText
-      visible: text.length > 0
-      wrapMode: Text.Wrap
     }
 
     InfoCard {
