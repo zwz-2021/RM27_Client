@@ -31,6 +31,7 @@ from .seat_samples import SeatSamples
 from .sentry_status_sample import checked_sentry_status_sample
 from .tech_core_motion_state_sample import HEAVY_IDS, checked_tech_core_motion_state_sample
 from .rune_scenario import RuneScenario
+from . import simulation_frame
 from .rune_result import rune_metrics
 
 _NOT_PROVIDED = object()
@@ -2893,11 +2894,7 @@ class StateManager:
     def set_match_simulation_status(self, status):
         """将赛事演示引擎状态写入常规状态快照。"""
         with self.lock:
-            normalized = dict(status or {})
-            normalized["features"] = dict(normalized.get("features", {}))
-            normalized["recent_events"] = [
-                dict(event) for event in normalized.get("recent_events", [])
-            ]
+            normalized = simulation_frame.copy_status(status or {})
             self.match_simulation_status = normalized
             engine_state = str(normalized.get("status", normalized.get("state", "idle")))
             self._match_simulation_clock_active = engine_state in ("running", "paused")
@@ -2940,206 +2937,153 @@ class StateManager:
         structure_health=None,
         simulation_status=None,
     ):
-        """原子应用演示帧，返回局次与本帧实际触发的 RM27 通知。"""
+        """同一状态锁内写入演示帧。时间单位为秒，None 表示不更新对应数据组。
+
+        返回本帧局号、可发通知和停转凭据。
+        """
         with self.lock:
             if self._rune_scenario is not None:
                 raise ValueError("请先退出隔离机关场景，再应用赛事演示帧")
-            if positions is not None:
-                if len(positions) != len(robot_indices):
-                    raise ValueError("simulation position count does not match robot count")
-                for index, position in zip(robot_indices, positions):
-                    self.positions[index] = {
-                        "x": max(0.0, min(28.0, float(position.get("x", 0.0)))),
-                        "y": max(0.0, min(15.0, float(position.get("y", 0.0)))),
-                        "angle": float(position.get("angle", 0.0)) % 360.0,
-                    }
-
-            if robot_health is not None:
-                current_health = self.global_unit_status.get("robot_health", [])
-                if len(robot_health) != len(robot_indices):
-                    raise ValueError("simulation HP count does not match robot count")
-                maximum_health = self.global_unit_status.get("robot_max_hp", [])
-                for index, value in zip(robot_indices, robot_health):
-                    maximum = (
-                        int(maximum_health[index])
-                        if index < len(maximum_health)
-                        else self._default_robot_max_hp
-                    )
-                    hp = max(0, min(maximum, int(value)))
-                    current_health[index] = hp
-
-            notifications = []
-            stopped_before_frame = self.stopped_outposts.copy()
-            pending_stop = None
-            destroyed_outposts = []
-            structure = dict(structure_health or {})
-            if structure:
-                red_outpost = max(0, int(structure.get("red_outpost_health", self.OUTPOST_HP_MAX)))
-                blue_outpost = max(0, int(structure.get("blue_outpost_health", self.OUTPOST_HP_MAX)))
-                red_base = self._clamp_base_hp(structure.get("red_base_health", self.BASE_HP_MAX))
-                blue_base = self._clamp_base_hp(structure.get("blue_base_health", self.BASE_HP_MAX))
-                red_outpost_status = max(
-                    0,
-                    int(
-                        structure.get(
-                            "red_outpost_status",
-                            3 if red_outpost <= 0 else 1,
-                        )
-                    ),
-                )
-                blue_outpost_status = max(
-                    0,
-                    int(
-                        structure.get(
-                            "blue_outpost_status",
-                            3 if blue_outpost <= 0 else 1,
-                        )
-                    ),
-                )
-                for team, hp in (("red", red_outpost), ("blue", blue_outpost)):
-                    if self.global_unit_status[f"{team}_outpost_health"] > 0 and hp == 0:
-                        destroyed_outposts.append(team)
-                if red_outpost <= 0:
-                    red_outpost_status = 3
-                elif red_outpost_status == 2 or "red" in self.stopped_outposts:
-                    red_outpost_status = 2
-                    self.stopped_outposts.add("red")
-                if blue_outpost <= 0:
-                    blue_outpost_status = 3
-                elif blue_outpost_status == 2 or "blue" in self.stopped_outposts:
-                    blue_outpost_status = 2
-                    self.stopped_outposts.add("blue")
-                self.global_unit_status.update(
-                    {
-                        "red_outpost_health": red_outpost,
-                        "blue_outpost_health": blue_outpost,
-                        "red_outpost_destroyed": red_outpost <= 0,
-                        "blue_outpost_destroyed": blue_outpost <= 0,
-                        "red_outpost_status": red_outpost_status,
-                        "blue_outpost_status": blue_outpost_status,
-                        "red_base_health": red_base,
-                        "blue_base_health": blue_base,
-                        # 保留旧字段别名，兼容现有红方视角的 UDP 链路。
-                        "outpost_health": red_outpost,
-                        "outpost_status": red_outpost_status,
-                        "base_health": red_base,
-                    }
-                )
+            self._apply_frame_robots_locked(robot_indices, positions, robot_health)
+            previous_stops = self.stopped_outposts.copy()
+            destroyed = self._apply_frame_structures_locked(dict(structure_health or {}))
 
             previous_stage = int(self.game_status.get("current_stage", 0))
-            next_stage = max(0, min(5, int(current_stage)))
-            self.game_status["current_stage"] = next_stage
+            stage = self._clamp(current_stage, 0, 5)
+            self.game_status["current_stage"] = stage
             self.game_status["stage_countdown_sec"] = max(0, int(stage_countdown_sec))
             self.game_status["stage_elapsed_sec"] = max(0, int(stage_elapsed_sec))
 
-            for event in events or []:
-                event_team_value = str(event.get("team", "")).strip()
-                if event.get("key") == "air_support":
-                    # 旧演示只更新本地空中支援状态。RM27 的 7、8 号事件专用于基地。
-                    team = self._normalize_team(event_team_value) if event_team_value else self._current_team_name()
-                    self.air_support[f"{team}_status"] = 1
-                    self.air_support[f"{team}_left_time"] = 30
-                    self.air_support["active_team"] = team
-                    continue
-                target_team_value = str(event.get("target_team", "")).strip()
-                queued_event = {
-                    "id": max(
-                        0,
-                        int(event.get("event_id", event.get("id", 0))),
-                    ),
-                    "param": str(event.get("param", "")),
-                    "type": "match_simulation",
-                    "key": str(event.get("key", "")),
-                    "team": (
-                        self._normalize_team(event_team_value)
-                        if event_team_value
-                        else ""
-                    ),
-                    "target_team": (
-                        self._normalize_team(target_team_value)
-                        if target_team_value
-                        else ""
-                    ),
-                }
-                if queued_event["id"] == 1 or queued_event["key"] == "rune_activated":
-                    notifications.append((queued_event["id"], queued_event["param"]))
-                event_key = queued_event["key"]
-                if event_key != "outpost_stopped":
-                    self.event_queue.append(queued_event)
-                event_team = queued_event["team"] or self._current_team_name()
-                target_team = queued_event["target_team"] or event_team
-                if event_key == "rune_activated":
-                    self.active_rune_team = event_team
-                    rune_state = self.referee_info_by_team[event_team]
-                    self.pending_rune_results.pop(event_team, None)
-                    rune_state.pop("average_rings_text", None)
-                    rune_state["activated_arms"] = 0
-                    rune_state["average_rings"] = 0
-                    rune_state["rune_status"] = 3
-                    rune_state["last_rune_activation"] = f"{self._rune_type_label(queued_event['param'])}_finished"
-                    self._record_rune_action_locked(event_team)
-                    self.referee_info = dict(rune_state)
-                elif event_key == "dart_hit":
-                    self.active_dart_team = event_team
-                    self.dart_status_by_team[event_team]["target_id"] = 1
-                    self.dart_status_by_team[event_team]["open"] = 0
-                    self.dart_status = dict(self.dart_status_by_team[event_team])
-                elif event_key == "outpost_stopped":
-                    target_health = int(
-                        self.global_unit_status.get(
-                            f"{target_team}_outpost_health",
-                            0,
-                        )
-                    )
-                    if target_health > 0 and self.global_unit_status[f"{target_team}_outpost_status"] < 3:
-                        self.stopped_outposts.add(target_team)
-                        self.global_unit_status[f"{target_team}_outpost_status"] = 2
-                        if target_team == "red":
-                            self.global_unit_status["outpost_status"] = 2
-
-            if events_enabled:
-                for team in self.stopped_outposts - stopped_before_frame:
-                    if team != self._current_team_name():
-                        # Unique to this transition even if a demo resets to the same round number.
-                        ticket = object()
-                        self.pending_outpost_stops[team] = ticket
-                        pending_stop = (team, ticket)
-                        self.event_queue.append({"id": 12, "param": "", "type": "match_simulation",
-                                                 "key": "outpost_stopped", "team": team, "target_team": team})
-                # A manual restore between frames can produce another positive-to-zero transition.
-                for team in destroyed_outposts:
-                    param = "11" if team == "red" else "111"
-                    notifications.append((2, param))
-                    self.event_queue.append({"id": 2, "param": param, "type": "match_simulation",
-                                             "key": "outpost_destroyed", "team": team, "target_team": team})
-            self.stopped_outposts.update(destroyed_outposts)
-            for team in destroyed_outposts:
-                self.pending_outpost_stops.pop(team, None)
-
+            notifications = self._apply_frame_events_locked(events or [])
+            pending_stop = self._frame_outpost_events_locked(previous_stops, destroyed, events_enabled, notifications)
             if simulation_status is not None:
-                normalized_status = dict(simulation_status)
-                normalized_status["features"] = dict(
-                    normalized_status.get("features", {})
-                )
-                normalized_status["recent_events"] = [
-                    dict(event)
-                    for event in normalized_status.get("recent_events", [])
-                ]
-                self.match_simulation_status = normalized_status
-                engine_state = str(
-                    normalized_status.get("status", normalized_status.get("state", "idle"))
-                )
-                self._match_simulation_clock_active = engine_state in (
-                    "running",
-                    "paused",
-                )
-                self.game_status["is_paused"] = engine_state == "paused"
-
-            if next_stage == 5 and previous_stage != 5:
+                self._apply_frame_clock_locked(simulation_status)
+            if stage == 5 and previous_stage != 5:
                 self.pending_game_result_reason = "一键赛事演示完成"
                 self.pending_game_result_end_reason = 1
                 self._enqueue_game_result()
             return self.game_status["current_round"], notifications, pending_stop
+
+    def _apply_frame_robots_locked(self, indices, positions, health) -> None:
+        if positions is not None:
+            if len(positions) != len(indices):
+                raise ValueError("simulation position count does not match robot count")
+            for index, pose in zip(indices, positions):
+                self.positions[index] = simulation_frame.position(pose)
+        if health is None:
+            return
+        if len(health) != len(indices):
+            raise ValueError("simulation HP count does not match robot count")
+        current = self.global_unit_status.get("robot_health", [])
+        limits = self.global_unit_status.get("robot_max_hp", [])
+        for index, value in zip(indices, health):
+            maximum = int(limits[index]) if index < len(limits) else self._default_robot_max_hp
+            current[index] = self._clamp(value, 0, maximum)
+
+    def _apply_frame_structures_locked(self, frame: dict) -> list[str]:
+        if not frame:
+            return []
+        updates = {}
+        destroyed = []
+        for team in self.TEAM_NAMES:
+            updates.update(simulation_frame.structures(
+                frame, team, team in self.stopped_outposts, self.OUTPOST_HP_MAX, self.BASE_HP_MAX
+            ))
+            hp_key = f"{team}_outpost_health"
+            if self.global_unit_status[hp_key] > 0 and updates[hp_key] == 0:
+                destroyed.append(team)
+        for team in self.TEAM_NAMES:
+            if updates[f"{team}_outpost_status"] == simulation_frame.OUTPOST_STOPPED:
+                self.stopped_outposts.add(team)
+
+        # 保留旧 UDP 工具的红方视角别名。
+        for key in ("outpost_health", "outpost_status", "base_health"):
+            updates[key] = updates[f"red_{key}"]
+        self.global_unit_status.update(updates)
+        return destroyed
+
+    def _apply_frame_events_locked(self, events):
+        notifications = []
+        for event in events:
+            raw_team = str(event.get("team", "")).strip()
+            team = self._normalize_team(raw_team) if raw_team else ""
+            event_team = team or self._current_team_name()
+            if event.get("key") == "air_support":
+                # 旧演示只更新本地空中支援。RM27 的事件 7、8 专用于基地。
+                self.air_support[f"{event_team}_status"] = 1
+                self.air_support[f"{event_team}_left_time"] = simulation_frame.DEMO_SUPPORT_SECONDS
+                self.air_support["active_team"] = event_team
+                continue
+
+            raw_target = str(event.get("target_team", "")).strip()
+            target = self._normalize_team(raw_target) if raw_target else ""
+            event_id = max(0, int(event.get("event_id", event.get("id", 0))))
+            param = str(event.get("param", ""))
+            key = str(event.get("key", ""))
+            if event_id == 1 or key == "rune_activated":
+                notifications.append((event_id, param))
+            if key != "outpost_stopped":
+                self.event_queue.append({
+                    "id": event_id, "param": param, "type": "match_simulation",
+                    "key": key, "team": team, "target_team": target,
+                })
+            if key == "rune_activated":
+                self._apply_frame_rune_locked(event_team, param)
+            elif key == "dart_hit":
+                self.active_dart_team = event_team
+                self.dart_status_by_team[event_team].update(target_id=1, open=0)
+                self.dart_status = dict(self.dart_status_by_team[event_team])
+            elif key == "outpost_stopped":
+                self._stop_frame_outpost_locked(target or event_team)
+        return notifications
+
+    def _apply_frame_rune_locked(self, team: str, param: str) -> None:
+        self.active_rune_team = team
+        rune = self.referee_info_by_team[team]
+        self.pending_rune_results.pop(team, None)
+        rune.pop("average_rings_text", None)
+        rune.update(activated_arms=0, average_rings=0, rune_status=3)
+        rune["last_rune_activation"] = f"{self._rune_type_label(param)}_finished"
+        self._record_rune_action_locked(team)
+        self.referee_info = dict(rune)
+
+    def _stop_frame_outpost_locked(self, team: str) -> None:
+        units = self.global_unit_status
+        if int(units.get(f"{team}_outpost_health", 0)) <= 0:
+            return
+        if units[f"{team}_outpost_status"] >= simulation_frame.OUTPOST_DESTROYED:
+            return
+        self.stopped_outposts.add(team)
+        units[f"{team}_outpost_status"] = simulation_frame.OUTPOST_STOPPED
+        if team == "red":
+            units["outpost_status"] = simulation_frame.OUTPOST_STOPPED
+
+    def _frame_outpost_events_locked(self, previous_stops, destroyed, enabled, notifications):
+        pending_stop = None
+        if enabled:
+            for team in self.stopped_outposts - previous_stops:
+                if team == self._current_team_name():
+                    continue
+                # 每次停转使用独立凭据，防止重置到同一个局号时重复提交。
+                ticket = object()
+                self.pending_outpost_stops[team] = ticket
+                pending_stop = team, ticket
+                self.event_queue.append(simulation_frame.outpost_event(12, "", "outpost_stopped", team))
+            for team in destroyed:
+                param = "11" if team == "red" else "111"
+                notifications.append((2, param))
+                self.event_queue.append(simulation_frame.outpost_event(2, param, "outpost_destroyed", team))
+        self.stopped_outposts.update(destroyed)
+        for team in destroyed:
+            self.pending_outpost_stops.pop(team, None)
+        return pending_stop
+
+    def _apply_frame_clock_locked(self, status: dict) -> None:
+        normalized = simulation_frame.copy_status(status)
+        self.match_simulation_status = normalized
+        engine_state = str(normalized.get("status", normalized.get("state", "idle")))
+        self._match_simulation_clock_active = engine_state in ("running", "paused")
+        self.game_status["is_paused"] = engine_state == "paused"
 
     def set_robot_position(self, robot_index, x, y, angle=None):
         with self.lock:
@@ -3510,11 +3454,7 @@ class StateManager:
     def _console_snapshot_locked(self) -> dict:
         simulation = self.match_simulation_status
         return {
-            "simulationStatus": {
-                **simulation,
-                "features": dict(simulation.get("features", {})),
-                "recent_events": [dict(event) for event in simulation.get("recent_events", [])],
-            },
+            "simulationStatus": simulation_frame.copy_status(simulation),
             "logs": [dict(entry) for entry in self.logs],
             "robotIds": list(self.robot_ids),
             "respawnInfo": {robot_id: dict(info) for robot_id, info in self.respawn_info.items()},
