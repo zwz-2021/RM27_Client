@@ -36,6 +36,20 @@ class RecordingMapTest(unittest.TestCase):
         with self.assertRaises(AssertionError):
             compare_mapping(changed, rows)
 
+    def test_long_replay_tags_cross_signed_32_bits_with_equal_pixels(self):
+        args = fixture()
+        # The 107376th packet of a measured 60 fps playback has PTS 2147500000.
+        tags = [2147460000, 2147480000, 2147500000, 2147520000]
+        for packet, pts in zip(args["tagged_packets"], tags, strict=True):
+            packet["pts"] = pts
+        args["tags"] = ["0 2147460000", "1 2147500000", "2 2147520000", "3 2147480000"]
+        self.assertEqual([row["outputIndex"] for row in match_recording(**args)], [1, 4, 2, 3])
+        self.assertEqual(args["hashes"][1], args["hashes"][2])
+        for a, b in (("1 2147520000", "2 2147500000"), (f"1 {tags[2] - 2**32}", "2 2147520000")):
+            args["tags"][1:3] = [a, b]
+            with self.subTest(tag=a), self.assertRaises(AssertionError):
+                match_recording(**args)
+
     def test_positions_and_tags_must_independently_agree(self):
         for kind, field in (("packets", "pos"), ("frames", "pkt_pos"), ("tagged_packets", "pts")):
             args = fixture()

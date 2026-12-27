@@ -1,4 +1,5 @@
 """Cross-check finite 1080p60 Annex B inputs using packet positions and independent input tags."""
+from functools import partial
 import hashlib
 import json
 from pathlib import Path
@@ -92,20 +93,21 @@ def match_recording(units, packets, frames, tagged_packets, tags, hashes):
     return mapping
 
 
-def run_tool(args):
+def run_tool(args, *, timeout=300):
     # Even a zero exit status can accompany a corrupt slice or missing reference.
-    proc = subprocess.run([args[0], "-v", "error", *args[1:]], capture_output=True, timeout=300)
+    proc = subprocess.run([args[0], "-v", "error", *args[1:]], capture_output=True, timeout=timeout)
     check(proc.returncode == 0 and not proc.stderr.strip(),
           f"{args[0]} reported {proc.returncode}: {proc.stderr[:1000].decode(errors='replace')}")
     return proc.stdout.decode("utf-8")
 
 
-def recording_map(clip, directory):
+def recording_map(clip, directory, *, timeout=300):
     """Analyze a completed local recording, after capturing it. No re-encode or original timestamps."""
+    run_step = partial(run_tool, timeout=timeout)
     units, digest = encoded_units(clip)
     args = ["ffprobe", "-threads", "2", "-err_detect", "explode", "-select_streams", "v:0",
             "-show_data_hash", "sha256", "-of", "json", "-show_entries"]
-    source = json.loads(run_tool([*args, "packet=pos,size,data_hash:frame=pkt_pos,pkt_size,pict_type,width,height,"
+    source = json.loads(run_step([*args, "packet=pos,size,data_hash:frame=pkt_pos,pkt_size,pict_type,width,height,"
                                   "pix_fmt:stream=codec_name,r_frame_rate", "-f", "hevc", str(clip)]))
     json_file(directory / "source-positions.json", source)
     stream, = source["streams"]
@@ -118,14 +120,14 @@ def recording_map(clip, directory):
         tagged = Path(tmp) / "tagged.nut"
         # Assign separated, increasing PTS labels to the copied packets. Read back
         # their actual values below. These labels are never used as measurements.
-        run_tool(["ffmpeg", "-nostdin", "-xerror", "-f", "hevc", "-i", str(clip), "-map", "0:v:0",
+        run_step(["ffmpeg", "-nostdin", "-xerror", "-f", "hevc", "-i", str(clip), "-map", "0:v:0",
                   "-c:v", "copy", "-bsf:v", "setts=pts=N*20000:dts=N*20000:duration=20000", "-f", "nut", str(tagged)])
-        labeled = json.loads(run_tool([*args, "packet=pts,size,data_hash", str(tagged)]))["packets"]
+        labeled = json.loads(run_step([*args, "packet=pts,size,data_hash", str(tagged)]))["packets"]
         json_file(directory / "tagged-packets.json", labeled)
         # ptsi in the encoder statistics is the input tag, before setpts. Give
         # the raw output a clean sequence without duplicating or dropping pixels.
         stats = directory / "decoded-tags.txt"
-        raw = run_tool(["ffmpeg", "-nostdin", "-xerror", "-threads", "2", "-err_detect", "explode",
+        raw = run_step(["ffmpeg", "-nostdin", "-xerror", "-threads", "2", "-err_detect", "explode",
                         "-i", str(tagged), "-map", "0:v:0", "-vf", "settb=1/60,setpts=N", "-fps_mode", "passthrough",
                         "-stats_enc_pre", str(stats), "-stats_enc_pre_fmt", "{n} {ptsi}", "-pix_fmt", "yuv420p",
                         "-f", "framehash", "-hash", "sha256", "-"])
