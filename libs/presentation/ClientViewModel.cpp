@@ -246,61 +246,6 @@ void ClientViewModel::refreshHeavyControl()
     emit heavyControlChanged();
 }
 
-static QString runeStatusText(const domain::RuneReading &reading)
-{
-    using State = domain::RuneStatus;
-    switch (reading.status()) {
-    case State::Missing: return QStringLiteral("未提供");
-    case State::Inactive: return QStringLiteral("未激活");
-    case State::Activated: return QStringLiteral("已激活");
-    case State::Unknown: return QStringLiteral("未知（%1）").arg(*reading.raw().rune_status);
-    case State::Activating:
-        const auto size = reading.activatingSize();
-        if (!size) return QStringLiteral("正在激活 · 大小待定");
-        return *size == domain::RuneSize::Small ? QStringLiteral("正在激活 · 小机关")
-                                                : QStringLiteral("正在激活 · 大机关");
-    }
-    Q_UNREACHABLE();
-}
-
-static QString runeAverageText(const domain::RuneReading &reading)
-{
-    using State = domain::RuneAverage;
-    const auto value = float32Text(reading.raw().average_rings, true);
-    switch (reading.averageState()) {
-    case State::Missing: return QStringLiteral("未提供");
-    case State::NotApplicable: return QStringLiteral("原值 %1 · 不适用").arg(value);
-    case State::Unexpected: return QStringLiteral("原值 %1 · 与状态不符").arg(value);
-    case State::Unconfirmed: return QStringLiteral("原值 %1 · 待核对").arg(value);
-    case State::Zero: return QStringLiteral("原值 %1 · 暂无有效成绩").arg(value);
-    case State::OutOfRange: return QStringLiteral("原值 %1 · 超出范围").arg(value);
-    case State::Valid: return QStringLiteral("%1 环").arg(value);
-    }
-    Q_UNREACHABLE();
-}
-
-// In a fresh report an omitted field is different from having no current report.
-static QString reportedName(const std::optional<std::uint32_t> &value, const QStringList &names)
-{
-    return value ? enumeration(value, names) : QStringLiteral("未提供");
-}
-
-void ClientViewModel::refreshPerformanceReading()
-{
-    QVariantMap next;
-    if (infantrySeat() && session_.receivesPerformanceSelection()) {
-        const auto &sample = session_.basicState().performanceSelection;
-        const auto *choice = fresh(sample);
-        next = {{QStringLiteral("freshness"), status(sample)},
-                {QStringLiteral("stale"), sample.stale},
-                {QStringLiteral("chassis"), choice ? reportedName(choice->chassis, chassisNames) : missing},
-                {QStringLiteral("shooter"), choice ? reportedName(choice->shooter, shooterNames) : missing}};
-    }
-    if (next == performanceReading_) return;
-    performanceReading_ = std::move(next);
-    emit performanceReadingChanged();
-}
-
 QString ClientViewModel::sentryEffectText() const
 {
     if (!commanderSeat() || !session_.receivesSentryStatus() || !seatIdentityIssue().isEmpty()) return {};
@@ -738,32 +683,6 @@ void ClientViewModel::refreshSentryResultReading()
     if (next == sentryResultReading_) return;
     sentryResultReading_ = std::move(next);
     emit sentryResultReadingChanged();
-}
-
-void ClientViewModel::refreshRuneReading()
-{
-    QVariantMap next;
-    if (infantrySeat() && session_.receivesRuneStatus()) {
-        const auto &sample = session_.basicState().rune;
-        const auto *reading = fresh(sample);
-        const bool invalidArms = reading && reading->armsState() == domain::RuneArms::OutOfRange;
-        QString arms = missing;
-        if (reading) {
-            const auto count = reading->raw().activated_arms;
-            arms = count ? QStringLiteral("%1 个").arg(*count) : QStringLiteral("未提供");
-            if (invalidArms) arms += QStringLiteral(" · 超出范围");
-        }
-        next = {{QStringLiteral("freshness"), status(sample)},
-                {QStringLiteral("stale"), sample.stale},
-                {QStringLiteral("status"), reading ? runeStatusText(*reading) : missing},
-                {QStringLiteral("arms"), arms},
-                {QStringLiteral("invalidArms"), invalidArms},
-                {QStringLiteral("average"), reading ? runeAverageText(*reading) : missing},
-                {QStringLiteral("validScore"), reading && reading->validAverage().has_value()}};
-    }
-    if (next == runeReading_) return;
-    runeReading_ = std::move(next);
-    emit runeReadingChanged();
 }
 
 void ClientViewModel::refreshOverviewRows()

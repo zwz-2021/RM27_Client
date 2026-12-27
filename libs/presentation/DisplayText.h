@@ -20,6 +20,8 @@ QString roleName(std::optional<domain::RobotRole> role);
 // 枚举按报文编号直接查表，越界值保留原编号，不能回落到第一个选项。
 QString enumeration(const std::optional<std::uint32_t> &value, const QStringList &names,
                     std::uint32_t firstCode = 0);
+// 有效同步中省略的字段显示“未提供”。未收到同步或已过期时使用整条读数的占位。
+QString reportedName(const std::optional<std::uint32_t> &value, const QStringList &names);
 QString float32Text(const std::optional<float> &value, bool preserveSignedZero = false);
 
 inline const QStringList shooterNames{QStringLiteral("未知值 0"), QStringLiteral("冷却优先"), QStringLiteral("爆发优先")};

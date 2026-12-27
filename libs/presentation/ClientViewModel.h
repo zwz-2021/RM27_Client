@@ -287,7 +287,12 @@ public:
     QString outpostEventSummary() const;
     QString baseEventStatus() const;
     QString baseEventSummary() const;
-    QVariantMap performanceReading() const { return performanceReading_; }
+    // 步兵只读。底盘和发射选项按实收值显示，不适用的席位返回空表。
+    QVariantMap performanceReading() const
+    {
+        return performanceReading_;
+    }
+
     QVariantMap techCoreReading() const { return techCoreReading_; }
     QString sentryPositionText() const;
     // 缺少同一次存活的热量或上限时返回空，不以低于上限推断发射许可。
@@ -310,7 +315,12 @@ public:
     QString dartLimitsText() const { return dartLimitsText_; }
     Q_INVOKABLE QString checkDartTarget(int target) const;
     QVariantMap sentryResultReading() const { return sentryResultReading_; }
-    QVariantMap runeReading() const { return runeReading_; }
+    // 灯臂数以个计，平均成绩以环计。仅 validScore 为真时成绩有效。
+    QVariantMap runeReading() const
+    {
+        return runeReading_;
+    }
+
     QString runeEventStatus() const;
     QString runeEventSummary() const;
     QString runeResultEventStatus() const;

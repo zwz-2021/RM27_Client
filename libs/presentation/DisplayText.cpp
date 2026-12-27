@@ -36,6 +36,11 @@ QString enumeration(const std::optional<std::uint32_t> &value, const QStringList
     return names.at(static_cast<qsizetype>(*value - firstCode));
 }
 
+QString reportedName(const std::optional<std::uint32_t> &value, const QStringList &names)
+{
+    return value ? enumeration(value, names) : QStringLiteral("未提供");
+}
+
 QString float32Text(const std::optional<float> &value, bool preserveSignedZero)
 {
     if (!value) {
