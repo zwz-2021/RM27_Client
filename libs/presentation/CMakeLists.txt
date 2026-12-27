@@ -1,6 +1,9 @@
 add_library(rm27_presentation STATIC
     ClientViewModel.cpp
     ClientViewModel.h
+    FieldView.cpp
+    FieldReadings.cpp
+    FieldReadings.h
     DiagnosticSnapshot.cpp
     TopicRows.cpp
     PositionText.cpp

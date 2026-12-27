@@ -5,9 +5,13 @@
 #include "video/UdpVideoStatus.h"
 #include "video/VideoReceiveHealth.h"
 
+#include <QList>
 #include <QObject>
+#include <QPointF>
+#include <QRectF>
 #include <QString>
 #include <QTimer>
+#include <QVariant>
 #include <QVariantMap>
 #include <QVariantList>
 #include <functional>
@@ -50,6 +54,13 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString paidRespawnText READ paidRespawnText NOTIFY paidRespawnChanged)
     Q_PROPERTY(QString remoteAmmoText READ remoteAmmoText NOTIFY remoteAmmoChanged)
     Q_PROPERTY(QString remoteHealText READ remoteHealText NOTIFY remoteHealChanged)
+    Q_PROPERTY(FieldView fieldView READ fieldView NOTIFY fieldViewChanged)
+    Q_PROPERTY(bool fieldRadarEnabled READ fieldRadarEnabled NOTIFY identityChanged)
+    Q_PROPERTY(QVariantList fieldRadar READ fieldRadar NOTIFY fieldRadarChanged)
+    Q_PROPERTY(QVariantMap fieldMapClick READ fieldMapClick NOTIFY fieldMapClickChanged)
+    Q_PROPERTY(QVariantMap fieldPath READ fieldPath NOTIFY fieldPathChanged)
+    Q_PROPERTY(QList<QPointF> fieldPathPoints READ fieldPathPoints NOTIFY fieldPathPointsChanged)
+    Q_PROPERTY(QVariantMap fieldPosition READ fieldPosition NOTIFY fieldPositionChanged)
     Q_PROPERTY(int configuredRobotId READ configuredRobotId NOTIFY identityChanged)
     Q_PROPERTY(QVariantList receiverChoices READ receiverChoices CONSTANT)
     Q_PROPERTY(QString personalConfigPath READ personalConfigPath NOTIFY personalConfigPathChanged)
@@ -111,7 +122,6 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QVariantMap techCoreReading READ techCoreReading NOTIFY techCoreReadingChanged)
     Q_PROPERTY(QString sentryPositionText READ sentryPositionText NOTIFY basicStateChanged)
     Q_PROPERTY(QString groundHeatText READ groundHeatText NOTIFY basicStateChanged)
-    Q_PROPERTY(QString customByteSummary READ customByteSummary NOTIFY customByteSummaryChanged)
     Q_PROPERTY(QString operatorPenaltyNotice READ operatorPenaltyNotice NOTIFY basicStateChanged)
     Q_PROPERTY(QString heavyPositionText READ heavyPositionText NOTIFY basicStateChanged)
     Q_PROPERTY(QString sentryEffectText READ sentryEffectText NOTIFY sentryReadingChanged)
@@ -143,6 +153,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString moduleSummary READ moduleSummary NOTIFY basicStateChanged)
     Q_PROPERTY(QVariantList moduleRows READ moduleRows NOTIFY moduleRowsChanged)
     Q_PROPERTY(QVariantList visibleTopicRows READ visibleTopicRows NOTIFY visibleTopicRowsChanged)
+    Q_PROPERTY(QString customByteSummary READ customByteSummary NOTIFY customByteSummaryChanged)
     Q_PROPERTY(QVariantList buffRows READ buffRows NOTIFY buffRowsChanged)
     Q_PROPERTY(QVariantList topicStates READ topicStates NOTIFY topicStatesChanged)
     Q_PROPERTY(QVariantList selfCheckRows READ selfCheckRows NOTIFY selfCheckChanged)
@@ -157,6 +168,50 @@ public:
         SentryRemoteHeal = domain::sentryCommand::remoteHeal
     };
     Q_ENUM(SentryChoice)
+
+    enum FieldView { FieldWaiting, FieldUnmatched, FieldExpired, FieldRed, FieldBlue };
+    Q_ENUM(FieldView)
+    FieldView fieldView() const
+    {
+        return fieldView_;
+    }
+
+    bool fieldRadarEnabled() const
+    {
+        return infantrySeat() && session_.receivesRadar();
+    }
+
+    QVariantList fieldRadar() const
+    {
+        return fieldRadar_;
+    }
+
+    QVariantMap fieldMapClick() const
+    {
+        return fieldMapClick_;
+    }
+
+    QVariantMap fieldPath() const
+    {
+        return fieldPath_;
+    }
+
+    QList<QPointF> fieldPathPoints() const
+    {
+        return fieldPathPoints_;
+    }
+
+    QVariantMap fieldPosition() const
+    {
+        return fieldPosition_;
+    }
+
+    // width 和 height 为可用逻辑像素。缺少身份或双轴坐标、点在场外时不提供标记。
+    Q_INVOKABLE QVariantMap fieldMarker(double width, double height) const;
+    Q_INVOKABLE QRectF fieldRect(double width, double height) const;
+    // 在逻辑像素与场地米值间转换。越界或无有效视角时返回无效值，原点仍是合法点。
+    Q_INVOKABLE QVariant fieldMetresAt(double width, double height, QPointF pixel) const;
+    Q_INVOKABLE QVariant fieldScreenPoint(double width, double height, QPointF metres) const;
 
     // 在 UI 线程使用。session 须比本对象存活更久，mode 缺失时只显示配置错误。
     ClientViewModel(application::ClientSession &session,
@@ -371,8 +426,6 @@ public:
     QString heavyPositionText() const;
     // 缺少同一次存活的热量或上限时返回空，不以低于上限推断发射许可。
     QString groundHeatText() const;
-    // 只描述 data 字段的字节数，保留未提供、显式空块和过期状态的区别。
-    QString customByteSummary() const;
     QString operatorPenaltyNotice() const;
     // 指挥席读取本次姿态效果。身份失效、未收或过期时返回空串。
     QString sentryEffectText() const;
@@ -452,6 +505,9 @@ public:
         return visibleTopicRows_;
     }
 
+    // 只描述 data 字段的字节数，保留未提供、显式空块和过期状态的区别。
+    QString customByteSummary() const;
+
     // UI 线程取步兵增益副本。type、levelValue 为原值，三个 Seconds 字段分别为最大、上报和估算秒数。
     // 过期保留上次读数并标 stale，身份失效或换局清空。
     QVariantList buffRows() const
@@ -486,6 +542,14 @@ public:
 signals:
     void stateChanged();
     void snapshotChanged();
+    void basicStateChanged();
+    void customByteSummaryChanged();
+    void fieldViewChanged();
+    void fieldRadarChanged();
+    void fieldMapClickChanged();
+    void fieldPathChanged();
+    void fieldPathPointsChanged();
+    void fieldPositionChanged();
     void buffRowsChanged();
     void performanceReadingChanged();
     void techCoreReadingChanged();
@@ -498,8 +562,6 @@ signals:
     void topicStatesChanged();
     void visibleTopicRowsChanged();
     void moduleRowsChanged();
-    void basicStateChanged();
-    void customByteSummaryChanged();
     void diagnosticChanged();
     void udpChanged();
     void udpPacketAgeChanged();
@@ -540,6 +602,10 @@ private:
     QVariantList buildSelfCheckRows() const;
     QString currentVideoLogistics() const;
     void appendVideoChecks(QVariantList &rows) const;
+    static QString positionDiagnostic(const domain::PositionReading &reading);
+    static QVariantMap fieldPositionReadout(const domain::PositionReading &reading);
+    FieldView resolvedFieldView() const;
+    void refreshFieldView();
     void refreshBuffRows();
     void refreshOverviewRows();
     enum class TopicDetail { Overview, Diagnostics };
@@ -576,6 +642,12 @@ private:
     QString configFeedback_;
     video::UdpVideoStatus udpStatus_;
     video::VideoReceiveHealth videoReceiveHealth_;
+    FieldView fieldView_ = FieldWaiting;
+    QVariantList fieldRadar_;
+    QVariantMap fieldMapClick_;
+    QVariantMap fieldPath_;
+    QList<QPointF> fieldPathPoints_; // 米制起点在前，其后按报文顺序保留全部路径点。
+    QVariantMap fieldPosition_;
     QVariantList buffRows_;
     QVariantList moduleRows_;
     QVariantList visibleTopicRows_;

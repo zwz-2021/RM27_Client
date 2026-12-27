@@ -62,6 +62,9 @@ QVariantList ClientViewModel::buildTopicRows(TopicDetail detail) const
         if (detail == TopicDetail::Diagnostics) {
             row.insert(QStringLiteral("receivedAtMs"), static_cast<qlonglong>(sample.receivedAtMs));
         }
+        if (topic == QStringLiteral("RobotPosition") && session_.receivesOwnPosition()) {
+            row.insert(QStringLiteral("detail"), positionDiagnostic(session_.basicState().robotPosition));
+        }
         entries.append(std::move(row));
     };
     application::visitSessionTopics(session_, application::TopicScope::ForSeat, append);

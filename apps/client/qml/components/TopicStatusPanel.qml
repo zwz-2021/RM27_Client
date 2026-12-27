@@ -23,11 +23,24 @@ Frame {
         required property int index
         readonly property var topicData: root.rows[index] ?? ({topic: "", state: ""})
         Layout.fillWidth: true
-        Label {
+        ColumnLayout {
           Layout.fillWidth: true
-          text: row.topicData.topic
-          wrapMode: Text.WrapAnywhere
-          color: "#526078"
+          spacing: 3
+          Label {
+            Layout.fillWidth: true
+            text: row.topicData.topic
+            wrapMode: Text.WrapAnywhere
+            color: "#526078"
+          }
+          Label {
+            objectName: row.topicData.topic + "Detail"
+            Accessible.id: objectName
+            Layout.fillWidth: true
+            text: row.topicData.detail || ""
+            visible: text.length > 0
+            wrapMode: Text.Wrap
+            color: "#9a4c08"
+          }
         }
         Label {
           objectName: row.topicData.topic + "Status"

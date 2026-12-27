@@ -59,15 +59,16 @@ void ClientViewModel::bindSessionSignals()
 
 void ClientViewModel::bindSeatReadings()
 {
-    bindOperatorState();
-
     // 身份或报文变化时重新判读，并在首屏加载前按当前会话初始化一次。
     const auto bindReading = [this](void (ClientViewModel::*refresh)()) {
         connect(this, &ClientViewModel::basicStateChanged, this, refresh);
         connect(this, &ClientViewModel::identityChanged, this, refresh);
         (this->*refresh)();
     };
+    connect(this, &ClientViewModel::stateChanged, this, &ClientViewModel::refreshFieldView);
+    bindReading(&ClientViewModel::refreshFieldView);
     bindReading(&ClientViewModel::refreshBuffRows);
+    bindOperatorState();
     bindReading(&ClientViewModel::refreshPerformanceReading);
     bindReading(&ClientViewModel::refreshTechCoreReading);
     bindReading(&ClientViewModel::refreshSentryReading);

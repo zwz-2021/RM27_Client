@@ -22,17 +22,38 @@ ApplicationWindow {
   palette.buttonText: "#17243b"
   palette.highlight: "#2563eb"
 
+  // 小窗口看地图时压缩页眉，保留地图与读数的高度。
+  readonly property int fieldPageIndex: 2
+  readonly property bool compactField: tabs.currentIndex === root.fieldPageIndex && height < 600
+  readonly property bool headerError: compactField && hasStartupError
   ColumnLayout {
     anchors.fill: parent
-    anchors.margins: 24
-    spacing: 16
+    anchors.leftMargin: 24
+    anchors.rightMargin: 24
+    anchors.topMargin: root.compactField ? 8 : 24
+    anchors.bottomMargin: root.compactField ? 8 : 24
+    spacing: root.compactField ? 6 : 16
 
     RowLayout {
       Layout.fillWidth: true
       Label {
+        visible: !root.headerError
         text: "RM27 Client"
-        font.pixelSize: 28
+        font.pixelSize: root.compactField ? 22 : 28
         font.bold: true
+      }
+      // 页眉只放简短警告，悬停可查看完整路径。
+      Label {
+        objectName: "fieldStartupError"
+        Accessible.id: objectName
+        Accessible.name: text + "：" + root.viewModel.startupError
+        visible: root.headerError
+        text: "启动配置或日志错误"
+        color: "#b42318"
+        font.bold: true
+        ToolTip.visible: visible && errorHover.hovered
+        ToolTip.text: root.viewModel.startupError
+        HoverHandler { id: errorHover }
       }
       Item { Layout.fillWidth: true }
       Label {
@@ -51,7 +72,7 @@ ApplicationWindow {
     Label {
       Layout.fillWidth: true
       objectName: "startupErrorLabel"
-      visible: root.hasStartupError
+      visible: !root.headerError && root.hasStartupError
       text: "启动配置或日志错误：\n" + root.viewModel.startupError
       color: "#b42318"
       wrapMode: Text.WrapAnywhere
@@ -78,6 +99,14 @@ ApplicationWindow {
         objectName: "diagnosticsTab"
         text: "运行信息"
       }
+      Repeater {
+        model: root.viewModel.infantrySeat ? 1 : 0
+        TabButton {
+          objectName: "fieldTab"
+          Accessible.id: objectName
+          text: "场地地图"
+        }
+      }
     }
     StackLayout {
       Layout.fillWidth: true
@@ -89,9 +118,14 @@ ApplicationWindow {
         simulationVideo: root.simulationVideo
       }
       DiagnosticsPage { viewModel: root.viewModel }
+      Loader {
+        active: root.viewModel.infantrySeat && tabs.currentIndex === root.fieldPageIndex
+        sourceComponent: FieldPage { viewModel: root.viewModel }
+      }
     }
     Label {
       Layout.fillWidth: true
+      visible: tabs.currentIndex !== root.fieldPageIndex
       text: root.viewModel.preview ? "开发预览 · 无外部比赛数据" : "比赛状态与事件接收"
       color: "#748096"
       font.pixelSize: 12
