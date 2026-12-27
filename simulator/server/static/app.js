@@ -38,7 +38,8 @@ const consoleEditors = [
     ['/console_status_fields.js', window.consoleStatusFields],
     ['/console_robot_dynamic.js', window.consoleRobotDynamic],
     ['/console_injury.js', window.consoleInjury],
-    ['/console_mechanism.js', window.consoleMechanism]
+    ['/console_mechanism.js', window.consoleMechanism],
+    ['/console_buff.js', window.consoleBuff]
 ];
 
 function reportMissingScripts(paths) {
@@ -226,22 +227,6 @@ const consoleOptions = socket && {
             hex_data: '01 02 03 04',
             text_data: 'SIM'
         },
-        buffCommand: {
-            robot_id: 0,
-            buff_type: 1,
-            buff_level: 1,
-            buff_max_time: 30,
-            buff_left_time: 30
-        },
-        buffPresetOptions: [
-            { buff_type: 1, label: '攻击增益' },
-            { buff_type: 2, label: '防御/易伤增益' },
-            { buff_type: 3, label: '射击热量冷却增益' },
-            { buff_type: 4, label: '底盘功率增益' },
-            { buff_type: 5, label: '回血增益' },
-            { buff_type: 6, label: '可兑换允许发弹量' },
-            { buff_type: 7, label: '地形跨越增益' }
-        ],
         sentryPostureOptions: [
             { value: 1, label: '1: 进攻姿态' },
             { value: 2, label: '2: 防御姿态' },
@@ -260,7 +245,6 @@ const consoleOptions = socket && {
             { value: 11, label: '11 · 强化防御姿态' },
             { value: 12, label: '12 · 强化移动姿态' }
         ],
-        isEditingBuffCommand: false,
         logs: [],
         videos: [],
         selectedVideo: '',
@@ -400,10 +384,6 @@ const consoleOptions = socket && {
         },
         getDartTargetName(targetId) {
             return this.dartTargets[Number(targetId)] || `目标 ${Number(targetId) || 0}`;
-        },
-        getBuffTypeName(buffType) {
-            const option = this.buffPresetOptions.find((item) => Number(item.buff_type) === Number(buffType));
-            return option ? option.label : `类型 ${Number(buffType) || 0}`;
         },
         getSentryPostureName(postureId) {
             const option = this.sentryPostureOptions.find((item) => Number(item.value) === Number(postureId));
@@ -702,24 +682,6 @@ const consoleOptions = socket && {
             this.deployStatusByTeam = Object.assign({}, this.deployStatusByTeam, { [team]: normalized });
             // 始终发送到后端以保证 state_manager 能接收到并更新状态
             this.sendCommand('set_deploy_mode_status', { team, status: normalized });
-        },
-        sendBuff(overrides = {}) {
-            const payload = Object.assign({}, this.buffCommand, overrides);
-            payload.robot_id = Math.max(0, Number(payload.robot_id ?? 1));
-            payload.buff_type = Math.max(0, Number(payload.buff_type ?? 0));
-            payload.buff_level = Number(payload.buff_level ?? 1);
-            payload.buff_max_time = Math.max(0, Number(payload.buff_max_time ?? 0));
-            payload.buff_left_time = Math.max(0, Number(payload.buff_left_time ?? 0));
-            this.buffCommand = Object.assign({}, payload);
-            this.sendCommand('send_buff', payload);
-        },
-        sendBuffPreset(buffType) {
-            this.sendBuff({
-                buff_type: Number(buffType),
-                buff_level: 1,
-                buff_max_time: 30,
-                buff_left_time: 30
-            });
         },
         setVideo() {
             if (this.selectedVideo) {
