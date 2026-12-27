@@ -208,11 +208,12 @@ std::optional<ClientSession::AssemblyProgress> ClientSession::assemblyProgress()
     if (!active_ || connectionState_ != domain::ConnectionState::Connected
         || !domain::isHeavySeat(seat_, robotId_)) return std::nullopt;
 
-    // Use the same instant for identity and logistics, even before the next timer tick.
+    // Check identity, clock and logistics at the same instant, even between timer ticks.
     const auto now = receiveClock_.elapsed();
     if (!freshIdentity(basicState_.robotStatic, robotId_, now)) return std::nullopt;
     const auto *logistics = freshSample(basicState_.logistics, now, slowSampleMs);
     AssemblyProgress progress{};
+    progress.timeLimit = domain::assemblyDifficultyTimeLimit(freshGame(basicState_, now));
     for (std::uint32_t i = 0; i < progress.prerequisites.size(); ++i)
         progress.prerequisites[i] = domain::assemblyPrerequisite(i + 1, logistics);
     progress.levelFourCompletion = domain::assemblyLevelFourCompletion(logistics);

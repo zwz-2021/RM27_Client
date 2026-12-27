@@ -6,7 +6,6 @@
 #include "domain/PositionAccess.h"
 #include <QElapsedTimer>
 #include <QTimer>
-#include <array>
 
 namespace rm27::application {
 
@@ -45,11 +44,8 @@ public:
     // Rules table 5-11 only. Never use this limit to authorize an assembly.
     std::optional<unsigned> assemblyDifficultyTimeLimit() const;
     // A live heavy identity can have unknown success data. No other seat gets a reading.
-    using AssemblyPrerequisites = std::array<domain::AssemblyPrerequisite, 4>;
-    struct AssemblyProgress {
-        AssemblyPrerequisites prerequisites;
-        domain::AssemblyLevelFourCompletion levelFourCompletion;
-    };
+    using AssemblyProgress = domain::AssemblyProgress;
+    using AssemblyPrerequisites = AssemblyProgress::Prerequisites;
     std::optional<AssemblyProgress> assemblyProgress() const;
     std::optional<AssemblyPrerequisites> assemblyPrerequisites() const;
     std::optional<domain::AssemblyPrerequisite> assemblyPrerequisite(std::uint32_t targetDifficulty) const;

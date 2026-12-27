@@ -183,6 +183,37 @@ Frame {
             }
           }
         }
+        RowLayout {
+          Layout.fillWidth: true
+          spacing: 12
+          Label {
+            text: "时间、前置与限次"
+            color: "#304d70"
+            font.pixelSize: 14
+          }
+          GridLayout {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            columns: root.availableWidth >= 1050 ? 4 : 2
+            columnSpacing: 12
+            rowSpacing: 3
+            Repeater {
+              model: 4
+              Label {
+                required property int index
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.preferredWidth: 1
+                objectName: "techCoreLimits" + (index + 1)
+                Accessible.id: objectName
+                text: (index + 1) + " 级 · " + (root.reading.limits?.[index] ?? "—")
+                color: "#153f6b"
+                font.pixelSize: 14
+                wrapMode: Text.Wrap
+              }
+            }
+          }
+        }
         Label {
           Layout.fillWidth: true
           Layout.minimumWidth: 0

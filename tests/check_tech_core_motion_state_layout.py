@@ -20,8 +20,16 @@ CASES = (
     ("", OMITTED, "3878", "3 级", "1804", PRIOR_ALL, "已完成", "080f120138", "缓冲期到期，装配流程强制结束"),
     (MAX_WIRE, MAX, "", "—", "1800", PRIOR_UNKNOWN, "未知", "080f120134", "重装战亡"),
 )
+# Ordered like CASES. Restrictions are independent of the eight core fields.
+LIMITS = (
+    ("已满足", "时间未到", "时间未到", "时间未到、上一级未完成"),
+    ("已满足", "已满足", "上一级未完成", "上一级未完成"),
+    ("已满足", "已满足", "已满足", "时间未到"),
+    ("已满足", "已满足", "已满足", "时间未到、本局已完成，不能重复"),
+    ("时间未知",) + ("时间未知、成功记录未知",) * 3,
+)
 CAPTIONS = ["科技核心运动状态", "最高可选难度", "核心位置", "能量单元放入", "能量单元平移", "能量单元旋转",
-            "装配难度上限（仅按比赛用时）", "本局四级装配（仅限完成一次）", "上一级成功条件", "本局最近一次装配结果",
+            "装配难度上限（仅按比赛用时）", "本局四级装配（仅限完成一次）", "上一级成功条件", "时间、前置与限次", "本局最近一次装配结果",
             "本局进入强制退出缓冲期通知", "对方核心状态", "装配总剩余", "步骤间隔剩余"]
 
 
@@ -44,7 +52,8 @@ async def exercise(exe, folder, robot, scale):
             for width, height in sizes:
                 await asyncio.to_thread(qt.perform, f"resize {width} {height}", bool, "resize")
                 size = (round(width * scale), round(height * scale))
-                for wire, values, elapsed, limit, logistics, prerequisites, completion, event, result in CASES:
+                for case, limits in zip(CASES, LIMITS, strict=True):
+                    wire, values, elapsed, limit, logistics, prerequisites, completion, event, result = case
                     await send(STATIC, f"20{robot:02x}2801")
                     await send(TOPIC, wire)
                     await send(LOGISTICS, logistics)
@@ -59,6 +68,7 @@ async def exercise(exe, folder, robot, scale):
                     expected = {"techCore" + key: value for key, value in fields.items()}
                     for level, state in enumerate(prerequisites, 1):
                         expected[f"techCorePrerequisite{level}"] = f"{level} 级 · {state}"
+                        expected[f"techCoreLimits{level}"] = f"{level} 级 · {limits[level - 1]}"
                     async with asyncio.TaskGroup() as group:
                         clock = group.create_task(publish_clock(send, f"280430{token:02x}{elapsed}"))
                         try:

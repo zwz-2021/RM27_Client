@@ -58,6 +58,23 @@ QStringList prerequisiteLabels(const std::optional<AssemblyProgress> &progress)
     return labels;
 }
 
+QStringList assemblyLimitLabels(const std::optional<AssemblyProgress> &progress)
+{
+    if (!progress) return {missing, missing, missing, missing};
+    QStringList labels;
+    for (unsigned level = 1; level <= progress->prerequisites.size(); ++level) {
+        const auto limits = progress->restrictionsFor(level);
+        QStringList reasons;
+        if (limits->tooEarly) reasons << QStringLiteral("时间未到");
+        if (limits->needsPrevious) reasons << QStringLiteral("上一级未完成");
+        if (limits->alreadyCompleted) reasons << QStringLiteral("本局已完成，不能重复");
+        if (limits->timeUnknown) reasons << QStringLiteral("时间未知");
+        if (limits->historyUnknown) reasons << QStringLiteral("成功记录未知");
+        labels << (reasons.isEmpty() ? QStringLiteral("已满足") : reasons.join(QStringLiteral("、")));
+    }
+    return labels;
+}
+
 QString levelFourCompletionLabel(const std::optional<AssemblyProgress> &progress)
 {
     if (!progress) return missing;
@@ -983,9 +1000,8 @@ void ClientViewModel::refreshTechCoreReading()
         static const QStringList rotate{QStringLiteral("0 · 未旋转"), QStringLiteral("1 · 已旋转")};
         static const QStringList enemy{QStringLiteral("0 · 当前未在装配"), QStringLiteral("1 · 正在装配非四级"),
                                        QStringLiteral("2 · 正在装配四级")};
-        const auto timeLimit = session_.assemblyDifficultyTimeLimit();
-        // A logistics expiry must affect the prerequisites and completion record together.
         const auto progress = session_.assemblyProgress();
+        const auto timeLimit = progress ? progress->timeLimit : std::nullopt;
         // Progress is present for a bound heavy seat even without a logistics sample.
         // The two notifications are independent. Entry is a receipt, not a running timer.
         const auto &state = session_.basicState();
@@ -1004,6 +1020,7 @@ void ClientViewModel::refreshTechCoreReading()
                 {QStringLiteral("attention"), !issue.isEmpty() || sample.stale},
                 {QStringLiteral("timeLimit"), timeLimit ? QStringLiteral("%1 级").arg(*timeLimit) : missing},
                 {QStringLiteral("prerequisites"), prerequisiteLabels(progress)},
+                {QStringLiteral("limits"), assemblyLimitLabels(progress)},
                 {QStringLiteral("levelFourCompletion"), levelFourCompletionLabel(progress)},
                 {QStringLiteral("assemblyResult"), progress ? notice : missing},
                 {QStringLiteral("bufferEntry"), progress ? entry : missing},

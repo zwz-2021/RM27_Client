@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BasicData.h"
+#include <array>
 #include <cstdint>
 #include <optional>
 
@@ -40,5 +41,36 @@ constexpr AssemblyLevelFourCompletion assemblyLevelFourCompletion(const Logistic
     if (!completed) return AssemblyLevelFourCompletion::Unknown;
     return *completed == 4 ? AssemblyLevelFourCompletion::Completed : AssemblyLevelFourCompletion::NotCompleted;
 }
+
+// Rules §5.4.3, tables 5-11 and 5-12. Keep every known restriction even
+// when another input is missing. None of these checks grants permission.
+struct AssemblyRestrictions {
+    bool tooEarly;
+    bool needsPrevious;
+    bool alreadyCompleted;
+    bool timeUnknown;
+    bool historyUnknown;
+};
+
+struct AssemblyProgress {
+    using Prerequisites = std::array<AssemblyPrerequisite, 4>;
+    Prerequisites prerequisites{};
+    AssemblyLevelFourCompletion levelFourCompletion = AssemblyLevelFourCompletion::Unknown;
+    std::optional<unsigned> timeLimit;
+
+    constexpr std::optional<AssemblyRestrictions> restrictionsFor(unsigned target) const
+    {
+        if (target < 1 || target > prerequisites.size()) return std::nullopt;
+        const auto previous = prerequisites[target - 1];
+        return AssemblyRestrictions{
+            timeLimit && target > *timeLimit,
+            previous == AssemblyPrerequisite::NotMet,
+            target == 4 && levelFourCompletion == AssemblyLevelFourCompletion::Completed,
+            !timeLimit,
+            previous == AssemblyPrerequisite::Unknown
+                || (target == 4 && levelFourCompletion == AssemblyLevelFourCompletion::Unknown)
+        };
+    }
+};
 
 } // namespace rm27::domain

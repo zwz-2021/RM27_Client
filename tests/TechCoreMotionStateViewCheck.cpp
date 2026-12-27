@@ -35,6 +35,23 @@ const QStringList allMet{u"无前置"_s, u"已满足"_s, u"已满足"_s, u"已�
 const ProgressText afterThree{allMet, u"未完成"_s};
 const ProgressText afterFour{allMet, u"已完成"_s};
 
+// Cross-check the combined line with the independent expected readings.
+QStringList expectedLimits(const QString &timeLimit, const ProgressText &progress)
+{
+    if (progress.levelFourCompletion == u"—"_s) return unavailable.prerequisites;
+    QStringList labels;
+    for (int i = 0; i < 4; ++i) {
+        QStringList reasons;
+        if (timeLimit != u"—"_s && timeLimit.front().digitValue() <= i) reasons << u"时间未到"_s;
+        if (progress.prerequisites.at(i) == u"未达到"_s) reasons << u"上一级未完成"_s;
+        if (i == 3 && progress.levelFourCompletion == u"已完成"_s) reasons << u"本局已完成，不能重复"_s;
+        if (timeLimit == u"—"_s) reasons << u"时间未知"_s;
+        if (progress.prerequisites.at(i) == u"未知"_s) reasons << u"成功记录未知"_s;
+        labels << (reasons.isEmpty() ? u"已满足"_s : reasons.join(u"、"_s));
+    }
+    return labels;
+}
+
 void require(bool ok, const char *reason)
 {
     if (!ok) throw std::runtime_error(reason);
@@ -115,7 +132,7 @@ struct Station {
         QVariantMap expected{{u"freshness"_s, state}, {u"attention"_s, state != u"未收到"_s && state != u"已收到"_s},
                              {u"timeLimit"_s, timeLimit}, {u"prerequisites"_s, progress.prerequisites},
                              {u"levelFourCompletion"_s, progress.levelFourCompletion}, {u"assemblyResult"_s, result},
-                             {u"bufferEntry"_s, bufferEntry}};
+                             {u"limits"_s, expectedLimits(timeLimit, progress)}, {u"bufferEntry"_s, bufferEntry}};
         for (std::size_t i = 0; i < keys.size(); ++i)
             expected.insert(keys[i], state == u"已收到"_s ? values[i] : u"—"_s);
         expect(expected);
