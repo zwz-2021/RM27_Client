@@ -39,6 +39,25 @@ void ClientViewModel::finishDiagnosticSnapshotSave(bool success, const QString &
 namespace {
 
 const QString missing = QStringLiteral("—");
+
+QString outpostControlText(std::optional<std::uint32_t> code)
+{
+    using Control = domain::BaseDefense::Control;
+    if (!code) {
+        return missing;
+    }
+    const auto state = domain::BaseDefense::controlState(code);
+    if (state) {
+        switch (*state) {
+        case Control::AlliedFull: return QStringLiteral("己方完全控制");
+        case Control::AlliedTemporary: return QStringLiteral("己方临时控制");
+        case Control::OpponentTemporary: return QStringLiteral("对方临时控制");
+        case Control::OpponentFull: return QStringLiteral("对方完全控制");
+        }
+    }
+    return QStringLiteral("未知值 %1").arg(*code);
+}
+
 const QStringList shooterNames{QStringLiteral("未知值 0"), QStringLiteral("冷却优先"), QStringLiteral("爆发优先")};
 const QStringList chassisNames{QStringLiteral("未知值 0"), QStringLiteral("血量优先"), QStringLiteral("功率优先")};
 
@@ -1258,15 +1277,15 @@ static QString defenseCheck(const domain::BaseDefense &entry)
 {
     const auto expected = entry.expected();
     const auto reported = entry.reported();
-    static const QStringList controls{
-        QStringLiteral("己方完全控制"), QStringLiteral("己方临时控制"),
-        QStringLiteral("对方临时控制"), QStringLiteral("对方完全控制")};
-    QString control = entry.control ? QStringLiteral("未知值 %1").arg(*entry.control) : missing;
-    if (expected) control = controls.at(*entry.control - 1);
+    const auto control = outpostControlText(entry.control);
     QString defense = entry.status ? QStringLiteral("未知值 %1").arg(*entry.status) : missing;
-    if (reported) defense = *reported ? QStringLiteral("有") : QStringLiteral("无");
-    const auto result = !expected || !reported ? QStringLiteral("条件未知")
-        : *reported == *expected ? QStringLiteral("与规则相符") : QStringLiteral("与规则不符，请核对同步");
+    if (reported) {
+        defense = *reported ? QStringLiteral("有") : QStringLiteral("无");
+    }
+    auto result = QStringLiteral("条件未知");
+    if (expected && reported) {
+        result = *reported == *expected ? QStringLiteral("与规则相符") : QStringLiteral("与规则不符，请核对同步");
+    }
     return QStringLiteral("%1前哨阵地 %2 · %3基地 100% 防御增益 %4 · %5")
         .arg(entry.site == domain::Team::Red ? QStringLiteral("R ") : QStringLiteral("B "),
              control, entry.allied ? QStringLiteral("己方") : QStringLiteral("对方"), defense, result);
@@ -1274,12 +1293,18 @@ static QString defenseCheck(const domain::BaseDefense &entry)
 
 QString ClientViewModel::baseDefenseText() const
 {
-    if (!commanderSeat() || !session_.draftGeneration()) return {};
+    if (!commanderSeat() || !session_.draftGeneration()) {
+        return {};
+    }
     const auto *units = fresh(session_.basicState().units);
     if (!units || (!units->base_status && !units->enemy_base_status
-                   && !units->outpost_R_status && !units->outpost_B_status)) return {};
+                   && !units->outpost_R_status && !units->outpost_B_status)) {
+        return {};
+    }
     const auto identity = domain::identifyRobot(static_cast<std::uint32_t>(session_.robotId()));
-    if (!identity) return {};
+    if (!identity) {
+        return {};
+    }
     const auto own = identity->team;
     const auto opponent = own == domain::Team::Red ? domain::Team::Blue : domain::Team::Red;
     return defenseCheck(domain::BaseDefense::forSite(*units, own, own)) + QLatin1Char('\n')

@@ -26,6 +26,7 @@ add_library(rm27_domain STATIC
     MatchClock.h
     Ammunition.h
     BaseLogistics.h
+    BaseDefense.h
     RemoteHeal.h
     HeavyResources.h
     HeavyResources.cpp
