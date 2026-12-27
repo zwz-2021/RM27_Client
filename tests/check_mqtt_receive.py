@@ -31,7 +31,7 @@ sys.path.insert(0, str(ROOT))
 PERIODIC_TOPICS = {"GameStatus", "GlobalUnitStatus", "GlobalLogisticsStatus", "GlobalSpecialMechanism",
                    "RobotStaticStatus", "RobotDynamicStatus", "RobotModuleStatus", "RobotInjuryStat", "RobotRespawnStatus"}
 TOPICS = PERIODIC_TOPICS | {"Event"}
-HEAVY_TOPICS = TOPICS | {"Buff", "TechCoreMotionStateSync"}
+HEAVY_TOPICS = TOPICS | {"RobotPosition", "Buff", "TechCoreMotionStateSync"}
 COMMANDER_TOPICS = TOPICS | {"RobotPosition", "SentryStatusSync", "SentryCtrlResult", "DartSelectTargetStatusSync"}
 PERFORMANCE_TOPIC = "RobotPerformanceSelectionSync"
 INFANTRY_PERIODIC_TOPICS = PERIODIC_TOPICS | {"RuneStatusSync", PERFORMANCE_TOPIC}

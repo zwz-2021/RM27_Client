@@ -1048,16 +1048,8 @@ QString ClientViewModel::sentryEffectText() const
     return QStringLiteral("姿态效果 · %1，%2，%3。").arg(defense, power, heat);
 }
 
-QString ClientViewModel::sentryPositionText() const
+static QString positionSummary(const QString &title, const domain::PositionReading &reading)
 {
-    if (!session_.receivesSentryPosition()) return {};
-    const auto &state = session_.basicState();
-    const auto issue = seatIdentityIssue();
-    const auto title = QStringLiteral("己方哨兵 %1 · ").arg(session_.robotId() == 6 ? 7 : 107);
-    if (!issue.isEmpty()) return title + issue;
-    if (!state.robotStatic.value) return title + QStringLiteral("等待指挥席身份");
-
-    const auto &reading = state.sentryPosition;
     using Reason = domain::PositionReading::Rejection;
     auto text = title + status(reading.sample);
     if (const auto *raw = fresh(reading.sample)) {
@@ -1074,6 +1066,24 @@ QString ClientViewModel::sentryPositionText() const
     case Reason::NonFinite: text += QStringLiteral(" · 已忽略非有限坐标或朝向"); break;
     }
     return text;
+}
+
+QString ClientViewModel::sentryPositionText() const
+{
+    if (!session_.receivesSentryPosition()) return {};
+    const auto &state = session_.basicState();
+    const auto issue = seatIdentityIssue();
+    const auto title = QStringLiteral("己方哨兵 %1 · ").arg(session_.robotId() == 6 ? 7 : 107);
+    if (!issue.isEmpty()) return title + issue;
+    if (!state.robotStatic.value) return title + QStringLiteral("等待指挥席身份");
+    return positionSummary(title, state.sentryPosition);
+}
+
+QString ClientViewModel::heavyPositionText() const
+{
+    if (!heavySeat() || !session_.receivesOwnPosition() || !session_.draftGeneration()) return {};
+    return positionSummary(QStringLiteral("重装 %1 本机位置 · ").arg(session_.robotId()),
+                           session_.basicState().robotPosition);
 }
 
 QString ClientViewModel::seatIdentityIssue() const
@@ -1596,6 +1606,8 @@ QVariantList ClientViewModel::buildTopicRows(bool includeTiming) const
         entries.append(topicEntry(QStringLiteral("Buff"), state.lastBuff));
     if (session_.receivesTechCoreMotionState())
         entries.append(topicEntry(QStringLiteral("TechCoreMotionStateSync"), state.techCoreMotionState));
+    if (session_.receivesOwnPosition())
+        entries.append(topicEntry(QStringLiteral("RobotPosition"), state.robotPosition.sample));
     if (session_.receivesSentryPosition())
         entries.append(topicEntry(QStringLiteral("RobotPosition"), state.sentryPosition.sample));
     if (session_.receivesSentryStatus())

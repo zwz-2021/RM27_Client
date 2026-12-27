@@ -31,6 +31,15 @@ ColumnLayout {
     wrapMode: Text.Wrap
   }
   Label {
+    objectName: "heavyPosition"
+    Accessible.id: objectName
+    Accessible.name: text
+    Layout.fillWidth: true
+    Layout.minimumWidth: 0
+    wrapMode: Text.Wrap
+    text: root.viewModel.heavyPositionText
+  }
+  Label {
     objectName: "heavyLauncherCondition"
     Accessible.id: objectName
     Accessible.name: text

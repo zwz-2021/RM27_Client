@@ -36,6 +36,11 @@ inline bool isCommanderSeat(OperatorSeat seat, int robotId)
     return seat == OperatorSeat::Commander && identity && identity->role == RobotRole::Aerial;
 }
 
+inline bool receivesOwnPosition(OperatorSeat seat, int robotId)
+{
+    return isHeavySeat(seat, robotId);
+}
+
 inline bool receivesSentryPosition(OperatorSeat seat, int robotId)
 {
     return isCommanderSeat(seat, robotId);
@@ -43,7 +48,7 @@ inline bool receivesSentryPosition(OperatorSeat seat, int robotId)
 
 inline bool receivesPosition(OperatorSeat seat, int robotId)
 {
-    return receivesSentryPosition(seat, robotId);
+    return receivesOwnPosition(seat, robotId) || receivesSentryPosition(seat, robotId);
 }
 
 inline bool receivesSentryStatus(OperatorSeat seat, int robotId)

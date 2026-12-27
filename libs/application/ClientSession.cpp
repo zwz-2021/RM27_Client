@@ -89,6 +89,7 @@ bool refreshSeatReadings(domain::BasicState &state, qint64 elapsed)
     changed |= refreshAge(state.performanceSelection, elapsed, slowSampleMs);
     changed |= refreshAge(state.lastBuff, elapsed, slowSampleMs);
     changed |= refreshExchangeBuff(state.ammoBuff, elapsed);
+    changed |= refreshAge(state.robotPosition.sample, elapsed, slowSampleMs);
     changed |= refreshAge(state.sentryPosition.sample, elapsed, slowSampleMs);
     changed |= refreshAge(state.sentryStatus, elapsed, slowSampleMs);
     changed |= refreshAge(state.dartStatus, elapsed, slowSampleMs);
@@ -532,13 +533,16 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
         return acceptSeatSample(basicState_.techCoreMotionState, *sample, receivesTechCoreMotionState());
     if (const auto *sample = std::get_if<domain::RobotPerformanceSelectionSync>(&message))
         return acceptSeatSample(basicState_.performanceSelection, *sample, receivesPerformanceSelection());
-    if (const auto *report = std::get_if<domain::RobotPosition>(&message);
-        report && receivesSentryPosition()) {
-        // §2.2.13 and P-007. Keep the MQTT identity (6/106) separate from the owner.
-        if (identityReady)
-            acceptPosition(basicState_.sentryPosition, *report, robotId_ == 6 ? 7u : 107u,
-                           now, ageMs >= slowSampleMs);
-        if ((identityReady || readingsChanged) && generation == dataGeneration_) emit basicStateChanged();
+    if (const auto *report = std::get_if<domain::RobotPosition>(&message)) {
+        const bool sentry = receivesSentryPosition();
+        const bool accepted = identityReady && (sentry || receivesOwnPosition());
+        if (accepted) {
+            // §2.2.13 and P-007. A commander is not the owner of the sentry's coordinates.
+            const auto owner = sentry ? (robotId_ == 6 ? 7u : 107u) : *identity.value->robot_id;
+            auto &reading = sentry ? basicState_.sentryPosition : basicState_.robotPosition;
+            acceptPosition(reading, *report, owner, now, ageMs >= slowSampleMs);
+        }
+        if ((accepted || readingsChanged) && generation == dataGeneration_) emit basicStateChanged();
         return;
     }
     if (const auto *sample = std::get_if<domain::SentryStatusSync>(&message))

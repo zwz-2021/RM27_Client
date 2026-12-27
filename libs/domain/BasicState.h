@@ -80,6 +80,7 @@ struct BasicState {
     BuffReading ammoBuff;
     const BuffReading &exchangeBuff() const { return ammoBuff; }
 
+    PositionReading robotPosition;
     PositionReading sentryPosition;
     BasicSample<SentryStatusSync> sentryStatus;
     SentryResultReadings sentryResults;
@@ -108,6 +109,7 @@ struct BasicState {
         changed |= lastBuff.clear();
         changed |= ammoBuff.sample.clear();
         ammoBuff.remainingSeconds.reset();
+        changed |= robotPosition.clear();
         changed |= sentryPosition.clear();
         changed |= sentryStatus.clear();
         changed |= sentryResults.clear();

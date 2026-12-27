@@ -1511,8 +1511,6 @@ class MQTTPublisher:
             robot_id = self._seat_snapshot_id(state, allowed_ids)
             if type(current_round) is not int or robot_id is None:
                 return
-            if robot_id in HEAVY_IDS and state.get("techCoreMotionStateSample") is None:
-                return
             # Paho may return success for a QoS 1 packet still waiting for an in-flight
             # slot. Wait outside all locks so a seat switch or shutdown can proceed.
             deadline = time.monotonic() + 0.1
@@ -1541,12 +1539,12 @@ class MQTTPublisher:
                     if (not epoch or not self._seat_round.ready(epoch, current_round)
                             or not self._seat_identity.ready(epoch, robot_id)):
                         return
+                    self._publish_seat_position(state)
                     if robot_id in HEAVY_IDS:
                         self._publish_seat_sample(
                             state, "techCoreMotionStateSample", "TechCoreMotionStateSync",
                             encode_tech_core_motion_state_sample, self.state_manager.submit_tech_core_motion_state_sample)
                     else:
-                        self._publish_sentry_position(state)
                         self._publish_seat_sample(
                             state, "dartStatusSample", "DartSelectTargetStatusSync",
                             encode_dart_status_sample, self.state_manager.submit_dart_status_sample)
@@ -1559,8 +1557,8 @@ class MQTTPublisher:
         except Exception as error:
             print(f"MQTTPublisher: 跳过本次席位同步 - {error}")
 
-    def _publish_sentry_position(self, state):
-        """§2.2.13 sends the sentry's pose, even with no posture or dart fixture."""
+    def _publish_seat_position(self, state):
+        """§2.2.13. A heavy seat receives its own pose, a commander its sentry's."""
         def enqueue(owner, pose):
             report = base_pb.RobotPosition(robot_id=owner)
             for key, field in (("x", "x"), ("y", "y"), ("z", "z"), ("angle", "yaw")):
@@ -1577,10 +1575,10 @@ class MQTTPublisher:
                 self._publish("RobotPosition", report.SerializeToString(), qos=1)
 
         try:
-            self.state_manager.submit_sentry_position(state, enqueue)
+            self.state_manager.submit_seat_position(state, enqueue)
         except Exception as error:
             # A malformed pose must not suppress other independent seat reports.
-            print(f"MQTTPublisher: 跳过哨兵 RobotPosition - {error}")
+            print(f"MQTTPublisher: 跳过席位 RobotPosition - {error}")
 
     def _publish_seat_sample(self, state, key, topic, encode, submit):
         """A bad or replaced sample must not suppress the other reading from this tick."""

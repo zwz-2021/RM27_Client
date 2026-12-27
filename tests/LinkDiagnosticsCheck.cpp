@@ -241,6 +241,8 @@ void checkCapture()
         auto topics = child(child(heavy, "mqtt"), "topics");
         require(topics.contains("Buff"), "missing heavy exchange buff topic");
         topics.remove("Buff");
+        require(topics.contains("RobotPosition"), "missing heavy position");
+        topics.remove("RobotPosition");
         topics.remove("TechCoreMotionStateSync");
         require(topics == child(child(preview, "mqtt"), "topics"), "unexpected heavy topics");
         const QJsonObject absent{{"received", false}, {"stale", QJsonValue::Null}};

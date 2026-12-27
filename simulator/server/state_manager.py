@@ -1286,10 +1286,10 @@ class StateManager:
                 sample, self.current_robot_id, self.game_status["current_round"], expected_robot_id=expected_robot_id,
                 expected_round=expected_round, expected_generation=expected_generation)
 
-    def submit_sentry_position(self, snapshot, enqueue):
+    def submit_seat_position(self, snapshot, enqueue):
         """Recheck the seat and pose after waiting for the two MQTT receipts."""
         with self.lock:
-            owner = {6: 7, 106: 107}.get(self.current_robot_id)
+            owner = {1: 1, 101: 101, 6: 7, 106: 107}.get(self.current_robot_id)
             if (owner is None or snapshot.get("currentRobotId") != self.current_robot_id
                     or snapshot.get("sentryCtrlGeneration") != self._request_epoch
                     or snapshot.get("gameStatus", {}).get("current_round") != self.game_status["current_round"]):
