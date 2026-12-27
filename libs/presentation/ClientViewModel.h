@@ -186,15 +186,40 @@ public:
     Q_INVOKABLE QString checkMapDraft(const QString &context, int scope, const QString &recipients,
                                       int style, const QString &icon, int type, const QString &x,
                                       const QString &y, const QString &opponent) const;
-    QString heavyControlText() const { return heavyControlText_; }
-    QString heavyBalance() const { return heavyBalance_; }
+    QString heavyControlText() const
+    {
+        return heavyControlText_;
+    }
+
+    QString heavyBalance() const
+    {
+        return heavyBalance_;
+    }
+
     QString exchangeBuffText() const;
     QString heavyBuffText() const;
     QString launcherCondition() const;
-    QString freeRespawnText() const { return freeRespawnText_; }
-    QString paidRespawnText() const { return paidRespawnText_; }
-    QString remoteAmmoText() const { return remoteAmmoText_; }
-    QString remoteHealText() const { return remoteHealText_; }
+    QString freeRespawnText() const
+    {
+        return freeRespawnText_;
+    }
+
+    QString paidRespawnText() const
+    {
+        return paidRespawnText_;
+    }
+
+    QString remoteAmmoText() const
+    {
+        return remoteAmmoText_;
+    }
+
+    QString remoteHealText() const
+    {
+        return remoteHealText_;
+    }
+
+    // calibre 为 17 或 42（毫米），rounds 为十进制发数。只返回报价或失败原因，不发布请求。
     Q_INVOKABLE QString checkAmmoExchange(int calibre, const QString &rounds) const;
     // 当前连接配置的 MQTT 编号，和静态报文中收到的编号分开显示。
     int configuredRobotId() const

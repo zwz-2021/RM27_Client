@@ -1,5 +1,7 @@
 #include "ClientViewModel.h"
 
+#include "domain/BaseLogistics.h"
+
 namespace rm27::presentation {
 namespace {
 
@@ -37,11 +39,22 @@ QString blockReason(domain::ResourceBlock reason)
     return QStringLiteral("条件未知");
 }
 
-QString funding(const domain::HeavyResources &resources, std::uint32_t cost)
+// 资格已经通过时，余额不足或未知仍可展示报价，但不能据此直接提交。
+bool canShowPrice(domain::ResourceBlock block)
 {
-    const auto difference = resources.shortfall(cost);
-    if (!difference) return QStringLiteral("当前金币未知");
-    if (*difference) return QStringLiteral("还差 %1 金币").arg(*difference);
+    using Block = domain::ResourceBlock;
+    return block == Block::None || block == Block::Shortfall || block == Block::MissingBalance;
+}
+
+QString funding(const domain::HeavyResources &resources, std::uint32_t costCoins)
+{
+    const auto difference = resources.shortfall(costCoins);
+    if (!difference) {
+        return QStringLiteral("当前金币未知");
+    }
+    if (*difference) {
+        return QStringLiteral("还差 %1 金币").arg(*difference);
+    }
     return QStringLiteral("余额可覆盖本次费用");
 }
 
@@ -49,8 +62,10 @@ QString remoteHeal(const domain::HeavyResources &resources)
 {
     using Block = domain::ResourceBlock;
     const auto block = resources.remoteHealBlock();
-    if (block != Block::None && block != Block::Shortfall && block != Block::MissingBalance
-        && block != Block::MissingCost) return blockReason(block);
+    // 回血比例和费用来自不同读数，费用未知时仍可说明当前可核对的比例。
+    if (!canShowPrice(block) && block != Block::MissingCost) {
+        return blockReason(block);
+    }
 
     const auto price = resources.heal.price();
     const auto percent = resources.heal.percent();
@@ -72,11 +87,11 @@ QString remoteHeal(const domain::HeavyResources &resources)
 
 QString remoteAmmo(const domain::HeavyResources &resources)
 {
-    using Block = domain::ResourceBlock;
     using Ammo = domain::RemoteAmmo;
     const auto block = resources.remoteAmmoBlock();
-    if (block != Block::None && block != Block::Shortfall && block != Block::MissingBalance)
+    if (!canShowPrice(block)) {
         return blockReason(block);
+    }
     return QStringLiteral("17 mm %1 发或 42 mm %2 发，每次 %3 金币，%4。成功后 %5 秒生效，剩余额度未知。")
         .arg(Ammo::smallRounds).arg(Ammo::largeRounds).arg(Ammo::price)
         .arg(funding(resources, Ammo::price)).arg(Ammo::delaySeconds);
@@ -86,63 +101,66 @@ QString paidRespawn(const domain::HeavyResources &resources)
 {
     using Block = domain::ResourceBlock;
     const auto block = resources.paidRespawnBlock();
-    if (block != Block::None && block != Block::Shortfall && block != Block::MissingBalance)
+    if (!canShowPrice(block)) {
         return blockReason(block);
+    }
+    // 报价与规则复核值不同时，仍按实收金币数判断余额。
     const auto cost = *resources.respawn->gold_cost_for_respawn;
     const auto status = block == Block::None ? QStringLiteral("余额足够，未发送，仍待静态存活确认")
                                              : funding(resources, cost);
     auto text = QStringLiteral("需 %1 金币，%2").arg(cost).arg(status);
     const auto expected = resources.expectedRespawnPrice;
-    if (!expected) return text + QStringLiteral("。本局等级或比赛剩余时间不明，无法核对报价。");
+    if (!expected) {
+        return text + QStringLiteral("。本局等级或比赛剩余时间不明，无法核对报价。");
+    }
     text += QStringLiteral("。规则价 %1 金币，").arg(*expected);
     return text + (*expected == cost ? QStringLiteral("与实收相符。")
                                      : QStringLiteral("与实收不符，余额按实收价核对。"));
+}
+
+QString freeRespawn(const domain::HeavyResources &resources)
+{
+    const auto block = resources.freeRespawnBlock();
+    auto text = block == domain::ResourceBlock::None
+        ? QStringLiteral("同步条件满足，未发送，仍待静态存活确认")
+        : blockReason(block);
+    const auto left = resources.remainingProgress();
+    if (!left || !*left) {
+        return text;
+    }
+
+    // §5.3.2 只按服务器读条计算差额，演示规则速度，不根据经过时间代填当前进度。
+    using Base = domain::BaseLogistics;
+    text += QStringLiteral("，还差 %1 点。").arg(*left);
+    if (resources.baseRespawnBoost == true) {
+        return text + QStringLiteral("己方基地血量低于 %1，按规则每秒增加 %2 点。")
+                          .arg(Base::respawnBoostThreshold).arg(Base::boostedProgressPerSecond);
+    }
+    if (resources.baseRespawnBoost == false) {
+        return text + QStringLiteral("基地未触发加速，补给区状态未知。通常每秒 %1 点，在补给区增益点每秒 %2 点。")
+                          .arg(Base::normalProgressPerSecond).arg(Base::boostedProgressPerSecond);
+    }
+    return text + QStringLiteral("基地血量与补给区状态待核对，加速情况未知。");
 }
 
 } // namespace
 
 void ClientViewModel::refreshHeavyResources()
 {
+    // 同一次刷新只取一份资源快照。各属性独立通知，避免余额变化重建全部操作项。
     const auto resources = heavySeat() ? session_.heavyResources() : std::nullopt;
-    QString freeText;
-    if (resources) {
-        const auto block = resources->freeRespawnBlock();
-        freeText = block == domain::ResourceBlock::None
-            ? QStringLiteral("同步条件满足，未发送，仍待静态存活确认") : blockReason(block);
-        if (const auto left = resources->remainingProgress(); left && *left) {
-            freeText += QStringLiteral("，还差 %1 点。").arg(*left);
-            if (resources->baseRespawnBoost == true)
-                freeText += QStringLiteral("己方基地血量低于 4000，按规则每秒增加 4 点。");
-            else if (resources->baseRespawnBoost == false)
-                freeText += QStringLiteral("基地未触发加速，补给区状态未知。通常每秒 1 点，在补给区增益点每秒 4 点。");
-            else
-                freeText += QStringLiteral("基地血量与补给区状态待核对，加速情况未知。");
+    const auto update = [this](QString &current, const QString &next, void (ClientViewModel::*changed)()) {
+        if (current != next) {
+            current = next;
+            (this->*changed)();
         }
-    }
-    if (freeText != freeRespawnText_) {
-        freeRespawnText_ = freeText;
-        emit freeRespawnChanged();
-    }
-    const auto paidText = resources ? paidRespawn(*resources) : QString{};
-    if (paidText != paidRespawnText_) {
-        paidRespawnText_ = paidText;
-        emit paidRespawnChanged();
-    }
-    const auto ammoText = resources ? remoteAmmo(*resources) : QString{};
-    if (ammoText != remoteAmmoText_) {
-        remoteAmmoText_ = ammoText;
-        emit remoteAmmoChanged();
-    }
-    const auto healText = resources ? remoteHeal(*resources) : QString{};
-    if (healText != remoteHealText_) {
-        remoteHealText_ = healText;
-        emit remoteHealChanged();
-    }
+    };
+    update(freeRespawnText_, resources ? freeRespawn(*resources) : QString{}, &ClientViewModel::freeRespawnChanged);
+    update(paidRespawnText_, resources ? paidRespawn(*resources) : QString{}, &ClientViewModel::paidRespawnChanged);
+    update(remoteAmmoText_, resources ? remoteAmmo(*resources) : QString{}, &ClientViewModel::remoteAmmoChanged);
+    update(remoteHealText_, resources ? remoteHeal(*resources) : QString{}, &ClientViewModel::remoteHealChanged);
     const auto balance = resources && resources->balance ? QString::number(*resources->balance) : QStringLiteral("未知");
-    if (balance != heavyBalance_) {
-        heavyBalance_ = balance;
-        emit heavyBalanceChanged();
-    }
+    update(heavyBalance_, balance, &ClientViewModel::heavyBalanceChanged);
 }
 
 QString ClientViewModel::launcherCondition() const
@@ -239,25 +257,37 @@ QString ClientViewModel::exchangeBuffText() const
     return text;
 }
 
-QString ClientViewModel::checkAmmoExchange(int calibre, const QString &input) const
+QString ClientViewModel::checkAmmoExchange(int calibreMm, const QString &roundsText) const
 {
     const auto resources = session_.heavyResources();
-    if (!heavySeat() || !resources) return QStringLiteral("请等待有效重装身份。");
-    const auto rule = domain::ordinaryAmmo(calibre);
-    if (!rule) return QStringLiteral("未知口径。");
+    if (!heavySeat() || !resources) {
+        return QStringLiteral("请等待有效重装身份。");
+    }
+    const auto rule = domain::ordinaryAmmo(calibreMm);
+    if (!rule) {
+        return QStringLiteral("未知口径。");
+    }
 
-    const auto text = input.trimmed();
-    for (auto c : text)
-        if (c < QLatin1Char('0') || c > QLatin1Char('9')) return QStringLiteral("发数请填正整数。");
-    bool ok = false;
-    const auto rounds = text.toUInt(&ok);
-    if (!ok || !rounds) return QStringLiteral("请填写有效的正整数发数。");
-    if (rounds > rule->teamCap)
-        return QStringLiteral("已超过 %1 mm 全队兑换上限 %2 发。").arg(calibre).arg(rule->teamCap);
+    const auto text = roundsText.trimmed();
+    for (const auto digit : text) {
+        if (digit < QLatin1Char('0') || digit > QLatin1Char('9')) {
+            return QStringLiteral("发数请填正整数。");
+        }
+    }
+    bool parsed = false;
+    const auto rounds = text.toUInt(&parsed, 10);
+    if (!parsed || !rounds) {
+        return QStringLiteral("请填写有效的正整数发数。");
+    }
+    if (rounds > rule->teamCap) {
+        return QStringLiteral("已超过 %1 mm 全队兑换上限 %2 发。").arg(calibreMm).arg(rule->teamCap);
+    }
     const auto price = rule->price(rounds);
-    if (!price) return QStringLiteral("%1 mm 普通兑换须为 %2 发的整数倍。").arg(calibre).arg(rule->unit);
+    if (!price) {
+        return QStringLiteral("%1 mm 普通兑换须为 %2 发的整数倍。").arg(calibreMm).arg(rule->unit);
+    }
     return QStringLiteral("%1 mm 普通兑换 %2 发需 %3 金币，%4。全队上限 %5 发，剩余额度未知。")
-        .arg(calibre).arg(rounds).arg(*price).arg(funding(*resources, *price)).arg(rule->teamCap);
+        .arg(calibreMm).arg(rounds).arg(*price).arg(funding(*resources, *price)).arg(rule->teamCap);
 }
 
 } // namespace rm27::presentation

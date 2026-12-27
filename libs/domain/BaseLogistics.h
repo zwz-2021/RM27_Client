@@ -10,6 +10,8 @@ struct BaseLogistics {
     static constexpr std::uint32_t fullHealth = 10000;
     static constexpr std::uint32_t scale = 2 * fullHealth;
     static constexpr std::uint32_t respawnBoostThreshold = 4000;
+    static constexpr unsigned normalProgressPerSecond = 1;
+    static constexpr unsigned boostedProgressPerSecond = 4;
     std::uint32_t health;
 
     static std::optional<BaseLogistics> fromHealth(std::optional<std::uint32_t> baseHealth)
