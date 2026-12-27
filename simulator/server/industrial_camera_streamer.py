@@ -4,13 +4,12 @@
 
 import os
 import subprocess
-import threading
 import time
 
-from .video_source import VideoSource
+from .stream_worker import StreamWorker
 
 
-class IndustrialCameraStreamer(VideoSource):
+class IndustrialCameraStreamer(StreamWorker):
     """旧面板用 MQTT 传送独立视频样例，不占主图传 UDP 端口。"""
 
     # 分片大小不含末尾的 1 字节序号。
@@ -38,18 +37,7 @@ class IndustrialCameraStreamer(VideoSource):
         self.mqtt_publisher = mqtt_publisher
         self.fragment_size = self._normalize_fragment_size(fragment_size)
 
-        self.is_streaming = False    # 是否正在推流
-        self.running = False         # 后台线程运行标志
-        self._worker = None
-        self._stop_event = threading.Event()
-        self.paused = False          # 暂停状态
-
-        # FFmpeg 进程
-        self.ffmpeg_process = None
-        self._process_lock = threading.Lock()
-        self._probe_process = None
-
-        # packetId: 0..255 回绕递增 (对应 VideoReceiver 的 m_lastH264PacketId)
+        # 旧样例以 1 字节序号区分分片。
         self.packet_id = 0
 
         # 选定的编码器 (首次推流时探测确定)
@@ -63,29 +51,6 @@ class IndustrialCameraStreamer(VideoSource):
         except (TypeError, ValueError):
             value = cls.FRAGMENT_SIZE
         return max(1, value)
-
-    # ------------------------------------------------------------------ #
-    # 生命周期 / 状态机 (镜像 VideoStreamer)
-    # ------------------------------------------------------------------ #
-
-    def start(self):
-        """启动后台线程 (但不开始推流)。推流需调用 start_streaming()。"""
-        if self.running:
-            return
-        self._stop_event.clear()
-        self.running = True
-        self._worker = threading.Thread(target=self._stream_loop, daemon=True)
-        self._worker.start()
-        self._log("后台线程已启动 (等待开始推流指令)")
-
-    def stop(self):
-        """停止推流并关闭资源"""
-        self.running = False
-        self._stop_event.set()
-        self.stop_streaming()
-        if self._worker is not None and self._worker is not threading.current_thread():
-            self._worker.join(timeout=2)
-        self._log("推流器已完全停止")
 
     def start_streaming(self):
         """开始推流 (由 Web 界面手动触发)"""
@@ -252,34 +217,6 @@ class IndustrialCameraStreamer(VideoSource):
         except Exception as e:
             self._log(f"启动 FFmpeg 失败: {e}")
             return False
-
-    def _stop_ffmpeg(self):
-        """停止 FFmpeg 转码和正在进行的编码器探测。"""
-        with self._process_lock:
-            probe = self._probe_process
-            processes = (self.ffmpeg_process, probe)
-            self.ffmpeg_process = None
-            self._probe_process = None
-        for process in processes:
-            if process is None:
-                continue
-            try:
-                if process.poll() is None:
-                    process.terminate()
-                try:
-                    process.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait(timeout=2)
-            finally:
-                # communicate() owns the probe pipe until _choose_encoder exits.
-                if process is not probe and process.stdout:
-                    process.stdout.close()
-            self._log("FFmpeg 进程已停止")
-
-    # ------------------------------------------------------------------ #
-    # 推流主循环
-    # ------------------------------------------------------------------ #
 
     def _stream_loop(self):
         """推流主循环：读 ffmpeg stdout，切成协议分片，追加 packetId 发 MQTT"""

@@ -5,14 +5,13 @@
 import os
 import socket
 import subprocess
-import threading
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor, wait
 
 from .hevc_annexb import HevcAnnexBFrameExtractor
 from .video_datagrams import send_video_frame
-from .video_source import VideoSource
+from .stream_worker import StreamWorker
 
 
 def hevc_stream_command(filename):
@@ -43,25 +42,14 @@ def hevc_stream_command(filename):
     ]
 
 
-class VideoStreamer(VideoSource):
+class VideoStreamer(StreamWorker):
     """向目标 IPv4 地址和 UDP 端口发送主图传，创建后等待网页显式开始。"""
 
     def __init__(self, target_ip="127.0.0.1", port=3334, video_dir=None):
         super().__init__("VideoStreamer", video_dir, report_directory=True)
         self.target_ip = target_ip
         self.port = port
-        self.is_streaming = False  # 是否正在推流
-        self.running = False  # 后台线程运行标志
-        self._worker = None
-        self._stop_event = threading.Event()
-        self.paused = False  # 暂停状态
         self.error = ""
-
-        # FFmpeg 进程
-        self.ffmpeg_process = None
-        self._process_lock = threading.Lock()
-
-        # UDP 套接字
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1024 * 1024)
 
@@ -69,29 +57,9 @@ class VideoStreamer(VideoSource):
         self.frame_id = 0
         self.frame_extractor = HevcAnnexBFrameExtractor()
 
-    def start(self):
-        """
-        启动后台线程 (但不开始推流)
-        推流需要调用 start_streaming()
-        """
-        if self.running:
-            return
-        self._stop_event.clear()
-        self.running = True
-        self._worker = threading.Thread(target=self._stream_loop, daemon=True)
-        self._worker.start()
-        self._log("后台线程已启动 (等待开始推流指令)")
-
-    def stop(self):
-        """停止推流并关闭资源"""
-        self.running = False
-        self._stop_event.set()
-        self.stop_streaming()
-        if self._worker is not None and self._worker is not threading.current_thread():
-            self._worker.join(timeout=2)
+    def _close_output(self) -> None:
         if self.sock:
             self.sock.close()
-        self._log("推流器已完全停止")
 
     def start_streaming(self):
         """开始推流 (由 Web 界面手动触发)"""
@@ -177,25 +145,6 @@ class VideoStreamer(VideoSource):
             self.error = detail
         self._log(detail)
         self._stop_ffmpeg()
-
-    def _stop_ffmpeg(self):
-        """停止 FFmpeg 进程并回收 stdout。"""
-        with self._process_lock:
-            process = self.ffmpeg_process
-            self.ffmpeg_process = None
-        if process is not None:
-            try:
-                if process.poll() is None:
-                    process.terminate()
-                try:
-                    process.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait(timeout=2)
-            finally:
-                if process.stdout:
-                    process.stdout.close()
-            self._log("FFmpeg 进程已停止")
 
     # 第三份就绪立即发最早一份。启动时每 50 ms 兜底放行一份。
     # 进入连续发送后若已留足两份，按第 82、164 ms 放行。
