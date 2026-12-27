@@ -525,13 +525,13 @@ void MqttDataSource::deliverBatch(ReceivedBatch &batch)
 QString MqttDataSource::submitLocalHeavyControl(int sessionRobotId, const QByteArray &data)
 {
     Q_ASSERT(QThread::currentThread() == thread());
-    const auto identity = domain::identifyRobot(static_cast<std::uint32_t>(robotId_));
     if (!controlWrites_ || host_ != QStringLiteral("127.0.0.1") || port_ < 1 || port_ > 65535
-        || seat_ != domain::OperatorSeat::Heavy || sessionRobotId != robotId_
-        || !identity || identity->role != domain::RobotRole::Heavy)
+        || !domain::isHeavySeat(seat_, robotId_) || sessionRobotId != robotId_) {
         return QStringLiteral("仅允许本机隔离联测的匹配重装席位。");
-    if (!active_ || !ready_ || !client_ || !context_)
+    }
+    if (!active_ || !ready_ || !client_ || !context_) {
         return QStringLiteral("当前 MQTT 连接尚未就绪。");
+    }
 
     const auto packet = protocol::encodeCustomControl(data);
     if (!packet.error.isEmpty())

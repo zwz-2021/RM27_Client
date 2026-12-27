@@ -5,8 +5,7 @@
 
 namespace rm27::domain {
 
-// Existing infantry feeds follow the selected source. An additional seat
-// must explicitly opt in to simulation. This cannot enable official video.
+// 当前附加预览开关只控制开发图源。它不提供官方视频授权。
 inline bool canPreviewSimulation(OperatorSeat seat)
 {
     return seat == OperatorSeat::Heavy || seat == OperatorSeat::Commander;
@@ -14,8 +13,12 @@ inline bool canPreviewSimulation(OperatorSeat seat)
 
 inline bool receivesVideo(OperatorSeat seat, std::optional<RunMode> mode, bool simulationPreview)
 {
-    if (!mode || *mode == RunMode::Preview) return false;
-    if (seat == OperatorSeat::Infantry) return true;
+    if (!mode || *mode == RunMode::Preview) {
+        return false;
+    }
+    if (seat == OperatorSeat::Infantry) {
+        return true;
+    }
     return *mode == RunMode::Simulation && simulationPreview && canPreviewSimulation(seat);
 }
 

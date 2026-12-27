@@ -1,46 +1,10 @@
 #pragma once
 
-#include "BasicData.h"
 #include "OperatorSeat.h"
 
 namespace rm27::domain {
 
-// Local field data scope. Actual routing on official equipment is unverified.
-inline bool isInfantryFieldSeat(OperatorSeat seat, int robotId)
-{
-    const auto identity = identifyRobot(static_cast<std::uint32_t>(robotId));
-    return seat == OperatorSeat::Infantry && identity && identity->role == RobotRole::Infantry;
-}
-
-inline bool receivesPerformanceSelection(OperatorSeat seat, int robotId)
-{
-    return isInfantryFieldSeat(seat, robotId);
-}
-
-// Heavy-seat eligibility says nothing about assembly permission or phase.
-inline bool isHeavySeat(OperatorSeat seat, int robotId)
-{
-    const auto identity = identifyRobot(static_cast<std::uint32_t>(robotId));
-    return seat == OperatorSeat::Heavy && identity && identity->role == RobotRole::Heavy;
-}
-
-inline bool receivesTechCoreMotionState(OperatorSeat seat, int robotId)
-{
-    return isHeavySeat(seat, robotId);
-}
-
-// P-007: the local commander connects as the aerial seat even if it is not fielded.
-inline bool isCommanderSeat(OperatorSeat seat, int robotId)
-{
-    const auto identity = identifyRobot(static_cast<std::uint32_t>(robotId));
-    return seat == OperatorSeat::Commander && identity && identity->role == RobotRole::Aerial;
-}
-
-inline bool isOperatorSeat(OperatorSeat seat, int robotId)
-{
-    return isHeavySeat(seat, robotId) || isCommanderSeat(seat, robotId);
-}
-
+// 位置报文另含对象编号，接收席位与坐标所属机器人须分别核对。
 inline bool receivesOwnPosition(OperatorSeat seat, int robotId)
 {
     return isHeavySeat(seat, robotId);
@@ -56,6 +20,24 @@ inline bool receivesPosition(OperatorSeat seat, int robotId)
     return receivesOwnPosition(seat, robotId) || receivesSentryPosition(seat, robotId);
 }
 
+// 步兵扩展数据只读。会话还需核实新鲜静态身份，不能把订阅成功当成数据有效。
+inline bool receivesPerformanceSelection(OperatorSeat seat, int robotId)
+{
+    return isInfantryFieldSeat(seat, robotId);
+}
+
+inline bool receivesRuneStatus(OperatorSeat seat, int robotId)
+{
+    return isInfantryFieldSeat(seat, robotId);
+}
+
+// 科技核心状态不等于装配许可。
+inline bool receivesTechCoreMotionState(OperatorSeat seat, int robotId)
+{
+    return isHeavySeat(seat, robotId);
+}
+
+// 指挥席可见同步和反馈，不据此推定可发指令。
 inline bool receivesSentryStatus(OperatorSeat seat, int robotId)
 {
     return isCommanderSeat(seat, robotId);
@@ -69,11 +51,6 @@ inline bool receivesSentryCtrlResult(OperatorSeat seat, int robotId)
 inline bool receivesDartStatus(OperatorSeat seat, int robotId)
 {
     return isCommanderSeat(seat, robotId);
-}
-
-inline bool receivesRuneStatus(OperatorSeat seat, int robotId)
-{
-    return isInfantryFieldSeat(seat, robotId);
 }
 
 } // namespace rm27::domain

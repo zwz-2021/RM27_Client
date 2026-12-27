@@ -1,4 +1,5 @@
 #include "AppConfig.h"
+#include "domain/OperatorSeat.h"
 #include "domain/RobotIdentity.h"
 #include "domain/VideoAccess.h"
 
@@ -144,12 +145,10 @@ QString checkSeatIdentity(domain::OperatorSeat seat, int robotId)
     if (!error.isEmpty()) {
         return error;
     }
-    const auto identity = domain::identifyRobot(static_cast<std::uint32_t>(robotId));
-    if (seat == domain::OperatorSeat::Heavy && (!identity || identity->role != domain::RobotRole::Heavy)) {
+    if (seat == domain::OperatorSeat::Heavy && !domain::seatIdentityMatches(seat, robotId)) {
         return QStringLiteral("重装席位的 mqtt.robotId 必须为红方 1 或蓝方 101。");
     }
-    // P-007 指挥席始终沿用空中机器人身份，与空中系统是否上场无关。
-    if (seat == domain::OperatorSeat::Commander && (!identity || identity->role != domain::RobotRole::Aerial)) {
+    if (seat == domain::OperatorSeat::Commander && !domain::seatIdentityMatches(seat, robotId)) {
         return QStringLiteral("指挥席位的 mqtt.robotId 必须为红方 6 或蓝方 106。");
     }
     return {};
