@@ -33,6 +33,9 @@ struct DartLimits {
     enum class Gate { Unknown, Closed, Opening, Open };
     Phase phase = Phase::Unknown;
     Gate gate = Gate::Unknown;
+    // §5.7.3: only the official player terminal reports completion.
+    enum class Movement { UnknownTarget, NotRequired, MustStop };
+    Movement movement = Movement::UnknownTarget;
     static constexpr unsigned firstCloseCooldown = 15;
     static constexpr unsigned launchWindow = 30;
     static constexpr unsigned detectionWindow = 40;
@@ -43,6 +46,13 @@ inline DartLimits dartLimits(const GameData *game, const DartSelectTargetStatusS
     using Phase = DartLimits::Phase;
     using Gate = DartLimits::Gate;
     DartLimits limits;
+    // A fully open gate does not imply that the detector has stopped.
+    if (status && status->target_id) {
+        switch (*status->target_id) {
+        case 1: case 2: limits.movement = DartLimits::Movement::NotRequired; break;
+        case 3: case 4: case 5: limits.movement = DartLimits::Movement::MustStop; break;
+        }
+    }
     if (status && status->open) {
         switch (*status->open) {
         case 0: limits.gate = Gate::Closed; break;

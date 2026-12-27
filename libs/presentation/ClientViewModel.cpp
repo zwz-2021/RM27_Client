@@ -1443,7 +1443,7 @@ QString ClientViewModel::checkDartTarget(int target) const
     return QStringLiteral("缺少有效的目标或闸门状态，改选条件未知。");
 }
 
-static QString describeDartLimits(domain::DartLimits limits)
+static QString describeDartWindow(domain::DartLimits limits)
 {
     using Phase = domain::DartLimits::Phase;
     using Gate = domain::DartLimits::Gate;
@@ -1468,6 +1468,21 @@ static QString describeDartLimits(domain::DartLimits limits)
     case Gate::Unknown: return phase + QStringLiteral("闸门状态未知，无法确认开闸和发射条件。");
     }
     return phase;
+}
+
+static QString describeDartLimits(domain::DartLimits limits)
+{
+    using Movement = domain::DartLimits::Movement;
+    const auto window = describeDartWindow(limits);
+    switch (limits.movement) {
+    case Movement::MustStop:
+        return window + QStringLiteral("命中须等检测模块完成移动并静止。完成状态未知，请看裁判系统选手端。");
+    case Movement::NotRequired:
+        return window + QStringLiteral("当前目标无移动完成要求。");
+    case Movement::UnknownTarget:
+        return window + QStringLiteral("目标待确认，移动条件未知。");
+    }
+    return window;
 }
 
 void ClientViewModel::refreshDartReading()
