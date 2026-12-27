@@ -9,6 +9,26 @@ Frame {
   horizontalPadding: 16
   verticalPadding: 8
 
+  // 只维护固定的显示顺序。刷新时读取本次报文，避免因状态文字变化而重建所有格子。
+  readonly property var motionFields: [
+    { caption: "最高可选难度", key: "techCoreDifficulty", field: "difficulty" },
+    { caption: "核心位置", key: "techCorePosition", field: "position" },
+    { caption: "能量单元放入", key: "techCorePutin", field: "putin" },
+    { caption: "能量单元平移", key: "techCoreMove", field: "move" },
+    { caption: "能量单元旋转", key: "techCoreRotate", field: "rotate" }
+  ]
+
+  function motionColumns()
+  {
+    if (availableWidth >= 918) {
+      return motionFields.length
+    }
+    if (availableWidth >= 560) {
+      return 3
+    }
+    return availableWidth >= 368 ? 2 : 1
+  }
+
   background: Rectangle {
     color: "#ffffff"
     radius: 8
@@ -75,231 +95,28 @@ Frame {
 
     GridLayout {
       Layout.fillWidth: true
-      columns: root.availableWidth >= 918 ? 5 : root.availableWidth >= 560 ? 3
-               : root.availableWidth >= 368 ? 2 : 1
+      columns: root.motionColumns()
       columnSpacing: 16
       rowSpacing: 7
 
-      ReadingValue {
-        Layout.preferredWidth: 1
-        caption: "最高可选难度"
-        key: "techCoreDifficulty"
-        value: root.reading.difficulty ?? ""
-      }
-      ReadingValue {
-        Layout.preferredWidth: 1
-        caption: "核心位置"
-        key: "techCorePosition"
-        value: root.reading.position ?? ""
-      }
-      ReadingValue {
-        Layout.preferredWidth: 1
-        caption: "能量单元放入"
-        key: "techCorePutin"
-        value: root.reading.putin ?? ""
-      }
-      ReadingValue {
-        Layout.preferredWidth: 1
-        caption: "能量单元平移"
-        key: "techCoreMove"
-        value: root.reading.move ?? ""
-      }
-      ReadingValue {
-        Layout.preferredWidth: 1
-        caption: "能量单元旋转"
-        key: "techCoreRotate"
-        value: root.reading.rotate ?? ""
-      }
-    }
-
-    Frame {
-      Layout.fillWidth: true
-      Layout.minimumWidth: 0
-      horizontalPadding: 12
-      verticalPadding: 5
-
-      background: Rectangle {
-        color: "#edf4fc"
-        radius: 6
-      }
-
-      ColumnLayout {
-        anchors.fill: parent
-        spacing: 3
-
-        Label {
-          Layout.fillWidth: true
-          Layout.minimumWidth: 0
-          objectName: "techCoreUpgrade"
-          Accessible.id: objectName
-          Accessible.name: text
-          text: root.reading.upgrade ?? ""
-          visible: text.length > 0
-          color: "#304d70"
-          font.pixelSize: 14
-          wrapMode: Text.Wrap
-        }
-        Label {
-          Layout.fillWidth: true
-          Layout.minimumWidth: 0
-          objectName: "techCoreChangeLimits"
-          Accessible.id: objectName
-          text: "改档限制 · " + (root.reading.changeLimits ?? "—")
-          color: "#153f6b"
-          font.pixelSize: 14
-          font.bold: true
-          wrapMode: Text.Wrap
-        }
-        RowLayout {
-          spacing: 10
-          Label {
-            text: "装配难度上限（仅按比赛用时）"
-            color: "#304d70"
-            font.pixelSize: 14
-          }
-          Label {
-            objectName: "techCoreTimeLimit"
-            Accessible.id: objectName
-            text: root.reading.timeLimit ?? ""
-            font.pixelSize: 17
-            font.bold: true
-            color: "#153f6b"
-          }
-          Label {
-            leftPadding: 18
-            text: "本局四级装配（仅限完成一次）"
-            color: "#304d70"
-            font.pixelSize: 14
-          }
-          Label {
-            objectName: "techCoreLevelFourCompletion"
-            Accessible.id: objectName
-            text: root.reading.levelFourCompletion ?? "—"
-            font.pixelSize: 17
-            font.bold: true
-            color: "#153f6b"
-          }
-        }
-        RowLayout {
-          Layout.fillWidth: true
-          Layout.maximumWidth: 740
-          spacing: 12
-
-          Label {
-            text: "上一级成功条件"
-            color: "#304d70"
-            font.pixelSize: 14
-          }
-          Repeater {
-            model: 4
-            Label {
-              required property int index
-              Layout.fillWidth: true
-              Layout.preferredWidth: 1
-              horizontalAlignment: Text.AlignHCenter
-              objectName: "techCorePrerequisite" + (index + 1)
-              Accessible.id: objectName
-              text: (index + 1) + " 级 · " + (root.reading.prerequisites?.[index] ?? "—")
-              font.pixelSize: 14
-              font.bold: true
-              color: "#153f6b"
-            }
-          }
-        }
-        RowLayout {
-          Layout.fillWidth: true
-          spacing: 12
-          Label {
-            text: "时间、前置与限次"
-            color: "#304d70"
-            font.pixelSize: 14
-          }
-          GridLayout {
-            Layout.fillWidth: true
-            Layout.minimumWidth: 0
-            columns: root.availableWidth >= 1050 ? 4 : 2
-            columnSpacing: 12
-            rowSpacing: 3
-            Repeater {
-              model: 4
-              Label {
-                required property int index
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                Layout.preferredWidth: 1
-                objectName: "techCoreLimits" + (index + 1)
-                Accessible.id: objectName
-                text: (index + 1) + " 级 · " + (root.reading.limits?.[index] ?? "—")
-                color: "#153f6b"
-                font.pixelSize: 14
-                wrapMode: Text.Wrap
-              }
-            }
-          }
-        }
-        Label {
-          Layout.fillWidth: true
-          Layout.minimumWidth: 0
-          objectName: "techCoreTimeRule"
-          Accessible.id: objectName
-          text: "升到下一级须先完成上一级。时间上限和完成记录不代表可选难度或操作许可。"
-          color: "#304d70"
-          font.pixelSize: 13
-          wrapMode: Text.Wrap
-        }
-        RowLayout {
-          Layout.fillWidth: true
-          spacing: 10
-
-          Label {
-            text: "本局最近一次装配结果"
-            color: "#304d70"
-            font.pixelSize: 14
-          }
-          Label {
-            Layout.fillWidth: true
-            Layout.minimumWidth: 0
-            objectName: "techCoreAssemblyResult"
-            Accessible.id: objectName
-            text: root.reading.assemblyResult ?? "—"
-            textFormat: Text.PlainText
-            font.pixelSize: 16
-            font.bold: true
-            color: "#153f6b"
-            wrapMode: Text.Wrap
-          }
-        }
-        RowLayout {
-          Layout.fillWidth: true
-          spacing: 10
-
-          Label {
-            text: "本局进入强制退出缓冲期通知"
-            color: "#304d70"
-            font.pixelSize: 14
-          }
-          Label {
-            objectName: "techCoreBufferEntry"
-            Accessible.id: objectName
-            text: root.reading.bufferEntry ?? "—"
-            font.pixelSize: 16
-            font.bold: true
-            color: "#153f6b"
-          }
-          Label {
-            Layout.fillWidth: true
-            Layout.minimumWidth: 0
-            objectName: "techCoreBufferRule"
-            Accessible.id: objectName
-            text: "已收到不代表仍在缓冲期。"
-            color: "#304d70"
-            font.pixelSize: 13
-            wrapMode: Text.Wrap
-          }
+      Repeater {
+        model: root.motionFields
+        ReadingValue {
+          required property var modelData
+          Layout.preferredWidth: 1
+          caption: modelData.caption
+          key: modelData.key
+          value: root.reading[modelData.field] ?? ""
         }
       }
     }
 
+    AssemblyLimits {
+      reading: root.reading
+      wide: root.availableWidth >= 1050
+    }
+
+    // 下列条件无法单凭实收秒数确认，始终与值一起呈现。
     Frame {
       id: conditional
       Layout.fillWidth: true

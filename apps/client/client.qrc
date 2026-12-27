@@ -18,6 +18,7 @@
     <file alias="components/VideoDiagnostics.qml">qml/components/VideoDiagnostics.qml</file>
     <file alias="components/SessionControls.qml">qml/components/SessionControls.qml</file>
     <file alias="components/ReceiverEditor.qml">qml/components/ReceiverEditor.qml</file>
+    <file alias="components/AssemblyLimits.qml">qml/components/AssemblyLimits.qml</file>
     <file alias="pages/OverviewPage.qml">qml/pages/OverviewPage.qml</file>
     <file alias="pages/DiagnosticsPage.qml">qml/pages/DiagnosticsPage.qml</file>
     <file alias="defaults.json">../../configs/defaults.json</file>
