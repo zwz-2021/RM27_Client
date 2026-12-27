@@ -12,15 +12,16 @@ public:
     quint64 record(qint64 nowMs)
     {
         countAt(nowMs);
-        if (buckets_.empty() || buckets_.back().timeMs != nowMs)
+        if (buckets_.empty() || buckets_.back().timeMs != nowMs) {
             buckets_.push_back({nowMs, 0});
+        }
         ++buckets_.back().count;
         return ++count_;
     }
 
     quint64 countAt(qint64 nowMs)
     {
-        while (!buckets_.empty() && nowMs - buckets_.front().timeMs >= WindowMs) {
+        while (!buckets_.empty() && nowMs - buckets_.front().timeMs >= windowMs) {
             count_ -= buckets_.front().count;
             buckets_.pop_front();
         }
@@ -34,7 +35,7 @@ public:
     }
 
 private:
-    static constexpr qint64 WindowMs = 1000;
+    static constexpr qint64 windowMs = 1000;
 
     struct Bucket {
         qint64 timeMs;

@@ -197,6 +197,8 @@ public:
     void setPersonalConfigEditor(QString path, std::function<QString(int)> save);
     QString actionFeedback() const;
     QString diagnosticText() const;
+    // UI 线程接收统计副本。收包和组帧各取最近一秒，包龄来自本机单调时钟。
+    // 绑定失败或停止时撤下速率，解码与显示交付各用自己的通知。
     void setUdpStatus(const video::UdpVideoStatus &status);
     QString udpBindingText() const;
     QString udpCountersText() const;
@@ -206,11 +208,23 @@ public:
     QString udpHeaderText() const;
     QString udpAssemblyText() const;
     QString udpLastFrameText() const;
-    QString videoDecodeText() const { return videoDecodeText_; }
+    QString videoDecodeText() const
+    {
+        return videoDecodeText_;
+    }
+
     void setVideoDecodeText(const QString &text);
-    QString videoDecodeRateText() const { return videoDecodeRateText_; }
+    QString videoDecodeRateText() const
+    {
+        return videoDecodeRateText_;
+    }
+
     void setVideoDecodeRateText(const QString &text);
-    QString videoPresentationRateText() const { return videoPresentationRateText_; }
+    QString videoPresentationRateText() const
+    {
+        return videoPresentationRateText_;
+    }
+
     void setVideoPresentationRateText(const QString &text);
     QString healthText() const;
     QString dynamicStatusText() const;
