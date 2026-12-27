@@ -11,6 +11,8 @@
     <file alias="components/FieldPathReadout.qml">qml/components/FieldPathReadout.qml</file>
     <file alias="components/FieldTargetReadout.qml">qml/components/FieldTargetReadout.qml</file>
     <file alias="components/FieldReadout.qml">qml/components/FieldReadout.qml</file>
+    <file alias="components/BuffPanel.qml">qml/components/BuffPanel.qml</file>
+    <file alias="components/BuffRow.qml">qml/components/BuffRow.qml</file>
     <file alias="components/RunePanel.qml">qml/components/RunePanel.qml</file>
     <file alias="components/PerformancePanel.qml">qml/components/PerformancePanel.qml</file>
     <file alias="components/TechCorePanel.qml">qml/components/TechCorePanel.qml</file>
