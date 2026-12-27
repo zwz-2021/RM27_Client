@@ -1,16 +1,11 @@
 #pragma once
 
-#include "BasicData.h"
-#include "FieldBounds.h"
 #include "MapClickCmd.h"
-
-#include <cmath>
-#include <optional>
+#include "RobotIdentity.h"
 
 namespace rm27::domain {
 
-// §2.2.18. Check only the active draft fields. Preserve the other fields for
-// diagnostics. Wire validity, recipients and send permission are separate.
+// §2.2.18 草稿只核对当前选中的字段，其余原值留作诊断。空结果表示内容通过，不代表允许发送。
 enum class MapClickStyleIssue { MissingKind, UnknownKind, MissingIcon, InvalidIcon };
 enum class MapClickTargetIssue {
     MissingType, UnknownType, MissingCoordinate, NonFiniteCoordinate, OutsideField,
@@ -20,42 +15,70 @@ enum class MapClickTargetIssue {
 inline std::optional<MapClickStyleIssue> mapClickStyleProblem(const MapClickCmd &command)
 {
     using Issue = MapClickStyleIssue;
-    if (!command.mode) return Issue::MissingKind;
-    switch (*command.mode) {
-    case 1: case 2: case 3: return std::nullopt;
-    case 4: break;
-    default: return Issue::UnknownKind;
-    }
-
-    if (!command.ascii) return Issue::MissingIcon;
-    const auto code = *command.ascii;
-    if ((code >= 'C' && code <= 'L') || code == 'N' || code == 'O' || (code >= 'Q' && code <= 'Z'))
+    switch (mapClickKind(command.mode)) {
+    case MarkerKind::Missing: return Issue::MissingKind;
+    case MarkerKind::Unknown: return Issue::UnknownKind;
+    case MarkerKind::Attack:
+    case MarkerKind::Defense:
+    case MarkerKind::Alert:
         return std::nullopt;
-    return Issue::InvalidIcon;
+    case MarkerKind::Custom:
+        if (!command.ascii) {
+            return Issue::MissingIcon;
+        }
+        if (!mapClickIcon(*command.ascii)) {
+            return Issue::InvalidIcon;
+        }
+        return std::nullopt;
+    }
+    return Issue::UnknownKind;
+}
+
+inline std::optional<MapClickTargetIssue> mapClickOpponentProblem(std::optional<std::uint32_t> enemyId,
+                                                                 std::optional<Team> team)
+{
+    using Issue = MapClickTargetIssue;
+    if (team != Team::Red && team != Team::Blue) {
+        return Issue::MissingTeam;
+    }
+    if (!enemyId) {
+        return Issue::MissingOpponent;
+    }
+    const auto opponent = identifyRobot(*enemyId);
+    if (!opponent) {
+        return Issue::UnknownOpponent;
+    }
+    if (opponent->role == RobotRole::Reserved) {
+        return Issue::ReservedOpponent;
+    }
+    if (opponent->team == *team) {
+        return Issue::OwnTeam;
+    }
+    return std::nullopt;
 }
 
 inline std::optional<MapClickTargetIssue> mapClickTargetProblem(const MapClickCmd &command,
                                                                std::optional<Team> team)
 {
     using Issue = MapClickTargetIssue;
-    if (!command.type) return Issue::MissingType;
-    switch (*command.type) {
-    case 1:
-        if (!command.map_x || !command.map_y) return Issue::MissingCoordinate;
-        if (!std::isfinite(*command.map_x) || !std::isfinite(*command.map_y)) return Issue::NonFiniteCoordinate;
-        if (!insideFieldMetres(*command.map_x, *command.map_y)) return Issue::OutsideField;
-        return std::nullopt;
-    case 2: break;
-    default: return Issue::UnknownType;
+    switch (mapClickMode(command.type)) {
+    case MarkerMode::Missing: return Issue::MissingType;
+    case MarkerMode::Unknown: return Issue::UnknownType;
+    case MarkerMode::Opponent: return mapClickOpponentProblem(command.enemy_id, team);
+    case MarkerMode::Map: break;
     }
 
-    if (team != Team::Red && team != Team::Blue) return Issue::MissingTeam;
-    if (!command.enemy_id) return Issue::MissingOpponent;
-    const auto opponent = identifyRobot(*command.enemy_id);
-    if (!opponent) return Issue::UnknownOpponent;
-    if (opponent->role == RobotRole::Reserved) return Issue::ReservedOpponent;
-    if (opponent->team == *team) return Issue::OwnTeam;
-    return std::nullopt;
+    const auto issue = mapClickPointIssue(command.map_x, command.map_y);
+    if (!issue) {
+        return std::nullopt;
+    }
+    switch (*issue) {
+    case MarkerPointIssue::MissingCoordinate: return Issue::MissingCoordinate;
+    case MarkerPointIssue::NonFinite: return Issue::NonFiniteCoordinate;
+    case MarkerPointIssue::OutsideField: return Issue::OutsideField;
+    case MarkerPointIssue::NotMap: return Issue::UnknownType;
+    }
+    return Issue::UnknownType;
 }
 
 } // namespace rm27::domain

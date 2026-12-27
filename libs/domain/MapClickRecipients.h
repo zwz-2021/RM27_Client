@@ -1,7 +1,7 @@
 #pragma once
 
-#include "BasicData.h"
 #include "MapClickCmd.h"
+#include "RobotIdentity.h"
 
 #include <cstdint>
 #include <optional>
@@ -11,8 +11,7 @@
 
 namespace rm27::domain {
 
-// §1.3.1 and §2.2.18. Only check the designated list's shape and team.
-// An Appendix 2 identity alone says nothing about routing or permission.
+// §1.3.1 与 §2.2.18 只核对指定列表的格式和阵营。Broadcast 表示广播不适用指定列表检查。
 enum class MapClickRecipientIssue {
     MissingScope, UnknownScope, Broadcast, MissingTeam, MissingList, EmptySelection,
     TooMany, InvalidSize, InvalidPadding, UnknownId, ReservedId, OtherTeam
@@ -24,25 +23,41 @@ namespace detail {
 inline std::optional<MapClickRecipientIssue> mapClickIdProblem(Team team, std::uint32_t id)
 {
     const auto identity = identifyRobot(id);
-    if (!identity) return MapClickRecipientIssue::UnknownId;
-    if (identity->role == RobotRole::Reserved) return MapClickRecipientIssue::ReservedId;
-    if (identity->team != team) return MapClickRecipientIssue::OtherTeam;
+    if (!identity) {
+        return MapClickRecipientIssue::UnknownId;
+    }
+    if (identity->role == RobotRole::Reserved) {
+        return MapClickRecipientIssue::ReservedId;
+    }
+    if (identity->team != team) {
+        return MapClickRecipientIssue::OtherTeam;
+    }
     return std::nullopt;
 }
 } // namespace detail
 
+// 保持选择顺序和重复项，成功返回带末尾补零的七字节，失败返回首个错误。
 inline MapClickRecipientBytes makeMapClickRecipients(std::optional<Team> team,
                                                     const std::vector<std::uint32_t> &selected)
 {
     using Issue = MapClickRecipientIssue;
-    if (team != Team::Red && team != Team::Blue) return Issue::MissingTeam;
-    if (selected.empty()) return Issue::EmptySelection;
-    if (selected.size() > MapClickCmd::recipientBytes) return Issue::TooMany;
+    if (team != Team::Red && team != Team::Blue) {
+        return Issue::MissingTeam;
+    }
+    if (selected.empty()) {
+        return Issue::EmptySelection;
+    }
+    if (selected.size() > MapClickCmd::recipientBytes) {
+        return Issue::TooMany;
+    }
 
     std::string bytes;
+    bytes.reserve(MapClickCmd::recipientBytes);
     for (const auto id : selected) {
-        // Check before narrowing. In particular, client ID 0x0101 is not robot 1.
-        if (const auto issue = detail::mapClickIdProblem(*team, id)) return *issue;
+        // 先校验完整编号再缩窄，避免把选手端 0x0101 截成机器人 1。
+        if (const auto issue = detail::mapClickIdProblem(*team, id)) {
+            return *issue;
+        }
         bytes.push_back(static_cast<char>(id));
     }
     bytes.resize(MapClickCmd::recipientBytes, '\0');
@@ -53,24 +68,32 @@ inline std::optional<MapClickRecipientIssue> mapClickRecipientProblem(const MapC
                                                                      std::optional<Team> team)
 {
     using Issue = MapClickRecipientIssue;
-    if (!command.is_send_all) return Issue::MissingScope;
-    switch (*command.is_send_all) {
-    case 0: break;
-    case 1: case 2: return Issue::Broadcast;
-    default: return Issue::UnknownScope;
+    switch (mapClickScope(command.is_send_all)) {
+    case MarkerScope::Missing: return Issue::MissingScope;
+    case MarkerScope::Unknown: return Issue::UnknownScope;
+    case MarkerScope::WithoutSentry:
+    case MarkerScope::WithSentry: return Issue::Broadcast;
+    case MarkerScope::Designated: break;
     }
-    if (team != Team::Red && team != Team::Blue) return Issue::MissingTeam;
-    if (!command.robot_id) return Issue::MissingList;
-    const auto &bytes = *command.robot_id;
-    if (bytes.size() != MapClickCmd::recipientBytes) return Issue::InvalidSize;
+    if (team != Team::Red && team != Team::Blue) {
+        return Issue::MissingTeam;
+    }
 
-    const auto padding = bytes.find('\0');
-    if (padding != std::string::npos && bytes.find_first_not_of('\0', padding) != std::string::npos)
-        return Issue::InvalidPadding;
-    if (padding == 0) return Issue::EmptySelection;
-    for (const char byte : bytes) {
-        if (byte == 0) break;
-        if (const auto issue = detail::mapClickIdProblem(*team, static_cast<unsigned char>(byte))) return issue;
+    switch (mapClickLayout(command.robot_id)) {
+    case RecipientLayout::Missing: return Issue::MissingList;
+    case RecipientLayout::InvalidSize: return Issue::InvalidSize;
+    case RecipientLayout::InvalidPadding: return Issue::InvalidPadding;
+    case RecipientLayout::AllZero: return Issue::EmptySelection;
+    case RecipientLayout::Padded:
+    case RecipientLayout::Full: break;
+    }
+    for (const unsigned char id : *command.robot_id) {
+        if (id == 0) {
+            break;
+        }
+        if (const auto issue = detail::mapClickIdProblem(*team, id)) {
+            return issue;
+        }
     }
     return std::nullopt;
 }

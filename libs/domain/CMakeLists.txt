@@ -32,6 +32,10 @@ add_library(rm27_domain STATIC
     HeavyResources.cpp
     ShotHeat.h
     FieldBounds.h
+    FieldPoint.h
+    MapClickRules.h
+    MapClickReading.cpp
+    MapClickReading.h
     MapClickCmd.h
     MapClickContent.h
     MapClickRecipients.h
