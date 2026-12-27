@@ -1,7 +1,8 @@
 add_library(rm27_video STATIC
     HevcFileDecoder.cpp
     HevcFileDecoder.h
-    HevcDecodeProcess_p.h
+    HevcDecodeProcess.h
+    HevcDecodeProcess.cpp
     HevcStreamDecoder.cpp
     HevcStreamDecoder.h
     VideoFrameAssembler.cpp
