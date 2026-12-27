@@ -21,6 +21,7 @@
     <file alias="components/AssemblyLimits.qml">qml/components/AssemblyLimits.qml</file>
     <file alias="components/SentryFees.qml">qml/components/SentryFees.qml</file>
     <file alias="components/ReadingHeader.qml">qml/components/ReadingHeader.qml</file>
+    <file alias="components/MapDraftField.qml">qml/components/MapDraftField.qml</file>
     <file alias="pages/OverviewPage.qml">qml/pages/OverviewPage.qml</file>
     <file alias="pages/DiagnosticsPage.qml">qml/pages/DiagnosticsPage.qml</file>
     <file alias="defaults.json">../../configs/defaults.json</file>

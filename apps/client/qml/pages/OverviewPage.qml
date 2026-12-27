@@ -119,7 +119,11 @@ ScrollView {
       sourceComponent: MapClickDraft { viewModel: root.viewModel }
       Connections {
         target: root.viewModel
-        function onDraftContextChanged() { markEditor.editing = false }
+        // 失焦、断线、身份或局次变化都会作废本次草稿。卸载后不保留任何待发输入。
+        function onDraftContextChanged()
+        {
+          markEditor.editing = false
+        }
       }
     }
 
