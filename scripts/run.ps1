@@ -29,122 +29,96 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$projectRoot = Split-Path -Parent $PSScriptRoot
-$presetName = 'local-' + $Configuration.ToLowerInvariant()
-$buildDirectory = Join-Path $projectRoot "build/$presetName"
+. (Join-Path $PSScriptRoot 'local-build.ps1')
 
-function Get-CacheValue([string[]]$Lines, [string]$Name) {
-    $pattern = '^' + [regex]::Escape($Name) + ':[^=]+=(.*)$'
-    foreach ($line in $Lines) {
-        if ($line -match $pattern) {
-            return $Matches[1]
-        }
-    }
-    throw "Missing $Name in CMakeCache.txt. Build this configuration first."
+function Resolve-Rm27InputPath([string]$Root, [string]$File) {
+    if ([IO.Path]::IsPathRooted($File)) { return $File }
+    return Join-Path $Root $File
 }
 
-try {
-    # Resolve relative input paths against the repository, even from another cwd.
-    $programArguments = @()
-    $program = 'RM27_Client'
-    if ($PSCmdlet.ParameterSetName -eq 'Hevc') {
-        $program = 'RM27_HevcDecodeProbe'
-        if ($PSBoundParameters.ContainsKey('StopAfter')) {
-            $programArguments += @('--stop-after', [string]$StopAfter)
-        }
-        foreach ($file in $HevcFile) {
-            if ([IO.Path]::IsPathRooted($file)) {
-                $programArguments += $file
-            }
-            else {
-                $programArguments += (Join-Path $projectRoot $file)
-            }
-        }
+function Get-HevcArguments([string]$Root, [bool]$HasLimit) {
+    if ($HasLimit) {
+        '--stop-after'
+        [string]$StopAfter
     }
-    elseif ($ConfigFile) {
-        if (-not [IO.Path]::IsPathRooted($ConfigFile)) {
-            $ConfigFile = Join-Path $projectRoot $ConfigFile
-        }
-        if (-not (Test-Path -LiteralPath $ConfigFile -PathType Leaf)) {
-            throw "Configuration file not found: $ConfigFile"
-        }
-        $programArguments += @('--config', $ConfigFile)
+    foreach ($file in $HevcFile) {
+        Resolve-Rm27InputPath $Root $file
     }
-    elseif ($Mode -eq 'simulation') {
-        $programArguments += @('--config', (Join-Path $projectRoot 'configs/simulation.example.json'))
-    }
-    elseif ($Mode -eq 'preview') {
-        $programArguments += @('--config', (Join-Path $projectRoot 'configs/preview.example.json'))
+}
+
+function Get-ClientArguments([string]$Root) {
+    # 显式文件优先。正式模式不传默认路径，由客户端读取自己的正式配置。
+    if ($ConfigFile) {
+        $path = Resolve-Rm27InputPath $Root $ConfigFile
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+            throw "Configuration file not found: $path"
+        }
+        '--config'
+        $path
+    } elseif ($Mode -ne 'official') {
+        '--config'
+        Join-Path $Root "configs/$Mode.example.json"
     }
     if ($LogDirectory) {
-        if (-not [IO.Path]::IsPathRooted($LogDirectory)) {
-            $LogDirectory = Join-Path $projectRoot $LogDirectory
-        }
-        $programArguments += @('--log-dir', $LogDirectory)
+        '--log-dir'
+        Resolve-Rm27InputPath $Root $LogDirectory
     }
+
     if ($TraceSimulatedTimeline) {
-        $programArguments += '--trace-simulated-timeline'
+        '--trace-simulated-timeline'
+    } elseif ($TraceSimulatedReplay) {
+        '--trace-simulated-replay'
+    } elseif ($TraceSimulatedVideo) {
+        '--trace-simulated-video'
     }
-    elseif ($TraceSimulatedReplay) {
-        $programArguments += '--trace-simulated-replay'
-    }
-    elseif ($TraceSimulatedVideo) {
-        $programArguments += '--trace-simulated-video'
+}
+
+function Invoke-Rm27Program($Build, [string[]]$ProgramArguments, [bool]$IsHevc) {
+    if (-not (Test-Path -LiteralPath $Build.Executable -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $Build.CachePath -PathType Leaf)) {
+        throw "No $($Build.Preset) build found. Run scripts/build.ps1 -Configuration $Configuration first."
     }
 
-    if (-not $SkipBuild) {
-        & (Join-Path $PSScriptRoot 'build.ps1') -Configuration $Configuration -HevcProbe:($PSCmdlet.ParameterSetName -eq 'Hevc')
-        if ($LASTEXITCODE -ne 0) {
-            exit $LASTEXITCODE
-        }
-    }
-
-    $executable = Join-Path $buildDirectory "bin/$program.exe"
-    $cachePath = Join-Path $buildDirectory 'CMakeCache.txt'
-    if (-not (Test-Path -LiteralPath $executable -PathType Leaf) -or
-        -not (Test-Path -LiteralPath $cachePath -PathType Leaf)) {
-        throw "No $presetName build found. Run scripts/build.ps1 -Configuration $Configuration first."
-    }
-
-    # Use the exact Qt/compiler recorded by CMake, not an unrelated system PATH kit.
-    $cache = Get-Content -LiteralPath $cachePath -Encoding UTF8
-    $qtPackageDirectory = Get-CacheValue $cache 'Qt6_DIR'
-    $qtRoot = [IO.Path]::GetFullPath((Join-Path $qtPackageDirectory '../../..'))
-    $qtBin = Join-Path $qtRoot 'bin'
-    $compilerBin = Split-Path -Parent (Get-CacheValue $cache 'CMAKE_CXX_COMPILER')
-    if (-not (Test-Path -LiteralPath (Join-Path $qtBin 'Qt6Core.dll') -PathType Leaf) -or
-        -not (Test-Path -LiteralPath (Join-Path $compilerBin 'g++.exe') -PathType Leaf)) {
-        throw 'The cached Qt/MinGW installation no longer exists. Update local presets and rebuild.'
-    }
-
+    $runtime = Get-Rm27RuntimePaths $Build.CachePath
     $previousPath = $env:PATH
     $previousEncoding = [Console]::OutputEncoding
-    Push-Location -LiteralPath $projectRoot
+    Push-Location -LiteralPath $Build.ProjectRoot
     try {
-        $env:PATH = "$qtBin;$compilerBin;$previousPath"
-        Write-Host "Running $executable"
-        if ($PSCmdlet.ParameterSetName -eq 'Hevc') {
+        $env:PATH = "$($runtime.QtBin);$($runtime.CompilerBin);$previousPath"
+        Write-Host "Running $($Build.Executable)"
+        if ($IsHevc) {
             [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-            & $executable @programArguments
-        }
-        else {
-            # Wait for the GUI executable on Windows.
-            & $executable @programArguments | Out-Host
+            & $Build.Executable @ProgramArguments
+        } else {
+            # Windows 图形程序通过管道等待结束，保留调用方的退出码检查。
+            & $Build.Executable @ProgramArguments | Out-Host
         }
         $programExitCode = $LASTEXITCODE
-    }
-    finally {
-        if ($PSCmdlet.ParameterSetName -eq 'Hevc') {
-            [Console]::OutputEncoding = $previousEncoding
-        }
+    } finally {
+        if ($IsHevc) { [Console]::OutputEncoding = $previousEncoding }
         $env:PATH = $previousPath
         Pop-Location
     }
     if ($programExitCode -ne 0) {
-        throw "$program exited with code $programExitCode."
+        throw "$($Build.Program) exited with code $programExitCode."
     }
 }
-catch {
+
+try {
+    $isHevc = $PSCmdlet.ParameterSetName -eq 'Hevc'
+    $build = Get-Rm27Build $Configuration $isHevc
+    if ($isHevc) {
+        $programArguments = @(Get-HevcArguments $build.ProjectRoot ($PSBoundParameters.ContainsKey('StopAfter')))
+    } else {
+        $programArguments = @(Get-ClientArguments $build.ProjectRoot)
+    }
+
+    if (-not $SkipBuild) {
+        & (Join-Path $PSScriptRoot 'build.ps1') -Configuration $Configuration -HevcProbe:$isHevc
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+    Invoke-Rm27Program $build $programArguments $isHevc
+} catch {
     Write-Error $_ -ErrorAction Continue
     exit 1
 }

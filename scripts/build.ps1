@@ -10,70 +10,37 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$projectRoot = Split-Path -Parent $PSScriptRoot
-$presetName = 'local-' + $Configuration.ToLowerInvariant()
+. (Join-Path $PSScriptRoot 'local-build.ps1')
 
 try {
-    $userPresetsPath = Join-Path $projectRoot 'CMakeUserPresets.json'
-    if (-not (Test-Path -LiteralPath $userPresetsPath -PathType Leaf)) {
-        throw 'Copy CMakeUserPresets.json.example to CMakeUserPresets.json and edit its tool paths first.'
-    }
-    $userPresets = Get-Content -LiteralPath $userPresetsPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    $preset = @($userPresets.configurePresets | Where-Object { $_.name -eq $presetName })
-    if ($preset.Count -ne 1) {
-        throw "Expected exactly one '$presetName' configure preset in CMakeUserPresets.json."
+    $build = Get-Rm27Build $Configuration $HevcProbe.IsPresent
+    $cmake = Get-Rm27CMake $build.ProjectRoot $build.Preset
+    $running = Get-Process -Name $build.Program -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -eq $build.Executable }
+    if ($running) {
+        throw "Close the running $($build.Preset) $($build.Program) before building; Windows locks its executable."
     }
 
-    # Local presets store literal tool paths; CMake resolves the shared inheritance.
-    $toolFiles = @{
-        RM27_CMAKE_ROOT = 'bin/cmake.exe'
-        RM27_QT_ROOT = 'bin/Qt6Core.dll'
-        RM27_MINGW_ROOT = 'bin/g++.exe'
-        RM27_NINJA_ROOT = 'ninja.exe'
-    }
-    foreach ($entry in $toolFiles.GetEnumerator()) {
-        $root = [string]$preset[0].environment.($entry.Key)
-        if ([string]::IsNullOrWhiteSpace($root) -or -not [IO.Path]::IsPathRooted($root)) {
-            throw "Set $($entry.Key) to an absolute installation path in preset '$presetName'."
-        }
-        $toolPath = Join-Path $root $entry.Value
-        if (-not (Test-Path -LiteralPath $toolPath -PathType Leaf)) {
-            throw "Cannot find '$toolPath'. Update $($entry.Key) in CMakeUserPresets.json."
-        }
-    }
-    $cmake = Join-Path $preset[0].environment.RM27_CMAKE_ROOT 'bin/cmake.exe'
-    $program = 'RM27_Client'
-    $targetArguments = @()
-    if ($HevcProbe) {
-        $program = 'RM27_HevcDecodeProbe'
-        $targetArguments = @('--target', $program)
-    }
-    $executable = [IO.Path]::GetFullPath((Join-Path $projectRoot "build/$presetName/bin/$program.exe"))
-    $runningProgram = Get-Process -Name $program -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -eq $executable }
-    if ($runningProgram) {
-        throw "Close the running $presetName $program before building; Windows locks its executable."
-    }
-
-    Push-Location -LiteralPath $projectRoot
+    # 客户端沿用预设的默认目标，离线解码只构建所需工具。
+    $targets = @()
+    if ($HevcProbe) { $targets = @('--target', $build.Program) }
+    Push-Location -LiteralPath $build.ProjectRoot
     try {
-        Write-Host "Configuring $presetName ..."
-        & $cmake --preset $presetName
+        Write-Host "Configuring $($build.Preset) ..."
+        & $cmake --preset $build.Preset
         if ($LASTEXITCODE -ne 0) {
             throw "CMake configure failed (exit $LASTEXITCODE)."
         }
-        Write-Host "Building $presetName ..."
-        & $cmake --build --preset $presetName --parallel $Jobs @targetArguments
+        Write-Host "Building $($build.Preset) ..."
+        & $cmake --build --preset $build.Preset --parallel $Jobs @targets
         if ($LASTEXITCODE -ne 0) {
             throw "CMake build failed (exit $LASTEXITCODE)."
         }
-        Write-Host "Built: $executable"
-    }
-    finally {
+        Write-Host "Built: $($build.Executable)"
+    } finally {
         Pop-Location
     }
-}
-catch {
+} catch {
     Write-Error $_ -ErrorAction Continue
     exit 1
 }

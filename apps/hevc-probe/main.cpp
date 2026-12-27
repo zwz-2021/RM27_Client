@@ -30,10 +30,12 @@ QJsonObject describeFrame(const DecodedVideoFrame &frame)
 
 QString resultStatus(const rm27::video::HevcDecodeResult &result)
 {
-    if (!result.error.isEmpty())
+    if (!result.error.isEmpty()) {
         return QStringLiteral("error");
-    if (result.stopped)
+    }
+    if (result.stopped) {
         return QStringLiteral("stopped");
+    }
     return result.diagnostic.isEmpty() ? QStringLiteral("completed") : QStringLiteral("completed_with_errors");
 }
 
@@ -41,16 +43,19 @@ bool decodeFile(HevcFileDecoder &decoder, const QString &file, int stopAfterFram
                 std::optional<DecodedVideoFrame> &previousFirst)
 {
     std::optional<DecodedVideoFrame> first;
-    bool background = true;
+    // 首帧移交到调用线程，等解码结束后再读取像素。
+    bool callbacksOffMainThread = true;
     const bool started = decoder.start(file, [&](DecodedVideoFrame frame) {
-        background = background && !QThread::isMainThread();
+        callbacksOffMainThread = callbacksOffMainThread && !QThread::isMainThread();
         auto event = describeFrame(frame);
         event.insert("event", "frame");
         writeEvent(event);
-        if (frame.index == stopAfterFrames)
+        if (frame.index == stopAfterFrames) {
             decoder.requestStop();
-        if (!first)
+        }
+        if (!first) {
             first = std::move(frame);
+        }
     });
     if (!started) {
         writeEvent({{"event", "summary"}, {"file", file}, {"status", "error"}, {"frames", 0},
@@ -61,13 +66,13 @@ bool decodeFile(HevcFileDecoder &decoder, const QString &file, int stopAfterFram
     const auto result = decoder.waitForFinished();
     QJsonObject summary{{"event", "summary"}, {"file", file}, {"status", resultStatus(result)},
                         {"frames", result.frames}, {"error", result.error}, {"diagnostic", result.diagnostic}};
-    // 工作线程和 FFmpeg 退出后，调用方仍应能读取保留的帧。
     if (first) {
-        summary.insert("frameCallbacksOffMainThread", background);
+        summary.insert("frameCallbacksOffMainThread", callbacksOffMainThread);
         summary.insert("firstFrameAfterClose", describeFrame(*first));
     }
-    if (previousFirst)
+    if (previousFirst) {
         summary.insert("previousFirstFrameAfterClose", describeFrame(*previousFirst));
+    }
     writeEvent(summary);
     previousFirst = std::move(first);
     return result.error.isEmpty() && result.diagnostic.isEmpty();
@@ -88,15 +93,17 @@ int main(int argc, char **argv)
     bool validLimit = false;
     const int stopAfterFrames = parser.value(stopOption).toInt(&validLimit);
     const auto files = parser.positionalArguments();
-    if (files.isEmpty() || (parser.isSet(stopOption) && (!validLimit || stopAfterFrames < 1)))
+    if (files.isEmpty() || (parser.isSet(stopOption) && (!validLimit || stopAfterFrames < 1))) {
         parser.showHelp(2);
+    }
 
     HevcFileDecoder decoder;
     std::optional<DecodedVideoFrame> previousFirst;
     bool passed = true;
     for (const auto &file : files) {
-        if (!decodeFile(decoder, file, stopAfterFrames, previousFirst))
+        if (!decodeFile(decoder, file, stopAfterFrames, previousFirst)) {
             passed = false;
+        }
     }
     return passed ? 0 : 1;
 }
