@@ -277,8 +277,11 @@ std::optional<domain::HeavyResources> ClientSession::heavyResources() const
     if (staticFromCurrentRound_)
         resources.expectedRespawnPrice = domain::heavyRespawnPrice(game, robot.level);
     if (game && game->current_stage == 4) resources.heal.remainingSeconds = game->stage_countdown_sec;
-    if (const auto *units = freshSample(basicState_.units, now, slowSampleMs))
+    if (const auto *units = freshSample(basicState_.units, now, slowSampleMs)) {
         resources.heal.baseHealth = units->base_health;
+        if (const auto base = domain::BaseLogistics::fromHealth(units->base_health))
+            resources.baseRespawnBoost = base->acceleratesRespawn();
+    }
     resources.life = robot.alive_state;
     resources.maxHealth = robot.max_health;
     if (dynamicLifeGeneration_ && dynamicLifeGeneration_ == lifeGeneration_) {

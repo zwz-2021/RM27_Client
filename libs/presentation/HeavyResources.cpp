@@ -109,6 +109,15 @@ void ClientViewModel::refreshHeavyResources()
         const auto block = resources->freeRespawnBlock();
         freeText = block == domain::ResourceBlock::None
             ? QStringLiteral("同步条件满足，未发送，仍待静态存活确认") : blockReason(block);
+        if (const auto left = resources->remainingProgress(); left && *left) {
+            freeText += QStringLiteral("，还差 %1 点。").arg(*left);
+            if (resources->baseRespawnBoost == true)
+                freeText += QStringLiteral("己方基地血量低于 4000，按规则每秒增加 4 点。");
+            else if (resources->baseRespawnBoost == false)
+                freeText += QStringLiteral("基地未触发加速，补给区状态未知。通常每秒 1 点，在补给区增益点每秒 4 点。");
+            else
+                freeText += QStringLiteral("基地血量与补给区状态待核对，加速情况未知。");
+        }
     }
     if (freeText != freeRespawnText_) {
         freeRespawnText_ = freeText;

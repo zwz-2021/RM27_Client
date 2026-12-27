@@ -18,6 +18,8 @@ struct BaseLogistics {
         return BaseLogistics{*hp};
     }
 
+    // §5.3.2 changes the rate separately from table 5-19's total.
+    constexpr bool acceleratesRespawn() const { return health < 4000; }
     constexpr std::uint32_t weight() const { return scale - (fullHealth - health); }
     constexpr double coefficient() const { return static_cast<double>(weight()) / scale; }
     constexpr double pictureAreaPercent() const { return 100.0 * coefficient() * coefficient(); }

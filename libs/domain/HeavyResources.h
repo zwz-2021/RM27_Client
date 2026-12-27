@@ -48,6 +48,7 @@ struct HeavyResources {
     std::optional<std::uint32_t> life;
     std::optional<RobotRespawnData> respawn;
     bool staleRespawn = false;
+    std::optional<bool> baseRespawnBoost;
     std::optional<std::uint32_t> expectedRespawnPrice;
     std::optional<std::uint32_t> balance;
     std::optional<RobotDynamicData> dynamic;
@@ -104,6 +105,16 @@ struct HeavyResources {
         if (!respawn->total_respawn_progress.value_or(0) || !respawn->current_respawn_progress)
             return Block::UnknownProgress;
         return Block::None;
+    }
+
+    // The server already supplies the total. Do not apply the logistics
+    // coefficient again, or assume that a station is active from coordinates.
+    std::optional<std::uint32_t> remainingProgress() const
+    {
+        if (respawnBlock() != ResourceBlock::None) return std::nullopt;
+        const auto total = *respawn->total_respawn_progress;
+        const auto current = *respawn->current_respawn_progress;
+        return current < total ? total - current : 0u;
     }
 
     // Rules §5.3.2. Never advance progress from a local timer or infer
