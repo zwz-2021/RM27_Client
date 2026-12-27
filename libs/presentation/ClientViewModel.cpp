@@ -33,37 +33,6 @@ void ClientViewModel::finishDiagnosticSnapshotSave(bool success, const QString &
     emit snapshotSaveChanged();
 }
 
-namespace {
-
-QString sentryCommandLabel(std::uint32_t id)
-{
-    static const QStringList names{
-        QStringLiteral("无效指令"), QStringLiteral("补血点补弹"), QStringLiteral("未定义指令"),
-        QStringLiteral("远程补弹"), QStringLiteral("远程回血"), QStringLiteral("确认复活"),
-        QStringLiteral("确认花费金币复活"), QStringLiteral("进攻姿态"), QStringLiteral("防御姿态"),
-        QStringLiteral("移动姿态"), QStringLiteral("强化进攻姿态"), QStringLiteral("强化防御姿态"),
-        QStringLiteral("强化移动姿态")};
-    const auto name = id < names.size() ? names.at(id) : QStringLiteral("未知指令");
-    return QStringLiteral("%1 · %2").arg(id).arg(name);
-}
-
-QVariantMap sentryResultItem(const domain::SentryCtrlResult &report)
-{
-    // §2.2.31–32. Keep the two optional fields independent, including explicit zero.
-    const auto command = report.command_id ? sentryCommandLabel(*report.command_id) : QStringLiteral("未提供");
-    auto result = QStringLiteral("未提供 · 未知");
-    auto outcome = QStringLiteral("unknown");
-    if (report.result_code) {
-        const auto code = *report.result_code;
-        result = QStringLiteral("%1 · %2").arg(code).arg(code == 0 ? QStringLiteral("成功") : QStringLiteral("失败"));
-        outcome = code == 0 ? QStringLiteral("success") : QStringLiteral("failure");
-    }
-    return {{QStringLiteral("command"), command}, {QStringLiteral("result"), result},
-            {QStringLiteral("outcome"), outcome}};
-}
-
-} // namespace
-
 ClientViewModel::ClientViewModel(application::ClientSession &session,
                                std::optional<domain::RunMode> mode,
                                QString startupError, QString logPath, QObject *parent, bool simulationPreview)
@@ -159,124 +128,6 @@ QString ClientViewModel::heavyPositionText() const
     if (!heavySeat() || !session_.receivesOwnPosition() || !session_.draftGeneration()) return {};
     return positionSummary(QStringLiteral("重装 %1 本机位置 · ").arg(session_.robotId()),
                            session_.basicState().robotPosition);
-}
-
-QString ClientViewModel::sentryStockText() const
-{
-    const auto policy = session_.sentryIntervention();
-    if (!policy) return {};
-    const auto title = QStringLiteral("己方哨兵 %1 · ").arg(session_.robotId() == 6 ? 7 : 107);
-    auto text = title;
-    if (policy->stock)
-        text += QStringLiteral("血量 %1 · 剩余累计发弹量 %2")
-                    .arg(number(policy->stock->health), number(policy->stock->cumulativeAmmo));
-    else
-        text += policy->stockStale ? QStringLiteral("全局单位数据已过期") : QStringLiteral("等待全局单位数据");
-    if (policy->supplyIfUnclaimed)
-        text += QStringLiteral("。己方补给区若从未领取，已累积 %1 发。实际未领量未知，与付费补弹分开。")
-                    .arg(*policy->supplyIfUnclaimed);
-    return text;
-}
-
-QVariantMap ClientViewModel::sentryPostureChecks() const
-{
-    using Comparison = domain::SentryIntervention::Comparison;
-    const auto policy = session_.sentryIntervention();
-    if (!policy) return {};
-    QVariantMap result;
-    for (const auto id : domain::sentryCommands) {
-        if (!domain::SentryIntervention::switchesPosture(id)) continue;
-        QString detail;
-        switch (policy->comparePosture(id)) {
-        case Comparison::Matches:
-            detail = QStringLiteral("当前姿态和强化标记已相符，不代表指令已执行。");
-            break;
-        case Comparison::DifferentPosture:
-            detail = QStringLiteral("与当前姿态不同。");
-            break;
-        case Comparison::DifferentPower:
-            detail = QStringLiteral("姿态相同，强化标记不同。");
-            break;
-        case Comparison::Unknown:
-            detail = QStringLiteral("缺少可判读的最新姿态或强化信息。");
-            break;
-        }
-        result.insert(QString::number(id), sentryCommandLabel(id) + QStringLiteral(" · ") + detail);
-    }
-    return result;
-}
-
-QVariantList ClientViewModel::sentryCommands() const
-{
-    using Policy = domain::SentryIntervention;
-    QVariantList commands;
-    for (const auto id : domain::sentryCommands) {
-        const auto detail = Policy::switchesPosture(id)
-            ? QStringLiteral("姿态切换冷却 %1 秒，剩余时间未知。").arg(Policy::postureCooldownSeconds)
-            : QStringLiteral("操作本身的费用和条件需另核。");
-        commands.append(QVariantMap{{QStringLiteral("label"), sentryCommandLabel(id)},
-                                    {QStringLiteral("id"), id}, {QStringLiteral("detail"), detail}});
-    }
-    return commands;
-}
-
-static QString sentryCostText(const domain::SentryIntervention &policy,
-                              const domain::SentryIntervention::Totals &cost)
-{
-    const auto comparison = [&](std::uint32_t amount) {
-        const auto difference = policy.shortfall(amount);
-        if (!difference) return QStringLiteral("余额未知");
-        return *difference ? QStringLiteral("还差 %1").arg(*difference) : QStringLiteral("余额足够");
-    };
-    return QStringLiteral("基本费用 %1 金币。自动合计 %2（%3），半自动合计 %4（%5）。")
-        .arg(cost.base).arg(cost.automatic).arg(comparison(cost.automatic))
-        .arg(cost.semiAutomatic).arg(comparison(cost.semiAutomatic));
-}
-
-static QString sentryHealQuote(const domain::SentryIntervention &policy)
-{
-    const auto totals = policy.healTotals();
-    if (!totals) return QStringLiteral("缺少有效比赛剩余时间，远程回血基本费用与合计未知。");
-    return QStringLiteral("远程回血") + sentryCostText(policy, *totals);
-}
-
-QVariantMap ClientViewModel::sentryAmmoTotals() const
-{
-    const auto policy = session_.sentryIntervention();
-    if (!policy) return {};
-    QVariantMap result;
-    for (const auto command : {1u, 3u}) {
-        const auto quote = policy->minimumAmmo(command);
-        if (!quote) continue;
-        auto text = QStringLiteral("仅按 17 mm 最小一档 %1 发估算，").arg(quote->rounds)
-            + sentryCostText(*policy, quote->cost);
-        if (command == 3)
-            text += QStringLiteral("须脱战，成功后 %1 秒生效。").arg(domain::RemoteAmmo::delaySeconds);
-        else
-            text += QStringLiteral("须激活可兑换的增益点。");
-        result.insert(QString::number(command), text + QStringLiteral("实际发数、方式与资格未知，不发送指令。"));
-    }
-    return result;
-}
-
-void ClientViewModel::refreshSentryQuotes()
-{
-    QString surcharge;
-    QString healTotal;
-    if (const auto policy = session_.sentryIntervention()) {
-        healTotal = sentryHealQuote(*policy);
-        const auto shortfall = policy->automaticShortfall();
-        const auto comparison = !shortfall ? QStringLiteral("余额未知")
-            : *shortfall ? QStringLiteral("还差 %1").arg(*shortfall) : QStringLiteral("附加费已够");
-        surcharge = QStringLiteral("当前金币 %1  ·  自动另付 %2（%3）  ·  半自动附加费 %4")
-                        .arg(policy->balance ? QString::number(*policy->balance) : QStringLiteral("未知"))
-                        .arg(policy->automaticFee).arg(comparison).arg(policy->semiAutomaticFee);
-    }
-    if (surcharge != sentrySurcharge_ || healTotal != sentryHealTotal_) {
-        sentryHealTotal_ = std::move(healTotal);
-        sentrySurcharge_ = std::move(surcharge);
-        emit sentrySurchargeChanged();
-    }
 }
 
 QStringList ClientViewModel::dartTargets() const
@@ -390,25 +241,6 @@ void ClientViewModel::refreshDartReading()
     if (next == dartReading_) return;
     dartReading_ = std::move(next);
     emit dartReadingChanged();
-}
-
-void ClientViewModel::refreshSentryResultReading()
-{
-    QVariantMap next;
-    if (commanderSeat() && session_.receivesSentryCtrlResult()) {
-        const auto &results = session_.basicState().sentryResults;
-        const auto issue = seatIdentityIssue();
-        QVariantList items;
-        for (auto it = results.history.crbegin(); it != results.history.crend(); ++it)
-            items.append(sentryResultItem(*it));
-        next = {{QStringLiteral("freshness"), issue.isEmpty() ? status(results.latest) : issue},
-                {QStringLiteral("attention"), !issue.isEmpty()},
-                {QStringLiteral("count"), QString::number(results.count)},
-                {QStringLiteral("items"), items}};
-    }
-    if (next == sentryResultReading_) return;
-    sentryResultReading_ = std::move(next);
-    emit sentryResultReadingChanged();
 }
 
 void ClientViewModel::refreshOverviewRows()

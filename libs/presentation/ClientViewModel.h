@@ -339,6 +339,7 @@ public:
     QString heavyPositionText() const;
     // 指挥席读取本次姿态效果。身份失效、未收或过期时返回空串。
     QString sentryEffectText() const;
+    // 按命令编号对照实收姿态，不将相符视为操作回执。
     QVariantMap sentryPostureChecks() const;
 
     // 时段来自比赛阶段，姿态和强化标志来自同步报文。二者独立。
@@ -350,15 +351,29 @@ public:
     QVariantList sentryCommands() const;
     QString sentryStockText() const;
     QString baseDefenseText() const;
-    QString sentrySurcharge() const { return sentrySurcharge_; }
-    QString sentryHealTotal() const { return sentryHealTotal_; }
+    // 费用以金币计。自动与半自动分别报价，余额取当前有效后勤同步。
+    QString sentrySurcharge() const
+    {
+        return sentrySurcharge_;
+    }
+
+    QString sentryHealTotal() const
+    {
+        return sentryHealTotal_;
+    }
+
     QVariantMap sentryAmmoTotals() const;
     QVariantMap dartReading() const { return dartReading_; }
     QStringList dartTargets() const;
     QString dartNotices() const;
     QString dartLimitsText() const { return dartLimitsText_; }
     Q_INVOKABLE QString checkDartTarget(int target) const;
-    QVariantMap sentryResultReading() const { return sentryResultReading_; }
+    // 结果按收到顺序倒排列出，缺失的字段和明确的 0 分开显示。
+    QVariantMap sentryResultReading() const
+    {
+        return sentryResultReading_;
+    }
+
     // 灯臂数以个计，平均成绩以环计。仅 validScore 为真时成绩有效。
     QVariantMap runeReading() const
     {
