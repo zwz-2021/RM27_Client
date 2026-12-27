@@ -11,29 +11,31 @@ namespace rm27::application { class HeavyControlWriteClock; }
 
 namespace rm27::transport {
 
-// MQTT 3.1.1 receiver. The Paho callbacks never access Qt objects;
-// a bounded mailbox is drained on the object's thread. Game and static statuses
-// preserve lifecycle transitions in arrival order. Each connection attempt owns a new
-// callback context, which is retired before destruction, preventing old writes.
+// MQTT 3.1.1。Qt 所属线程管理启停、订阅和交付，Paho 回调只写本次连接的队列。
+// 每次重连独占上下文。停止后旧消息失效，新的连接要重新取得全部订阅确认。
 class MqttDataSource final : public application::IDataSource {
     Q_OBJECT
 public:
+    // robotId 转成十进制 clientID，connectTimeoutMs 分别约束连接与订阅阶段。
     MqttDataSource(QString host, int port, int robotId, int connectTimeoutMs,
                    domain::OperatorSeat seat, QObject *parent = nullptr);
     ~MqttDataSource() override;
+    // 仅在停止后切换身份，运行中调用不改变当前连接。
     void setIdentityWhileStopped(int robotId, domain::OperatorSeat seat);
     void start() override;
     void stop() override;
 
 private:
-    // Only the isolated loopback composition can submit scheduled samples.
+    // 当前隔离样本入口。返回空串仅表示交给 Paho，非空为拒绝原因。
     friend class LocalHeavyControlSession;
     QString submitLocalHeavyControl(int sessionRobotId, const QByteArray &data);
 
     struct Context;
+    struct ReceivedBatch;
     void beginAttempt();
     void connectAddress(const QString &address);
     void drain();
+    void deliverBatch(ReceivedBatch &batch);
     void subscribe();
     void fail(const QString &detail);
     void releaseAttempt();

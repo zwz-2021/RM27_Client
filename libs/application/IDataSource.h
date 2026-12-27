@@ -14,14 +14,17 @@ Q_DECLARE_METATYPE(rm27::domain::BasicMessage)
 
 namespace rm27::application {
 
-// 当前接口在主线程调用。以后网络 worker 应通过信号把数据送回此边界。
+// 所有信号和启停在对象所属线程处理，异步网络回调先进入连接专属队列。
 // stop() 必须停止产生数据；start()/stop() 均应允许重复调用。
 // 异步适配器须取消或隔离旧会话回调，确保再次 start() 后不会混入旧快照。
 class IDataSource : public QObject {
     Q_OBJECT
 
 public:
-    explicit IDataSource(QObject *parent = nullptr) : QObject(parent) {}
+    explicit IDataSource(QObject *parent = nullptr)
+        : QObject(parent)
+    {
+    }
     ~IDataSource() override = default;
 
     virtual void start() = 0;
@@ -30,8 +33,8 @@ public:
 signals:
     void connectionChanged(rm27::domain::ConnectionState state, const QString &detail);
     void snapshotReceived(const rm27::domain::ClientSnapshot &snapshot);
-    // Age is measured from transport reception on a monotonic clock, including
-    // time spent waiting for SUBACK or the Qt event loop. Not server time.
+    // ageMs 从本机收包的单调时刻起算，包含等待 SUBACK 和事件循环的时间。
+    // 引用只在回调期间有效，跨回调使用时保留值副本。
     void basicMessageReceived(const rm27::domain::BasicMessage &message, qint64 ageMs = 0);
     void diagnosticReceived(const QString &detail);
 };
