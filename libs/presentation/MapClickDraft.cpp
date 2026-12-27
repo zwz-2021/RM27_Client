@@ -33,6 +33,36 @@ bool readMetres(const QString &text, double maximum, std::optional<float> &field
 }
 } // namespace
 
+QVariantMap ClientViewModel::draftField() const
+{
+    if (!commanderSeat() || !session_.draftGeneration()) return {};
+    const auto &identity = *session_.basicState().robotStatic.value;
+    const auto robot = domain::identifyRobot(*identity.robot_id);
+    return {{QStringLiteral("width"), domain::fieldWidthMetres},
+            {QStringLiteral("height"), domain::fieldHeightMetres},
+            {QStringLiteral("blue"), robot->team == domain::Team::Blue}};
+}
+
+QVariantMap ClientViewModel::pickMapTarget(const QString &context, double u, double v) const
+{
+    if (!commanderSeat() || context.isEmpty() || context.toULongLong() != session_.draftGeneration()
+        || !(u >= 0 && u <= 1 && v >= 0 && v <= 1)) return {};
+    // P-004. The map, tap handler and marker share the rotated image's local
+    // coordinates. Qt already undoes the blue view's half turn on input.
+    return {{QStringLiteral("x"), formatMetres(static_cast<float>(u * domain::fieldWidthMetres))},
+            {QStringLiteral("y"), formatMetres(static_cast<float>((1 - v) * domain::fieldHeightMetres))}};
+}
+
+QVariantMap ClientViewModel::mapTargetMarker(const QString &x, const QString &y) const
+{
+    std::optional<float> mx, my;
+    if (!commanderSeat() || !session_.draftGeneration()
+        || !readMetres(x, domain::fieldWidthMetres, mx)
+        || !readMetres(y, domain::fieldHeightMetres, my)) return {};
+    return {{QStringLiteral("u"), *mx / domain::fieldWidthMetres},
+            {QStringLiteral("v"), 1 - *my / domain::fieldHeightMetres}};
+}
+
 QString ClientViewModel::checkMapDraft(const QString &context, int scope, const QString &recipients,
                                        int style, const QString &icon, int type, const QString &x,
                                        const QString &y, const QString &opponent) const

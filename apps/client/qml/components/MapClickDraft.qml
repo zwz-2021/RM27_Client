@@ -6,6 +6,8 @@ import RM27.Client 1.0
 Frame {
   id: root
   required property ClientViewModel viewModel
+  readonly property var field: viewModel.draftField
+  readonly property bool picking: target.currentIndex === 0 && field.blue !== undefined
   padding: 16
   background: Rectangle { color: "#ffffff"; border.color: "#dde3ec"; radius: 8 }
 
@@ -109,6 +111,63 @@ Frame {
       font.bold: true
       color: "#153f6b"
       wrapMode: Text.Wrap
+    }
+    Label {
+      visible: root.picking
+      text: map.status === Image.Error ? "地图无法加载，请手填坐标。"
+            : (root.field.blue ? "蓝方视角 · 原点在右上" : "红方视角 · 原点在左下")
+              + " · 点选地图填写坐标，圆点仅表示本地目标"
+      Layout.fillWidth: true
+      color: "#304d70"
+      wrapMode: Text.Wrap
+    }
+    Item {
+      objectName: "markField"
+      Accessible.id: objectName
+      Accessible.role: Accessible.Graphic
+      Accessible.name: root.field.blue ? "蓝方标记地图" : "红方标记地图"
+      visible: root.picking && map.status === Image.Ready
+      Layout.alignment: Qt.AlignHCenter
+      Layout.preferredWidth: Math.min(root.availableWidth, 840)
+      Layout.preferredHeight: root.picking ? width * root.field.height / root.field.width : 0
+      Image {
+        id: map
+        anchors.fill: parent
+        source: root.picking ? "qrc:/RM27/Client/images/mark-field.png" : ""
+        rotation: root.field.blue ? 180 : 0
+        fillMode: Image.Stretch
+        smooth: true
+        TapHandler {
+          acceptedButtons: Qt.LeftButton
+          onTapped: point => {
+            const hit = root.viewModel.pickMapTarget(root.viewModel.draftContext,
+                                                     point.position.x / map.width,
+                                                     point.position.y / map.height)
+            if (hit.x === undefined) return
+            xInput.text = hit.x
+            yInput.text = hit.y
+          }
+        }
+        Rectangle {
+          readonly property var marker: root.viewModel.mapTargetMarker(xInput.text, yInput.text)
+          visible: marker.u !== undefined
+          x: (marker.u ?? 0) * map.width - width / 2
+          y: (marker.v ?? 0) * map.height - height / 2
+          width: 18
+          height: 18
+          radius: 9
+          color: "#ffb935"
+          border.width: 3
+          border.color: "#152944"
+          Rectangle {
+            anchors.centerIn: parent
+            width: 6
+            height: 6
+            radius: 3
+            color: "#152944"
+          }
+        }
+      }
     }
     Label {
       text: "接收资格和实际投递待核实。草稿不发送，收起或身份、局次变化时清空。"
