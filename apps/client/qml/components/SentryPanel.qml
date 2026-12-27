@@ -6,6 +6,7 @@ Frame {
   id: root
   objectName: "sentryPanel"
   required property var reading
+  property string effectText: ""
   padding: 16
 
   background: Rectangle {
@@ -58,6 +59,17 @@ Frame {
       caption: "强化"
       key: "sentryPowered"
       value: root.reading.powered ?? ""
+    }
+    Label {
+      Layout.fillWidth: true
+      Layout.columnSpan: grid.columns
+      objectName: "sentryEffect"
+      Accessible.id: objectName
+      Accessible.name: text
+      visible: text.length > 0
+      text: root.effectText
+      wrapMode: Text.Wrap
+      color: "#304d70"
     }
     Label {
       Layout.fillWidth: true

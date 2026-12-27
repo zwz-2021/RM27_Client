@@ -286,7 +286,10 @@ ScrollView {
       Layout.minimumWidth: 0
       active: root.viewModel.sentryReading.freshness !== undefined
       visible: active
-      sourceComponent: SentryPanel { reading: root.viewModel.sentryReading }
+      sourceComponent: SentryPanel {
+        reading: root.viewModel.sentryReading
+        effectText: root.viewModel.sentryEffectText
+      }
     }
 
     Label {

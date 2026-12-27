@@ -1,5 +1,6 @@
 #include "ClientViewModel.h"
 #include "domain/VideoAccess.h"
+#include "domain/SentryEffect.h"
 
 #include <QStringList>
 #include <algorithm>
@@ -1013,6 +1014,38 @@ void ClientViewModel::refreshPerformanceReading()
     if (next == performanceReading_) return;
     performanceReading_ = std::move(next);
     emit performanceReadingChanged();
+}
+
+QString ClientViewModel::sentryEffectText() const
+{
+    if (!commanderSeat() || !session_.receivesSentryStatus() || !seatIdentityIssue().isEmpty()) return {};
+    const auto *report = fresh(session_.basicState().sentryStatus);
+    if (!report) return {};
+    const auto effect = domain::sentryEffect(*report);
+    if (!effect) {
+        if (report->is_powered == true && report->is_weakened == true)
+            return QStringLiteral("弱化和强化同时上报，姿态效果待确认。");
+        return QStringLiteral("姿态未知或标志不全，暂不能判读效果。");
+    }
+    using Heat = domain::SentryEffect::Heat;
+    using Power = domain::SentryEffect::Power;
+    QString heat, power;
+    switch (effect->heat) {
+    case Heat::NoHeat: heat = QStringLiteral("热量保持为 0"); break;
+    case Heat::TripleGain: heat = QStringLiteral("3 倍热量冷却增益"); break;
+    case Heat::DoubleGain: heat = QStringLiteral("2 倍热量冷却增益"); break;
+    case Heat::OneThird: heat = QStringLiteral("冷却速率降至 1/3"); break;
+    }
+    switch (effect->power) {
+    case Power::Half: power = QStringLiteral("底盘功率上限降至 1/2"); break;
+    case Power::Limit200W: power = QStringLiteral("底盘功率上限提高到 200 W"); break;
+    case Power::Gain150: power = QStringLiteral("1.5 倍底盘功率增益"); break;
+    case Power::Gain120: power = QStringLiteral("1.2 倍底盘功率增益"); break;
+    }
+    const auto defense = effect->defensePercent < 0
+        ? QStringLiteral("易伤 %1%").arg(-effect->defensePercent)
+        : QStringLiteral("防御增益 %1%").arg(effect->defensePercent);
+    return QStringLiteral("姿态效果 · %1，%2，%3。").arg(defense, power, heat);
 }
 
 QString ClientViewModel::sentryPositionText() const
