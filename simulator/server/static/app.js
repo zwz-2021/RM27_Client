@@ -39,7 +39,8 @@ const consoleEditors = [
     ['/console_robot_dynamic.js', window.consoleRobotDynamic],
     ['/console_injury.js', window.consoleInjury],
     ['/console_mechanism.js', window.consoleMechanism],
-    ['/console_buff.js', window.consoleBuff]
+    ['/console_buff.js', window.consoleBuff],
+    ['/console_bytes.js', window.consoleBytes]
 ];
 
 function reportMissingScripts(paths) {
@@ -214,18 +215,6 @@ const consoleOptions = socket && {
                 target_id: 2,
                 open: 0
             }
-        },
-        customByteBlockHex: '',
-        customByteBlockForm: {
-            encoding: 'hex',
-            hex_data: '01 02 03 04',
-            text_data: 'SIM'
-        },
-        isEditingCustomByteBlockForm: false,
-        customByteBlockForm: {
-            encoding: 'hex',
-            hex_data: '01 02 03 04',
-            text_data: 'SIM'
         },
         sentryPostureOptions: [
             { value: 1, label: '1: 进攻姿态' },
@@ -539,9 +528,6 @@ const consoleOptions = socket && {
                     this.sentryCtrlFeedback = reply?.error || '未确认提交，请核对收件记录。';
                 }
             });
-        },
-        sendCustomByteBlock() {
-            this.sendCommand('send_custom_byte_block', Object.assign({}, this.customByteBlockForm));
         },
         startEditRuneMetrics() {
             this.isEditingRuneMetrics = true;
