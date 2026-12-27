@@ -16,7 +16,8 @@ from .commander_samples import CommanderSamples
 from .dart_status_sample import checked_dart_status_sample
 from .performance_sync import INFANTRY_IDS, checked_performance_sample
 from .rune_result import rune_metrics
-from .rune_scenario import RuneScenario
+from .rune_opportunities import BATTLE_DURATION_SECONDS
+from .rune_scenario import ACTIVATING, INACTIVE, RuneScenario
 from .seat_samples import SeatSamples
 from .sentry_status_sample import checked_sentry_status_sample, console_command_effect
 from .tech_core_motion_state_sample import HEAVY_IDS, checked_tech_core_motion_state_sample
@@ -34,7 +35,11 @@ class StateManager:
     BATTLE_STAGE = 4
     SETTLEMENT_STAGE = 5
     # 旧工具的未开始阶段预置 300 秒。准备、自检、倒计时和比赛时长按 RM27。
-    STAGE_SECONDS = {0: 300, 1: 180, 2: 15, 3: 5, BATTLE_STAGE: 420, SETTLEMENT_STAGE: 0}
+    STAGE_SECONDS = {
+        0: 300, 1: 180, 2: 15, 3: 5,
+        BATTLE_STAGE: BATTLE_DURATION_SECONDS,
+        SETTLEMENT_STAGE: 0,
+    }
     GAME_SECONDS_MIN = -2147483648
     GAME_SECONDS_MAX = 2147483647
 
@@ -2243,27 +2248,29 @@ class StateManager:
         self._scenario_team = "red"
         self._rune_generation = uuid4().hex
 
-    def _sync_rune_clock_locked(self):
+    def _sync_rune_clock_locked(self) -> None:
         if self._rune_scenario is None:
             return
         status = self.game_status
-        if status["current_stage"] != 4 or self._match_simulation_clock_active:
+        if status["current_stage"] != self.BATTLE_STAGE or self._match_simulation_clock_active:
             self._clear_rune_scenario_locked()
             return
-        elapsed = status["stage_elapsed_sec"]
-        if type(elapsed) is not int or not 0 <= elapsed < 2**31:
-            # Signed GameStatus fixtures may carry a negative elapsed time.
+        elapsed_seconds = status["stage_elapsed_sec"]
+        if type(elapsed_seconds) is not int or not 0 <= elapsed_seconds <= self.GAME_SECONDS_MAX:
+            # GameStatus 允许负秒。原报文照常保留，隔离场景不能再推算机会。
             self._rune_scenario = RuneScenario()
             return
-        self._rune_scenario.advance(status["current_round"], elapsed)
+        self._rune_scenario.advance(status["current_round"], elapsed_seconds)
 
-    def _check_scenario_request_locked(self, expected_round, expected_generation):
-        if (type(expected_round) is not int or expected_round != self.game_status["current_round"]
-                or not isinstance(expected_generation, str) or expected_generation != self._rune_generation):
+    def _check_scenario_request_locked(self, expected_round, expected_generation) -> None:
+        if (
+            type(expected_round) is not int or expected_round != self.game_status["current_round"]
+            or not isinstance(expected_generation, str) or expected_generation != self._rune_generation
+        ):
             raise ValueError("局次或机关场景已变化，请核对后重试")
 
     def begin_rune_scenario(self, *, expected_round, expected_generation):
-        """Enter a fresh simulated battle. Keep manual readings separate."""
+        """从明确开局建立隔离场景，不覆盖手动读数。"""
         with self.lock:
             self._check_scenario_request_locked(expected_round, expected_generation)
             if self._match_simulation_clock_active:
@@ -2276,20 +2283,26 @@ class StateManager:
             self._rune_scenario = RuneScenario.from_start(expected_round)
             self._rune_generation = uuid4().hex
 
-    def start_scenario_rune(self, rune_type, team, *, expected_round, expected_generation):
+    @staticmethod
+    def _rune_start_error(scene, team, rune_type) -> str:
+        status = scene.status(team)
+        if status is None:
+            return "机关状态未知，请退出后从新开局重新验证"
+        if rune_type != scene.rune_type:
+            return "机关时段已变化，请重新选择"
+        if status != INACTIVE:
+            return "该方机关正在激活或已激活"
+        return "该方本阶段的机关机会已耗尽"
+
+    def start_scenario_rune(self, rune_type, team, *, expected_round, expected_generation) -> None:
+        """核对场景后开始一次激活。失败时保留当前操作方并报告原因。"""
         with self.lock:
             self._check_scenario_request_locked(expected_round, expected_generation)
             scene = self._rune_scenario
             if scene is None:
                 raise ValueError("请先开启机关场景")
             if not scene.start(team, rune_type, expected_round):
-                if scene.status(team) is None:
-                    raise ValueError("机关状态未知，请退出后从新开局重新验证")
-                if rune_type != scene.rune_type:
-                    raise ValueError("机关时段已变化，请重新选择")
-                if scene.status(team) != 1:
-                    raise ValueError("该方机关正在激活或已激活")
-                raise ValueError("该方本阶段的机关机会已耗尽")
+                raise ValueError(self._rune_start_error(scene, team, rune_type))
             self._scenario_team = team
 
     def end_rune_scenario(self, *, expected_round, expected_generation):
@@ -2316,7 +2329,7 @@ class StateManager:
         reading["rune_status"] = scene.status(team)
         if reading["rune_status"] is None:
             reading.update(activated_arms=None, average_rings=None)
-        elif reading["rune_status"] == 2:
+        elif reading["rune_status"] == ACTIVATING:
             reading["last_rune_activation"] = self._rune_type_label(scene.rune_type)
         return reading
 
