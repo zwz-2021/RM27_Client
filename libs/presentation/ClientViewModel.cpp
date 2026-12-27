@@ -63,35 +63,6 @@ QVariantMap sentryResultItem(const domain::SentryCtrlResult &report)
             {QStringLiteral("outcome"), outcome}};
 }
 
-QString describeHeavyControl(const application::ClientSession &session)
-{
-    using State = application::HeavyControlState;
-    switch (session.heavyControlState()) {
-    case State::SeatDenied: return QStringLiteral("当前席位或编号不属于重装");
-    case State::Stopped: return QStringLiteral("数据源已停止");
-    case State::WaitingForConnection: return QStringLiteral("等待本次连接订阅就绪");
-    case State::MissingIdentity: return QStringLiteral("等待与本机编号匹配的身份");
-    case State::ExpiredIdentity: return QStringLiteral("身份已过期");
-    case State::MissingGame: return QStringLiteral("等待比赛状态");
-    case State::ExpiredGame: return QStringLiteral("比赛状态已过期");
-    case State::MissingStage: return QStringLiteral("未提供比赛阶段");
-    case State::UnknownStage:
-        return QStringLiteral("未知阶段 %1").arg(*session.basicState().game.value->current_stage);
-    case State::BeforeMatch: return QStringLiteral("比赛未开始");
-    case State::Preparation: return QStringLiteral("准备阶段");
-    case State::SelfCheck: return QStringLiteral("十五秒自检");
-    case State::Countdown: return QStringLiteral("五秒倒计时，机器人控制受限");
-    case State::Settlement: return QStringLiteral("比赛结算中");
-    case State::MissingRound: return QStringLiteral("等待有效局号");
-    case State::MissingPause: return QStringLiteral("未提供暂停状态");
-    case State::Paused: return QStringLiteral("比赛已暂停");
-    case State::MatchInProgress:
-        return QStringLiteral("第 %1 局比赛中，身份与阶段已核对，发送未开放")
-            .arg(*session.basicState().game.value->current_round);
-    }
-    return {};
-}
-
 } // namespace
 
 ClientViewModel::ClientViewModel(application::ClientSession &session,
@@ -120,16 +91,7 @@ ClientViewModel::ClientViewModel(application::ClientSession &session,
     constexpr int packetAgeRefreshMs = 200;
     udpPacketAgeRefresh_.setInterval(packetAgeRefreshMs);
     connect(&udpPacketAgeRefresh_, &QTimer::timeout, this, &ClientViewModel::udpPacketAgeChanged);
-    connect(this, &ClientViewModel::stateChanged, this, &ClientViewModel::refreshHeavyControl);
-    connect(this, &ClientViewModel::identityChanged, this, &ClientViewModel::refreshHeavyControl);
-    connect(&session_, &application::ClientSession::operatorDraftsDiscarded,
-            this, &ClientViewModel::refreshDraftContext);
-    connect(this, &ClientViewModel::basicStateChanged, this, &ClientViewModel::refreshDraftContext);
-    connect(this, &ClientViewModel::stateChanged, this, &ClientViewModel::refreshDraftContext);
-    connect(this, &ClientViewModel::identityChanged, this, &ClientViewModel::refreshDraftContext);
-    refreshDraftContext();
-    connect(this, &ClientViewModel::basicStateChanged, this, &ClientViewModel::refreshHeavyControl);
-    refreshHeavyControl();
+    bindOperatorState();
 
     // 身份或报文变化时重新判读，并在首屏加载前按当前会话初始化一次。
     const auto bindReading = [this](void (ClientViewModel::*refresh)()) {
@@ -150,24 +112,6 @@ ClientViewModel::ClientViewModel(application::ClientSession &session,
     connect(this, &ClientViewModel::udpChanged, this, &ClientViewModel::refreshSelfCheck);
     connect(this, &ClientViewModel::udpPacketAgeChanged, this, &ClientViewModel::refreshSelfCheck);
     refreshSelfCheck();
-}
-
-void ClientViewModel::refreshDraftContext()
-{
-    const auto generation = (commanderSeat() || heavySeat()) ? session_.draftGeneration() : 0;
-    const auto next = generation ? QString::number(generation) : QString{};
-    if (next == draftContext_) return;
-    draftContext_ = next;
-    emit draftContextChanged();
-}
-
-void ClientViewModel::refreshHeavyControl()
-{
-    refreshHeavyResources();
-    const QString text = heavySeat() ? describeHeavyControl(session_) : QString{};
-    if (heavyControlText_ == text) return;
-    heavyControlText_ = text;
-    emit heavyControlChanged();
 }
 
 QString ClientViewModel::sentryEffectText() const
@@ -248,14 +192,6 @@ QString ClientViewModel::heavyPositionText() const
     if (!heavySeat() || !session_.receivesOwnPosition() || !session_.draftGeneration()) return {};
     return positionSummary(QStringLiteral("重装 %1 本机位置 · ").arg(session_.robotId()),
                            session_.basicState().robotPosition);
-}
-
-QString ClientViewModel::seatIdentityIssue() const
-{
-    if (session_.identityRejected())
-        return session_.rejectedRobotId() ? QStringLiteral("身份不符") : QStringLiteral("缺少编号");
-    if (session_.basicState().robotStatic.stale) return QStringLiteral("身份已过期");
-    return {};
 }
 
 static QString sentrySelectionLabel(domain::SentrySelectionWindow window)

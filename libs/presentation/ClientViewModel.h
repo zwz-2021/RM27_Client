@@ -173,6 +173,8 @@ public:
 
     bool heavySeat() const;
     bool commanderSeat() const;
+
+    // QML 保存不透明的草稿代次。空串或代次变化时丢弃旧输入，非空不代表允许发送。
     QString draftContext() const
     {
         return draftContext_;
@@ -186,6 +188,8 @@ public:
     Q_INVOKABLE QString checkMapDraft(const QString &context, int scope, const QString &recipients,
                                       int style, const QString &icon, int type, const QString &x,
                                       const QString &y, const QString &opponent) const;
+
+    // 仅重装席显示会话判读的控制条件，其他席位返回空串。
     QString heavyControlText() const
     {
         return heavyControlText_;
@@ -433,8 +437,8 @@ signals:
     void videoLogisticsChanged();
 
 private:
+    void bindOperatorState();
     void refreshDraftContext();
-    QString draftContext_;
     void refreshHeavyControl();
     void refreshPerformanceReading();
     QString seatIdentityIssue() const;
@@ -462,6 +466,7 @@ private:
     QVariantMap runeReading_;
     std::optional<domain::RunMode> mode_;
     const bool simulationPreview_;
+    QString draftContext_;
     QString heavyControlText_;
     QString heavyBalance_;
     QString freeRespawnText_;
