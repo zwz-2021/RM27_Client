@@ -2,28 +2,6 @@
 // Copyright (c) 2025-2026 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
 window.consoleRobotStatic = function (socket) {
     const saveTimeoutMs = 5000;
-    const maxUint32 = 0xffffffff;
-
-    function parseChanges(definitions, edits) {
-        const fields = {};
-        for (const { key, label, float } of definitions) {
-            if (!(key in edits)) {
-                continue;
-            }
-            const text = edits[key];
-            if (text === '') {
-                fields[key] = null;
-            } else if (float) {
-                // 保留浮点原文交给后端校验，避免 JSON 把非有限数变成删除字段的 null。
-                fields[key] = text;
-            } else if (/^\d+$/.test(text) && Number(text) <= maxUint32) {
-                fields[key] = Number(text);
-            } else {
-                return { error: `${label}必须是 0～4294967295 的整数，或留空以省略` };
-            }
-        }
-        return { fields };
-    }
 
     function formState(state, selectedId) {
         const robotId = Number(state.robot_id ?? selectedId ?? 1);
@@ -82,25 +60,12 @@ window.consoleRobotStatic = function (socket) {
                 const value = this.robotStaticStatus[key];
                 return key === 'heat_cooldown_rate' ? this.float32Value(value) : value;
             },
-            float32Value(value) {
-                if (typeof value !== 'number') {
-                    return value;
-                }
-                // 显示能还原该 float32 值的最短十进制，最多 9 位有效数字。
-                for (let digits = 1; digits <= 9; ++digits) {
-                    const rounded = Number(value.toPrecision(digits));
-                    if (Math.fround(rounded) === value) {
-                        return rounded;
-                    }
-                }
-                return value;
-            },
             sendRobotStaticStatus() {
                 if (!this.staticFormReady) {
                     return;
                 }
                 const edits = { ...this.robotLimitDrafts };
-                const { error, fields } = parseChanges(this.robotStaticLimits, edits);
+                const { error, fields } = this.parseStatusFields(this.robotStaticLimits, edits, true);
                 if (error) {
                     this.robotStaticFeedback = error;
                     return;

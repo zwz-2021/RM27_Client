@@ -34,7 +34,9 @@ const consoleEditors = [
     ['/console_structures.js', window.consoleStructures],
     ['/console_events.js', window.consoleEvents],
     ['/console_modules.js', window.consoleModules],
-    ['/console_robot_static.js', window.consoleRobotStatic]
+    ['/console_robot_static.js', window.consoleRobotStatic],
+    ['/console_status_fields.js', window.consoleStatusFields],
+    ['/console_robot_dynamic.js', window.consoleRobotDynamic]
 ];
 
 function reportMissingScripts(paths) {
@@ -217,26 +219,7 @@ const consoleOptions = socket && {
         respawnPublishing: true,
         respawnRequestedPublishing: null,
         respawnFeedback: '',
-        robotDynamicFields: [
-            { key: 'current_health', label: '当前血量', optional: true },
-            { key: 'current_heat', label: '当前热量', step: 'any' },
-            { key: 'last_projectile_fire_rate', label: '上一次弹丸射速', optional: true, float: true },
-            { key: 'current_buffer_energy', label: '当前缓冲能量（J）', optional: true },
-            { key: 'current_experience', label: '当前经验值', optional: true },
-            { key: 'experience_for_upgrade', label: '距下级仍需经验', optional: true },
-            { key: 'total_projectiles_fired', label: '累计已发弹量', optional: true },
-            { key: 'remaining_ammo', label: '剩余允许发弹量', optional: true },
-            { key: 'is_out_of_combat', label: '是否处于脱战状态', boolean: true, optional: true },
-            { key: 'out_of_combat_countdown', label: '脱战倒计时（秒）', optional: true },
-            { key: 'can_remote_heal', label: '是否可以远程回血', boolean: true, optional: true },
-            { key: 'can_remote_ammo', label: '是否可以远程补弹', boolean: true, optional: true }
-        ],
-        robotDynamicStatus: {},
-        robotDynamicEdits: {},
         teamFireRateEdits: {},
-        robotDynamicGeneration: null,
-        robotDynamicBusy: false,
-        robotDynamicFeedback: '',
         sentryStatusSync: {
             posture_id: 0,
             is_weakened: false,
@@ -481,42 +464,6 @@ const consoleOptions = socket && {
             this.runeFinishFeedback = '';
             this.syncRuneMetricsDraft();
         },
-        toNonNegativeInt(value) {
-            const normalized = Number(value);
-            if (!Number.isFinite(normalized)) {
-                return 0;
-            }
-            return Math.max(0, Math.trunc(normalized));
-        },
-        toStatusFloat(value, fallback = 0) {
-            const normalized = Number(value);
-            if (!Number.isFinite(normalized)) {
-                return Number(fallback) || 0;
-            }
-            return normalized;
-        },
-        resetDynamicEdits(feedback = '') {
-            this.robotDynamicEdits = {};
-            this.teamFireRateEdits = {};
-            this.robotDynamicBusy = false;
-            this.robotDynamicFeedback = feedback;
-        },
-        dynamicFieldId(key) {
-            return 'robot-' + key.replaceAll('_', '-');
-        },
-        dynamicInput(key) {
-            const saved = this.robotDynamicStatus[key];
-            if (key === 'last_projectile_fire_rate') return this.robotDynamicEdits[key] ?? this.float32Value(saved) ?? '';
-            return this.robotDynamicEdits[key] ?? (typeof saved === 'boolean' ? Number(saved) : saved) ?? '';
-        },
-        savedDynamicFlag(key) {
-            const saved = this.robotDynamicStatus[key];
-            return saved == null ? '—' : (saved ? '是' : '否');
-        },
-        editDynamicField(key, value) {
-            this.$set(this.robotDynamicEdits, key, value);
-            this.robotDynamicFeedback = '';
-        },
         activateRune() {
             if (!this.runeManualEnabled) return;
             this.isEditingRuneMetrics = false;
@@ -746,59 +693,6 @@ const consoleOptions = socket && {
                 if (command === 'set_robot_injury_stat') this.robotInjuryDirty = false;
                 const enabled = command === 'set_robot_injury_publishing' ? payload.enabled : this.robotInjuryPublishing;
                 this.robotInjuryFeedback = enabled ? '已保存，有样本时按 1 Hz 发布' : '已保存，伤害统计周期发布已暂停';
-            });
-        },
-        sendRobotDynamicStatus() {
-            if (!this.canSendRobotDynamicStatus) return;
-            const edits = { ...this.robotDynamicEdits };
-            const fields = {};
-            for (const { key, label, optional, boolean, float, step } of this.robotDynamicFields) {
-                if (!(key in edits)) continue;
-                const text = edits[key];
-                if (optional && text === '') {
-                    fields[key] = null;
-                } else if (float) {
-                    if (key === 'last_projectile_fire_rate' && !this.validFireRate(text)) {
-                        this.robotDynamicFeedback = label + '必须是 float32 范围内的非负数，或留空以省略';
-                        return;
-                    }
-                    fields[key] = text;
-                } else if (boolean) {
-                    if (text !== '0' && text !== '1') {
-                        this.robotDynamicFeedback = label + '选项无效，请重新选择';
-                        return;
-                    }
-                    fields[key] = text === '1';
-                } else if (optional) {
-                    if (!/^\d+$/.test(text) || Number(text) > 4294967295) {
-                        this.robotDynamicFeedback = label + '必须是 0～4294967295 的整数，或留空以省略';
-                        return;
-                    }
-                    fields[key] = Number(text);
-                } else {
-                    fields[key] = step ? this.toStatusFloat(text, 0) : this.toNonNegativeInt(text);
-                }
-            }
-            const robot_id = this.statusRobotId;
-            const expected_generation = this.robotDynamicGeneration;
-            const expected_round = this.gameStatus.current_round;
-            const connection = socket.id;
-            this.robotDynamicBusy = true;
-            this.robotDynamicFeedback = '正在保存…';
-            socket.volatile.timeout(5000).emit('referee_command', {
-                command: 'send_robot_dynamic_status', robot_id, expected_round, expected_generation, ...fields
-            }, (error, reply) => {
-                if (connection !== socket.id || robot_id !== this.currentRobotId
-                        || expected_generation !== this.robotDynamicGeneration) return;
-                this.robotDynamicBusy = false;
-                if (error || !reply?.ok) {
-                    this.robotDynamicFeedback = error ? '保存超时，请检查连接后重试' : reply?.error || '动态状态未保存';
-                    return;
-                }
-                for (const [key, value] of Object.entries(edits)) {
-                    if (this.robotDynamicEdits[key] === value) this.$delete(this.robotDynamicEdits, key);
-                }
-                this.robotDynamicFeedback = '已保存，按 10 Hz 发布';
             });
         },
         sendSentryStatusSync() {
@@ -1102,13 +996,6 @@ const consoleOptions = socket && {
                 bullets: Number(this.globalUnitStatus.robot_bullets[index] ?? 0)
             });
         },
-        validFireRate(text) {
-            // Check the original significand too, since Number('1e-999') is already zero.
-            const decimal = /^([0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/.exec(text);
-            if (!decimal) return false;
-            const rate = Math.fround(Number(text));
-            return Number.isFinite(rate) && (rate !== 0 || !/[1-9]/.test(decimal[1]));
-        },
         triggerOverfire(index) {
             this.editTeamFireRate(index, '40');
             this.saveTeamFireRate(index);
@@ -1192,12 +1079,6 @@ const consoleOptions = socket && {
             if (this.sentryCtrlWait) return this.sentryCtrlWait;
             if (this.sentryCtrlCode && !this.sentryCtrlCodeValid) return '请输入 0 到 4294967295 的十进制整数。';
             return this.sentryCtrlFeedback || '0 表示成功，其他值表示失败。仅供本地演示。';
-        },
-        dynamicContextReady() {
-            return this.connected && this.robotDynamicGeneration != null && this.statusRobotId === this.currentRobotId;
-        },
-        canSendRobotDynamicStatus() {
-            return this.dynamicContextReady && !this.robotDynamicBusy && Object.keys(this.robotDynamicEdits).length > 0;
         },
         filteredLogs() {
             return this.logs.filter(log => {
