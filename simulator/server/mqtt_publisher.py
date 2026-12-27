@@ -20,9 +20,7 @@ MQTT数据发布器
 """
 
 import json
-import struct
 import threading
-import math
 import time
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Callable, Optional
@@ -43,6 +41,7 @@ if TYPE_CHECKING:
 from ..protocol import robomaster_pb2 as pb
 from ..protocol import rm27_base_pb2 as base_pb
 from .common_command import decode_common_command
+from .robot_position import position_fields
 from .respawn_tool import apply_respawn_tool
 from . import match_reports, robot_reports
 from .publish_log import format_payload
@@ -693,42 +692,27 @@ class MQTTPublisher:
             return None
         return robot_id
 
-    def _publish_robot_path_plan_info(self, state: dict):
+    def _publish_robot_path_plan_info(self, state: dict) -> None:
+        """保留旧控制台的路径入口，坐标和有符号偏移按分米传递。"""
         if pb is None:
             return
-
         info = state.get("robotPathPlanInfo", {})
         sender_id = int(info.get("sender_id", 7))
-        if sender_id <= 0:
-            sender_id = 7
-
-        msg = pb.RobotPathPlanInfo()
-        msg.intention = max(1, min(3, int(info.get("intention", 1))))
-        msg.start_pos_x = max(0, int(info.get("start_pos_x", 0)))
-        msg.start_pos_y = max(0, int(info.get("start_pos_y", 0)))
-        for value in info.get("offset_x", []):
-            msg.offset_x.append(int(value))
-        for value in info.get("offset_y", []):
-            msg.offset_y.append(int(value))
-        msg.sender_id = sender_id
-        self._publish("RobotPathPlanInfo", msg.SerializeToString())
-
-    def _resolve_current_robot_index(self, state: dict) -> int:
-        robot_ids = list(state.get("robotIds", []))
-        if not robot_ids:
-            return 0
-
-        target_robot_id = self.current_robot_id or robot_ids[0]
-        try:
-            return robot_ids.index(target_robot_id)
-        except ValueError:
-            self.current_robot_id = robot_ids[0]
-            return 0
+        message = pb.RobotPathPlanInfo(
+            intention=max(1, min(3, int(info.get("intention", 1)))),
+            start_pos_x=max(0, int(info.get("start_pos_x", 0))),
+            start_pos_y=max(0, int(info.get("start_pos_y", 0))),
+            sender_id=sender_id if sender_id > 0 else 7,
+        )
+        for field in ("offset_x", "offset_y"):
+            getattr(message, field).extend(int(value) for value in info.get(field, []))
+        self._publish("RobotPathPlanInfo", message.SerializeToString())
 
     def _radar_robot_order(self):
-        red_order = [1, 2, 3, 4, 6, 7]
-        blue_order = [101, 102, 103, 104, 106, 107]
-        return red_order + blue_order if (self.current_robot_id or 1) >= 100 else blue_order + red_order
+        # 仅供旧版雷达工具使用。RM27 的八项名单由 P-001 另行规定。
+        red = [1, 2, 3, 4, 6, 7]
+        blue = [robot_id + 100 for robot_id in red]
+        return red + blue if self._current_team_name() == "blue" else blue + red
 
     def _current_team_name(self) -> str:
         return "blue" if int(self.current_robot_id or 1) >= 100 else "red"
@@ -1040,27 +1024,17 @@ class MQTTPublisher:
                 encode_dart_status_sample, self.state_manager.submit_dart_status_sample,
             )
 
-    def _publish_seat_position(self, state):
-        """§2.2.13. A heavy seat receives its own pose, a commander its sentry's."""
-        def enqueue(owner, pose):
-            report = base_pb.RobotPosition(robot_id=owner)
-            for key, field in (("x", "x"), ("y", "y"), ("z", "z"), ("angle", "yaw")):
-                value = pose.get(key)
-                if value is None:
-                    continue
-                if type(value) not in (float, int):
-                    raise ValueError(f"{key} 必须是数值")
-                setattr(report, field, float(value))
-                encoded = getattr(report, field)
-                if not math.isfinite(encoded) or (value != 0 and encoded == 0):
-                    raise ValueError(f"{key} 不在 float32 有限范围内")
-            if any(report.HasField(name) for name in ("x", "y", "z", "yaw")):
-                self._publish("RobotPosition", report.SerializeToString(), qos=1)
+    def _send_position(self, owner: int, pose: dict) -> None:
+        fields = position_fields(pose)
+        if fields:
+            message = base_pb.RobotPosition(robot_id=owner, **fields)
+            self._publish("RobotPosition", message.SerializeToString(), qos=1)
 
+    def _publish_seat_position(self, state: dict) -> None:
         try:
-            self.state_manager.submit_seat_position(state, enqueue)
+            self.state_manager.submit_seat_position(state, self._send_position)
         except Exception as error:
-            # A malformed pose must not suppress other independent seat reports.
+            # 坏坐标只影响这一条，不阻断同一快照中的其他席位数据。
             print(f"MQTTPublisher: 跳过席位 RobotPosition - {error}")
 
     def _publish_seat_sample(self, state, key, topic, encode, submit):
@@ -1253,58 +1227,22 @@ class MQTTPublisher:
         is_high_light=0,
         periodic=False,
     ):
-        """
-        发布 V2.0.0 RadarInfoToClient 批量位置信息到 MQTT。
-
-        periodic=True 用于赛事引擎的 10 Hz 连续帧：协议仍正常发布，但关闭逐帧
-        payload 日志，避免终端 I/O 反过来拖慢模拟器。手动拖拽保持原有日志。
-        """
-        if pb is None:
-            print("MQTTPublisher: Protobuf not available, skip RadarInfoToClient")
+        """旧雷达工具使用已保存的位置。x、y、angle 仅保留调用签名。"""
+        if pb is None or not self.client or not self.connected:
             return False
-        if not (self.client and self.connected):
-            return False
-
         try:
-            idx = int(robot_index)
-            is_high_light = int(is_high_light)
-        except Exception as e:
-            print(f"MQTTPublisher: invalid radar payload - {e}")
+            index = int(robot_index)
+            highlight = int(is_high_light)
+        except (TypeError, ValueError, OverflowError) as error:
+            print(f"MQTTPublisher: invalid radar payload - {error}")
             return False
 
         robot_ids = list(getattr(self.state_manager, "robot_ids", []))
         positions = self.state_manager.get_positions()
-
-        focus_robot_id = idx
-        if 0 <= idx < len(robot_ids):
-            focus_robot_id = int(robot_ids[idx])
-
-        position_by_robot_id = {}
-        for pos_index, robot_id in enumerate(robot_ids):
-            if pos_index < len(positions):
-                position_by_robot_id[int(robot_id)] = positions[pos_index]
-
-        msg = pb.RadarInfoToClient()
-        for robot_id in self._radar_robot_order():
-            entry = msg.robot_info.add()
-            pose = position_by_robot_id.get(int(robot_id))
-            if pose is None:
-                entry.target_pos_x = 0
-                entry.target_pos_y = 0
-                entry.is_high_light = 0
-                continue
-
-            entry.target_pos_x = max(
-                0, int(round(float(pose.get("x", 0.0)) * 100.0))
-            )
-            entry.target_pos_y = max(
-                0, int(round(float(pose.get("y", 0.0)) * 100.0))
-            )
-            entry.is_high_light = (
-                int(is_high_light) if int(robot_id) == focus_robot_id else 0
-            )
-
-        payload = msg.SerializeToString()
+        poses = {int(robot_id): pose for robot_id, pose in zip(robot_ids, positions)}
+        focus = int(robot_ids[index]) if 0 <= index < len(robot_ids) else index
+        message = self._legacy_radar_report(poses, focus, highlight)
+        payload = message.SerializeToString()
         if periodic:
             with self._periodic_publish_log_scope():
                 self._publish("RadarInfoToClient", payload)
@@ -1312,11 +1250,25 @@ class MQTTPublisher:
             self._publish("RadarInfoToClient", payload)
             print(
                 "MQTTPublisher: publish RadarInfoToClient "
-                f"focus_robot_id={focus_robot_id} entries={len(msg.robot_info)}"
+                f"focus_robot_id={focus} entries={len(message.robot_info)}"
             )
         return True
 
-
+    def _legacy_radar_report(self, poses: dict, focus: int, highlight: int):
+        message = pb.RadarInfoToClient()
+        for robot_id in self._radar_robot_order():
+            entry = message.robot_info.add()
+            pose = poses.get(robot_id)
+            if pose is None:
+                entry.target_pos_x = 0
+                entry.target_pos_y = 0
+                entry.is_high_light = 0
+                continue
+            # 地图以米保存，雷达字段单位为厘米。
+            entry.target_pos_x = max(0, int(round(float(pose.get("x", 0.0)) * 100)))
+            entry.target_pos_y = max(0, int(round(float(pose.get("y", 0.0)) * 100)))
+            entry.is_high_light = highlight if robot_id == focus else 0
+        return message
 
 
 # 测试代码

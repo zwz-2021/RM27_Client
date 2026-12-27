@@ -37,6 +37,8 @@ _NOT_PROVIDED = object()
 
 
 class StateManager:
+    # 重装收到自身位置，指挥席 P-007 收到同方哨兵位置。
+    SEAT_POSITION_OWNERS = {1: 1, 101: 101, 6: 7, 106: 107}
     GAME_SECONDS_MIN = -2147483648
     GAME_SECONDS_MAX = 2147483647
 
@@ -1287,17 +1289,22 @@ class StateManager:
                 sample, self.current_robot_id, self.game_status["current_round"], expected_robot_id=expected_robot_id,
                 expected_round=expected_round, expected_generation=expected_generation)
 
-    def submit_seat_position(self, snapshot, enqueue):
-        """Recheck the seat and pose after waiting for the two MQTT receipts."""
+    def submit_seat_position(self, snapshot, enqueue) -> None:
+        """等待回执期间若切席、换局或坐标被编辑，跳过旧快照。锁内回调只负责入队。"""
         with self.lock:
-            owner = {1: 1, 101: 101, 6: 7, 106: 107}.get(self.current_robot_id)
-            if (owner is None or snapshot.get("currentRobotId") != self.current_robot_id
-                    or snapshot.get("sentryCtrlGeneration") != self._request_epoch
-                    or snapshot.get("gameStatus", {}).get("current_round") != self.game_status["current_round"]):
+            owner = self.SEAT_POSITION_OWNERS.get(self.current_robot_id)
+            if owner is None or snapshot.get("currentRobotId") != self.current_robot_id:
                 return
-            ids, positions = snapshot.get("robotIds"), snapshot.get("positions")
-            if (ids != self.robot_ids or ids.count(owner) != 1 or not isinstance(positions, list)
-                    or len(positions) != len(ids) or len(self.positions) != len(ids)):
+            if snapshot.get("sentryCtrlGeneration") != self._request_epoch:
+                return
+            if snapshot.get("gameStatus", {}).get("current_round") != self.game_status["current_round"]:
+                return
+
+            ids = snapshot.get("robotIds")
+            positions = snapshot.get("positions")
+            if ids != self.robot_ids or ids.count(owner) != 1:
+                return
+            if not isinstance(positions, list) or len(positions) != len(ids) or len(self.positions) != len(ids):
                 return
             index = ids.index(owner)
             pose = positions[index]
