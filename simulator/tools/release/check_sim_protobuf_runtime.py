@@ -1,43 +1,36 @@
 #!/usr/bin/env python3
-"""检查模拟器 Protobuf 生成代码与 Python 运行时是否相容。"""
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
+"""核对独立模拟器历史样本的依赖、运行时和协议定义。"""
 
 from __future__ import annotations
 
 import argparse
 import ast
-import importlib.util
 import re
-import shutil
-import subprocess
-import sys
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
-from google.protobuf import descriptor_pb2
+if __package__:
+    from . import protobuf_contract as contract
+else:
+    import protobuf_contract as contract
+
+# 保留原生成工具和检查脚本使用的公开入口。
+ProtobufVersion = contract.ProtobufVersion
+RuntimeContractError = contract.RuntimeContractError
+parse_generated_runtime = contract.parse_generated_runtime
+import_runtime_version = contract.import_runtime_version
+import_generated_module = contract.import_generated_module
+extract_generated_descriptor = contract.extract_generated_descriptor
+generate_canonical_descriptor = contract.generate_canonical_descriptor
+descriptors_equal = contract.descriptors_equal
 
 try:
     import tomllib
 except ModuleNotFoundError:  # macOS 系统 Python 3.9 仍可运行仓库门禁。
     tomllib = None
-
-TOML_DECODE_ERROR = tomllib.TOMLDecodeError if tomllib is not None else ValueError
-
-
-@dataclass(frozen=True)
-class ProtobufVersion:
-    major: int
-    minor: int
-    patch: int
-    suffix: str = ""
-
-    @property
-    def core(self) -> tuple[int, int, int]:
-        return self.major, self.minor, self.patch
-
-    def __str__(self) -> str:
-        return f"{self.major}.{self.minor}.{self.patch}{self.suffix}"
 
 
 @dataclass(frozen=True)
@@ -54,55 +47,6 @@ class AuditResult:
     issues: tuple[RuntimeIssue, ...]
 
 
-class RuntimeContractError(RuntimeError):
-    """表示版本契约无法被可靠读取。"""
-
-
-def _call_name(node: ast.Call) -> str | None:
-    function = node.func
-    if not isinstance(function, ast.Attribute):
-        return None
-    if not isinstance(function.value, ast.Name):
-        return None
-    if function.value.id != "_runtime_version":
-        return None
-    return function.attr
-
-
-def parse_generated_runtime(path: Path) -> ProtobufVersion:
-    """从 pb2 的自带校验调用中读取最低运行时版本。"""
-
-    try:
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    except (OSError, SyntaxError) as error:
-        raise RuntimeContractError(f"无法解析生成代码：{error}") from error
-
-    calls = [
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and _call_name(node) == "ValidateProtobufRuntimeVersion"
-    ]
-    if len(calls) != 1:
-        raise RuntimeContractError(
-            "应当有且仅有一个 ValidateProtobufRuntimeVersion 调用"
-        )
-
-    call = calls[0]
-    if len(call.args) < 6:
-        raise RuntimeContractError("生成代码的版本校验参数不完整")
-    try:
-        major, minor, patch = (ast.literal_eval(arg) for arg in call.args[1:4])
-        suffix = ast.literal_eval(call.args[4])
-    except (ValueError, TypeError) as error:
-        raise RuntimeContractError("生成代码的版本参数不是常量") from error
-    if not all(isinstance(value, int) for value in (major, minor, patch)):
-        raise RuntimeContractError("生成代码的版本号必须是整数")
-    if not isinstance(suffix, str):
-        raise RuntimeContractError("生成代码的版本后缀必须是字符串")
-    return ProtobufVersion(major, minor, patch, suffix)
-
-
 def expected_requirement(generated: ProtobufVersion) -> str:
     """根据生成代码给出可安装的同主版本范围。"""
 
@@ -117,72 +61,43 @@ def _package_name(specification: str) -> str | None:
 
 
 def validate_dependency_specs(
-    specifications: Sequence[str], *, expected: str, path: str
+    specifications: Sequence[str], *, expected: str, path: str,
 ) -> tuple[RuntimeIssue, ...]:
-    protobuf_specs = [
-        specification.strip()
-        for specification in specifications
-        if _package_name(specification) == "protobuf"
-    ]
-    if not protobuf_specs:
-        return (
-            RuntimeIssue(
-                "dependency:missing",
-                path,
-                f"缺少与生成代码对应的 {expected}",
-            ),
-        )
+    declared = [spec.strip() for spec in specifications if _package_name(spec) == "protobuf"]
+    if not declared:
+        return (RuntimeIssue("dependency:missing", path, f"缺少与生成代码对应的 {expected}"),)
 
-    issues: list[RuntimeIssue] = []
-    if len(protobuf_specs) > 1:
-        issues.append(
-            RuntimeIssue(
-                "dependency:duplicate",
-                path,
-                "protobuf 依赖只应声明一次",
-            )
-        )
-    for specification in protobuf_specs:
-        normalized = re.sub(r"\s+", "", specification).lower()
-        if normalized != expected.lower():
-            issues.append(
-                RuntimeIssue(
-                    "dependency:range",
-                    path,
-                    f"当前为 {specification!r}，应与生成代码同步为 {expected!r}",
-                )
-            )
+    issues = []
+    if len(declared) > 1:
+        issues.append(RuntimeIssue("dependency:duplicate", path, "protobuf 依赖只应声明一次"))
+    for spec in declared:
+        if re.sub(r"\s+", "", spec).lower() != expected.lower():
+            message = f"当前为 {spec!r}，应与生成代码同步为 {expected!r}"
+            issues.append(RuntimeIssue("dependency:range", path, message))
     return tuple(issues)
+
+
+def _legacy_dependencies(source: str) -> list[str]:
+    # 只有独立运行检查器的旧版 Python 才走这里，只取项目依赖数组。
+    project = re.search(r"(?ms)^\[project\]\s*$\n(.*?)(?=^\[|\Z)", source)
+    if project is None:
+        raise KeyError("project")
+    declaration = re.search(r"(?ms)^\s*dependencies\s*=\s*(\[.*?\])\s*$", project.group(1))
+    if declaration is None:
+        raise KeyError("dependencies")
+    return ast.literal_eval(declaration.group(1))
 
 
 def _read_pyproject_dependencies(path: Path) -> list[str]:
     try:
         source = path.read_text(encoding="utf-8")
-    except OSError as error:
-        raise RuntimeContractError(f"无法读取 project.dependencies：{error}") from error
-
-    try:
-        if tomllib is not None:
-            dependencies = tomllib.loads(source)["project"]["dependencies"]
+        if tomllib is None:
+            dependencies = _legacy_dependencies(source)
         else:
-            # 兼容解析只读取 project.dependencies，不尝试替代完整 TOML 解析器。
-            project = re.search(
-                r"(?ms)^\[project\]\s*$\n(.*?)(?=^\[|\Z)", source
-            )
-            if project is None:
-                raise KeyError("project")
-            declaration = re.search(
-                r"(?ms)^\s*dependencies\s*=\s*(\[.*?\])\s*$",
-                project.group(1),
-            )
-            if declaration is None:
-                raise KeyError("dependencies")
-            dependencies = ast.literal_eval(declaration.group(1))
-    except (SyntaxError, TOML_DECODE_ERROR, KeyError, TypeError) as error:
+            dependencies = tomllib.loads(source)["project"]["dependencies"]
+    except (OSError, SyntaxError, ValueError, KeyError, TypeError) as error:
         raise RuntimeContractError(f"无法读取 project.dependencies：{error}") from error
-    if not isinstance(dependencies, list) or not all(
-        isinstance(item, str) for item in dependencies
-    ):
+    if not isinstance(dependencies, list) or not all(isinstance(item, str) for item in dependencies):
         raise RuntimeContractError("project.dependencies 必须是字符串数组")
     return dependencies
 
@@ -199,287 +114,80 @@ def _read_requirements(path: Path) -> list[str]:
     ]
 
 
-def _metadata_version(value: str) -> ProtobufVersion:
-    match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(.*)", value)
-    if match is None:
-        raise RuntimeContractError(f"无法识别 protobuf.__version__={value!r}")
-    return ProtobufVersion(
-        int(match.group(1)),
-        int(match.group(2)),
-        int(match.group(3)),
-        match.group(4),
-    )
-
-
-def import_runtime_version() -> ProtobufVersion:
-    """导入当前 Python 环境中真实的 protobuf runtime。"""
-
-    try:
-        import google.protobuf
-        from google.protobuf import runtime_version
-    except (ImportError, AttributeError) as error:
-        raise RuntimeContractError(f"无法导入 protobuf runtime：{error}") from error
-
-    metadata = _metadata_version(google.protobuf.__version__)
-    constants = ProtobufVersion(
-        int(runtime_version.MAJOR),
-        int(runtime_version.MINOR),
-        int(runtime_version.PATCH),
-        str(runtime_version.SUFFIX),
-    )
-    if metadata != constants:
-        raise RuntimeContractError(
-            f"protobuf 版本元数据不一致：__version__={metadata}，"
-            f"runtime_version={constants}"
-        )
-    return constants
-
-
 def validate_runtime_version(
-    generated: ProtobufVersion, runtime: ProtobufVersion
+    generated: ProtobufVersion, runtime: ProtobufVersion,
 ) -> tuple[RuntimeIssue, ...]:
-    issues: list[RuntimeIssue] = []
     if runtime.core < generated.core:
-        issues.append(
-            RuntimeIssue(
-                "runtime:too-old",
-                "google.protobuf",
-                f"已导入 {runtime}，但生成代码至少需要 {generated}",
-            )
-        )
-    if runtime.major >= generated.major + 1:
-        issues.append(
-            RuntimeIssue(
-                "runtime:major-range",
-                "google.protobuf",
-                f"已导入 {runtime}，应保持在 {generated.major}.x 主版本内",
-            )
-        )
-    return tuple(issues)
+        message = f"已导入 {runtime}，但生成代码至少需要 {generated}"
+        return (RuntimeIssue("runtime:too-old", "google.protobuf", message),)
+    if runtime.major > generated.major:
+        message = f"已导入 {runtime}，应保持在 {generated.major}.x 主版本内"
+        return (RuntimeIssue("runtime:major-range", "google.protobuf", message),)
+    return ()
 
 
-def import_generated_module(path: Path) -> str:
-    """真实执行 pb2 导入，让 Protobuf 自带的版本校验生效。"""
-
-    spec = importlib.util.spec_from_file_location("_rm26_sim_pb2_runtime_check", path)
-    if spec is None or spec.loader is None:
-        raise RuntimeContractError("无法为生成代码创建导入器")
-    module = importlib.util.module_from_spec(spec)
-    try:
-        spec.loader.exec_module(module)
-    except Exception as error:
-        raise RuntimeContractError(f"导入生成代码失败：{error}") from error
-
-    descriptor = getattr(module, "DESCRIPTOR", None)
-    descriptor_name = getattr(descriptor, "name", None)
-    if not isinstance(descriptor_name, str) or not descriptor_name:
-        raise RuntimeContractError("生成模块没有有效的 DESCRIPTOR")
-    return descriptor_name
-
-
-def extract_generated_descriptor(path: Path) -> descriptor_pb2.FileDescriptorProto:
-    """从提交的 pb2 中提取 protoc 写入的文件描述符。"""
-
-    try:
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    except (OSError, SyntaxError) as error:
-        raise RuntimeContractError(f"无法解析生成代码描述符：{error}") from error
-
-    serialized_values: list[bytes] = []
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
-            continue
-        if node.func.attr != "AddSerializedFile" or len(node.args) != 1:
-            continue
+def _dependency_issues(root: Path, generated: ProtobufVersion) -> list[RuntimeIssue]:
+    expected = expected_requirement(generated)
+    sources = (
+        ("pyproject.toml", "dependency:pyproject", _read_pyproject_dependencies),
+        ("requirements.txt", "dependency:requirements", _read_requirements),
+    )
+    issues = []
+    for name, code, read_specs in sources:
         try:
-            value = ast.literal_eval(node.args[0])
-        except (ValueError, TypeError):
-            continue
-        if isinstance(value, bytes):
-            serialized_values.append(value)
+            specs = read_specs(root / name)
+        except RuntimeContractError as error:
+            issues.append(RuntimeIssue(code, str(root / name), str(error)))
+        else:
+            issues.extend(validate_dependency_specs(specs, expected=expected, path=name))
+    return issues
 
-    if len(serialized_values) != 1:
-        raise RuntimeContractError("应当有且仅有一个 AddSerializedFile 字节常量")
 
-    descriptor = descriptor_pb2.FileDescriptorProto()
+def _check_import(path: Path) -> list[RuntimeIssue]:
     try:
-        descriptor.ParseFromString(serialized_values[0])
-    except Exception as error:
-        raise RuntimeContractError(f"生成代码描述符无法解析：{error}") from error
-    if not descriptor.name:
-        raise RuntimeContractError("生成代码描述符缺少文件名")
-    return descriptor
+        name = import_generated_module(path)
+    except RuntimeContractError as error:
+        return [RuntimeIssue("gencode:import", str(path), str(error))]
+    if name != contract.SCHEMA_NAME:
+        message = f"descriptor 名称应为 {contract.SCHEMA_NAME!r}，当前为 {name!r}"
+        return [RuntimeIssue("gencode:descriptor", str(path), message)]
+    return []
 
 
-def generate_canonical_descriptor(
-    project_root: Path, *, protoc: str | None = None
-) -> descriptor_pb2.FileDescriptorProto:
-    """让 protoc 从 canonical schema 生成描述符，供 CI 比对。"""
-
-    executable = protoc or shutil.which("protoc")
-    if not executable:
-        raise RuntimeContractError("找不到 protoc，无法复核 canonical schema")
-
-    proto_root = project_root / "protocol"
-    canonical = proto_root / "robomaster.proto"
-    if not canonical.is_file():
-        raise RuntimeContractError("缺少 protocol/robomaster.proto")
-
-    with tempfile.TemporaryDirectory(prefix="rm26-protobuf-") as temp_dir:
-        descriptor_path = Path(temp_dir) / "canonical.pb"
-        command = [
-            executable,
-            f"--proto_path={proto_root}",
-            f"--descriptor_set_out={descriptor_path}",
-            str(canonical),
-        ]
-        completed = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if completed.returncode != 0:
-            details = (completed.stderr or completed.stdout).strip()
-            raise RuntimeContractError(
-                f"protoc 生成 canonical descriptor 失败：{details or completed.returncode}"
-            )
-        descriptor_set = descriptor_pb2.FileDescriptorSet()
-        try:
-            descriptor_set.ParseFromString(descriptor_path.read_bytes())
-        except Exception as error:
-            raise RuntimeContractError(f"无法读取 canonical descriptor：{error}") from error
-
-    matches = [item for item in descriptor_set.file if item.name == "robomaster.proto"]
-    if len(matches) != 1:
-        raise RuntimeContractError("canonical descriptor 中未找到唯一的 robomaster.proto")
-    return matches[0]
-
-
-def descriptors_equal(
-    generated: descriptor_pb2.FileDescriptorProto,
-    canonical: descriptor_pb2.FileDescriptorProto,
-) -> bool:
-    """忽略生成器补充的 json_name，比较其余 schema 语义。"""
-
-    def normalized(
-        source: descriptor_pb2.FileDescriptorProto,
-    ) -> descriptor_pb2.FileDescriptorProto:
-        result = descriptor_pb2.FileDescriptorProto()
-        result.CopyFrom(source)
-
-        def clear_message(message: descriptor_pb2.DescriptorProto) -> None:
-            for field in message.field:
-                field.ClearField("json_name")
-            for field in message.extension:
-                field.ClearField("json_name")
-            for nested in message.nested_type:
-                clear_message(nested)
-
-        for field in result.extension:
-            field.ClearField("json_name")
-        for message in result.message_type:
-            clear_message(message)
-        return result
-
-    return normalized(generated).SerializeToString(
-        deterministic=True
-    ) == normalized(canonical).SerializeToString(deterministic=True)
+def _descriptor_issues(root: Path, path: Path) -> list[RuntimeIssue]:
+    try:
+        generated = extract_generated_descriptor(path)
+        canonical = generate_canonical_descriptor(root)
+    except RuntimeContractError as error:
+        return [RuntimeIssue("codegen:descriptor", "protocol/robomaster.proto", str(error))]
+    if descriptors_equal(generated, canonical):
+        return []
+    return [RuntimeIssue("codegen:drift", "protocol/robomaster_pb2.py", "提交的 Python 描述符与协议定义不一致")]
 
 
 def audit_repository(project_root: Path) -> AuditResult:
-    generated_path = project_root / "protocol/robomaster_pb2.py"
-    pyproject_path = project_root / "pyproject.toml"
-    requirements_path = project_root / "requirements.txt"
-    issues: list[RuntimeIssue] = []
-
-    duplicate_schema = project_root / "robomaster.proto"
-    if duplicate_schema.exists():
-        issues.append(
-            RuntimeIssue(
-                "schema:duplicate",
-                "robomaster.proto",
-                "模拟器不得再手工维护第二份 RoboMaster schema",
-            )
-        )
-
+    """在独立模拟器根目录检查，按声明、运行时、导入、定义的顺序返回问题。"""
+    path = project_root / "protocol/robomaster_pb2.py"
     try:
-        generated = parse_generated_runtime(generated_path)
+        generated = parse_generated_runtime(path)
     except RuntimeContractError as error:
-        return AuditResult(
-            None,
-            None,
-            (RuntimeIssue("gencode:version", str(generated_path), str(error)),),
-        )
+        # 没有生成版本，无法计算所需运行时范围。
+        return AuditResult(None, None, (RuntimeIssue("gencode:version", str(path), str(error)),))
 
-    expected = expected_requirement(generated)
-    try:
-        dependencies = _read_pyproject_dependencies(pyproject_path)
-    except RuntimeContractError as error:
-        issues.append(RuntimeIssue("dependency:pyproject", str(pyproject_path), str(error)))
-    else:
-        issues.extend(
-            validate_dependency_specs(
-                dependencies, expected=expected, path="pyproject.toml"
-            )
-        )
-
-    try:
-        requirements = _read_requirements(requirements_path)
-    except RuntimeContractError as error:
-        issues.append(
-            RuntimeIssue("dependency:requirements", str(requirements_path), str(error))
-        )
-    else:
-        issues.extend(
-            validate_dependency_specs(
-                requirements, expected=expected, path="requirements.txt"
-            )
-        )
-
-    runtime: ProtobufVersion | None = None
+    issues = []
+    if (project_root / contract.SCHEMA_NAME).exists():
+        issues.append(RuntimeIssue("schema:duplicate", contract.SCHEMA_NAME, "模拟器不得再手工维护第二份 RoboMaster schema"))
+    issues.extend(_dependency_issues(project_root, generated))
     try:
         runtime = import_runtime_version()
     except RuntimeContractError as error:
+        runtime = None
         issues.append(RuntimeIssue("runtime:import", "google.protobuf", str(error)))
     else:
         issues.extend(validate_runtime_version(generated, runtime))
 
-    try:
-        descriptor_name = import_generated_module(generated_path)
-    except RuntimeContractError as error:
-        issues.append(RuntimeIssue("gencode:import", str(generated_path), str(error)))
-    else:
-        if descriptor_name != "robomaster.proto":
-            issues.append(
-                RuntimeIssue(
-                    "gencode:descriptor",
-                    str(generated_path),
-                    f"descriptor 名称应为 'robomaster.proto'，当前为 {descriptor_name!r}",
-                )
-            )
-
-    try:
-        generated_descriptor = extract_generated_descriptor(generated_path)
-        canonical_descriptor = generate_canonical_descriptor(project_root)
-    except RuntimeContractError as error:
-        issues.append(
-            RuntimeIssue(
-                "codegen:descriptor",
-                "protocol/robomaster.proto",
-                str(error),
-            )
-        )
-    else:
-        if not descriptors_equal(generated_descriptor, canonical_descriptor):
-            issues.append(
-                RuntimeIssue(
-                    "codegen:drift",
-                    "protocol/robomaster_pb2.py",
-                    "提交的 Python 描述符不是由 canonical schema 生成",
-                )
-            )
-
+    issues.extend(_check_import(path))
+    issues.extend(_descriptor_issues(project_root, path))
     return AuditResult(generated, runtime, tuple(issues))
 
 
