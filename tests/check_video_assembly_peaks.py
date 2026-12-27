@@ -46,13 +46,18 @@ def scenarios():
     overlap += [packet(i, 0, 2097152, b"A") for i in range(2, 10)]
     overlap += [packet(i, 1, 2097152, b"B") for i in range(2, 6)]
     overlap += [packet(10, 0, 2097152, b"C" * 1392), b"\0"]
-    rejected = [packet(7, 2, 2, b"X"), packet(8, 0, 2097153, b"Y" * 1392), packet(9, 4096, 8192, b"Z")]
+    # 首片没有规定起点。用两片标出实际缺号和超预算跨度，计入先到的一个字节。
+    rejected = [
+        packet(7, 0, 2, b"A"), packet(7, 2, 2, b"X"),
+        packet(8, 0, 2097153, b"Y" * 1392),
+        packet(9, 1, 8192, b"B"), packet(9, 4097, 8192, b"Z"),
+    ]
     return {
         "empty": scenario([], [], (0, 0, 0, 0, 0)),
         "overlap": scenario(overlap, [(65535, a, pa), (0, b, pb)],
                             (max(len(a), len(b)), 3, 8, max(len(a) + 7, len(b)), 12),
                             invalid=1, timeout=8, conflict=1, limit=1, duplicate=1, late=2),
-        "refused": scenario(rejected, [], (0, 0, 0, 0, 0), conflict=1, limit=2),
+        "refused": scenario(rejected, [], (1, 1, 1, 1, 1), conflict=1, limit=2),
         "restart": scenario([packet(0, 0, len(c), c)], [(0, c, pc)], (len(c), 1, 1, len(c), 1)),
     }
 

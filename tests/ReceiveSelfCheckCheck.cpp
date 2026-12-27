@@ -421,7 +421,7 @@ void checkScope()
     session.configureIdentity(3, "official", domain::OperatorSeat::Infantry);
     presentation::ClientViewModel official(session, domain::RunMode::Official, {}, {});
     session.start();
-    state(official, "assembly", "unverified");
+    state(official, "assembly", "missing");
     state(official, "decode", "unverified");
     session.stop();
     session.configureIdentity(3, "preview", domain::OperatorSeat::Unspecified);

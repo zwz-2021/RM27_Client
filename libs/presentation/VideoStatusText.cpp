@@ -16,8 +16,8 @@ QString bufferDescription(const video::UdpVideoStatus &status)
         return QStringLiteral(" · 无法读取系统 UDP 接收缓冲大小");
     }
     auto text = QStringLiteral(" · 系统 UDP 接收缓冲 %1 字节").arg(actualBytes);
-    if (actualBytes < video::SimulationReceiveBufferBytes) {
-        text += QStringLiteral("（低于申请值 %1 字节，大帧可能缺片）").arg(video::SimulationReceiveBufferBytes);
+    if (actualBytes < video::RequestedReceiveBufferBytes) {
+        text += QStringLiteral("（低于申请值 %1 字节，大帧可能缺片）").arg(video::RequestedReceiveBufferBytes);
     }
     return text;
 }
@@ -91,7 +91,7 @@ QString ClientViewModel::udpCountersText() const
 
 QString ClientViewModel::udpPacketRateText() const
 {
-    if (mode_ != domain::RunMode::Simulation) {
+    if (!videoReception()) {
         return {};
     }
     const auto rate = udpStatus_.state == video::UdpVideoState::Bound
@@ -102,7 +102,7 @@ QString ClientViewModel::udpPacketRateText() const
 
 QString ClientViewModel::udpFrameRateText() const
 {
-    if (mode_ != domain::RunMode::Simulation) {
+    if (!videoReception()) {
         return {};
     }
     const auto rate = udpStatus_.state == video::UdpVideoState::Bound
@@ -124,7 +124,7 @@ QString ClientViewModel::udpHeaderText() const
 
 QString ClientViewModel::udpPacketAgeText() const
 {
-    if (mode_ != domain::RunMode::Simulation) {
+    if (!videoReception()) {
         return {};
     }
     if (udpStatus_.state != video::UdpVideoState::Bound) {
@@ -140,11 +140,13 @@ QString ClientViewModel::udpPacketAgeText() const
 
 QString ClientViewModel::udpAssemblyText() const
 {
-    if (mode_ != domain::RunMode::Simulation) {
-        return QStringLiteral("官方源分片起点待核验，当前仅统计收包。");
+    if (!videoReception()) {
+        return {};
     }
     const auto &stats = udpStatus_.assembly;
-    return QStringLiteral("本机模拟组帧 · 完整帧 %1 · 丢帧 %2（超时 %3 · 冲突 %4 · 超出预算 %5）"
+    const auto source = mode_ == domain::RunMode::Simulation
+        ? QStringLiteral("本机模拟组帧") : QStringLiteral("正式配置组帧");
+    return source + QStringLiteral(" · 完整帧 %1 · 丢帧 %2（超时 %3 · 冲突 %4 · 超出预算 %5）"
                           " · 重复分片 %6 · 迟到分片 %7\n在途 %8 帧 · 缓存 %9 字节（%10 片）")
         .arg(stats.completedFrames).arg(stats.droppedFrames()).arg(stats.timeoutFrames)
         .arg(stats.conflictFrames).arg(stats.limitFrames).arg(stats.duplicateFragments)
@@ -154,7 +156,7 @@ QString ClientViewModel::udpAssemblyText() const
 
 QString ClientViewModel::udpLastFrameText() const
 {
-    if (mode_ != domain::RunMode::Simulation) {
+    if (!videoReception()) {
         return {};
     }
     if (!udpStatus_.lastFrame) {

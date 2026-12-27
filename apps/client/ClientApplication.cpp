@@ -198,13 +198,12 @@ void bindVideoReception(ClientSession &session, UdpVideoReceiver &udp, ClientVie
     // MQTT 重订阅仍属同一次操作员会话。只在会话启动时按当前席位绑定一次 UDP。
     QObject::connect(&session, &ClientSession::stateChanged, &viewModel, [&, trace] {
         const auto &status = udp.status();
-        const bool simulation = settings.mode == domain::RunMode::Simulation;
         if (session.active()) {
             if (!viewModel.videoReception() || status.state != UdpVideoState::Stopped) {
                 return;
             }
             const auto &video = settings.video;
-            const bool bound = udp.start(video.bindAddress, static_cast<quint16>(video.port), simulation);
+            const bool bound = udp.start(video.bindAddress, static_cast<quint16>(video.port), true);
             log.write(bound ? QStringLiteral("info") : QStringLiteral("warning"),
                       bound ? QStringLiteral("video.bound") : QStringLiteral("video.bind_failed"),
                       viewModel.udpBindingText());
@@ -213,7 +212,7 @@ void bindVideoReception(ClientSession &session, UdpVideoReceiver &udp, ClientVie
         if (status.state == UdpVideoState::Stopped) {
             return;
         }
-        if (simulation && status.state != UdpVideoState::BindFailed) {
+        if (status.state != UdpVideoState::BindFailed) {
             // 刷新批次之间也可能停止，最后一次统计从接收器直接读取。
             viewModel.setUdpStatus(status);
             log.write(QStringLiteral("info"), QStringLiteral("video.assembly_summary"), viewModel.udpAssemblyText());
@@ -324,7 +323,7 @@ int ClientApplication::run(QGuiApplication &app)
     }
     bindSessionLog(session, log);
     ClientViewModel viewModel(session, mode, startupError, logPath, nullptr, settings.video.simulationPreview);
-    const auto trace = videoTrace(parser);
+    const auto trace = mode == domain::RunMode::Simulation ? videoTrace(parser) : Trace::Off;
     std::unique_ptr<SimulationVideoDecode> decoder;
     if (mode == domain::RunMode::Simulation) {
         decoder = createDecoder(udp, viewModel, log, trace);

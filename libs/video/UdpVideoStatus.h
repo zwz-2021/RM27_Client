@@ -12,7 +12,9 @@ inline constexpr int MaxVideoDatagramBytes = 1400;
 inline constexpr int MaxFragmentBytes = MaxVideoDatagramBytes - VideoHeaderBytes;
 
 // 本机录屏验证过的系统接收缓冲申请值，实际容量由操作系统决定。
-inline constexpr int SimulationReceiveBufferBytes = 2 * 1024 * 1024;
+inline constexpr int RequestedReceiveBufferBytes = 2 * 1024 * 1024;
+// 保留原诊断接口的名称。实际申请值和系统读数适用于所有图源。
+inline constexpr int SimulationReceiveBufferBytes = RequestedReceiveBufferBytes;
 
 struct UdpVideoHeader {
     quint16 frameId;
@@ -68,7 +70,7 @@ struct UdpVideoStatus {
     QString bindAddress;
     quint16 bindPort = 0;
     QString error;
-    std::optional<int> simulationReceiveBufferBytes; // 读取失败为非正数，未申请时为空。
+    std::optional<int> simulationReceiveBufferBytes; // 两种配置共用。读取失败为非正数，未申请时为空。
 
     quint64 validPackets = 0;
     quint64 validPacketsLastSecond = 0;

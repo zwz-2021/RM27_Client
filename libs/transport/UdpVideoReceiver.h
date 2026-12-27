@@ -19,7 +19,8 @@ public:
     explicit UdpVideoReceiver(QObject *parent = nullptr);
     // 所有操作在对象所属的 Qt 线程执行。端口 0 由系统分配。
     // 绑定失败返回 false，详情见 status().error。停止后清空本次接收状态。
-    bool start(const QString &bindAddress, quint16 port, bool assembleLocalSimulation = false);
+    // 正常客户端启用组帧。只查看包头的调用方可以关闭，不根据来源地址推断用途。
+    bool start(const QString &bindAddress, quint16 port, bool assembleFrames = false);
     void stop();
     // status 借用接收器内的实时数据。diagnosticStatus 按当前时刻采样，返回独立副本。
     const video::UdpVideoStatus &status() const
@@ -54,7 +55,7 @@ private:
     QElapsedTimer sessionClock_;
     OneSecondCountWindow packetRate_;
     OneSecondCountWindow frameRate_;
-    bool assembleLocalSimulation_ = false;
+    bool assembleFrames_ = false;
     video::VideoFrameAssembler assembler_;
     video::UdpVideoStatus status_;
 };

@@ -39,7 +39,7 @@ ReceiveCheck checkAssembly(const video::UdpVideoStatus &status, bool packetsRead
     if (status.lastCompletedFrameAt.elapsed() >= video::VideoFreshnessMs) {
         return {"stale", QStringLiteral("超过本机 1 秒未组出完整帧；检查停流、缺片或冲突。")};
     }
-    return {"ready", QStringLiteral("最近 1 秒组出本机模拟完整帧；不代表已成功解码。")};
+    return {"ready", QStringLiteral("最近 1 秒已组出完整帧，解码状态单独检查。")};
 }
 
 ReceiveCheck checkDecode(const video::VideoReceiveHealth &health)
@@ -124,12 +124,14 @@ void ClientViewModel::appendVideoChecks(QVariantList &rows) const
     auto assembly = udp;
     auto decode = udp;
     auto delivery = udp;
+    const bool receiving = session_.active() && udp.state != "error";
+    if (receiving) {
+        assembly = checkAssembly(udpStatus_, udp.state == "ready");
+    }
     if (mode_ != domain::RunMode::Simulation) {
-        assembly = {"unverified", QStringLiteral("当前仅验证本机模拟源组帧，官方片号与码流边界待真实样本核验。")};
         decode = {"unverified", QStringLiteral("当前只接入本机模拟解码，官方图源解码尚未验证。")};
         delivery = {"unverified", QStringLiteral("官方图源的控件交付待现场核实。")};
-    } else if (session_.active() && udp.state != "error") {
-        assembly = checkAssembly(udpStatus_, udp.state == "ready");
+    } else if (receiving) {
         decode = checkDecode(videoReceiveHealth_);
         delivery = checkDelivery(videoReceiveHealth_.delivery, decode);
     }

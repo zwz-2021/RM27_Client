@@ -132,6 +132,7 @@ void VideoFrameAssemblerCheck::conflicts()
     QVERIFY(!frames.accept(Local, Port, {12, 0, 3}, "X", 0)); // 同片异值。
     QVERIFY(!frames.accept(Local, Port, {13, 0, 3}, "AB", 0));
     QVERIFY(!frames.accept(Local, Port, {13, 1, 3}, "CD", 0)); // 总长超出声明。
+    QVERIFY(!frames.accept(Local, Port, {14, 0, 2}, "A", 0));
     QVERIFY(!frames.accept(Local, Port, {14, 2, 2}, "Z", 0)); // 缺号必须至少占 1 字节。
     QVERIFY(!frames.accept(Local, Port, {15, 0, 1}, "AB", 0)); // 单片即超出声明。
     QCOMPARE(frames.stats().conflictFrames, 5ULL);
@@ -179,12 +180,12 @@ void VideoFrameAssemblerCheck::deadlinesAndReset()
 void VideoFrameAssemblerCheck::independentPeaks()
 {
     VideoFrameAssembler frames;
-    QVERIFY(!frames.accept(Local, Port, {0, 3, 3}, "A", 0)); // 剩余长度无法容纳缺片。
+    QVERIFY(!frames.accept(Local, Port, {0, 3, 1}, "AB", 0)); // 单片即超出声明总长。
     QVERIFY(!frames.accept(Local, Port, {1, 0, 2097153}, "X", 0));
     comparePeaks(frames, 0, 0, 0, 0, 0);
 
     const QByteArray single(1392, 'A');
-    const auto unit = frames.accept(Local, Port, {2, 0, 1392}, single, 0);
+    const auto unit = frames.accept(Local, Port, {2, 1, 1392}, single, 0);
     QVERIFY(unit && *unit == single);
     QCOMPARE(frames.stats().pendingFrames, 0);
     comparePeaks(frames, 1392, 1, 1, 1392, 1);
@@ -209,6 +210,8 @@ void VideoFrameAssemblerCheck::frameAndMetadataLimits()
 {
     VideoFrameAssembler frames;
     QVERIFY(!frames.accept(Local, Port, {1, 0, 0xffffffffU}, "X", 0));
+    // 片号可不从零开始，跨度超过单帧预算时才拒绝。
+    QVERIFY(!frames.accept(Local, Port, {2, 0, 20000}, "A", 0));
     QVERIFY(!frames.accept(Local, Port, {2, VideoFrameAssembler::MaxFragmentsPerFrame, 20000}, "X", 0));
     QCOMPARE(frames.stats().limitFrames, 2ULL);
     QCOMPARE(frames.stats().bufferedBytes, 0);

@@ -49,10 +49,10 @@ UdpVideoReceiver::UdpVideoReceiver(QObject *parent)
     });
 }
 
-bool UdpVideoReceiver::start(const QString &bindAddress, quint16 port, bool assembleLocalSimulation)
+bool UdpVideoReceiver::start(const QString &bindAddress, quint16 port, bool assembleFrames)
 {
     if (status_.state == UdpVideoState::Bound && status_.bindAddress == bindAddress
-        && assembleLocalSimulation_ == assembleLocalSimulation
+        && assembleFrames_ == assembleFrames
         && (port == 0 || status_.bindPort == port)) {
         return true;
     }
@@ -69,12 +69,12 @@ bool UdpVideoReceiver::start(const QString &bindAddress, quint16 port, bool asse
         fail(UdpVideoState::BindFailed, socket_->errorString());
         return false;
     }
-    if (assembleLocalSimulation && (address.isLoopback() || address == QHostAddress::AnyIPv4)) {
+    if (assembleFrames) {
         configureReceiveBuffer();
     }
     status_.state = UdpVideoState::Bound;
     status_.bindPort = socket_->localPort();
-    assembleLocalSimulation_ = assembleLocalSimulation;
+    assembleFrames_ = assembleFrames;
     sessionClock_.start();
     emit statusChanged();
     return true;
@@ -85,8 +85,8 @@ void UdpVideoReceiver::configureReceiveBuffer()
     // 大关键帧可能在一次事件循环内到齐。绑定后描述符才可用，不缩小已有缓冲。
     const auto option = QAbstractSocket::ReceiveBufferSizeSocketOption;
     int actualBytes = socket_->socketOption(option).toInt();
-    if (actualBytes < video::SimulationReceiveBufferBytes) {
-        socket_->setSocketOption(option, video::SimulationReceiveBufferBytes);
+    if (actualBytes < video::RequestedReceiveBufferBytes) {
+        socket_->setSocketOption(option, video::RequestedReceiveBufferBytes);
         actualBytes = socket_->socketOption(option).toInt();
     }
     status_.simulationReceiveBufferBytes = actualBytes;
@@ -104,7 +104,7 @@ void UdpVideoReceiver::closeSocket()
     status_.validPacketsLastSecond = 0;
     frameRate_.clear();
     status_.completedFramesLastSecond = 0;
-    assembleLocalSimulation_ = false;
+    assembleFrames_ = false;
     assembler_.reset();
     status_.assembly.pendingFrames = 0;
     status_.assembly.bufferedBytes = 0;
@@ -203,7 +203,7 @@ void UdpVideoReceiver::processDatagram(QByteArrayView datagram, const QHostAddre
     recordPacket(*header, payload.size(), address, senderPort);
 
     // 能读出包头的坏片仍交给组帧器，避免把发生过冲突的同号帧拼出来。
-    if (assembleLocalSimulation_ && sender.isLoopback()) {
+    if (assembleFrames_) {
         assembleFrame(*header, payload, address, senderPort);
     }
 }

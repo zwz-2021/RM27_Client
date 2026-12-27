@@ -223,7 +223,7 @@ QJsonObject captureLinkDiagnostics(const application::ClientSession &session,
     const auto sampled = QDateTime::currentDateTime();
     const bool mqttAvailable = mode && *mode != domain::RunMode::Preview;
     const bool udpAvailable = domain::receivesVideo(session.seat(), mode, simulationPreview);
-    const bool assemblyAvailable = udpAvailable && mode == domain::RunMode::Simulation;
+    const bool decodeAvailable = udpAvailable && mode == domain::RunMode::Simulation;
     return {
         {"schema_version", 1},
         {"sampled_at_local", sampled.toOffsetFromUtc(sampled.offsetFromUtc()).toString(Qt::ISODateWithMs)},
@@ -234,8 +234,8 @@ QJsonObject captureLinkDiagnostics(const application::ClientSession &session,
         }},
         {"mqtt", mqttFields(session, mqttAvailable)},
         {"udp", udpFields(udp, udpAvailable)},
-        {"assembly", assemblyFields(udp, assemblyAvailable)},
-        {"decode", decodeFields(assemblyAvailable ? decode : QJsonObject{})}
+        {"assembly", assemblyFields(udp, udpAvailable)},
+        {"decode", decodeFields(decodeAvailable ? decode : QJsonObject{})}
     };
 }
 

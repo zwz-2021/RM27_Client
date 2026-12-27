@@ -179,12 +179,12 @@ void checkCapture()
             && !base.contains("SentryCtrlResult") && !base.contains("DartSelectTargetStatusSync"),
                 "rune diagnostics shown for an ineligible source or seat");
     };
-    // Active official reception has no local simulation assembly/decoding contract.
+    // 正式配置也要导出实际组帧数。此处还没有正式解码入口。
     const auto official = client::captureLinkDiagnostics(session, domain::RunMode::Official, udp, decode);
     require(child(official, "udp").value("state") == "bound"
-        && child(official, "assembly").value("state") == "not_available"
-        && child(official, "assembly").value("completed_frames_total").isNull()
-        && child(official, "decode").value("decoded_frames_total").isNull(), "official source falsely claims simulation decode");
+        && child(official, "assembly").value("state") == "bound"
+        && child(official, "assembly").value("completed_frames_total") == "12"
+        && child(official, "decode").value("decoded_frames_total").isNull(), "official assembly or decode availability");
     for (const auto mode : {std::optional<domain::RunMode>{domain::RunMode::Preview}, std::optional<domain::RunMode>{}}) {
         const auto unavailable = client::captureLinkDiagnostics(session, mode, udp, decode);
         requireBaseTopics(unavailable);

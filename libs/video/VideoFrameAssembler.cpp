@@ -78,7 +78,7 @@ std::optional<QByteArray> VideoFrameAssembler::accept(const QString &sourceAddre
     if (!header.acceptsPayload(payload.size())) {
         return drop(stats_.conflictFrames);
     }
-    if (header.frameBytes > MaxFrameBytes || header.fragmentIndex >= MaxFragmentsPerFrame) {
+    if (header.frameBytes > MaxFrameBytes) {
         return drop(stats_.limitFrames);
     }
     if (frame == pending_.end()) {
@@ -129,10 +129,16 @@ VideoFrameAssembler::FragmentResult VideoFrameAssembler::storeFragment(
     const int nextBytes = frame.receivedBytes + payloadBytes;
     const int declaredBytes = static_cast<int>(frame.declaredBytes);
     const int fragmentCount = static_cast<int>(fragments.size()) + 1;
+    // 通信第 2 章未约定首片从几开始。限制的是片数，不能把绝对序号当成片数。
+    const int lowestIndex = fragments.empty() ? index : std::min(fragments.begin()->first, index);
     const int highestIndex = fragments.empty() ? index : std::max(fragments.rbegin()->first, index);
+    const int span = highestIndex - lowestIndex + 1;
+    if (span > MaxFragmentsPerFrame) {
+        return FragmentResult::OverBudget;
+    }
 
-    // 每个缺号至少占 1 字节。净载荷达到总长时仍有缺号，必然冲突。
-    const int missingFragments = highestIndex + 1 - fragmentCount;
+    // 实收区间内每个缺号至少占 1 字节。总长相等但中间缺片也不能交付。
+    const int missingFragments = span - fragmentCount;
     if (nextBytes + missingFragments > declaredBytes) {
         return FragmentResult::Conflict;
     }
