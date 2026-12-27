@@ -55,6 +55,24 @@ Frame {
       status: root.viewModel.baseArmorEventStatus
       summary: root.viewModel.baseArmorEventSummary
     }
+    StatusSummary {
+      key: "dartHitEvent"
+      heading: "最近一次飞镖命中"
+      status: root.viewModel.dartHitEventStatus
+      summary: root.viewModel.dartHitEventSummary
+    }
+    StatusSummary {
+      key: "dartGateEvent"
+      heading: "最近一次对方飞镖闸门开启"
+      status: root.viewModel.dartGateEventStatus
+      summary: root.viewModel.dartGateEventSummary
+    }
+    StatusSummary {
+      key: "baseAttackedEvent"
+      heading: "最近一次己方基地遭到攻击"
+      status: root.viewModel.baseAttackedEventStatus
+      summary: root.viewModel.baseAttackedEventSummary
+    }
 
     // 本局历史按实收顺序展示，不能用各类最近一条拼接。
     Label {

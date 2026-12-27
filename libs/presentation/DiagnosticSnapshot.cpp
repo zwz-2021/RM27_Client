@@ -86,6 +86,9 @@ void ClientViewModel::appendEventEvidence(QVariantMap &evidence) const
     append(QStringLiteral("moduleInstalledEvent"), moduleInstalledEventStatus(), moduleInstalledEventSummary());
     append(QStringLiteral("destroyedOutpostEvent"), destroyedOutpostEventStatus(), destroyedOutpostEventSummary());
     append(QStringLiteral("stoppedOutpostEvent"), stoppedOutpostEventStatus(), stoppedOutpostEventSummary());
+    append(QStringLiteral("dartHitEvent"), dartHitEventStatus(), dartHitEventSummary());
+    append(QStringLiteral("dartGateEvent"), dartGateEventStatus(), dartGateEventSummary());
+    append(QStringLiteral("baseAttackedEvent"), baseAttackedEventStatus(), baseAttackedEventSummary());
     append(QStringLiteral("baseArmorEvent"), baseArmorEventStatus(), baseArmorEventSummary());
     evidence.insert(QStringLiteral("eventHistorySummary"), eventHistorySummary());
     append(QStringLiteral("outpostEvent"), outpostEventStatus(), outpostEventSummary());

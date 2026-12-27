@@ -84,7 +84,7 @@ QString dartHitText(const domain::DartHit &hit)
 {
     const auto target = dartTargetLabels().value(static_cast<int>(hit.target));
     const auto team = hit.team == domain::Team::Red ? QStringLiteral("红方") : QStringLiteral("蓝方");
-    return QStringLiteral("%1飞镖命中%2").arg(team, target);
+    return QStringLiteral("%1飞镖命中 · %2").arg(team, target);
 }
 
 QString dartGateText(int receiverId)
@@ -243,6 +243,40 @@ QString ClientViewModel::stoppedOutpostEventStatus() const
 QString ClientViewModel::stoppedOutpostEventSummary() const
 {
     return session_.basicState().receivedOpponentOutpostStop ? stoppedOutpostText(session_.robotId()) : QString{};
+}
+
+QString ClientViewModel::dartHitEventStatus() const
+{
+    const auto &state = session_.basicState();
+    return eventStatus(state, state.lastDartHit.has_value());
+}
+
+QString ClientViewModel::dartHitEventSummary() const
+{
+    const auto &hit = session_.basicState().lastDartHit;
+    return hit ? dartHitText(*hit) : QString{};
+}
+
+QString ClientViewModel::dartGateEventStatus() const
+{
+    const auto &state = session_.basicState();
+    return eventStatus(state, state.receivedOpponentDartGateOpened);
+}
+
+QString ClientViewModel::dartGateEventSummary() const
+{
+    return session_.basicState().receivedOpponentDartGateOpened ? dartGateText(session_.robotId()) : QString{};
+}
+
+QString ClientViewModel::baseAttackedEventStatus() const
+{
+    const auto &state = session_.basicState();
+    return eventStatus(state, state.receivedOwnBaseAttacked);
+}
+
+QString ClientViewModel::baseAttackedEventSummary() const
+{
+    return session_.basicState().receivedOwnBaseAttacked ? baseAttackedText(session_.robotId()) : QString{};
 }
 
 QString ClientViewModel::baseArmorEventStatus() const

@@ -91,6 +91,12 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString destroyedOutpostEventSummary READ destroyedOutpostEventSummary NOTIFY basicStateChanged)
     Q_PROPERTY(QString stoppedOutpostEventStatus READ stoppedOutpostEventStatus NOTIFY basicStateChanged)
     Q_PROPERTY(QString stoppedOutpostEventSummary READ stoppedOutpostEventSummary NOTIFY basicStateChanged)
+    Q_PROPERTY(QString dartHitEventStatus READ dartHitEventStatus NOTIFY basicStateChanged)
+    Q_PROPERTY(QString dartHitEventSummary READ dartHitEventSummary NOTIFY basicStateChanged)
+    Q_PROPERTY(QString dartGateEventStatus READ dartGateEventStatus NOTIFY basicStateChanged)
+    Q_PROPERTY(QString dartGateEventSummary READ dartGateEventSummary NOTIFY basicStateChanged)
+    Q_PROPERTY(QString baseAttackedEventStatus READ baseAttackedEventStatus NOTIFY basicStateChanged)
+    Q_PROPERTY(QString baseAttackedEventSummary READ baseAttackedEventSummary NOTIFY basicStateChanged)
     Q_PROPERTY(QString baseArmorEventStatus READ baseArmorEventStatus NOTIFY basicStateChanged)
     Q_PROPERTY(QString baseArmorEventSummary READ baseArmorEventSummary NOTIFY basicStateChanged)
     Q_PROPERTY(QString eventHistorySummary READ eventHistorySummary NOTIFY basicStateChanged)
@@ -326,6 +332,12 @@ public:
     QString destroyedOutpostEventSummary() const;
     QString stoppedOutpostEventStatus() const;
     QString stoppedOutpostEventSummary() const;
+    QString dartHitEventStatus() const;
+    QString dartHitEventSummary() const;
+    QString dartGateEventStatus() const;
+    QString dartGateEventSummary() const;
+    QString baseAttackedEventStatus() const;
+    QString baseAttackedEventSummary() const;
     QString baseArmorEventStatus() const;
     QString baseArmorEventSummary() const;
 
