@@ -34,6 +34,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString sourceText READ sourceText NOTIFY identityChanged)
     Q_PROPERTY(QString seatText READ seatText NOTIFY identityChanged)
     Q_PROPERTY(bool infantrySeat READ infantrySeat NOTIFY identityChanged)
+    Q_PROPERTY(bool videoReception READ videoReception NOTIFY identityChanged)
     Q_PROPERTY(bool heavySeat READ heavySeat NOTIFY identityChanged)
     Q_PROPERTY(bool commanderSeat READ commanderSeat NOTIFY identityChanged)
     Q_PROPERTY(QString draftContext READ draftContext NOTIFY draftContextChanged)
@@ -124,7 +125,8 @@ class ClientViewModel : public QObject {
 public:
     ClientViewModel(application::ClientSession &session,
                     std::optional<domain::RunMode> mode,
-                    QString startupError, QString logPath, QObject *parent = nullptr);
+                    QString startupError, QString logPath, QObject *parent = nullptr,
+                    bool simulationPreview = false);
 
     QString modeText() const;
     QString connectionText() const;
@@ -144,6 +146,7 @@ public:
     QString sourceText() const;
     QString seatText() const;
     bool infantrySeat() const;
+    bool videoReception() const;
     bool heavySeat() const;
     bool commanderSeat() const;
     QString draftContext() const { return draftContext_; }
@@ -300,7 +303,7 @@ private:
     void refreshSentryResultReading();
     void refreshRuneReading();
     QVariantList buildSelfCheckRows() const;
-    void appendInfantryVideoChecks(QVariantList &rows) const;
+    void appendVideoChecks(QVariantList &rows) const;
     void refreshOverviewRows();
     QVariantList buildTopicRows(bool includeTiming) const;
     QVariantList buildModuleRows() const;
@@ -316,6 +319,7 @@ private:
     QVariantMap sentryResultReading_;
     QVariantMap runeReading_;
     std::optional<domain::RunMode> mode_;
+    const bool simulationPreview_;
     QString heavyControlText_;
     QString heavyBalance_;
     QString freeRespawnText_;

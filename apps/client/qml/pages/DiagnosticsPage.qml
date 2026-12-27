@@ -99,7 +99,7 @@ ScrollView {
 
     Frame {
       Layout.fillWidth: true
-      visible: root.viewModel.infantrySeat
+      visible: root.viewModel.videoReception
       padding: 20
       ColumnLayout {
         anchors.fill: parent

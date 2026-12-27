@@ -1,6 +1,7 @@
 #include "LinkDiagnostics.h"
 
 #include "application/ClientSession.h"
+#include "domain/VideoAccess.h"
 #include "video/UdpVideoStatus.h"
 #include <QDateTime>
 #include <QDir>
@@ -105,11 +106,11 @@ QJsonObject decodeFields(const QJsonObject &input)
 
 QJsonObject captureLinkDiagnostics(const application::ClientSession &session,
     std::optional<domain::RunMode> mode, const video::UdpVideoStatus &udp,
-    const QJsonObject &decode)
+    const QJsonObject &decode, bool simulationPreview)
 {
     const auto sampled = QDateTime::currentDateTime();
     const bool mqttAvailable = mode && *mode != domain::RunMode::Preview;
-    const bool udpAvailable = mqttAvailable && session.seat() == domain::OperatorSeat::Infantry;
+    const bool udpAvailable = domain::receivesVideo(session.seat(), mode, simulationPreview);
     const bool bound = udpAvailable && udp.state == video::UdpVideoState::Bound;
     const bool assemblyAvailable = udpAvailable && mode == domain::RunMode::Simulation;
     const auto &samples = session.basicState();

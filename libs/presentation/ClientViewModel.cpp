@@ -1,4 +1,5 @@
 #include "ClientViewModel.h"
+#include "domain/VideoAccess.h"
 
 #include <QStringList>
 #include <algorithm>
@@ -255,8 +256,8 @@ QString describeHeavyControl(const application::ClientSession &session)
 
 ClientViewModel::ClientViewModel(application::ClientSession &session,
                                std::optional<domain::RunMode> mode,
-                               QString startupError, QString logPath, QObject *parent)
-    : QObject(parent), session_(session), mode_(mode),
+                               QString startupError, QString logPath, QObject *parent, bool simulationPreview)
+    : QObject(parent), session_(session), mode_(mode), simulationPreview_(simulationPreview),
       startupError_(std::move(startupError)), logPath_(std::move(logPath))
 {
     connect(&session_, &application::ClientSession::stateChanged,
@@ -514,6 +515,11 @@ bool ClientViewModel::heavySeat() const
 bool ClientViewModel::commanderSeat() const
 {
     return mode_.has_value() && !preview() && session_.seat() == domain::OperatorSeat::Commander;
+}
+
+bool ClientViewModel::videoReception() const
+{
+    return domain::receivesVideo(session_.seat(), mode_, simulationPreview_);
 }
 
 bool ClientViewModel::infantrySeat() const

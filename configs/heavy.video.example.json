@@ -1,0 +1,6 @@
+{
+  "mode": "simulation",
+  "seat": "heavy",
+  "mqtt": { "robotId": 1 },
+  "video": { "simulationPreview": true, "bindAddress": "127.0.0.1", "port": 3334 }
+}

@@ -95,6 +95,14 @@ ScrollView {
 
     Loader {
       Layout.fillWidth: true
+      Layout.preferredHeight: Math.min(root.availableWidth * 9 / 16, root.height * 0.52)
+      active: root.simulationVideo !== null && root.viewModel.videoReception
+      visible: active
+      sourceComponent: SimulationVideoPreview { simulationVideo: root.simulationVideo }
+    }
+
+    Loader {
+      Layout.fillWidth: true
       Layout.minimumWidth: 0
       active: root.viewModel.heavySeat && root.viewModel.draftContext.length > 0
       visible: active
@@ -173,14 +181,6 @@ ScrollView {
         target: root.viewModel
         function onDraftContextChanged() { markEditor.editing = false }
       }
-    }
-
-    Loader {
-      Layout.fillWidth: true
-      Layout.preferredHeight: Math.min(root.availableWidth * 9 / 16, root.height * 0.52)
-      active: root.simulationVideo !== null && root.viewModel.infantrySeat
-      visible: active
-      sourceComponent: SimulationVideoPreview { simulationVideo: root.simulationVideo }
     }
 
     Frame {

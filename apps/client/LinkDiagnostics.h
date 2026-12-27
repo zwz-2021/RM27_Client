@@ -16,7 +16,7 @@ inline constexpr qsizetype MaxLinkSnapshotBytes = 32 * 1024;
 // text diagnostics enter this document. Rates are sampled by their owners.
 QJsonObject captureLinkDiagnostics(const application::ClientSession &session,
     std::optional<domain::RunMode> mode, const video::UdpVideoStatus &udp,
-    const QJsonObject &decode);
+    const QJsonObject &decode, bool simulationPreview = false);
 
 struct SnapshotSaveResult {
     bool success = false;

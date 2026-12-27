@@ -33,6 +33,7 @@ struct MqttConfig {
 struct VideoConfig {
     QString bindAddress = QStringLiteral("192.168.12.2");
     int port = 3334;
+    bool simulationPreview = false;
 };
 
 struct AppConfig {

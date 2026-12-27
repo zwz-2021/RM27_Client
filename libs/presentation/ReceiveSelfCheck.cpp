@@ -169,7 +169,7 @@ QVariantList ClientViewModel::buildSelfCheckRows() const
     }
     add("modules", QStringLiteral("模块接收"), modulesState, modulesReason);
 
-    if (infantrySeat()) appendInfantryVideoChecks(rows);
+    if (videoReception()) appendVideoChecks(rows);
     rows.append(moduleChecks);
     QString controller;
     if (commanderSeat())
@@ -184,14 +184,14 @@ QVariantList ClientViewModel::buildSelfCheckRows() const
     add("physical_installation", QStringLiteral("硬件安装"), "unverified",
         QStringLiteral("软件仅展示模块报文；真实安装、线缆及设备状态须现场核查。"));
     add("official_video", QStringLiteral("真实图源"), "unverified",
-        infantrySeat() ? QStringLiteral("本机模拟画面不能代替官方图传、机器人视角和目标显示屏验证。")
+        videoReception() ? QStringLiteral("本机模拟画面不能代替官方图传、机器人视角和目标显示屏验证。")
                        : QStringLiteral("本席尚未接入视频收包、组帧和解码。图传模块在线不能证明有画面。"));
     add("field_conditions", QStringLiteral("现场条件"), "unverified",
         QStringLiteral("设备清单、电源、布线、控制源及演练安全须按现场清单人工核验。"));
     return rows;
 }
 
-void ClientViewModel::appendInfantryVideoChecks(QVariantList &rows) const
+void ClientViewModel::appendVideoChecks(QVariantList &rows) const
 {
     const bool running = session_.active();
     QString udpState, udpReason;

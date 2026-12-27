@@ -1,4 +1,5 @@
 #include "AppConfig.h"
+#include "domain/VideoAccess.h"
 
 #include <QCryptographicHash>
 #include <QFile>
@@ -127,8 +128,15 @@ ConfigResult readConfig(const QString &source, QJsonObject &object)
     }
 
     QJsonObject video;
-    error = readSection(object, QStringLiteral("video"), {"bindAddress", "port"}, video);
+    error = readSection(object, QStringLiteral("video"), {"bindAddress", "port", "simulationPreview"}, video);
     if (!error.isEmpty()) return failure(error);
+    if (video.contains("simulationPreview")) {
+        const auto preview = video.value("simulationPreview");
+        if (!preview.isBool()) return failure(QStringLiteral("字段 video.simulationPreview 必须是布尔值。"));
+        if (*mode != domain::RunMode::Simulation || !domain::canPreviewSimulation(config.seat))
+            return failure(QStringLiteral("video.simulationPreview 仅适用于重装席的 simulation 配置。"));
+        config.video.simulationPreview = preview.toBool();
+    }
     if (video.contains("bindAddress")) {
         const QHostAddress address(video.value("bindAddress").toString());
         if (address.protocol() != QAbstractSocket::IPv4Protocol) {

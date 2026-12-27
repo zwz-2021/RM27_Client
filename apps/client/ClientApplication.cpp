@@ -142,7 +142,7 @@ int ClientApplication::run(QGuiApplication &app)
     });
     presentation::ClientViewModel viewModel(session,
         result.config ? std::optional<domain::RunMode>(settings.mode) : std::nullopt,
-        startupError, logPath);
+        startupError, logPath, nullptr, settings.video.simulationPreview);
     const auto logVideo = [&](const QString &level, const QString &event, const QString &detail) {
         if (logOpen && !logger.write(level, event, detail)) qWarning().noquote() << logger.errorString();
     };
@@ -175,8 +175,7 @@ int ClientApplication::run(QGuiApplication &app)
     QObject::connect(&session, &application::ClientSession::stateChanged, &viewModel, [&] {
         const auto &status = udp.status();
         if (session.active()) {
-            if (session.seat() != domain::OperatorSeat::Infantry || settings.mode == domain::RunMode::Preview
-                || status.state != UdpVideoState::Stopped) return;
+            if (!viewModel.videoReception() || status.state != UdpVideoState::Stopped) return;
             const bool bound = udp.start(settings.video.bindAddress, static_cast<quint16>(settings.video.port),
                                          settings.mode == domain::RunMode::Simulation);
             logVideo(bound ? QStringLiteral("info") : QStringLiteral("warning"),
@@ -229,7 +228,8 @@ int ClientApplication::run(QGuiApplication &app)
         // Sample live objects on their owner thread; the worker only owns JSON and a path.
         const auto snapshot = captureLinkDiagnostics(session,
             result.config ? std::optional<domain::RunMode>(settings.mode) : std::nullopt,
-            udp.diagnosticStatus(), simulationDecode ? simulationDecode->diagnosticSnapshot() : QJsonObject{});
+            udp.diagnosticStatus(), simulationDecode ? simulationDecode->diagnosticSnapshot() : QJsonObject{},
+            settings.video.simulationPreview);
         const auto path = QFileInfo(logPath).absoluteDir().filePath(QStringLiteral("link-snapshot.json"));
         snapshotWriter.setFuture(QtConcurrent::run([path, snapshot] {
             return saveLinkDiagnostics(path, snapshot);
