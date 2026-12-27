@@ -33,7 +33,8 @@ const consoleEditors = [
     ['/console_logistics.js', window.consoleLogistics],
     ['/console_structures.js', window.consoleStructures],
     ['/console_events.js', window.consoleEvents],
-    ['/console_modules.js', window.consoleModules]
+    ['/console_modules.js', window.consoleModules],
+    ['/console_robot_static.js', window.consoleRobotStatic]
 ];
 
 function reportMissingScripts(paths) {
@@ -216,39 +217,6 @@ const consoleOptions = socket && {
         respawnPublishing: true,
         respawnRequestedPublishing: null,
         respawnFeedback: '',
-        robotStaticStatus: {
-            connection_state: 1,
-            field_state: 0,
-            alive_state: 1,
-            robot_id: 1,
-            robot_type: 1,
-            performance_system_shooter: 1,
-            performance_system_chassis: 1,
-            level: 1
-        },
-        robotStaticStatusForm: {
-            connection_state: 1,
-            field_state: 0,
-            alive_state: 1,
-            robot_id: 1,
-            robot_type: 1,
-            performance_system_shooter: 1,
-            performance_system_chassis: 1,
-            level: 1
-        },
-        robotStaticStatusDirty: false,
-        robotStaticLimits: [
-            { key: 'max_health', label: '血量上限（点）', id: 'robot-static-max-health' },
-            { key: 'max_heat', label: '热量上限', id: 'robot-static-max-heat' },
-            { key: 'heat_cooldown_rate', label: '每秒冷却', id: 'robot-static-heat-cooldown-rate', float: true },
-            { key: 'max_power', label: '最大功率（W）', id: 'robot-static-max-power' },
-            { key: 'max_buffer_energy', label: '最大缓冲能量（J）', id: 'robot-static-max-buffer-energy' },
-            { key: 'max_chassis_energy', label: '最大底盘能量', id: 'robot-static-max-chassis-energy' }
-        ],
-        robotLimitDrafts: {}, // An empty string explicitly omits the corresponding field.
-        robotStaticFeedback: '',
-        robotStaticBusy: false,
-        isSyncingRobotStaticStatusForm: false,
         robotDynamicFields: [
             { key: 'current_health', label: '当前血量', optional: true },
             { key: 'current_heat', label: '当前热量', step: 'any' },
@@ -527,22 +495,6 @@ const consoleOptions = socket && {
             }
             return normalized;
         },
-        syncRobotStaticStatusFormFromState(state = {}) {
-            this.isSyncingRobotStaticStatusForm = true;
-            this.robotStaticStatusForm = Object.assign({}, this.robotStaticStatusForm, {
-                connection_state: Number(state.connection_state ?? 1),
-                field_state: Number(state.field_state ?? 0),
-                alive_state: Number(state.alive_state ?? 1),
-                robot_id: Number(state.robot_id ?? this.currentRobotId ?? 1),
-                robot_type: Number(state.robot_type ?? ((state.robot_id ?? this.currentRobotId ?? 1) % 100)),
-                performance_system_shooter: Number(state.performance_system_shooter ?? 1),
-                performance_system_chassis: Number(state.performance_system_chassis ?? 1),
-                level: Number(state.level ?? 1)
-            });
-            // Vue's deep watcher runs on the next tick. Keep the guard set
-            // until that watcher has observed this programmatic synchronization.
-            this.$nextTick(() => { this.isSyncingRobotStaticStatusForm = false; });
-        },
         resetDynamicEdits(feedback = '') {
             this.robotDynamicEdits = {};
             this.teamFireRateEdits = {};
@@ -564,16 +516,6 @@ const consoleOptions = socket && {
         editDynamicField(key, value) {
             this.$set(this.robotDynamicEdits, key, value);
             this.robotDynamicFeedback = '';
-        },
-        isRobotStaticStatusFormEqual(state = {}) {
-            return Number(state.connection_state ?? 1) === Number(this.robotStaticStatusForm.connection_state)
-                && Number(state.field_state ?? 0) === Number(this.robotStaticStatusForm.field_state)
-                && Number(state.alive_state ?? 1) === Number(this.robotStaticStatusForm.alive_state)
-                && Number(state.robot_id ?? this.currentRobotId ?? 1) === Number(this.robotStaticStatusForm.robot_id)
-                && Number(state.robot_type ?? ((state.robot_id ?? this.currentRobotId ?? 1) % 100)) === Number(this.robotStaticStatusForm.robot_type)
-                && Number(state.performance_system_shooter ?? 1) === Number(this.robotStaticStatusForm.performance_system_shooter)
-                && Number(state.performance_system_chassis ?? 1) === Number(this.robotStaticStatusForm.performance_system_chassis)
-                && Number(state.level ?? 1) === Number(this.robotStaticStatusForm.level);
         },
         activateRune() {
             if (!this.runeManualEnabled) return;
@@ -804,69 +746,6 @@ const consoleOptions = socket && {
                 if (command === 'set_robot_injury_stat') this.robotInjuryDirty = false;
                 const enabled = command === 'set_robot_injury_publishing' ? payload.enabled : this.robotInjuryPublishing;
                 this.robotInjuryFeedback = enabled ? '已保存，有样本时按 1 Hz 发布' : '已保存，伤害统计周期发布已暂停';
-            });
-        },
-        robotStaticValue(key) {
-            const value = this.robotStaticStatus[key];
-            return key === 'heat_cooldown_rate' ? this.float32Value(value) : value;
-        },
-        float32Value(value) {
-            if (typeof value !== 'number') return value;
-            // Show the shortest decimal that still gives the saved float32 sample.
-            for (let digits = 1; digits <= 9; ++digits) {
-                const rounded = Number(value.toPrecision(digits));
-                if (Math.fround(rounded) === value) return rounded;
-            }
-            return value;
-        },
-        resetStaticDraft(feedback = '') {
-            this.robotStaticStatusDirty = false;
-            this.robotLimitDrafts = {};
-            this.robotStaticBusy = false;
-            this.robotStaticFeedback = feedback;
-        },
-        sendRobotStaticStatus() {
-            if (!this.staticFormReady) return;
-            const fields = {};
-            for (const { key, label, float } of this.robotStaticLimits) {
-                if (!(key in this.robotLimitDrafts)) continue;
-                const draft = this.robotLimitDrafts[key];
-                if (float) {
-                    // Let the server validate the decimal before JSON can turn NaN/Infinity into null.
-                    fields[key] = draft === '' ? null : draft;
-                    continue;
-                }
-                if (draft !== '' && (!/^\d+$/.test(draft) || Number(draft) > 4294967295)) {
-                    this.robotStaticFeedback = `${label}必须是 0～4294967295 的整数，或留空以省略`;
-                    return;
-                }
-                fields[key] = draft === '' ? null : Number(draft);
-            }
-            if (this.robotStaticStatusDirty) {
-                for (const [key, value] of Object.entries(this.robotStaticStatusForm)) {
-                    if (value === this.robotStaticStatus[key]) continue;
-                    fields[key] = this.toNonNegativeInt(value);
-                }
-            }
-            if (!Object.keys(fields).length) return;
-            const { robot_id, robot_type } = this.robotStaticStatus;
-            const expected_round = this.gameStatus.current_round;
-            const expected_generation = this.injuryFormGeneration;
-            const connection = socket.id;
-            this.robotStaticBusy = true;
-            this.robotStaticFeedback = '正在保存…';
-            socket.volatile.timeout(5000).emit('referee_command', {
-                command: 'send_robot_static_status', ...fields, robot_id, robot_type, expected_round, expected_generation
-            }, (error, reply) => {
-                if (connection !== socket.id || robot_id !== this.currentRobotId
-                        || expected_generation !== this.injuryFormGeneration) return;
-                this.robotStaticBusy = false;
-                if (error || !reply?.ok) {
-                    this.robotStaticFeedback = error ? '保存超时，请检查连接后重试' : reply?.error || '静态状态未保存';
-                    return;
-                }
-                this.robotLimitDrafts = {};
-                this.robotStaticFeedback = '已保存，按 1 Hz 发布';
             });
         },
         sendRobotDynamicStatus() {
@@ -1293,14 +1172,6 @@ const consoleOptions = socket && {
         'robotPathPlanForm.sender_id': function() {
             this.markRobotPathPlanDirty();
         },
-        robotStaticStatusForm: {
-            handler() {
-                if (!this.isSyncingRobotStaticStatusForm) {
-                    this.robotStaticStatusDirty = true;
-                }
-            },
-            deep: true
-        },
     },
     computed: {
         seatEditors() {
@@ -1327,10 +1198,6 @@ const consoleOptions = socket && {
         },
         canSendRobotDynamicStatus() {
             return this.dynamicContextReady && !this.robotDynamicBusy && Object.keys(this.robotDynamicEdits).length > 0;
-        },
-        staticFormReady() {
-            return this.connected && !this.robotStaticBusy && this.injuryFormGeneration != null
-                && this.robotStaticStatus.robot_id === this.currentRobotId;
         },
         filteredLogs() {
             return this.logs.filter(log => {
