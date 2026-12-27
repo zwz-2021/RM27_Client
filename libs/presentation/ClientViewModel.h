@@ -337,9 +337,16 @@ public:
     QString customByteSummary() const;
     QString operatorPenaltyNotice() const;
     QString heavyPositionText() const;
+    // 指挥席读取本次姿态效果。身份失效、未收或过期时返回空串。
     QString sentryEffectText() const;
     QVariantMap sentryPostureChecks() const;
-    QVariantMap sentryReading() const { return sentryReading_; }
+
+    // 时段来自比赛阶段，姿态和强化标志来自同步报文。二者独立。
+    QVariantMap sentryReading() const
+    {
+        return sentryReading_;
+    }
+
     QVariantList sentryCommands() const;
     QString sentryStockText() const;
     QString baseDefenseText() const;
@@ -444,6 +451,7 @@ private:
     QString seatIdentityIssue() const;
     void refreshTechCoreReading();
     void refreshSentryReading();
+    void refreshSentryQuotes();
     void refreshDartReading();
     void refreshSentryResultReading();
     void refreshRuneReading();

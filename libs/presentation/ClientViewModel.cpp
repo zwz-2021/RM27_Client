@@ -1,7 +1,6 @@
 #include "ClientViewModel.h"
 
 #include "DisplayText.h"
-#include "domain/SentryEffect.h"
 
 #include <QStringList>
 #include <algorithm>
@@ -114,38 +113,6 @@ ClientViewModel::ClientViewModel(application::ClientSession &session,
     refreshSelfCheck();
 }
 
-QString ClientViewModel::sentryEffectText() const
-{
-    if (!commanderSeat() || !session_.receivesSentryStatus() || !seatIdentityIssue().isEmpty()) return {};
-    const auto *report = fresh(session_.basicState().sentryStatus);
-    if (!report) return {};
-    const auto effect = domain::sentryEffect(*report);
-    if (!effect) {
-        if (report->is_powered == true && report->is_weakened == true)
-            return QStringLiteral("弱化和强化同时上报，姿态效果待确认。");
-        return QStringLiteral("姿态未知或标志不全，暂不能判读效果。");
-    }
-    using Heat = domain::SentryEffect::Heat;
-    using Power = domain::SentryEffect::Power;
-    QString heat, power;
-    switch (effect->heat) {
-    case Heat::NoHeat: heat = QStringLiteral("热量保持为 0"); break;
-    case Heat::TripleGain: heat = QStringLiteral("3 倍热量冷却增益"); break;
-    case Heat::DoubleGain: heat = QStringLiteral("2 倍热量冷却增益"); break;
-    case Heat::OneThird: heat = QStringLiteral("冷却速率降至 1/3"); break;
-    }
-    switch (effect->power) {
-    case Power::Half: power = QStringLiteral("底盘功率上限降至 1/2"); break;
-    case Power::Limit200W: power = QStringLiteral("底盘功率上限提高到 200 W"); break;
-    case Power::Gain150: power = QStringLiteral("1.5 倍底盘功率增益"); break;
-    case Power::Gain120: power = QStringLiteral("1.2 倍底盘功率增益"); break;
-    }
-    const auto defense = effect->defensePercent < 0
-        ? QStringLiteral("易伤 %1%").arg(-effect->defensePercent)
-        : QStringLiteral("防御增益 %1%").arg(effect->defensePercent);
-    return QStringLiteral("姿态效果 · %1，%2，%3。").arg(defense, power, heat);
-}
-
 static QString positionSummary(const QString &title, const domain::PositionReading &reading)
 {
     using Reason = domain::PositionReading::Rejection;
@@ -192,18 +159,6 @@ QString ClientViewModel::heavyPositionText() const
     if (!heavySeat() || !session_.receivesOwnPosition() || !session_.draftGeneration()) return {};
     return positionSummary(QStringLiteral("重装 %1 本机位置 · ").arg(session_.robotId()),
                            session_.basicState().robotPosition);
-}
-
-static QString sentrySelectionLabel(domain::SentrySelectionWindow window)
-{
-    using Window = domain::SentrySelectionWindow;
-    switch (window) {
-    case Window::NotStarted: return QStringLiteral("尚未开始");
-    case Window::Preparation: return QStringLiteral("准备期，须在自检前选择");
-    case Window::Closed: return QStringLiteral("已截止");
-    case Window::Unknown: return QStringLiteral("时段未知");
-    }
-    Q_UNREACHABLE();
 }
 
 QString ClientViewModel::sentryStockText() const
@@ -304,7 +259,7 @@ QVariantMap ClientViewModel::sentryAmmoTotals() const
     return result;
 }
 
-void ClientViewModel::refreshSentryReading()
+void ClientViewModel::refreshSentryQuotes()
 {
     QString surcharge;
     QString healTotal;
@@ -322,42 +277,6 @@ void ClientViewModel::refreshSentryReading()
         sentrySurcharge_ = std::move(surcharge);
         emit sentrySurchargeChanged();
     }
-
-    QVariantMap next;
-    if (commanderSeat() && session_.receivesSentryStatus()) {
-        const auto &state = session_.basicState();
-        const auto &sample = state.sentryStatus;
-        const auto issue = seatIdentityIssue();
-        const auto freshness = issue.isEmpty() ? status(sample) : issue;
-
-        // Expired values stay in the session for diagnostics, never as current readings.
-        const auto *raw = fresh(sample);
-        auto posture = missing;
-        if (raw) {
-            if (const auto known = raw->posture()) {
-                switch (*known) {
-                case domain::SentryPosture::Attack: posture = QStringLiteral("进攻"); break;
-                case domain::SentryPosture::Defense: posture = QStringLiteral("防御"); break;
-                case domain::SentryPosture::Movement: posture = QStringLiteral("移动"); break;
-                }
-            } else {
-                posture = raw->posture_id ? QStringLiteral("未知值 %1").arg(*raw->posture_id)
-                                          : QStringLiteral("未提供");
-            }
-        }
-        const auto flag = [](const std::optional<bool> &value) {
-            return value ? number(value) : QStringLiteral("未提供");
-        };
-        next = {{QStringLiteral("freshness"), freshness},
-                {QStringLiteral("attention"), !issue.isEmpty() || sample.stale},
-                {QStringLiteral("selectionWindow"), sentrySelectionLabel(session_.sentrySelectionWindow())},
-                {QStringLiteral("posture"), posture},
-                {QStringLiteral("weakened"), raw ? flag(raw->is_weakened) : missing},
-                {QStringLiteral("powered"), raw ? flag(raw->is_powered) : missing}};
-    }
-    if (next == sentryReading_) return;
-    sentryReading_ = std::move(next);
-    emit sentryReadingChanged();
 }
 
 QStringList ClientViewModel::dartTargets() const
