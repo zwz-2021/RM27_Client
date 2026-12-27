@@ -6,7 +6,13 @@ import os
 import subprocess
 import time
 
+from . import camera_encoder
 from .stream_worker import StreamWorker
+
+
+_PROBE_TIMEOUT_SEC = 8
+_PROBE_EXIT_TIMEOUT_SEC = 2
+_PIPE_BUFFER_BYTES = 1_000_000
 
 
 class IndustrialCameraStreamer(StreamWorker):
@@ -15,21 +21,8 @@ class IndustrialCameraStreamer(StreamWorker):
     # 分片大小不含末尾的 1 字节序号。
     FRAGMENT_SIZE = 300
 
-    # H.264 编码器候选 (按优先级)。客户端 H264Decoder 严格要求真 IDR (NAL type 5)，
-    # 某些 libx264 构建版本（如部分 Homebrew 版本）默认启用 open-gop，只产生非 IDR 的 I 帧，
-    # 因此把 h264_videotoolbox (macOS) 也列入候选，启动时探测选第一个能产 IDR 的。
-    # 每项格式：(编码器名称, 额外 FFmpeg 参数)
-    ENCODER_CANDIDATES = [
-        ("libx264", [
-            "-preset", "ultrafast", "-tune", "zerolatency",
-            "-g", "15",
-            "-x264-params", "keyint=15:min-keyint=15:scenecut=0:open-gop=0:bframes=0",
-        ]),
-        ("h264_videotoolbox", [  # macOS 硬件编码，产标准 IDR
-            "-g", "15", "-b:v", "500k",
-            "-bsf:v", "h264_mp4toannexb",  # videotoolbox 输出 AVCC，需转 Annex-B
-        ]),
-    ]
+    ENCODER_CANDIDATES = camera_encoder.ENCODER_CANDIDATES
+    _has_idr = staticmethod(camera_encoder.has_idr)
 
     def __init__(self, mqtt_publisher, video_dir=None, fragment_size=None, log_callback=None):
         """fragment_size 以字节计。日志回调接收来源、内容和类别。"""
@@ -96,127 +89,81 @@ class IndustrialCameraStreamer(StreamWorker):
             "frame_id": self.packet_id
         }
 
-    # ------------------------------------------------------------------ #
-    # FFmpeg
-    # ------------------------------------------------------------------ #
-
-    def _has_idr(self, data: bytes) -> bool:
-        """检查 Annex-B H.264 数据中是否含 IDR (NAL type 5)"""
-        # 4B 或 3B 起始码后的首字节低 5 位等于 5 时为 IDR
-        idx = 0
-        while True:
-            j4 = data.find(b"\x00\x00\x00\x01", idx)
-            j3 = data.find(b"\x00\x00\x01", idx)
-            candidates = [x for x in (j4, j3) if x >= 0]
-            if not candidates:
-                return False
-            j = min(candidates)
-            sc_len = 4 if j == j4 else 3
-            if j + sc_len < len(data) and (data[j + sc_len] & 0x1F) == 5:
-                return True
-            idx = j + sc_len
-
-    def _choose_encoder(self):
-        """探测编码器候选，选定第一个能产出真 IDR (NAL type 5) 的。
-
-        用实际视频文件探测 (非合成源)，因为某些 libx264 build 对真实视频
-        不产 IDR、对合成源却产 IDR，必须按真实输入判断。
-        """
-        for encoder, extra_args in self.ENCODER_CANDIDATES:
-            if not self.running or not self.is_streaming:
-                return
-            cmd = [
-                "ffmpeg",
-                "-i", self.current_video,
-                "-t", "1",  # 仅编码 1 秒用于探测 (不用 -re，尽快完成)
-                "-c:v", encoder,
-            ] + extra_args + ["-an", "-f", "h264", "-"]
-            proc = None
-            try:
-                with self._process_lock:
-                    if not self.running or not self.is_streaming:
-                        return
-                    proc = subprocess.Popen(
-                        cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                    )
-                    self._probe_process = proc
-                probe_output, _ = proc.communicate(timeout=8)
-            except FileNotFoundError:
-                continue
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.communicate(timeout=2)
-                continue
-            except (OSError, ValueError):
+    def _probe_encoder(self, encoder, options) -> bool | None:
+        """返回是否实际产生 IDR。取消、缺少 FFmpeg 或超时返回 None。"""
+        args = camera_encoder.command(self.current_video, encoder, options, probe=True)
+        process = None
+        try:
+            with self._process_lock:
                 if not self.running or not self.is_streaming:
-                    return
-                raise
-            finally:
-                with self._process_lock:
-                    if self._probe_process is proc:
-                        self._probe_process = None
-                if proc is not None and proc.stdout:
-                    proc.stdout.close()
+                    return None
+                process = subprocess.Popen(
+                    args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                self._probe_process = process
+            data, _ = process.communicate(timeout=_PROBE_TIMEOUT_SEC)
+            return process.returncode == 0 and self._has_idr(data)
+        except FileNotFoundError:
+            return None
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.communicate(timeout=_PROBE_EXIT_TIMEOUT_SEC)
+            return None
+        except (OSError, ValueError):
+            if not self.running or not self.is_streaming:
+                return None
+            raise
+        finally:
+            # 停止命令可以终止此进程，但读管道由当前探测线程关闭。
+            with self._process_lock:
+                if self._probe_process is process:
+                    self._probe_process = None
+            if process is not None and process.stdout:
+                process.stdout.close()
+
+    def _choose_encoder(self) -> None:
+        """按候选顺序选择首个能输出 IDR 的编码器，保留旧工具的首项回退。"""
+        for encoder, options in self.ENCODER_CANDIDATES:
             if not self.running or not self.is_streaming:
                 return
-            if proc.returncode == 0 and self._has_idr(probe_output):
-                self._chosen_encoder = (encoder, extra_args)
+            supported = self._probe_encoder(encoder, options)
+            if not self.running or not self.is_streaming:
+                return
+            if supported:
+                self._chosen_encoder = (encoder, options)
                 self._log(f"选定编码器: {encoder} (探测到 IDR)")
                 return
-            else:
+            if supported is False:
                 self._log(f"编码器 {encoder} 不可用或未产出 IDR，跳过")
-        # 兜底：用第一个候选 (即使没 IDR，至少能跑)
         self._chosen_encoder = self.ENCODER_CANDIDATES[0]
         self._log(f"警告: 未找到能产 IDR 的编码器，兜底用 {self._chosen_encoder[0]}")
 
-    def _start_ffmpeg(self):
-        """启动 FFmpeg 进程进行 H.264 Annex-B 转码"""
+    def _start_ffmpeg(self) -> bool:
         if self.ffmpeg_process:
             self._stop_ffmpeg()
-
         if self._chosen_encoder is None:
             self._choose_encoder()
-
         if self._chosen_encoder is None or not self.running or not self.is_streaming:
             return False
-        encoder, extra_args = self._chosen_encoder
-        # 小分辨率/低码率，控制 MQTT 分片频率 (~200 片/秒)。
-        # -g 15 强制 0.5s 一个 IDR，便于客户端 reset 后快速恢复。
-        cmd = [
-            "ffmpeg",
-            "-re",                       # 按原始帧率读取
-            "-stream_loop", "-1",        # 循环播放
-            "-i", self.current_video,
-            "-vf", "scale=480:-2",       # 降分辨率，降低码率与分片量
-            "-r", "30",
-            "-b:v", "500k",
-            "-c:v", encoder,
-        ] + extra_args + [
-            "-an",                       # 禁用音频
-            "-f", "h264",                # 输出原始 H.264 流
-            "-"                          # 输出到 stdout
-        ]
 
+        encoder, options = self._chosen_encoder
+        args = camera_encoder.command(self.current_video, encoder, options, probe=False)
         try:
             with self._process_lock:
                 if not self.running or not self.is_streaming:
                     return False
                 self.ffmpeg_process = subprocess.Popen(
-                    cmd,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.DEVNULL,
-                    bufsize=10**6,
-                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                    bufsize=_PIPE_BUFFER_BYTES, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
             self._log(f"FFmpeg H.264 编码器已启动 ({encoder})")
             return True
         except FileNotFoundError:
             self._log("错误: FFmpeg 未安装或不在 PATH 中")
-            return False
-        except Exception as e:
-            self._log(f"启动 FFmpeg 失败: {e}")
-            return False
+        except Exception as error:
+            self._log(f"启动 FFmpeg 失败: {error}")
+        return False
 
     def _stream_loop(self):
         """推流主循环：读 ffmpeg stdout，切成协议分片，追加 packetId 发 MQTT"""
