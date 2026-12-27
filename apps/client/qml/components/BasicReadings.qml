@@ -21,26 +21,27 @@ GridLayout {
     value: root.viewModel.healthText
     valueObjectName: "healthValue"
     description: root.viewModel.dynamicSummary
-    summaryObjectName: "dynamicSummary"
+    descriptionObjectName: "dynamicSummary"
   }
   ReadingCard {
     heading: "机器人身份与静态状态"
     value: root.viewModel.robotIdentityText
     valueObjectName: "identityValue"
     description: root.viewModel.staticSummary
-    summaryObjectName: "staticSummary"
+    descriptionObjectName: "staticSummary"
   }
   ReadingCard {
     heading: "比赛状态"
     value: root.viewModel.gameText
     valueObjectName: "gameValue"
     description: root.viewModel.gameSummary
-    summaryObjectName: "gameSummary"
+    descriptionObjectName: "gameSummary"
   }
   ReadingCard {
     heading: "己方当前经济"
     value: root.viewModel.economyText
     valueObjectName: "economyValue"
     description: root.viewModel.logisticsSummary
+    descriptionObjectName: "logisticsSummary"
   }
 }

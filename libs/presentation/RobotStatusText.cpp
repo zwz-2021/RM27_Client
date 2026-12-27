@@ -42,7 +42,7 @@ QString ClientViewModel::dynamicSummary() const
                           "当前经验 %5  ·  距下级仍需 %6  ·  累计发弹 %7\n"
                           "脱战 %8  ·  脱战倒计时 %9\n"
                           "可远程回血 %10  ·  可远程补弹 %11")
-        .arg(number(value->current_heat), number(value->remaining_ammo),
+        .arg(float32Text(value->current_heat), number(value->remaining_ammo),
              float32Text(value->last_projectile_fire_rate), withUnit(value->current_buffer_energy, QStringLiteral(" J")),
              number(value->current_experience), number(value->experience_for_upgrade),
              number(value->total_projectiles_fired), number(value->is_out_of_combat),
@@ -61,27 +61,34 @@ QString ClientViewModel::robotIdentityText() const
 
 QString ClientViewModel::staticSummary() const
 {
+    if (const auto &rejected = session_.rejectedRobotStatic()) {
+        return QStringLiteral("最近未匹配的静态报文\n报文 ID %1  ·  类型原值 %2  ·  角色解释 %3")
+            .arg(rejected->robot_id ? number(rejected->robot_id) : QStringLiteral("未提供"),
+                 rejected->robot_type ? number(rejected->robot_type) : QStringLiteral("未提供"),
+                 roleName(rejected->role())) + staticTypeWarning(*rejected);
+    }
     const auto &sample = session_.basicState().robotStatic;
     const auto *value = fresh(sample);
     if (!value) {
         return unavailable(sample);
     }
     // 最大底盘能量没有已确认的单位，显示原值。类型冲突时仍按报文 ID 解释。
-    return QStringLiteral("机器人连接 %1  ·  在场 %2  ·  存活 %3\n"
-                          "血量上限 %4  ·  等级 %5  ·  类型原值 %6\n"
-                          "热量上限 %7  ·  每秒冷却 %8\n"
-                          "最大功率 %9  ·  最大缓冲能量 %10  ·  最大底盘能量 %11\n"
-                          "发射性能 %12  ·  底盘性能 %13")
-        .arg(enumeration(value->connection_state, {QStringLiteral("未连接"), QStringLiteral("连接")}),
-             enumeration(value->field_state, {QStringLiteral("上场"), QStringLiteral("未上场")}),
+    return QStringLiteral("机器人连接（裁判报文） %1  ·  在场 %2  ·  存活 %3\n"
+                          "发射性能 %4  ·  底盘性能 %5  ·  当前等级 %6\n"
+                          "血量上限 %7  ·  类型原值 %8\n"
+                          "热量上限 %9  ·  每秒冷却 %10\n"
+                          "最大功率 %11  ·  最大缓冲能量 %12  ·  最大底盘能量 %13")
+        .arg(enumeration(value->connection_state, {QStringLiteral("未连接"), QStringLiteral("已连接")}),
+             enumeration(value->field_state, {QStringLiteral("已上场"), QStringLiteral("未上场")}),
              enumeration(value->alive_state, {QStringLiteral("未知"), QStringLiteral("存活"), QStringLiteral("战亡")}),
-             withUnit(value->max_health, QStringLiteral(" 点")),
-             number(value->level), number(value->robot_type),
-             number(value->max_heat), float32Text(value->heat_cooldown_rate),
-             withUnit(value->max_power, QStringLiteral(" W")))
-        .arg(withUnit(value->max_buffer_energy, QStringLiteral(" J")), number(value->max_chassis_energy),
-             enumeration(value->performance_system_shooter, {QStringLiteral("未知值 0"), QStringLiteral("冷却"), QStringLiteral("爆发")}),
-             enumeration(value->performance_system_chassis, {QStringLiteral("未知值 0"), QStringLiteral("血量"), QStringLiteral("功率")}))
+             enumeration(value->performance_system_shooter, shooterNames),
+             enumeration(value->performance_system_chassis, chassisNames),
+             number(value->level))
+        .arg(withUnit(value->max_health, QStringLiteral(" 点")),
+             number(value->robot_type), number(value->max_heat),
+             float32Text(value->heat_cooldown_rate),
+             withUnit(value->max_power, QStringLiteral(" W")),
+             withUnit(value->max_buffer_energy, QStringLiteral(" J")), number(value->max_chassis_energy))
         + staticTypeWarning(*value);
 }
 

@@ -75,14 +75,9 @@ inline constexpr std::optional<RobotIdentity> identifyRobot(std::uint32_t id)
     return RobotIdentity{id, blue ? Team::Blue : Team::Red, *role};
 }
 
-// P-003 只解释 RobotStaticStatus.robot_type，不能用于其他报文的 type。
+// P-003 只解释静态报文的 robot_type。10、11 可提示设施类型，不据此认定本机编号或阵营。
 inline std::optional<RobotRole> robotRoleFromStaticType(std::uint32_t type)
 {
-    // 这版接收端只用 1～9 作类型回退。完整 ID 仍可识别场地设施。
-    constexpr std::uint32_t lastRobotType = 9;
-    if (type > lastRobotType) {
-        return std::nullopt;
-    }
     return roleForNumber(type);
 }
 

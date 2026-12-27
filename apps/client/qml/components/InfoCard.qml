@@ -8,6 +8,7 @@ Frame {
   property string value: ""
   property string description: ""
   property string valueObjectName: ""
+  property alias descriptionObjectName: summaryLabel.objectName
   property alias summaryObjectName: summaryLabel.objectName
   padding: 20
 
@@ -43,8 +44,9 @@ Frame {
     }
     CardLabel {
       id: summaryLabel
-      text: root.description
+      Accessible.id: objectName
       Accessible.name: text
+      text: root.description
       color: "#526078"
     }
   }
