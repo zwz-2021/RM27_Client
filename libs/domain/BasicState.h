@@ -20,6 +20,11 @@ template<class T> struct BasicSample {
     }
 };
 
+struct BuffReading {
+    BasicSample<Buff> sample;
+    std::optional<std::uint32_t> remainingSeconds;
+};
+
 struct PositionReading {
     enum class Rejection { None, MissingOwner, UnknownOwner, OtherRobot, NonFinite };
     BasicSample<RobotPosition> sample;
@@ -71,6 +76,10 @@ struct BasicState {
     BasicSample<GlobalSpecialMechanismData> globalSpecialMechanism;
     BasicSample<TechCoreMotionStateSync> techCoreMotionState;
     BasicSample<RobotPerformanceSelectionSync> performanceSelection;
+    BasicSample<Buff> lastBuff;
+    BuffReading ammoBuff;
+    const BuffReading &exchangeBuff() const { return ammoBuff; }
+
     PositionReading sentryPosition;
     BasicSample<SentryStatusSync> sentryStatus;
     SentryResultReadings sentryResults;
@@ -96,6 +105,9 @@ struct BasicState {
         bool changed = techCoreMotionState.clear();
         changed |= performanceSelection.clear();
         changed |= rune.clear();
+        changed |= lastBuff.clear();
+        changed |= ammoBuff.sample.clear();
+        ammoBuff.remainingSeconds.reset();
         changed |= sentryPosition.clear();
         changed |= sentryStatus.clear();
         changed |= sentryResults.clear();

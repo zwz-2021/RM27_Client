@@ -124,6 +124,29 @@ void ClientViewModel::refreshHeavyResources()
     }
 }
 
+QString ClientViewModel::exchangeBuffText() const
+{
+    if (!heavySeat() || !session_.draftGeneration()) return {};
+    const auto &reading = session_.basicState().exchangeBuff();
+    const auto &sample = reading.sample;
+    const auto title = QStringLiteral("允许发弹量兑换增益 · ");
+    if (!sample.value) return title + QStringLiteral("未收到本机上报");
+    if (sample.stale) return title + QStringLiteral("数据已过期，等待新上报");
+
+    const auto &buff = *sample.value;
+    const auto seconds = [](std::optional<std::uint32_t> raw) {
+        return raw ? QStringLiteral("%1 秒").arg(*raw) : QStringLiteral("未提供");
+    };
+    auto text = title + QStringLiteral("上报值 %1，剩余 %2，最大剩余 %3")
+        .arg(buff.buff_level ? QString::number(*buff.buff_level) : QStringLiteral("未提供"),
+             seconds(buff.buff_left_time), seconds(buff.buff_max_time));
+    if (reading.remainingSeconds) {
+        text += *reading.remainingSeconds == 0 ? QStringLiteral(" · 本地估时已到，等待同步")
+                                               : QStringLiteral(" · 预计还剩 %1 秒").arg(*reading.remainingSeconds);
+    }
+    return text;
+}
+
 QString ClientViewModel::checkAmmoExchange(int calibre, const QString &input) const
 {
     const auto resources = session_.heavyResources();

@@ -42,6 +42,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QVariantMap sentryMapMarker READ sentryMapMarker NOTIFY basicStateChanged)
     Q_PROPERTY(QString heavyControlText READ heavyControlText NOTIFY heavyControlChanged)
     Q_PROPERTY(QString heavyBalance READ heavyBalance NOTIFY heavyBalanceChanged)
+    Q_PROPERTY(QString exchangeBuffText READ exchangeBuffText NOTIFY basicStateChanged)
     Q_PROPERTY(QString freeRespawnText READ freeRespawnText NOTIFY freeRespawnChanged)
     Q_PROPERTY(QString paidRespawnText READ paidRespawnText NOTIFY paidRespawnChanged)
     Q_PROPERTY(QString remoteAmmoText READ remoteAmmoText NOTIFY remoteAmmoChanged)
@@ -161,6 +162,7 @@ public:
                                       const QString &y, const QString &opponent) const;
     QString heavyControlText() const { return heavyControlText_; }
     QString heavyBalance() const { return heavyBalance_; }
+    QString exchangeBuffText() const;
     QString freeRespawnText() const { return freeRespawnText_; }
     QString paidRespawnText() const { return paidRespawnText_; }
     QString remoteAmmoText() const { return remoteAmmoText_; }

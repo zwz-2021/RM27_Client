@@ -21,12 +21,13 @@ namespace rm27::protocol {
 namespace {
 constexpr auto maxLocalPayloadBytes = 1024 * 1024; // Memory guard, not an official packet size.
 
-constexpr std::array<TopicContract, 17> contracts{{
+constexpr std::array<TopicContract, 18> contracts{{
     {"GameStatus", 5, 1}, {"GlobalUnitStatus", 1, 1},
     {"GlobalLogisticsStatus", 1, 1}, {"RobotStaticStatus", 1, 1},
     {"RobotDynamicStatus", 10, 1}, {"RobotModuleStatus", 1, 1}, {"RobotInjuryStat", 1, 1},
     {"RobotRespawnStatus", 1, 1}, {"GlobalSpecialMechanism", 1, 1}, {"Event", 0, 1},
     {"RobotPosition", 1, 1},
+    {"Buff", 1, 1}, // On acquisition and then at 1 Hz.
     {"RuneStatusSync", 1, 1},
     {"TechCoreMotionStateSync", 1, 1},
     {"RobotPerformanceSelectionSync", 1, 1}, {"SentryStatusSync", 1, 1}, {"SentryCtrlResult", 0, 1},
@@ -413,6 +414,28 @@ wire::RobotPosition toWire(const domain::RobotPosition &position)
     return report;
 }
 
+domain::Buff fromWire(const wire::Buff &message)
+{
+    domain::Buff buff;
+    if (message.has_robot_id()) buff.robot_id = message.robot_id();
+    if (message.has_buff_type()) buff.buff_type = message.buff_type();
+    if (message.has_buff_level()) buff.buff_level = message.buff_level();
+    if (message.has_buff_max_time()) buff.buff_max_time = message.buff_max_time();
+    if (message.has_buff_left_time()) buff.buff_left_time = message.buff_left_time();
+    return buff;
+}
+
+wire::Buff toWire(const domain::Buff &buff)
+{
+    wire::Buff message;
+    if (buff.robot_id) message.set_robot_id(*buff.robot_id);
+    if (buff.buff_type) message.set_buff_type(*buff.buff_type);
+    if (buff.buff_level) message.set_buff_level(*buff.buff_level);
+    if (buff.buff_max_time) message.set_buff_max_time(*buff.buff_max_time);
+    if (buff.buff_left_time) message.set_buff_left_time(*buff.buff_left_time);
+    return message;
+}
+
 domain::SentryStatusSync fromWire(const wire::SentryStatusSync &source)
 {
     domain::SentryStatusSync result;
@@ -712,6 +735,10 @@ DecodeResult parse(const QByteArray &payload)
     } else if constexpr (std::is_same_v<Wire, wire::RobotPosition>) {
         const auto error = validateWireFields(payload, *Wire::descriptor(),
             Wire::kXFieldNumber, Wire::kRobotIdFieldNumber);
+        if (!error.isEmpty()) return {std::nullopt, error};
+    } else if constexpr (std::is_same_v<Wire, wire::Buff>) {
+        const auto error = validateWireFields(payload, *Wire::descriptor(),
+            Wire::kRobotIdFieldNumber, Wire::kBuffLeftTimeFieldNumber);
         if (!error.isEmpty()) return {std::nullopt, error};
     } else if constexpr (std::is_same_v<Wire, wire::SentryStatusSync>) {
         const auto error = validateWireFields(payload, *Wire::descriptor(),
@@ -1030,6 +1057,7 @@ DecodeResult decode(const QString &topic, const QByteArray &payload)
     if (topic == QLatin1String("TechCoreMotionStateSync")) return parse<wire::TechCoreMotionStateSync>(payload);
     if (topic == QLatin1String("RobotPerformanceSelectionSync")) return parse<wire::RobotPerformanceSelectionSync>(payload);
     if (topic == QLatin1String("RobotPosition")) return parse<wire::RobotPosition>(payload);
+    if (topic == QLatin1String("Buff")) return parse<wire::Buff>(payload);
     if (topic == QLatin1String("SentryStatusSync")) return parse<wire::SentryStatusSync>(payload);
     if (topic == QLatin1String("DartSelectTargetStatusSync")) return parse<wire::DartSelectTargetStatusSync>(payload);
     if (topic == QLatin1String("SentryCtrlResult")) return parse<wire::SentryCtrlResult>(payload);
@@ -1059,6 +1087,7 @@ EncodeResult encode(const domain::BasicMessage &message)
         if constexpr (std::is_same_v<T, domain::RobotInjuryData>) topic = QStringLiteral("RobotInjuryStat");
         if constexpr (std::is_same_v<T, domain::RobotRespawnData>) topic = QStringLiteral("RobotRespawnStatus");
         if constexpr (std::is_same_v<T, domain::RobotPosition>) topic = QStringLiteral("RobotPosition");
+        if constexpr (std::is_same_v<T, domain::Buff>) topic = QStringLiteral("Buff");
         if constexpr (std::is_same_v<T, domain::SentryStatusSync>) topic = QStringLiteral("SentryStatusSync");
         if constexpr (std::is_same_v<T, domain::DartSelectTargetStatusSync>) topic = QStringLiteral("DartSelectTargetStatusSync");
         if constexpr (std::is_same_v<T, domain::SentryCtrlResult>) topic = QStringLiteral("SentryCtrlResult");

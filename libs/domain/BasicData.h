@@ -270,6 +270,14 @@ struct RobotPosition {
     bool outsideField() const;
 };
 
+struct Buff {
+    std::optional<std::uint32_t> robot_id;
+    std::optional<std::uint32_t> buff_type;
+    std::optional<std::int32_t> buff_level;
+    std::optional<std::uint32_t> buff_max_time;
+    std::optional<std::uint32_t> buff_left_time;
+};
+
 // §2.2.28. Keep an unknown ID distinct from an omitted one.
 enum class SentryPosture : std::uint32_t { Attack = 1, Defense = 2, Movement = 3 };
 
@@ -302,7 +310,7 @@ using BasicMessage = std::variant<GameData, GlobalUnitData, LogisticsData,
                                   RobotStaticData, RobotDynamicData, RobotModuleData,
                                   RobotInjuryData, RobotRespawnData, GlobalSpecialMechanismData, EventData,
                                   RuneStatusSync, RobotPerformanceSelectionSync,
-                                  RobotPosition, SentryStatusSync, SentryCtrlResult, DartSelectTargetStatusSync,
+                                  RobotPosition, Buff, SentryStatusSync, SentryCtrlResult, DartSelectTargetStatusSync,
                                   TechCoreMotionStateSync>;
 
 // Relative slots; blue IDs = red IDs + 100. Health includes both teams.

@@ -68,11 +68,27 @@ void acceptPosition(domain::PositionReading &reading, const domain::RobotPositio
     }
 }
 
+bool refreshExchangeBuff(domain::BuffReading &reading, qint64 elapsed)
+{
+    const bool changed = refreshAge(reading.sample, elapsed, slowSampleMs);
+    std::optional<std::uint32_t> estimate;
+    if (const auto &report = reading.sample.value; report && report->buff_left_time.value_or(0) > 0) {
+        const auto duration = *report->buff_left_time;
+        const auto seconds = (elapsed - reading.sample.receivedAtMs) / 1000;
+        estimate = seconds >= duration ? 0u : duration - static_cast<std::uint32_t>(seconds);
+    }
+    if (estimate == reading.remainingSeconds) return changed;
+    reading.remainingSeconds = estimate;
+    return true;
+}
+
 bool refreshSeatReadings(domain::BasicState &state, qint64 elapsed)
 {
     bool changed = refreshRune(state, elapsed);
     changed |= refreshAge(state.techCoreMotionState, elapsed, slowSampleMs);
     changed |= refreshAge(state.performanceSelection, elapsed, slowSampleMs);
+    changed |= refreshAge(state.lastBuff, elapsed, slowSampleMs);
+    changed |= refreshExchangeBuff(state.ammoBuff, elapsed);
     changed |= refreshAge(state.sentryPosition.sample, elapsed, slowSampleMs);
     changed |= refreshAge(state.sentryStatus, elapsed, slowSampleMs);
     changed |= refreshAge(state.dartStatus, elapsed, slowSampleMs);
@@ -493,6 +509,19 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
         if (accepted) reading = {report, ageMs >= slowSampleMs, now};
         if ((accepted || readingsChanged) && generation == dataGeneration_) emit basicStateChanged();
     };
+    if (const auto *buff = std::get_if<domain::Buff>(&message)) {
+        const bool accepted = identityReady && domain::isHeavySeat(seat_, robotId_)
+            && buff->robot_id == identity.value->robot_id;
+        if (accepted) {
+            basicState_.lastBuff = {*buff, ageMs >= slowSampleMs, now};
+            if (buff->buff_type == 6u) {
+                basicState_.ammoBuff.sample = basicState_.lastBuff;
+                refreshExchangeBuff(basicState_.ammoBuff, elapsed);
+            }
+        }
+        if ((accepted || readingsChanged) && generation == dataGeneration_) emit basicStateChanged();
+        return;
+    }
     if (const auto *sample = std::get_if<domain::TechCoreMotionStateSync>(&message))
         return acceptSeatSample(basicState_.techCoreMotionState, *sample, receivesTechCoreMotionState());
     if (const auto *sample = std::get_if<domain::RobotPerformanceSelectionSync>(&message))

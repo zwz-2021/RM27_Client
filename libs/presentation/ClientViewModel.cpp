@@ -1534,6 +1534,8 @@ QVariantList ClientViewModel::buildTopicRows(bool includeTiming) const
         entries.append(topicEntry(QStringLiteral("RuneStatusSync"), state.rune));
     if (session_.receivesPerformanceSelection())
         entries.append(topicEntry(QStringLiteral("RobotPerformanceSelectionSync"), state.performanceSelection));
+    if (domain::isHeavySeat(session_.seat(), session_.robotId()))
+        entries.append(topicEntry(QStringLiteral("Buff"), state.lastBuff));
     if (session_.receivesTechCoreMotionState())
         entries.append(topicEntry(QStringLiteral("TechCoreMotionStateSync"), state.techCoreMotionState));
     if (session_.receivesSentryPosition())

@@ -98,10 +98,20 @@ ColumnLayout {
     wrapMode: Text.Wrap
   }
   Label {
+    objectName: "ordinaryBuff"
+    Accessible.id: objectName
+    Accessible.name: text
+    Layout.fillWidth: true
+    Layout.minimumWidth: 0
+    wrapMode: Text.Wrap
+    color: "#31435f"
+    text: root.viewModel.exchangeBuffText
+  }
+  Label {
     Layout.fillWidth: true
     Layout.minimumWidth: 0
     wrapMode: Text.Wrap
     color: "#526078"
-    text: "需激活允许兑换的增益点。场地资格和实际可用口径待确认。"
+    text: "需激活允许兑换的增益点。增益值不能用来推算全队剩余额度。场地资格和可用口径待确认。"
   }
 }

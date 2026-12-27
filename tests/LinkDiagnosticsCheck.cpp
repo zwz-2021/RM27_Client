@@ -239,6 +239,8 @@ void checkCapture()
         const auto preview = client::captureLinkDiagnostics(session, domain::RunMode::Preview, udp, {});
         requireBaseTopics(preview);
         auto topics = child(child(heavy, "mqtt"), "topics");
+        require(topics.contains("Buff"), "missing heavy exchange buff topic");
+        topics.remove("Buff");
         topics.remove("TechCoreMotionStateSync");
         require(topics == child(child(preview, "mqtt"), "topics"), "unexpected heavy topics");
         const QJsonObject absent{{"received", false}, {"stale", QJsonValue::Null}};
