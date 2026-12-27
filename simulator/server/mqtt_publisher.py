@@ -910,47 +910,36 @@ class MQTTPublisher:
         buff_level: int = 1,
         buff_max_time: int = 0,
         buff_left_time: int = 0,
-    ):
-        """
-        发布 Buff 效果信息
-
-        Topic: Buff
-        """
+    ) -> bool:
+        """旧工具单次增益，持续和剩余时间单位为秒。返回调用是否无异常结束。"""
         if pb is None:
             return False
-
         try:
-            msg = pb.Buff()
-            msg.robot_id = max(0, int(robot_id))
-            msg.buff_type = max(0, int(buff_type))
-            msg.buff_level = int(buff_level)
-            msg.buff_max_time = max(0, int(buff_max_time))
-            msg.buff_left_time = max(0, int(buff_left_time))
-
-            self._publish("Buff", msg.SerializeToString())
+            # 防御增益等级可为负，不能套用其余无符号字段的处理。
+            message = pb.Buff(
+                robot_id=max(0, int(robot_id)),
+                buff_type=max(0, int(buff_type)),
+                buff_level=int(buff_level),
+                buff_max_time=max(0, int(buff_max_time)),
+                buff_left_time=max(0, int(buff_left_time)),
+            )
+            self._publish("Buff", message.SerializeToString())
             return True
-        except Exception as e:
-            print(f"MQTTPublisher: publish Buff failed - {e}")
+        except Exception as error:
+            print(f"MQTTPublisher: publish Buff failed - {error}")
             return False
 
     def publish_custom_byte_block(self, data: bytes) -> bool:
-        """
-        发布工业相机 H.264 视频分片
-
-        Topic: CustomByteBlock
-        客户端 NetworkManager 解析 CustomByteBlock.data 后转发给 VideoReceiver::feedH264Frame。
-        分片格式: [H264 字节] + [末尾 1 字节 packetId]，qos=0 模拟图传不可靠传输、避免过期分片重传。
-        """
+        """原样提交旧工具提供的字节。分片格式由调用方决定，返回值不代表送达。"""
         if pb is None:
             return False
-
         try:
-            msg = pb.CustomByteBlock()
-            msg.data = data
-            self._publish("CustomByteBlock", msg.SerializeToString(), qos=0)
+            message = pb.CustomByteBlock()
+            message.data = data
+            self._publish("CustomByteBlock", message.SerializeToString(), qos=0)
             return True
-        except Exception as e:
-            print(f"MQTTPublisher: publish CustomByteBlock failed - {e}")
+        except Exception as error:
+            print(f"MQTTPublisher: publish CustomByteBlock failed - {error}")
             return False
 
     def publish_deploy_mode_status_sync(
