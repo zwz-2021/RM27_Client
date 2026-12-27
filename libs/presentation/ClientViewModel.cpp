@@ -499,6 +499,7 @@ void ClientViewModel::refreshDraftContext()
 
 void ClientViewModel::refreshHeavyControl()
 {
+    refreshHeavyResources();
     const QString text = heavySeat() ? describeHeavyControl(session_) : QString{};
     if (heavyControlText_ == text) return;
     heavyControlText_ = text;

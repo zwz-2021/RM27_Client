@@ -39,6 +39,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString draftContext READ draftContext NOTIFY draftContextChanged)
     Q_PROPERTY(QVariantMap draftField READ draftField NOTIFY draftContextChanged)
     Q_PROPERTY(QString heavyControlText READ heavyControlText NOTIFY heavyControlChanged)
+    Q_PROPERTY(QString heavyBalance READ heavyBalance NOTIFY heavyBalanceChanged)
     Q_PROPERTY(int configuredRobotId READ configuredRobotId NOTIFY identityChanged)
     Q_PROPERTY(QVariantList receiverChoices READ receiverChoices CONSTANT)
     Q_PROPERTY(QString personalConfigPath READ personalConfigPath NOTIFY personalConfigPathChanged)
@@ -148,6 +149,8 @@ public:
                                       int style, const QString &icon, int type, const QString &x,
                                       const QString &y, const QString &opponent) const;
     QString heavyControlText() const { return heavyControlText_; }
+    QString heavyBalance() const { return heavyBalance_; }
+    Q_INVOKABLE QString checkAmmoExchange(int calibre, const QString &rounds) const;
     int configuredRobotId() const { return session_.robotId(); }
     QVariantList receiverChoices() const;
     QString personalConfigPath() const { return personalConfigPath_; }
@@ -263,6 +266,7 @@ signals:
     void videoPresentationRateChanged();
     void identityChanged();
     void heavyControlChanged();
+    void heavyBalanceChanged();
     void actionFeedbackChanged();
     void draftContextChanged();
     void personalConfigPathChanged();
@@ -298,6 +302,8 @@ private:
     QVariantMap runeReading_;
     std::optional<domain::RunMode> mode_;
     QString heavyControlText_;
+    QString heavyBalance_;
+    void refreshHeavyResources();
     QString startupError_;
     QString logPath_;
     std::function<void()> saveSnapshot_;

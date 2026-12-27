@@ -94,6 +94,14 @@ ScrollView {
     }
 
     Loader {
+      Layout.fillWidth: true
+      Layout.minimumWidth: 0
+      active: root.viewModel.heavySeat && root.viewModel.draftContext.length > 0
+      visible: active
+      sourceComponent: HeavyResources { viewModel: root.viewModel }
+    }
+
+    Loader {
       id: sentryFees
       Layout.fillWidth: true
       Layout.minimumWidth: 0

@@ -1,0 +1,75 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import RM27.Client 1.0
+
+ColumnLayout {
+  id: root
+  required property ClientViewModel viewModel
+  property int calibre: 0
+  property string quote: ""
+
+  function calculate(mm) {
+    calibre = mm
+    quote = mm ? viewModel.checkAmmoExchange(mm, rounds.text) : ""
+  }
+
+  Connections {
+    target: root.viewModel
+    function onHeavyBalanceChanged() { root.calculate(root.calibre) }
+    function onDraftContextChanged() {
+      rounds.clear()
+      root.calculate(0)
+    }
+  }
+
+  Label {
+    text: "资源核对  ·  当前金币 " + root.viewModel.heavyBalance + "  ·  仅本地，不发送"
+    color: "#29486b"
+    font.weight: Font.DemiBold
+    Layout.fillWidth: true
+    wrapMode: Text.Wrap
+  }
+  Flow {
+    Layout.fillWidth: true
+    Layout.minimumWidth: 0
+    spacing: 8
+    TextField {
+      id: rounds
+      objectName: "ordinaryRounds"
+      Accessible.id: objectName
+      Accessible.name: "普通兑换发数"
+      placeholderText: "普通兑换发数"
+      inputMethodHints: Qt.ImhDigitsOnly
+      onTextChanged: root.calculate(0)
+    }
+    Button {
+      objectName: "ordinary42"
+      Accessible.id: objectName
+      text: "核对 42 mm · 每 1 发"
+      onClicked: root.calculate(42)
+    }
+    Button {
+      objectName: "ordinary17"
+      Accessible.id: objectName
+      text: "核对 17 mm · 每 10 发"
+      onClicked: root.calculate(17)
+    }
+  }
+  Label {
+    objectName: "ordinaryQuote"
+    Accessible.id: objectName
+    Layout.fillWidth: true
+    Layout.minimumWidth: 0
+    visible: text.length > 0
+    text: root.quote
+    wrapMode: Text.Wrap
+  }
+  Label {
+    Layout.fillWidth: true
+    Layout.minimumWidth: 0
+    wrapMode: Text.Wrap
+    color: "#526078"
+    text: "需激活允许兑换的增益点。场地资格和实际可用口径待确认。"
+  }
+}

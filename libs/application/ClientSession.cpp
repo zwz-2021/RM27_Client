@@ -204,6 +204,19 @@ std::optional<unsigned> ClientSession::assemblyDifficultyTimeLimit() const
     return domain::assemblyDifficultyTimeLimit(freshGameForIdentity());
 }
 
+std::optional<domain::HeavyResources> ClientSession::heavyResources() const
+{
+    if (!active_ || connectionState_ != domain::ConnectionState::Connected
+        || !domain::isHeavySeat(seat_, robotId_)) return std::nullopt;
+    const auto now = receiveClock_.elapsed();
+    if (!freshIdentity(basicState_.robotStatic, robotId_, now)) return std::nullopt;
+
+    domain::HeavyResources resources;
+    if (const auto *logistics = freshSample(basicState_.logistics, now, slowSampleMs))
+        resources.balance = logistics->remaining_economy;
+    return resources;
+}
+
 std::optional<ClientSession::AssemblyProgress> ClientSession::assemblyProgress() const
 {
     if (!active_ || connectionState_ != domain::ConnectionState::Connected
