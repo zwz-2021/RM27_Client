@@ -30,7 +30,8 @@ const consoleEditors = [
     ['/console_path_preview.js', window.consolePathPreview],
     ['/console_path_canvas.js', window.consolePathCanvas],
     ['/console_match.js', window.consoleMatch],
-    ['/console_logistics.js', window.consoleLogistics]
+    ['/console_logistics.js', window.consoleLogistics],
+    ['/console_structures.js', window.consoleStructures]
 ];
 
 function reportMissingScripts(paths) {
@@ -76,11 +77,6 @@ const consoleOptions = socket && {
         baseInputError: '',
         currentRobotId: 1, // 当前登录机器人 ID
         statusRobotId: 1,
-        baseTeam: 'red',
-        baseArmorFeedback: '',
-        outpostTeam: 'red',
-        outpostHealthFeedback: '',
-        outpostStatusFeedback: '',
         runeTeam: 'red',
         runeType: 1,
         dartGateTeam: 'red',
@@ -362,14 +358,6 @@ const consoleOptions = socket && {
             param: ''
         },
         isEditingEventCommand: false,
-        outpostStatusForm: {
-            status: 1
-        },
-        isEditingOutpostStatusForm: false,
-        baseShieldForm: {
-            shield: 0
-        },
-        isEditingBaseShieldForm: false,
         buffCommand: {
             robot_id: 0,
             buff_type: 1,
@@ -536,31 +524,6 @@ const consoleOptions = socket && {
             // Another console may have updated a different cell while this row had focus.
             if (!input.value || !input.reportValidity()) return;
             this.sendCommand('set_basic_robot_values', { robot_index: index, [key]: input.valueAsNumber });
-        },
-        getBaseHp(team) {
-            const teamName = team === 'blue' ? 'blue' : 'red';
-            const key = `${teamName}_base_health`;
-            return this.globalUnitStatus[key] ?? this.globalUnitStatus.base_health ?? 0;
-        },
-        getBaseStatus(team) {
-            const teamName = team === 'blue' ? 'blue' : 'red';
-            const key = `${teamName}_base_status`;
-            return Number(this.globalUnitStatus[key] ?? this.globalUnitStatus.base_status ?? 0);
-        },
-        getBaseShield(team) {
-            const teamName = team === 'blue' ? 'blue' : 'red';
-            const key = `${teamName}_base_shield`;
-            return Number(this.globalUnitStatus[key] ?? this.globalUnitStatus.base_shield ?? 0);
-        },
-        getOutpostHp(team) {
-            const teamName = team === 'blue' ? 'blue' : 'red';
-            const key = `${teamName}_outpost_health`;
-            return this.globalUnitStatus[key] ?? this.globalUnitStatus.outpost_health ?? 0;
-        },
-        getOutpostStatus(team) {
-            const teamName = team === 'blue' ? 'blue' : 'red';
-            const key = `${teamName}_outpost_status`;
-            return Number(this.globalUnitStatus[key] ?? this.globalUnitStatus.outpost_status ?? 0);
         },
         getRuneInfo(team) {
             const teamName = team === 'blue' ? 'blue' : 'red';
@@ -1156,53 +1119,6 @@ const consoleOptions = socket && {
         setHp(index, hp) {
             this.sendCommand('set_hp', { robot_id: index, hp: hp });
         },
-        submitBaseHealth(command, team, fields) {
-            const messages = {
-                published: '己方基地血量下降，已提交受击通知',
-                cooldown: '血量已更新，5 秒内不重复提交受击通知',
-                other_team: '对方基地血量已更新，本席无受击通知',
-                updated: '基地血量已设置'
-            };
-            this.submitEvent({ command, team, expected_robot_id: this.currentRobotId, ...fields },
-                'baseArmorFeedback', reply => messages[reply.outcome]);
-        },
-        setBaseHp(team, hp) {
-            this.submitBaseHealth('set_base_hp', team, { hp });
-        },
-        changeBaseHp(team, delta) {
-            this.submitBaseHealth('adjust_base_hp', team, { delta });
-        },
-        setBaseProtocolState(team, overrides = {}) {
-            const feedback = {
-                published: '对方基地护甲已展开，已提交事件 13',
-                own_team: '己方基地护甲已展开，本席无展开通知',
-                already_open: '护甲已处于展开状态，本次未触发事件',
-                updated: '基地模拟状态已设置，未触发事件'
-            };
-            this.submitEvent(Object.assign({
-                command: 'set_base_protocol_state', team,
-                expected_robot_id: this.currentRobotId
-            }, overrides), 'baseArmorFeedback', reply => feedback[reply.outcome]);
-        },
-        submitOutpostHp(command, fields) {
-            this.submitEvent({ command, team: this.outpostTeam, ...fields }, 'outpostHealthFeedback',
-                reply => reply.destroyed ? '血量已归零，已提交事件 2' : '血量已设置，未触发事件');
-        },
-        changeOutpostTeam() {
-            this.outpostHealthFeedback = '';
-            this.outpostStatusFeedback = '';
-            this.outpostStatusForm.status = this.getOutpostStatus(this.outpostTeam);
-        },
-        setOutpostStatus(command, status) {
-            const feedback = {
-                published: '对方前哨站已停转，已提交事件 12',
-                own_team: '己方前哨站已停转，本席无停转通知',
-                already_stopped: '已处于停转状态，本次未触发事件',
-                updated: '前哨站状态已设置'
-            };
-            this.submitEvent({ command, status, team: this.outpostTeam, expected_robot_id: this.currentRobotId },
-                'outpostStatusFeedback', reply => feedback[reply.outcome]);
-        },
         setAirSupportDuration(team) {
             const teamName = team === 'blue' ? 'blue' : 'red';
             this.sendCommand('set_air_support_duration', {
@@ -1520,22 +1436,6 @@ const consoleOptions = socket && {
         }
     },
     watch: {
-        // 监听baseTeam变化，同步更新baseShieldForm
-        baseTeam(newTeam) {
-            this.baseArmorFeedback = '';
-            if (!this.isEditingBaseShieldForm) {
-                this.baseShieldForm.shield = this.getBaseShield(newTeam);
-            }
-        },
-        // 监听globalUnitStatus变化，同步更新baseShieldForm（编辑时除外）
-        'globalUnitStatus': {
-            handler() {
-                if (!this.isEditingBaseShieldForm) {
-                    this.baseShieldForm.shield = this.getBaseShield(this.baseTeam);
-                }
-            },
-            deep: true
-        },
         'robotPathPlanForm.intention': function() {
             this.markRobotPathPlanDirty();
         },
