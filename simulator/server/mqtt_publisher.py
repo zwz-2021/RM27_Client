@@ -1,23 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # SPDX-License-Identifier: MIT
-"""
-MQTT数据发布器
-
-@file mqtt_publisher.py
-@brief 将比赛状态数据通过MQTT发布给客户端
-@author Fudan EGA Team
-@date 2026-02-08
-@copyright Copyright (c) 2026 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
-
-功能说明:
-    - 使用官方协议的 MQTT + Protobuf 格式
-    - 定时发送比赛状态、机器人数据等
-    - Topic 名称按官方规范：GameStatus, GlobalUnitStatus, RobotDynamicStatus 等
-
-依赖:
-    pip install paho-mqtt protobuf
-"""
+# Copyright (c) 2026 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
+"""模拟器 MQTT 收发入口。原 RM26 工具由复旦大学星云 EGA 机器人战队提供。"""
 
 import json
 import threading
@@ -32,33 +17,19 @@ except ImportError:
     print("请安装 paho-mqtt: pip install paho-mqtt")
     mqtt = None
 
-# 为静态类型检查导入（仅在类型检查时导入，避免运行时依赖问题）
 if TYPE_CHECKING:
-    # 为类型检查导入 Client 类型别名，避免在类型注解中使用模块变量
-    from paho.mqtt.client import Client as MQTTClient  # type: ignore
+    from paho.mqtt.client import Client as MQTTClient
 
-# Preserved RM26 protocol messages; no external sim/ import or sys.path mutation.
-from ..protocol import robomaster_pb2 as pb
 from ..protocol import rm27_base_pb2 as base_pb
-from .common_command import decode_common_command
-from .robot_position import position_fields
-from .respawn_tool import apply_respawn_tool
-from . import match_reports, robot_reports
-from .publish_log import format_payload
-from .seat_receipts import SeatPrerequisite, wait_for_seat_receipts
-from .request_routes import REQUEST_ROUTES, dispatch_request
-from .map_click_cmd import decode_map_click_cmd
-from .performance_sync import INFANTRY_IDS, encode_performance_sample
+from ..protocol import robomaster_pb2 as pb
 from ..protocol.assembly_command import decode_assembly_command
 from ..protocol.dart import decode_dart_command
 from ..protocol.performance_command import decode_performance_command
 from ..protocol.sentry_ctrl import decode_sentry_ctrl_command
+from . import match_reports, robot_reports
 from .commander_samples import COMMANDER_IDS
+from .common_command import decode_common_command
 from .dart_status_sample import encode_dart_status_sample
-from .sentry_status_sample import encode_sentry_status_sample
-from .tech_core_motion_state_sample import HEAVY_IDS, encode_tech_core_motion_state_sample
-from .rune_activate_command import encode_rune_activate_command
-from .rune_result import rune_sync_fields
 from .event_reports import (
     DIRECT_EVENT_IDS,
     ELIMINATION_ROBOT_IDS,
@@ -68,6 +39,18 @@ from .event_reports import (
     event_payload,
     validate_manual_event,
 )
+from .legacy_role_reports import air_support_report, deploy_report, log_air_support
+from .map_click_cmd import decode_map_click_cmd
+from .performance_sync import INFANTRY_IDS, encode_performance_sample
+from .publish_log import format_payload
+from .request_routes import REQUEST_ROUTES, dispatch_request
+from .respawn_tool import apply_respawn_tool
+from .robot_position import position_fields
+from .rune_activate_command import encode_rune_activate_command
+from .rune_result import rune_sync_fields
+from .seat_receipts import SeatPrerequisite, wait_for_seat_receipts
+from .sentry_status_sample import encode_sentry_status_sample
+from .tech_core_motion_state_sample import HEAVY_IDS, encode_tech_core_motion_state_sample
 
 
 # 通信协议表 2-1。线程只处理当前快照，错过周期时不集中补发。
@@ -84,18 +67,7 @@ _SEAT_IDS = INFANTRY_IDS + _EPOCH_CHECKED_IDS
 
 
 class MQTTPublisher:
-    """
-    MQTT 数据发布器
-
-    已迁移的接收消息按本地《RoboMaster 2027 通信协议 V1.0.0》生成并发布。
-    未迁移的 RM26 角色工具仍保留；不属于本次 RM27 支持范围。
-
-    主要 Topic:
-        - GameStatus: 比赛全局状态 (5Hz)
-        - GlobalUnitStatus: 全局单位状态 (1Hz)
-        - RobotDynamicStatus: 当前机器人实时数据 (10Hz)
-        - Event: 事件通知
-    """
+    """负责连接、发布调度和回执。状态由 StateManager 持有，旧工具不参与 RM27 客户端授权。"""
 
     PRESENT_ONLY_LOG_TOPICS = {
         "RobotPosition",
@@ -935,31 +907,37 @@ class MQTTPublisher:
         status: Optional[int] = None,
         team: Optional[str] = None,
         state: Optional[dict] = None,
-    ):
-        """
-        发布 DeployModeStatusSync
-
-        Topic: DeployModeStatusSync
-        """
+    ) -> bool:
+        """兼容旧工具的展开指令。True 表示调用未抛异常，不代表设备执行成功。"""
         if pb is None:
             return False
-
         try:
+            source = {}
+            team_name = ""
             if status is None:
                 source = state or self.state_manager.get_state()
                 team_name = self._normalize_team_name(team or self._current_team_name())
-                status = (
-                    source.get("deployModeStatusByTeam", {}).get(team_name)
-                    if isinstance(source.get("deployModeStatusByTeam", {}), dict)
-                    else source.get("deployModeStatus", 0)
-                )
-            msg = pb.DeployModeStatusSync()
-            msg.status = 1 if int(status) == 1 else 0
-
-            self._publish("DeployModeStatusSync", msg.SerializeToString())
+            report = deploy_report(status, team_name, source)
+            self._publish("DeployModeStatusSync", report.SerializeToString())
             return True
-        except Exception as e:
-            print(f"MQTTPublisher: publish DeployModeStatusSync failed - {e}")
+        except Exception as error:
+            print(f"MQTTPublisher: publish DeployModeStatusSync failed - {error}")
+            return False
+
+    def _publish_air_support_status_sync(self, state: dict, team: Optional[str] = None) -> bool:
+        """旧工具按阵营回显空中支援状态，保持原有回调和日志格式。"""
+        if pb is None:
+            return False
+        try:
+            team_name = self._normalize_team_name(team or self._current_team_name())
+            report = air_support_report(state, team_name)
+            connected = bool(self.client and self.connected)
+            self._publish("AirSupportStatusSync", report.SerializeToString())
+            if connected:
+                log_air_support(report, team_name, self._is_periodic_publish())
+            return True
+        except Exception as error:
+            print(f"MQTTPublisher: publish AirSupportStatusSync failed - {error}")
             return False
 
     def _publish_seat_sync(self, state: dict, round_receipt, identity_receipt) -> None:
@@ -1155,46 +1133,6 @@ class MQTTPublisher:
             )
         return "submitted"
 
-    def _publish_air_support_status_sync(
-        self, state: dict, team: Optional[str] = None
-    ):
-        if pb is None:
-            return False
-
-        try:
-            support = state.get("airSupport", {})
-            team_name = self._normalize_team_name(team or self._current_team_name())
-
-            msg = pb.AirSupportStatusSync()
-            msg.airsupport_status = max(
-                0, int(support.get(f"{team_name}_status", 0))
-            )
-            msg.left_time = max(0, int(support.get(f"{team_name}_left_time", 0)))
-            msg.cost_coins = max(0, int(support.get(f"{team_name}_cost_coins", 0)))
-            msg.is_being_targeted = max(0, int(support.get(f"{team_name}_is_being_targeted", 0)))
-            msg.shooter_status = max(0, int(support.get(f"{team_name}_shooter_status", 1)))
-            did_publish = bool(self.client and self.connected)
-            self._publish("AirSupportStatusSync", msg.SerializeToString())
-            if did_publish:
-                publish_source = (
-                    "periodic-1hz"
-                    if self._is_periodic_publish()
-                    else "event"
-                )
-                print(
-                    "MQTTPublisher: AirSupportStatusSync sent "
-                    f"source={publish_source} team={team_name} "
-                    f"airsupport_status={msg.airsupport_status} "
-                    f"left_time={msg.left_time} "
-                    f"cost_coins={msg.cost_coins} "
-                    f"is_being_targeted={msg.is_being_targeted} "
-                    f"shooter_status={msg.shooter_status}"
-                )
-            return True
-        except Exception as e:
-            print(f"MQTTPublisher: publish AirSupportStatusSync failed - {e}")
-            return False
-
     def _publish_pending_events(self) -> None:
         if pb is None:
             return
@@ -1282,18 +1220,17 @@ class MQTTPublisher:
         return message
 
 
-# 测试代码
 if __name__ == "__main__":
-    from state_manager import StateManager
+    # 独立调试入口。完整模拟器由 server.main 管理启动和退出。
+    from .state_manager import StateManager
 
-    sm = StateManager()
-    publisher = MQTTPublisher(sm, broker_host="127.0.0.1", broker_port=3333)
-
+    publisher = MQTTPublisher(StateManager(), broker_host="127.0.0.1", broker_port=3333)
     try:
-        publisher.start()
-        print("按 Ctrl+C 停止...")
-        while True:
-            time.sleep(1)
+        if publisher.start():
+            print("按 Ctrl+C 停止...")
+            while publisher.running:
+                time.sleep(1)
     except KeyboardInterrupt:
+        pass
+    finally:
         publisher.stop()
-        print("已停止")
