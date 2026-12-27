@@ -67,47 +67,7 @@ try {
         $startedProcesses = @()
         $startedBroker = $null
         try {
-            if (Test-MqttBroker $MqttHost $MqttPort) {
-                Write-Host "Reusing MQTT broker at ${MqttHost}:$MqttPort; its ownership is unchanged."
-            } else {
-                if ($MqttHost -notin @('127.0.0.1','localhost')) {
-                    throw 'The requested remote MQTT broker did not accept an MQTT connection. It will not be replaced by a local broker.'
-                }
-                Assert-TcpPortFree $MqttPort 'MQTT'
-                $oldPort = $env:RM_SIM_MQTT_PORT
-                try {
-                    $env:RM_SIM_MQTT_PORT = [string]$MqttPort
-                    $before = Get-BrokerContainer
-                    if ($before) {
-                        $existingContainer = Get-OwnedBroker ([pscustomobject]@{id=$before})
-                        if ($null -eq $existingContainer) {
-                            throw 'An existing Compose broker belongs to another configuration. It will not be replaced.'
-                        }
-                        if ($existingContainer.State.Running) {
-                            throw 'A Compose broker is already running but does not accept MQTT at the requested endpoint. It will not be recreated or reconfigured.'
-                        }
-                    }
-                    Invoke-SimulatorCompose -ComposeArguments @('up', '-d', 'broker') | Out-Null
-                    $containerId = Get-BrokerContainer
-                    if (-not $containerId) { throw 'Docker Compose did not return a broker container ID.' }
-                    $record = [pscustomobject]@{id = $containerId; project = $script:ComposeProject; service = 'broker'; port = $MqttPort}
-                    # A running broker was already handled by the MQTT probe. A
-                    # stopped pre-existing container can be reused without claiming it.
-                    if (-not $before -or ($null -ne $state.broker -and $state.broker.id -eq $containerId)) {
-                        $startedBroker = $record
-                        $state.broker = $record
-                        Write-SimulatorState $state
-                    } else {
-                        Write-Host 'Reused a pre-existing broker container; stop.ps1 will leave it running.'
-                    }
-                    $ready = $false
-                    for ($attempt = 0; $attempt -lt 40; $attempt++) {
-                        if (Test-MqttBroker $MqttHost $MqttPort) { $ready = $true; break }
-                        Start-Sleep -Milliseconds 250
-                    }
-                    if (-not $ready) { throw 'Broker did not complete an MQTT handshake before the startup timeout.' }
-                } finally { $env:RM_SIM_MQTT_PORT = $oldPort }
-            }
+            Start-SimulatorBroker $MqttHost $MqttPort $state ([ref]$startedBroker)
 
             if (-not $BrokerOnly) {
                 if (-not $VideoOnly) {

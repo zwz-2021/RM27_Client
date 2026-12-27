@@ -35,30 +35,6 @@ function Write-SimulatorState($State) {
     Move-Item -LiteralPath $temporary -Destination $script:StatePath -Force
 }
 
-function Test-MqttBroker([string]$Address, [int]$Port) {
-    $connection = New-Object Net.Sockets.TcpClient
-    try {
-        $attempt = $connection.ConnectAsync($Address, $Port)
-        if (-not $attempt.Wait(1500)) { return $false }
-        if (-not $connection.Connected) { return $false }
-        $stream = $connection.GetStream()
-        $stream.ReadTimeout = 1500
-        $stream.WriteTimeout = 1500
-        [byte[]]$connect = @(0x10,0x12,0,4,77,81,84,84,4,2,0,5,0,6,114,109,50,55,112,115)
-        $stream.Write($connect, 0, $connect.Length)
-        [byte[]]$acknowledgement = @(0,0,0,0)
-        $received = 0
-        while ($received -lt 4) {
-            $count = $stream.Read($acknowledgement, $received, 4 - $received)
-            if ($count -eq 0) { return $false }
-            $received += $count
-        }
-        return ($acknowledgement[0] -eq 0x20 -and $acknowledgement[1] -eq 2 -and
-            $acknowledgement[2] -eq 0 -and $acknowledgement[3] -eq 0)
-    } catch { return $false }
-    finally { $connection.Dispose() }
-}
-
 function Assert-TcpPortFree([int]$Port, [string]$Purpose) {
     $listener = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, $Port)
     try { $listener.Start() }
@@ -74,58 +50,4 @@ function Get-SimulatorHealth([int]$Port) {
 }
 
 . (Join-Path $PSScriptRoot 'process.ps1')
-
-function Invoke-SimulatorCompose([string[]]$ComposeArguments) {
-    if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
-        throw 'Docker is required to start the standalone broker. Install/start Docker Desktop or reuse an existing MQTT broker.'
-    }
-    $result = & docker compose --project-directory $script:ComposeRoot -f $script:ComposeFile `
-        -p $script:ComposeProject @ComposeArguments
-    if ($LASTEXITCODE -ne 0) { throw "Docker Compose failed: $($ComposeArguments -join ' ')" }
-    return $result
-}
-
-function Get-BrokerContainer {
-    $result = Invoke-SimulatorCompose -ComposeArguments @('ps', '-aq', 'broker')
-    $identifier = (@($result) -join '').Trim()
-    if (-not $identifier) { return $null }
-    return $identifier
-}
-
-function Get-OwnedBroker($Record) {
-    if ($null -eq $Record -or -not (Get-Command docker -ErrorAction SilentlyContinue)) { return $null }
-    try {
-        $raw = & docker inspect ([string]$Record.id) 2>$null
-        if ($LASTEXITCODE -ne 0) { return $null }
-        $container = @($raw | ConvertFrom-Json)[0]
-        $labels = $container.Config.Labels
-        $configuration = [string]$labels.'com.docker.compose.project.config_files'
-        if ($container.Id -ne $Record.id -or
-            $labels.'com.docker.compose.project' -ne $script:ComposeProject -or
-            $labels.'com.docker.compose.service' -ne 'broker' -or
-            $configuration.Replace('\','/').ToLowerInvariant() -ne $script:ComposeFile.Replace('\','/').ToLowerInvariant()) {
-            return $null
-        }
-        return $container
-    } catch { return $null }
-}
-
-function Stop-OwnedBroker($Record) {
-    if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
-        throw 'Docker is unavailable; the owned broker could not be inspected or stopped. Its ownership record must be retained.'
-    }
-    $container = Get-OwnedBroker $Record
-    if ($null -eq $container) {
-        & docker info --format '{{.ServerVersion}}' 2>$null | Out-Null
-        if ($LASTEXITCODE -ne 0) {
-            throw 'Docker daemon is unavailable; the owned broker could not be inspected or stopped. Its ownership record must be retained.'
-        }
-        Write-Host 'No matching script-owned broker container; no container will be stopped.'
-        return $true
-    }
-    if ($container.State.Running) {
-        & docker stop --time 5 ([string]$Record.id) | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw 'Could not stop the owned broker container.' }
-    }
-    return $true
-}
+. (Join-Path $PSScriptRoot 'broker.ps1')
