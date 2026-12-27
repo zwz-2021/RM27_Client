@@ -1,6 +1,8 @@
 add_library(rm27_presentation STATIC
     ClientViewModel.cpp
     ClientViewModel.h
+    ModuleStatusText.cpp
+    RobotLifeText.cpp
     EventText.cpp
     MatchStatusText.cpp
     RobotStatusText.cpp

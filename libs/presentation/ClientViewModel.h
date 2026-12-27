@@ -320,10 +320,16 @@ public:
     QString respawnStatusText() const;
     QString respawnSummary() const;
     QString respawnLife() const;
+    // 当前进度除以总进度，保留超过 1 的实收比例。缺少进度、总数为零或数据过期时返回 -1。
     double respawnProgressRatio() const;
     QString moduleStatusText() const;
     QString moduleSummary() const;
-    QVariantList moduleRows() const { return moduleRows_; }
+    // 每行保留原字段名、值、适用性和显示状态。身份未知时 applicable 为空。
+    QVariantList moduleRows() const
+    {
+        return moduleRows_;
+    }
+
     QVariantList visibleTopicRows() const { return visibleTopicRows_; }
     QVariantList topicStates() const;
     // UI 线程读取独立列表。id、label、state、reason、text 分别为行键、标签、状态码、依据和显示文字。
