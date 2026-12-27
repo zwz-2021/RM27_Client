@@ -69,7 +69,7 @@ TRIGGERED_EVENT_PARAMS = {
     8: ("1", "2"),
     15: tuple("012345678"),
 }
-PARAMETERLESS_EVENT_IDS = (12, 13, 14, 16)
+PARAMETERLESS_EVENT_IDS = (11, 12, 13, 14, 16)
 TRIGGERED_EVENT_IDS = tuple(sorted((*TRIGGERED_EVENT_PARAMS, *PARAMETERLESS_EVENT_IDS, 1, 3)))
 # Appendix 2 lists these robot IDs; 2 and 102 are reserved.
 ELIMINATION_ROBOT_IDS = tuple(str(team + role) for team in (0, 100)
@@ -1336,6 +1336,10 @@ class MQTTPublisher:
                     raise ValueError("事件 1 参数须为被淘汰方和淘汰方的有效机器人编号，用英文逗号分隔")
             elif event_id == 3:
                 validate_rune_result(param)
+            elif event_id == 11:
+                if param != "":
+                    raise ValueError("事件 11 无参数")
+                return self.apply_base_change(None, expected_round=expected_round)
             elif event_id == 12:
                 if param != "":
                     raise ValueError("事件 12 无参数")
@@ -1396,6 +1400,18 @@ class MQTTPublisher:
     def publish_demo_outpost_stop(self, team, ticket):
         with self._status_publish_lock:
             return self.state_manager.publish_pending_outpost_stop(team, ticket, self._notify_outpost_stopped)
+
+    def apply_base_change(self, team, value=None, *, relative=False, expected_round=None, expected_robot_id=None):
+        def emit_attack(current_round):
+            self._require_published_round(current_round)
+            if self._static_identity_receipt is None or not self._static_identity_receipt.is_published():
+                raise ValueError("正在同步当前机器人身份，请稍后再提交受击")
+            self._send_event(11, "")
+
+        with self._status_publish_lock:
+            return self.state_manager.apply_base_change(
+                team, value, relative=relative, expected_round=expected_round,
+                expected_robot_id=expected_robot_id, send_notice=emit_attack)
 
     def update_base_protocol_state(self, team, status, shield, *, expected_round, expected_robot_id):
         def notify_opened(current_round):

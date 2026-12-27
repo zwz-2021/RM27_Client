@@ -337,7 +337,10 @@ class MatchSimulationEngine:
                 })
             if self.mqtt_publisher is not None:
                 try:
-                    self.mqtt_publisher.publish_event(event_id, param, expected_round=frame_round)
+                    if event_id == 11:
+                        self.mqtt_publisher.apply_base_change(self._operator_team, expected_round=frame_round)
+                    else:
+                        self.mqtt_publisher.publish_event(event_id, param, expected_round=frame_round)
                 except ValueError as exc:
                     self.state_manager.log("MatchSimulation", f"事件 {event_id} 未发送：{exc}", "error")
 

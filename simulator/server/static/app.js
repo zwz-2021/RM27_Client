@@ -2170,11 +2170,21 @@ if (!hasSocketIo || !hasVue || !window.runeScenarioEditor ||
         setHp(index, hp) {
             this.sendCommand('set_hp', { robot_id: index, hp: hp });
         },
+        submitBaseHealth(command, team, fields) {
+            const messages = {
+                published: '己方基地血量下降，已提交受击通知',
+                cooldown: '血量已更新，5 秒内不重复提交受击通知',
+                other_team: '对方基地血量已更新，本席无受击通知',
+                updated: '基地血量已设置'
+            };
+            this.submitEvent({ command, team, expected_robot_id: this.currentRobotId, ...fields },
+                'baseArmorFeedback', reply => messages[reply.outcome]);
+        },
         setBaseHp(team, hp) {
-            this.sendCommand('set_base_hp', { team: team, hp: hp });
+            this.submitBaseHealth('set_base_hp', team, { hp });
         },
         changeBaseHp(team, delta) {
-            this.sendCommand('adjust_base_hp', { team: team, delta: delta });
+            this.submitBaseHealth('adjust_base_hp', team, { delta });
         },
         setBaseProtocolState(team, overrides = {}) {
             const feedback = {

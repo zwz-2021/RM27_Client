@@ -147,17 +147,6 @@ def create_app(args):
             state_manager.end_rune_scenario(**context)
 
 
-    def _get_team_base_health(global_unit_status: dict, team: str) -> int:
-        team_name = _normalize_team_name(team)
-        if team_name == "blue":
-            return int(
-                global_unit_status.get("blue_base_health", global_unit_status.get("base_health", 0))
-            )
-        return int(
-            global_unit_status.get("red_base_health", global_unit_status.get("base_health", 0))
-        )
-
-
     # 初始化 FastAPI 和 SocketIO
     # 创建异步 SocketIO 服务器，允许跨域
     sio = socketio.AsyncServer(async_mode="asgi", cors_allowed_origins="*")
@@ -310,35 +299,21 @@ def create_app(args):
         elif cmd == "set_hp":
             # 设置机器人血量
             state_manager.set_robot_hp(data.get("robot_id"), data.get("hp"))
-        elif cmd == "set_base_hp":
-            # 设置基地血量
-            team = _normalize_team_name(data.get("team", "red"))
-            before_status = state_manager.get_state().get("globalUnitStatus", {})
-            previous_hp = _get_team_base_health(before_status, team)
-            next_hp = int(data.get("hp", previous_hp))
-            state_manager.set_base_hp(next_hp, team)
-            if team == _current_operator_team() and previous_hp > 0 and next_hp <= 0:
-                state_manager.log(
-                    "Referee",
-                    f"Ally base destroyed: team={team.upper()}, hp={previous_hp} -> {next_hp}, event=11",
-                )
-                if mqtt_publisher:
-                    mqtt_publisher.publish_event(11, "")
-        elif cmd == "adjust_base_hp":
-            # 基地血量增减（推荐 50 步长）
-            team = _normalize_team_name(data.get("team", "red"))
-            before_status = state_manager.get_state().get("globalUnitStatus", {})
-            previous_hp = _get_team_base_health(before_status, team)
-            delta = int(data.get("delta", 0))
-            next_hp = max(0, previous_hp + delta)
-            state_manager.adjust_base_hp(delta, team)
-            if team == _current_operator_team() and previous_hp > 0 and next_hp <= 0:
-                state_manager.log(
-                    "Referee",
-                    f"Ally base destroyed: team={team.upper()}, hp={previous_hp} -> {next_hp}, event=11",
-                )
-                if mqtt_publisher:
-                    mqtt_publisher.publish_event(11, "")
+        elif cmd in ("set_base_hp", "adjust_base_hp", "trigger_base_under_attack"):
+            if data.get("param", "") != "":
+                raise ValueError("事件 11 无参数")
+            relative = cmd == "adjust_base_hp"
+            team = data.get("team")
+            value = None
+            if cmd != "trigger_base_under_attack":
+                team = data.get("team", "red")
+                value = data.get("delta" if relative else "hp")
+                if type(value) is not int:
+                    raise ValueError("请提供整数基地血量或变化量")
+            editor = mqtt_publisher if mqtt_publisher is not None else state_manager
+            details["outcome"] = editor.apply_base_change(
+                team, value, relative=relative, expected_round=data.get("expected_round"),
+                expected_robot_id=data.get("expected_robot_id"))
         elif cmd in ("set_outpost_hp", "adjust_outpost_hp"):
             if mqtt_publisher is None:
                 raise ValueError("MQTT 未启动，无法提交前哨站血量修改")
@@ -576,6 +551,8 @@ def create_app(args):
             param = data.get("param", "")
             if event_id == 3:
                 raise ValueError("请在能量机关控制区填写大机关结果并完成激活")
+            if event_id == 11:
+                raise ValueError("事件 11 无参数，请通过基地血量操作触发")
             if event_id == 12:
                 raise ValueError("事件 12 无参数，请在前哨站状态区设置指定阵营的停转")
             if event_id == 13:
@@ -781,10 +758,6 @@ def create_app(args):
             if mqtt_publisher:
                 if open_state == 2 and team_name != _current_operator_team():
                     mqtt_publisher.publish_event(10, "")
-        elif cmd == "trigger_base_under_attack":
-            state_manager.log("Referee", "Base under attack event sent")
-            if mqtt_publisher:
-                mqtt_publisher.publish_event(11, "")
         elif cmd == "trigger_air_support_countered":
             team = str(data.get("team", "red")).strip().lower()
             state_manager.counter_air_support(team)

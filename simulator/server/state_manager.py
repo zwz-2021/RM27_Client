@@ -97,6 +97,7 @@ class StateManager:
         self.global_logistics_status = self._create_global_logistics_status_state()
         self.global_unit_status = self._create_global_unit_status_state()
         self.stopped_outposts = set()
+        self._base_notice_due = {}
         self.pending_outpost_stops = {}
 
         self._reset_rune_states()
@@ -990,6 +991,7 @@ class StateManager:
         self.global_unit_status["red_outpost_status"] = 1
         self.global_unit_status["blue_outpost_status"] = 1
         self.stopped_outposts.clear()
+        self._base_notice_due.clear()
         self.pending_outpost_stops.clear()
         self.global_unit_status["red_outpost_destroyed"] = False
         self.global_unit_status["blue_outpost_destroyed"] = False
@@ -1846,36 +1848,53 @@ class StateManager:
                     if rid is not None and not self.respawn_info.get(rid, {}).get("is_pending", False):
                         self._start_respawn(robot_index)
 
-    def set_base_hp(self, hp, team="red"):
+    def apply_base_change(self, team, value=None, *, relative=False, expected_round=None,
+                          expected_robot_id=None, send_notice=None):
+        """Commit a health edit or submit a notice without changing health."""
         with self.lock:
-            team_name = self._normalize_team(team)
-            clamped_hp = self._clamp_base_hp(hp)
-            if team_name == "blue":
-                old_hp = self.global_unit_status.get("blue_base_health", self.BASE_HP_MAX)
-                self.global_unit_status["blue_base_health"] = clamped_hp
-                self.log("Referee", f"Set Blue Base HP: {old_hp} -> {clamped_hp}")
-            else:
-                old_hp = self.global_unit_status.get("red_base_health", self.BASE_HP_MAX)
-                self.global_unit_status["red_base_health"] = clamped_hp
-                # 兼容现有 0x0003 简化发送字段（沿用红方为 base_health）
-                self.global_unit_status["base_health"] = clamped_hp
-                self.log("Referee", f"Set Red Base HP: {old_hp} -> {clamped_hp}")
+            current_round = self.game_status["current_round"]
+            if expected_round is not None and (type(expected_round) is not int or expected_round != current_round):
+                raise ValueError("局次已变化，请重新核对基地")
+            if expected_robot_id is not None and (type(expected_robot_id) is not int
+                                                   or expected_robot_id != self.current_robot_id):
+                raise ValueError("机器人身份已变化，请重新核对基地")
+            own = self._current_team_name()
+            if team is None and value is None:
+                team = own
+            if team not in self.TEAM_NAMES:
+                raise ValueError("请选择红方或蓝方基地")
+            if value is not None and type(value) is not int:
+                raise ValueError("基地血量和变化量须为整数")
+            key = f"{team}_base_health"
+            before = self.global_unit_status[key]
+            after = before if value is None else self._clamp_base_hp(before + value if relative else value)
+            outcome = "updated"
+            if value is None or after < before:
+                if team != own:
+                    outcome = "other_team"
+                elif send_notice is None:
+                    if value is None:
+                        raise ValueError("MQTT 未启动，无法发送受击通知")
+                elif time.monotonic() < self._base_notice_due.get(team, 0):
+                    outcome = "cooldown"
+                else:
+                    # §2.2.7 Event 11. No damage field. Only an accepted publish
+                    # starts the cooldown, and cooldown never freezes health.
+                    send_notice(current_round)
+                    self._base_notice_due[team] = time.monotonic() + 5.0
+                    outcome = "published"
+            if value is not None:
+                self.global_unit_status[key] = after
+                if team == "red":
+                    self.global_unit_status["base_health"] = after
+            self.log("Referee", f"Base {team} HP {before} -> {after}, notice: {outcome}")
+            return outcome
+
+    def set_base_hp(self, hp, team="red"):
+        self.apply_base_change(self._normalize_team(team), int(hp))
 
     def adjust_base_hp(self, delta, team="red"):
-        with self.lock:
-            team_name = self._normalize_team(team)
-            if team_name == "blue":
-                current_hp = self.global_unit_status.get("blue_base_health", self.BASE_HP_MAX)
-                next_hp = self._clamp_base_hp(current_hp + int(delta))
-                self.global_unit_status["blue_base_health"] = next_hp
-                self.log("Referee", f"Adjust Blue Base HP: {current_hp} -> {next_hp} (delta={delta})")
-            else:
-                current_hp = self.global_unit_status.get("red_base_health", self.BASE_HP_MAX)
-                next_hp = self._clamp_base_hp(current_hp + int(delta))
-                self.global_unit_status["red_base_health"] = next_hp
-                # 兼容现有 0x0003 简化发送字段（沿用红方为 base_health）
-                self.global_unit_status["base_health"] = next_hp
-                self.log("Referee", f"Adjust Red Base HP: {current_hp} -> {next_hp} (delta={delta})")
+        self.apply_base_change(self._normalize_team(team), int(delta), relative=True)
 
     def update_outpost_health(self, team, value, *, relative, expected_round, notify_destroyed):
         with self.lock:
@@ -2023,6 +2042,7 @@ class StateManager:
                         self.global_unit_status[f"{team}_outpost_status"] = 1
                 self.global_unit_status["outpost_status"] = self.global_unit_status["red_outpost_status"]
                 self.stopped_outposts.clear()
+                self._base_notice_due.clear()
                 self.pending_outpost_stops.clear()
                 self._reset_life_fixtures_locked()
                 self._clear_mechanism_samples_locked()

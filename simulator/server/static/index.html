@@ -581,18 +581,18 @@
                             <button @click="setBaseProtocolState(baseTeam, { shield: baseShieldForm.shield })" :disabled="!connected || controlEventBusy">应用旧版输入</button>
                         </div>
                         <div class="actions">
-                            <button @click="changeBaseHp(baseTeam, -50)">-50</button>
-                            <button @click="changeBaseHp(baseTeam, 50)">+50</button>
-                            <button @click="setBaseHp(baseTeam, globalUnitStatus.base_max_health)">满血</button>
-                            <button @click="setBaseHp(baseTeam, 2500)">半血</button>
-                            <button @click="setBaseHp(baseTeam, 0)">摧毁</button>
+                            <button @click="changeBaseHp(baseTeam, -50)" :disabled="!connected || controlEventBusy">-50</button>
+                            <button @click="changeBaseHp(baseTeam, 50)" :disabled="!connected || controlEventBusy">+50</button>
+                            <button @click="setBaseHp(baseTeam, globalUnitStatus.base_max_health)" :disabled="!connected || controlEventBusy">满血</button>
+                            <button @click="setBaseHp(baseTeam, globalUnitStatus.base_max_health / 2)" :disabled="!connected || controlEventBusy">半血</button>
+                            <button @click="setBaseHp(baseTeam, 0)" :disabled="!connected || controlEventBusy">摧毁</button>
                         </div>
                         <div class="actions">
                             <button @click="setBaseProtocolState(baseTeam, { status: 0 })" :disabled="!connected || controlEventBusy">拥有100%防御增益</button>
                             <button @click="setBaseProtocolState(baseTeam, { status: 1 })" :disabled="!connected || controlEventBusy">无100%防御增益 护甲未展开</button>
                             <button id="base-armor-open" @click="setBaseProtocolState(baseTeam, { status: 2 })" :disabled="!connected || controlEventBusy">无100%防御增益 护甲展开</button>
                         </div>
-                        <p class="hint">当前模拟状态 {{ getBaseStatus(baseTeam) }}。仅对当前机器人对方基地的展开变化提交无参数事件 13；基地阵地控制变化由独立事件表示。</p>
+                        <p class="hint">当前模拟状态 {{ getBaseStatus(baseTeam) }}。己方基地扣血触发受击通知，5 秒内不重复通知。对方基地护甲展开触发事件 13。</p>
                         <p id="base-armor-feedback" role="status" class="hint">{{ baseArmorFeedback }}</p>
                     </div>
                     <div id="outpost-health" class="unit-card">
