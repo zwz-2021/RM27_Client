@@ -36,6 +36,10 @@ enum class AssemblyResult {
 };
 
 struct LargeRuneResult {
+    // §5.6.3 共五组，每组成功至少命中一臂，最多两臂。下限只适用于成功事件。
+    static constexpr unsigned armGroups = 5;
+    static constexpr unsigned maxActivatedArms = armGroups * 2;
+
     unsigned activatedArms;
     std::string averageRings;
 };

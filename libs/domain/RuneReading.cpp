@@ -6,68 +6,104 @@
 namespace rm27::domain {
 namespace {
 
-constexpr int largeBegins = 3 * 60;
-constexpr int activationLimit = 20;
+constexpr int largeStartSeconds = 3 * secondsPerMinute;
+constexpr int activationTimeoutSeconds = 20;
+constexpr float minimumRings = 1.0f;
+constexpr float maximumRings = 10.0f;
 
 RunePhase phaseAt(const GameData *game)
 {
-    if (!game || !game->current_stage || *game->current_stage > 5) return RunePhase::Unknown;
-    if (*game->current_stage != 4) return RunePhase::OutsideMatch;
-    const auto elapsed = matchElapsedSeconds(game);
-    if (!elapsed) return RunePhase::Unknown;
-    return *elapsed < largeBegins ? RunePhase::Small : RunePhase::Large;
+    if (!game || !game->current_stage || *game->current_stage > finalStage) {
+        return RunePhase::Unknown;
+    }
+    if (*game->current_stage != competitionStage) {
+        return RunePhase::OutsideMatch;
+    }
+    const auto elapsedSeconds = matchElapsedSeconds(game);
+    if (!elapsedSeconds) {
+        return RunePhase::Unknown;
+    }
+    return *elapsedSeconds < largeStartSeconds ? RunePhase::Small : RunePhase::Large;
+}
+
+bool inMatch(RunePhase phase)
+{
+    return phase == RunePhase::Small || phase == RunePhase::Large;
+}
+
+RuneArms classifyArms(const RuneStatusSync &raw, RunePhase phase)
+{
+    if (!raw.activated_arms) {
+        return RuneArms::Missing;
+    }
+    // 过程允许零臂。小机关每组一臂，阶段未明时仅检查两种机关的共同上限。
+    const auto limit = phase == RunePhase::Small
+        ? LargeRuneResult::armGroups : LargeRuneResult::maxActivatedArms;
+    return *raw.activated_arms <= limit ? RuneArms::InRange : RuneArms::OutOfRange;
 }
 
 } // namespace
 
 RuneReading::RuneReading(const RuneStatusSync &raw, const GameData *game, const RuneReading *previous)
-    : raw_(raw), phase_(phaseAt(game))
+    : raw_(raw), phase_(phaseAt(game)), arms_(classifyArms(raw, phase_))
 {
-    // Count the progress as reported. The minimum of five in table 5-23
-    // only applies to successful results (Event 3), not to this stream.
-    if (raw_.activated_arms) {
-        const auto limit = phase_ == RunePhase::Small ? 5u : 10u;
-        arms_ = *raw_.activated_arms <= limit ? RuneArms::InRange : RuneArms::OutOfRange;
+    if (!inMatch(phase_)) {
+        return;
     }
-    if (phase_ != RunePhase::Small && phase_ != RunePhase::Large) return;
-    // A partial GameStatus must not erase a known round while carrying
-    // evidence forward. Keep it only as a guard against a future mismatch.
-    const bool continuous = previous && previous->continues(*game);
-    if (game->current_round.value_or(0) > 0) round_ = game->current_round;
-    else if (continuous) round_ = previous->round_;
-    lastElapsed_ = *game->stage_elapsed_sec;
-    if (phase_ != RunePhase::Large || status() != RuneStatus::Activating) return;
 
-    // §5.6.3 grants a large-rune opportunity at 180 s. A small activation
-    // already in progress has a 20 s limit. Until it cannot still be active,
-    // require evidence that the current attempt started in the large phase.
-    largeConfirmed_ = lastElapsed_ >= largeBegins + activationLimit
-        || (continuous && (previous->status() == RuneStatus::Inactive || previous->largeConfirmed_));
+    const bool continuous = previous && previous->continues(*game);
+    if (continuous) {
+        round_ = previous->round_;
+    }
+    rememberClock(*game);
+
+    if (phase_ == RunePhase::Large && status() == RuneStatus::Activating) {
+        // §5.6.3 开始激活后 20 秒超时。交界期若无法排除小机关延续，就保留大小待定。
+        const bool newAttempt = continuous && previous->status() == RuneStatus::Inactive;
+        const bool knownLarge = continuous && previous->largeConfirmed_;
+        largeConfirmed_ = lastElapsedSeconds_ >= largeStartSeconds + activationTimeoutSeconds
+            || newAttempt || knownLarge;
+    }
+}
+
+void RuneReading::rememberClock(const GameData &game)
+{
+    // 只在比赛时钟有效时调用。局号缺失或为零时保留已有局号，用于识别下次换局。
+    lastElapsedSeconds_ = *game.stage_elapsed_sec;
+    if (game.current_round.value_or(0) > 0) {
+        round_ = game.current_round;
+    }
 }
 
 bool RuneReading::continues(const GameData &game) const
 {
-    // A direct source can bypass the protocol decoder. Do not carry proof
-    // from a sample that the decoder would have rejected.
-    if (raw_.average_rings && !std::isfinite(*raw_.average_rings)) return false;
-    return phaseAt(&game) == phase_ && game.stage_elapsed_sec && *game.stage_elapsed_sec >= lastElapsed_
-        && (!round_ || game.current_round.value_or(0) == 0 || game.current_round == round_);
+    // 直接传入的非法浮点数同样不能作为跨包依据。
+    if (raw_.average_rings && !std::isfinite(*raw_.average_rings)) {
+        return false;
+    }
+    if (phaseAt(&game) != phase_ || !game.stage_elapsed_sec || *game.stage_elapsed_sec < lastElapsedSeconds_) {
+        return false;
+    }
+    return !round_ || game.current_round.value_or(0) == 0 || game.current_round == round_;
 }
 
 void RuneReading::observeGame(const GameData *game)
 {
-    if (phase_ != RunePhase::Small && phase_ != RunePhase::Large) return;
+    if (!inMatch(phase_)) {
+        return;
+    }
     if (!game || !continues(*game)) {
         phase_ = RunePhase::Invalidated;
         return;
     }
-    lastElapsed_ = *game->stage_elapsed_sec;
-    if (game->current_round.value_or(0) > 0) round_ = game->current_round;
+    rememberClock(*game);
 }
 
 RuneStatus RuneReading::status() const
 {
-    if (!raw_.rune_status) return RuneStatus::Missing;
+    if (!raw_.rune_status) {
+        return RuneStatus::Missing;
+    }
     switch (*raw_.rune_status) {
     case 1: return RuneStatus::Inactive;
     case 2: return RuneStatus::Activating;
@@ -78,23 +114,39 @@ RuneStatus RuneReading::status() const
 
 std::optional<RuneSize> RuneReading::activatingSize() const
 {
-    if (status() != RuneStatus::Activating) return std::nullopt;
-    if (phase_ == RunePhase::Small) return RuneSize::Small;
-    if (phase_ == RunePhase::Large && largeConfirmed_) return RuneSize::Large;
+    if (status() != RuneStatus::Activating) {
+        return std::nullopt;
+    }
+    if (phase_ == RunePhase::Small) {
+        return RuneSize::Small;
+    }
+    if (phase_ == RunePhase::Large && largeConfirmed_) {
+        return RuneSize::Large;
+    }
     return std::nullopt;
 }
 
 RuneAverage RuneReading::averageState() const
 {
-    if (!raw_.average_rings) return RuneAverage::Missing;
-    const auto value = *raw_.average_rings;
-    if (!std::isfinite(value)) return RuneAverage::OutOfRange;
+    if (!raw_.average_rings) {
+        return RuneAverage::Missing;
+    }
+    const auto rings = *raw_.average_rings;
+    if (!std::isfinite(rings)) {
+        return RuneAverage::OutOfRange;
+    }
+    const auto state = status();
     const auto size = activatingSize();
-    if (status() == RuneStatus::Inactive || status() == RuneStatus::Activated || size == RuneSize::Small)
-        return value == 0.f ? RuneAverage::NotApplicable : RuneAverage::Unexpected;
-    if (!size) return RuneAverage::Unconfirmed;
-    if (value == 0.f) return RuneAverage::Zero;
-    return value >= 1.f && value <= 10.f ? RuneAverage::Valid : RuneAverage::OutOfRange;
+    if (state == RuneStatus::Inactive || state == RuneStatus::Activated || size == RuneSize::Small) {
+        return rings == 0.0f ? RuneAverage::NotApplicable : RuneAverage::Unexpected;
+    }
+    if (!size) {
+        return RuneAverage::Unconfirmed;
+    }
+    if (rings == 0.0f) {
+        return RuneAverage::Zero;
+    }
+    return rings >= minimumRings && rings <= maximumRings ? RuneAverage::Valid : RuneAverage::OutOfRange;
 }
 
 std::optional<float> RuneReading::validAverage() const

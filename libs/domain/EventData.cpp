@@ -7,9 +7,6 @@
 namespace rm27::domain {
 namespace {
 
-constexpr unsigned minActivatedArms = 5;
-constexpr unsigned maxActivatedArms = 10;
-
 template<class Integer>
 std::optional<Integer> parseInteger(std::string_view text)
 {
@@ -140,7 +137,7 @@ std::optional<LargeRuneResult> EventData::largeRuneResult() const
         return std::nullopt;
     }
     const auto arms = parseInteger<unsigned>(text.substr(0, comma));
-    if (!arms || *arms < minActivatedArms || *arms > maxActivatedArms) {
+    if (!arms || *arms < LargeRuneResult::armGroups || *arms > LargeRuneResult::maxActivatedArms) {
         return std::nullopt;
     }
     auto average = parseAverageRings(text.substr(comma + 1));
