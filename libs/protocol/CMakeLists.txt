@@ -11,6 +11,8 @@ add_custom_command(
 )
 add_library(rm27_protocol STATIC
     ProtobufFieldReader.cpp ProtobufFieldReader.h
+    WireValidation.cpp WireValidation.h
+    PerformanceFields.h UplinkCodec.cpp
     BasicCodec.cpp BasicCodec.h
     "${base_generated}/rm27_base.pb.cc" "${base_generated}/rm27_base.pb.h")
 target_include_directories(rm27_protocol PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/.."

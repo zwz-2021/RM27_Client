@@ -1,15 +1,13 @@
 #include "BasicCodec.h"
-#include "ProtobufFieldReader.h"
-#include "domain/SentryIntervention.h"
+#include "PerformanceFields.h"
+#include "WireValidation.h"
 #include "rm27_base.pb.h"
 
 #include <google/protobuf/descriptor.h>
 #include <google/protobuf/unknown_field_set.h>
-#include <QByteArrayView>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <algorithm>
-#include <initializer_list>
 #include <iterator>
 #include <array>
 #include <cmath>
@@ -17,7 +15,6 @@
 
 namespace rm27::protocol {
 namespace {
-constexpr auto maxLocalPayloadBytes = 1024 * 1024; // 本地内存保护，不代表官方单包上限。
 
 domain::GameData fromWire(const wire::GameStatus &source)
 {
@@ -347,34 +344,14 @@ wire::TechCoreMotionStateSync toWire(const domain::TechCoreMotionStateSync &sour
 }
 
 // §§2.2.23–24 share fields. The topic and message type determine the direction.
-template<class Target, class Source>
-Target performanceFields(const Source &source)
-{
-    Target result;
-    if (source.has_shooter()) result.shooter = source.shooter();
-    if (source.has_chassis()) result.chassis = source.chassis();
-    if (source.has_sentry_control()) result.sentry_control = source.sentry_control();
-    return result;
-}
-
-template<class Target, class Source>
-Target performanceWire(const Source &source)
-{
-    Target result;
-    if (source.shooter) result.set_shooter(*source.shooter);
-    if (source.chassis) result.set_chassis(*source.chassis);
-    if (source.sentry_control) result.set_sentry_control(*source.sentry_control);
-    return result;
-}
-
 domain::RobotPerformanceSelectionSync fromWire(const wire::RobotPerformanceSelectionSync &source)
 {
-    return performanceFields<domain::RobotPerformanceSelectionSync>(source);
+    return detail::performanceFields<domain::RobotPerformanceSelectionSync>(source);
 }
 
 wire::RobotPerformanceSelectionSync toWire(const domain::RobotPerformanceSelectionSync &source)
 {
-    return performanceWire<wire::RobotPerformanceSelectionSync>(source);
+    return detail::performanceWire<wire::RobotPerformanceSelectionSync>(source);
 }
 
 domain::RobotPosition fromWire(const wire::RobotPosition &wirePosition)
@@ -608,7 +585,7 @@ QString validate(const domain::BasicMessage &message)
                 return QStringLiteral("PenaltyInfo 判罚类型须为 1 至 6。");
         } else if constexpr (std::is_same_v<T, domain::CustomByteBlock>) {
             if (value.data && value.data->size() > domain::CustomByteBlock::maxDataBytes)
-                return QStringLiteral("CustomByteBlock.data 不得超过 300 字节。");
+                return detail::byteBlockSizeError();
         } else if constexpr (std::is_same_v<T, domain::EventData>) {
             return validateEvent(value);
         } else if constexpr (std::is_same_v<T, domain::RobotStaticData>) {
@@ -637,92 +614,6 @@ QString validate(const domain::BasicMessage &message)
         }
         return {};
     }, message);
-}
-
-QString mapClickCmdLengthError()
-{
-    return QStringLiteral("MapClickCmd.robot_id 必须为 %1 字节。").arg(domain::MapClickCmd::recipientBytes);
-}
-
-QString customControlLengthError()
-{
-    return QStringLiteral("CustomControl.data 不得超过 %1 字节。").arg(customControlMaxDataBytes);
-}
-
-QString checkByteLength(const google::protobuf::Descriptor &message, qsizetype sizeBytes)
-{
-    if (&message == wire::MapClickCmd::descriptor() && sizeBytes != domain::MapClickCmd::recipientBytes) {
-        return mapClickCmdLengthError();
-    }
-    if (&message == wire::CustomControl::descriptor() && sizeBytes > customControlMaxDataBytes) {
-        return customControlLengthError();
-    }
-    if (&message == wire::CustomByteBlock::descriptor() && sizeBytes > domain::CustomByteBlock::maxDataBytes) {
-        return QStringLiteral("CustomByteBlock.data 不得超过 %1 字节。").arg(domain::CustomByteBlock::maxDataBytes);
-    }
-    return {};
-}
-
-QString validateWireFields(QByteArrayView payload, const google::protobuf::Descriptor &message,
-                           int firstField, int lastField, std::initializer_list<int> extras = {})
-{
-    using Field = google::protobuf::FieldDescriptor;
-    using IntegerResult = ProtobufFieldReader::IntegerResult;
-    const auto malformed = [&message] {
-        return QStringLiteral("%1 负载不完整或格式错误。").arg(QString::fromStdString(message.name()));
-    };
-    ProtobufFieldReader reader(payload);
-    while (!reader.atEnd()) {
-        int number = 0;
-        if (!reader.nextField(number)) {
-            return malformed();
-        }
-        const bool checked = (number >= firstField && number <= lastField)
-            || std::find(extras.begin(), extras.end(), number) != extras.end();
-        const auto *field = checked && !reader.insideGroup() ? message.FindFieldByNumber(number) : nullptr;
-        if (!field) {
-            if (!reader.skipUnknown()) {
-                return malformed();
-            }
-            continue;
-        }
-        if (field->type() == Field::TYPE_BYTES) {
-            if (!reader.isLengthDelimited()) {
-                return QStringLiteral("%1.%2 应为字节字段。")
-                    .arg(QString::fromStdString(message.name()), QString::fromStdString(field->name()));
-            }
-            const auto bytes = reader.readBytes();
-            if (!bytes) {
-                return malformed();
-            }
-            const auto error = checkByteLength(message, bytes->size());
-            if (!error.isEmpty()) {
-                return error;
-            }
-            continue;
-        }
-        if (field->type() == Field::TYPE_FLOAT) {
-            if (!reader.readFiniteFloat()) {
-                return QStringLiteral("%1 第 %2 字段应为有限的 float。")
-                    .arg(QString::fromStdString(message.name())).arg(number);
-            }
-            continue;
-        }
-
-        const auto result = reader.readIntegers(*field);
-        if (result == IntegerResult::BadPackedValue) {
-            return QStringLiteral("%1 中的 %2 含无效整数。")
-                .arg(QString::fromStdString(message.name()), QString::fromStdString(field->name()));
-        }
-        if (result == IntegerResult::BadLength) {
-            return malformed();
-        }
-        if (result != IntegerResult::Valid) {
-            return QStringLiteral("%1 第 %2 字段应为有效的 %3。")
-                .arg(QString::fromStdString(message.name())).arg(number).arg(QString::fromLatin1(field->type_name()));
-        }
-    }
-    return reader.insideGroup() ? malformed() : QString{};
 }
 
 // 生成解析器会把线型不符的已知字段放进未知字段集。
@@ -771,7 +662,7 @@ QString checkEventFields(const wire::Event &event, const QByteArray &payload)
     if (!rule->checkRawId) {
         return {};
     }
-    return validateWireFields(payload, *wire::Event::descriptor(),
+    return detail::validateWireFields(payload, *wire::Event::descriptor(),
                               wire::Event::kEventIdFieldNumber, wire::Event::kEventIdFieldNumber);
 }
 
@@ -795,10 +686,10 @@ QString checkDownlinkFields(const QByteArray &payload, FieldRange fields)
 {
     if constexpr (std::is_same_v<Wire, wire::RobotDynamicStatus>) {
         // 动态状态包含保留字段，编号不连续，单独指定前面的已核对字段。
-        return validateWireFields(payload, *Wire::descriptor(), fields.first, fields.last,
+        return detail::validateWireFields(payload, *Wire::descriptor(), fields.first, fields.last,
             {Wire::kCurrentHealthFieldNumber, Wire::kLastProjectileFireRateFieldNumber});
     }
-    return validateWireFields(payload, *Wire::descriptor(), fields.first, fields.last);
+    return detail::validateWireFields(payload, *Wire::descriptor(), fields.first, fields.last);
 }
 
 template<class Wire>
@@ -907,215 +798,6 @@ const Downlink *findDownlink(const QString &topic)
 
 } // namespace
 
-EncodeResult encodeCustomControl(const std::optional<QByteArray> &data)
-{
-    wire::CustomControl request;
-    if (data) {
-        if (data->size() > customControlMaxDataBytes) return {{}, {}, customControlLengthError()};
-        request.set_data(data->constData(), static_cast<std::size_t>(data->size()));
-    }
-    std::string bytes;
-    if (!request.SerializeToString(&bytes))
-        return {{}, {}, QStringLiteral("CustomControl Protobuf 编码失败。")};
-    return {QString::fromLatin1(customControlContract.name), QByteArray::fromStdString(bytes), {}};
-}
-
-CustomControlDecodeResult decodeCustomControl(const QByteArray &payload)
-{
-    if (payload.size() > maxLocalPayloadBytes)
-        return {std::nullopt, QStringLiteral("负载超过本地 1 MiB 防护上限。")};
-    using Request = wire::CustomControl;
-    const auto error = validateWireFields(payload, *Request::descriptor(),
-        Request::kDataFieldNumber, Request::kDataFieldNumber);
-    if (!error.isEmpty()) return {std::nullopt, error};
-    Request request;
-    if (!request.ParseFromArray(payload.constData(), static_cast<int>(payload.size())))
-        return {std::nullopt, QStringLiteral("CustomControl Protobuf 负载不完整或格式错误。")};
-    if (!request.has_data()) return {std::nullopt, {}};
-    return {QByteArray::fromStdString(request.data()), {}};
-}
-
-EncodeResult encodeMapClickCmd(const domain::MapClickCmd &command)
-{
-    if (command.robot_id && command.robot_id->size() != domain::MapClickCmd::recipientBytes)
-        return {{}, {}, mapClickCmdLengthError()};
-    if ((command.map_x && !std::isfinite(*command.map_x)) || (command.map_y && !std::isfinite(*command.map_y)))
-        return {{}, {}, QStringLiteral("MapClickCmd 的地图坐标必须为有限数值。")};
-
-    wire::MapClickCmd request;
-    if (command.is_send_all) request.set_is_send_all(*command.is_send_all);
-    if (command.robot_id) request.set_robot_id(*command.robot_id);
-    if (command.mode) request.set_mode(*command.mode);
-    if (command.enemy_id) request.set_enemy_id(*command.enemy_id);
-    if (command.ascii) request.set_ascii(*command.ascii);
-    if (command.type) request.set_type(*command.type);
-    if (command.map_x) request.set_map_x(*command.map_x);
-    if (command.map_y) request.set_map_y(*command.map_y);
-    std::string bytes;
-    if (!request.SerializeToString(&bytes))
-        return {{}, {}, QStringLiteral("MapClickCmd Protobuf 编码失败。")};
-    return {QString::fromLatin1(mapClickCmdContract.name), QByteArray::fromStdString(bytes), {}};
-}
-
-MapClickCmdDecodeResult decodeMapClickCmd(const QByteArray &payload)
-{
-    if (payload.size() > maxLocalPayloadBytes)
-        return {std::nullopt, QStringLiteral("负载超过本地 1 MiB 防护上限。")};
-    using Request = wire::MapClickCmd;
-    const auto error = validateWireFields(payload, *Request::descriptor(),
-        Request::kIsSendAllFieldNumber, Request::kMapYFieldNumber);
-    if (!error.isEmpty()) return {std::nullopt, error};
-    Request request;
-    if (!request.ParseFromArray(payload.constData(), static_cast<int>(payload.size())))
-        return {std::nullopt, QStringLiteral("MapClickCmd Protobuf 负载不完整或格式错误。")};
-    domain::MapClickCmd command;
-    if (request.has_is_send_all()) command.is_send_all = request.is_send_all();
-    if (request.has_robot_id()) command.robot_id = request.robot_id();
-    if (request.has_mode()) command.mode = request.mode();
-    if (request.has_enemy_id()) command.enemy_id = request.enemy_id();
-    if (request.has_ascii()) command.ascii = request.ascii();
-    if (request.has_type()) command.type = request.type();
-    if (request.has_map_x()) command.map_x = request.map_x();
-    if (request.has_map_y()) command.map_y = request.map_y();
-    return {std::move(command), {}};
-}
-
-EncodeResult encodeRuneActivateCommand()
-{
-    wire::RuneActivateCommand request;
-    request.set_activate(1);
-    std::string bytes;
-    if (!request.SerializeToString(&bytes))
-        return {{}, {}, QStringLiteral("RuneActivateCommand Protobuf 编码失败。")};
-    return {QString::fromLatin1(runeActivateCommandContract.name),
-            QByteArray(bytes.data(), static_cast<qsizetype>(bytes.size())), {}};
-}
-
-RuneActivateDecodeResult decodeRuneActivateCommand(const QByteArray &payload)
-{
-    if (payload.size() > maxLocalPayloadBytes)
-        return {std::nullopt, QStringLiteral("负载超过本地 1 MiB 防护上限。")};
-    using Request = wire::RuneActivateCommand;
-    const auto error = validateWireFields(payload, *Request::descriptor(),
-        Request::kActivateFieldNumber, Request::kActivateFieldNumber);
-    if (!error.isEmpty()) return {std::nullopt, error};
-    Request request;
-    if (!request.ParseFromArray(payload.constData(), static_cast<int>(payload.size())))
-        return {std::nullopt, QStringLiteral("RuneActivateCommand Protobuf 负载不完整或格式错误。")};
-    if (!request.has_activate()) return {std::nullopt, {}};
-    return {request.activate(), {}};
-}
-
-EncodeResult encodeAssemblyCommand(const domain::AssemblyCommand &command)
-{
-    wire::AssemblyCommand request;
-    if (command.operation) request.set_operation(*command.operation);
-    if (command.difficulty) request.set_difficulty(*command.difficulty);
-    std::string bytes;
-    if (!request.SerializeToString(&bytes))
-        return {{}, {}, QStringLiteral("AssemblyCommand Protobuf 编码失败。")};
-    return {QString::fromLatin1(assemblyCommandContract.name), QByteArray::fromStdString(bytes), {}};
-}
-
-AssemblyCommandDecodeResult decodeAssemblyCommand(const QString &topic, const QByteArray &payload)
-{
-    if (topic != QLatin1String(assemblyCommandContract.name))
-        return {std::nullopt, QStringLiteral("装配请求主题应为 AssemblyCommand。")};
-    if (payload.size() > maxLocalPayloadBytes)
-        return {std::nullopt, QStringLiteral("负载超过本地 1 MiB 防护上限。")};
-    using Request = wire::AssemblyCommand;
-    const auto error = validateWireFields(payload, *Request::descriptor(),
-        Request::kOperationFieldNumber, Request::kDifficultyFieldNumber);
-    if (!error.isEmpty()) return {std::nullopt, error};
-    Request request;
-    if (!request.ParseFromArray(payload.constData(), static_cast<int>(payload.size())))
-        return {std::nullopt, QStringLiteral("AssemblyCommand Protobuf 负载不完整或格式错误。")};
-    domain::AssemblyCommand command;
-    if (request.has_operation()) command.operation = request.operation();
-    if (request.has_difficulty()) command.difficulty = request.difficulty();
-    return {command, {}};
-}
-
-EncodeResult encodePerformanceCommand(const domain::RobotPerformanceSelectionCommand &command)
-{
-    const auto request = performanceWire<wire::RobotPerformanceSelectionCommand>(command);
-    std::string bytes;
-    if (!request.SerializeToString(&bytes))
-        return {{}, {}, QStringLiteral("RobotPerformanceSelectionCommand Protobuf 编码失败。")};
-    return {QString::fromLatin1(performanceCommandContract.name), QByteArray::fromStdString(bytes), {}};
-}
-
-PerformanceCommandDecodeResult decodePerformanceCommand(const QByteArray &payload)
-{
-    if (payload.size() > maxLocalPayloadBytes)
-        return {std::nullopt, QStringLiteral("负载超过本地 1 MiB 防护上限。")};
-    using Request = wire::RobotPerformanceSelectionCommand;
-    const auto error = validateWireFields(payload, *Request::descriptor(),
-        Request::kShooterFieldNumber, Request::kSentryControlFieldNumber);
-    if (!error.isEmpty()) return {std::nullopt, error};
-    Request request;
-    if (!request.ParseFromArray(payload.constData(), static_cast<int>(payload.size())))
-        return {std::nullopt, QStringLiteral("RobotPerformanceSelectionCommand Protobuf 负载不完整或格式错误。")};
-    return {performanceFields<domain::RobotPerformanceSelectionCommand>(request), {}};
-}
-
-EncodeResult encodeDartCommand(const domain::DartCommand &command)
-{
-    wire::DartCommand request;
-    if (command.target_id) request.set_target_id(*command.target_id);
-    if (command.open) request.set_open(*command.open);
-    if (command.launch_confirm) request.set_launch_confirm(*command.launch_confirm);
-    std::string bytes;
-    if (!request.SerializeToString(&bytes))
-        return {{}, {}, QStringLiteral("DartCommand Protobuf 编码失败。")};
-    return {QString::fromLatin1(dartCommandContract.name), QByteArray::fromStdString(bytes), {}};
-}
-
-DartCommandDecodeResult decodeDartCommand(const QByteArray &payload)
-{
-    if (payload.size() > maxLocalPayloadBytes)
-        return {std::nullopt, QStringLiteral("负载超过本地 1 MiB 防护上限。")};
-    using Request = wire::DartCommand;
-    const auto error = validateWireFields(payload, *Request::descriptor(),
-        Request::kTargetIdFieldNumber, Request::kLaunchConfirmFieldNumber);
-    if (!error.isEmpty()) return {std::nullopt, error};
-    Request request;
-    if (!request.ParseFromArray(payload.constData(), static_cast<int>(payload.size())))
-        return {std::nullopt, QStringLiteral("DartCommand Protobuf 负载不完整或格式错误。")};
-    domain::DartCommand command;
-    if (request.has_target_id()) command.target_id = request.target_id();
-    if (request.has_open()) command.open = request.open();
-    if (request.has_launch_confirm()) command.launch_confirm = request.launch_confirm();
-    return {command, {}};
-}
-
-EncodeResult encodeSentryCtrlCommand(std::int64_t commandId)
-{
-    if (!domain::validSentryCommand(commandId))
-        return {{}, {}, QStringLiteral("SentryCtrlCommand 指令编号应为 1 或 3 到 12。")};
-    wire::SentryCtrlCommand request;
-    request.set_command_id(static_cast<std::uint32_t>(commandId));
-    std::string bytes;
-    if (!request.SerializeToString(&bytes))
-        return {{}, {}, QStringLiteral("SentryCtrlCommand Protobuf 编码失败。")};
-    return {QString::fromLatin1(sentryCtrlCommandContract.name), QByteArray::fromStdString(bytes), {}};
-}
-
-SentryCtrlCommandDecodeResult decodeSentryCtrlCommand(const QByteArray &payload)
-{
-    if (payload.size() > maxLocalPayloadBytes)
-        return {std::nullopt, QStringLiteral("负载超过本地 1 MiB 防护上限。")};
-    using Request = wire::SentryCtrlCommand;
-    const auto error = validateWireFields(payload, *Request::descriptor(),
-        Request::kCommandIdFieldNumber, Request::kCommandIdFieldNumber);
-    if (!error.isEmpty()) return {std::nullopt, error};
-    Request request;
-    if (!request.ParseFromArray(payload.constData(), static_cast<int>(payload.size())))
-        return {std::nullopt, QStringLiteral("SentryCtrlCommand Protobuf 负载不完整或格式错误。")};
-    if (!request.has_command_id()) return {std::nullopt, {}};
-    return {request.command_id(), {}};
-}
-
 const TopicContract *contractFor(const QString &topic)
 {
     const auto *entry = findDownlink(topic);
@@ -1128,7 +810,7 @@ DecodeResult decode(const QString &topic, const QByteArray &payload)
     if (!entry) {
         return {std::nullopt, QStringLiteral("本批尚不支持该 topic：%1").arg(topic)};
     }
-    if (payload.size() > maxLocalPayloadBytes) {
+    if (payload.size() > detail::maxLocalPayloadBytes) {
         return {std::nullopt, QStringLiteral("负载超过本地 1 MiB 防护上限。")};
     }
     return entry->parse(payload, entry->fields);

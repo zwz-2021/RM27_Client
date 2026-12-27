@@ -40,7 +40,8 @@ struct EncodeResult {
 DecodeResult decode(const QString &topic, const QByteArray &payload);
 EncodeResult encode(const domain::BasicMessage &message);
 
-// §2.2.2. Offline wire contract only. Absence is distinct from an explicit empty block.
+// 上行接口只做同步编解码，调用方负责鉴权、限频与发布。失败由返回值的 error 说明。
+// §2.2.2 缺失与显式空块分开保留。长度上限按 data 字节数计算。
 inline constexpr TopicContract customControlContract{"CustomControl", 75, 1};
 inline constexpr qsizetype customControlMaxDataBytes = domain::customControlMaxDataBytes;
 
@@ -52,7 +53,7 @@ struct CustomControlDecodeResult {
 EncodeResult encodeCustomControl(const std::optional<QByteArray> &data);
 CustomControlDecodeResult decodeCustomControl(const QByteArray &payload);
 
-// §2.2.18. Offline wire layout only. Seat policy and click intervals are separate.
+// §2.2.18 地图点击的席位与间隔限制由应用层判断，坐标单位为米。
 inline constexpr TopicContract mapClickCmdContract{"MapClickCmd", 0, 1};
 
 struct MapClickCmdDecodeResult {
@@ -63,19 +64,19 @@ struct MapClickCmdDecodeResult {
 EncodeResult encodeMapClickCmd(const domain::MapClickCmd &command);
 MapClickCmdDecodeResult decodeMapClickCmd(const QByteArray &payload);
 
-// Triggered uplink, 10 Hz maximum. Kept out of the downlink contract table.
+// 触发上行，最高 10 Hz。下行状态另行接收。
 inline constexpr TopicContract runeActivateCommandContract{"RuneActivateCommand", 10, 1};
 
 struct RuneActivateDecodeResult {
-    std::optional<std::uint32_t> activate; // Raw field, including explicit zero and unknown codes.
-    QString error; // Empty on a valid payload, even when the field is absent.
+    std::optional<std::uint32_t> activate; // 保留显式零与未知编号。
+    QString error; // 缺字段的合法报文也返回空错误。
 };
 
-// Offline only. There is just one defined request and no implied permission or outcome.
+// 只构造已定义的开启请求，不能据此判定生效。
 EncodeResult encodeRuneActivateCommand();
 RuneActivateDecodeResult decodeRuneActivateCommand(const QByteArray &payload);
 
-// §2.2.21. Triggered uplink, at most 10 Hz. No default operation or difficulty.
+// §2.2.21 最高 10 Hz。解码同时核对主题，不补操作和难度默认值。
 inline constexpr TopicContract assemblyCommandContract{"AssemblyCommand", 10, 1};
 
 struct AssemblyCommandDecodeResult {
@@ -86,8 +87,7 @@ struct AssemblyCommandDecodeResult {
 EncodeResult encodeAssemblyCommand(const domain::AssemblyCommand &command);
 AssemblyCommandDecodeResult decodeAssemblyCommand(const QString &topic, const QByteArray &payload);
 
-// §2.2.23. Offline samples only. Keep raw codes and presence independent
-// of seat permissions, valid selections and the separate 1 Hz downlink.
+// §2.2.23 保留原始编号与存在性。选项是否合法由业务规则判断，实际选择按 1 Hz 下行确认。
 inline constexpr TopicContract performanceCommandContract{"RobotPerformanceSelectionCommand", 10, 1};
 
 struct PerformanceCommandDecodeResult {
@@ -98,8 +98,7 @@ struct PerformanceCommandDecodeResult {
 EncodeResult encodePerformanceCommand(const domain::RobotPerformanceSelectionCommand &command);
 PerformanceCommandDecodeResult decodePerformanceCommand(const QByteArray &payload);
 
-// §2.2.29. Offline samples only. The gate switch and launch confirmation
-// are independent booleans. Neither is an observed gate state or a launch result.
+// §2.2.29 闸门开关与发射确认是独立的布尔请求，均不代表实际状态。
 inline constexpr TopicContract dartCommandContract{"DartCommand", 10, 1};
 
 struct DartCommandDecodeResult {
@@ -110,8 +109,7 @@ struct DartCommandDecodeResult {
 EncodeResult encodeDartCommand(const domain::DartCommand &command);
 DartCommandDecodeResult decodeDartCommand(const QByteArray &payload);
 
-// §2.2.31. Only a defined operation can be constructed. A raw received
-// code (including zero or an unknown number) does not authorize an action.
+// §2.2.31 仅允许构造已定义的干预指令。解码保留未知原值，不授予权限。
 inline constexpr TopicContract sentryCtrlCommandContract{"SentryCtrlCommand", 10, 1};
 
 struct SentryCtrlCommandDecodeResult {
@@ -120,7 +118,7 @@ struct SentryCtrlCommandDecodeResult {
 };
 
 EncodeResult encodeSentryCtrlCommand(std::int64_t commandId);
-// Prevent true or a fractional input from implicitly selecting an operation.
+// 防止布尔值或小数隐式选中操作。
 template<class T, std::enable_if_t<!std::is_integral_v<T> || std::is_same_v<T, bool>, int> = 0>
 EncodeResult encodeSentryCtrlCommand(T) = delete;
 SentryCtrlCommandDecodeResult decodeSentryCtrlCommand(const QByteArray &payload);
