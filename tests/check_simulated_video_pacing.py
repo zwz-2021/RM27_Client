@@ -189,13 +189,16 @@ def recording_frames(path):
 
 
 async def verify(path, configuration, evidence, report, *, check_latency=False, full_latency=False,
-                 with_status=False, measure_resources=False, continuous=False, seconds=90, read_only_input=None):
+                 with_status=False, measure_resources=False, continuous=False, seconds=90, read_only_input=None,
+                 check_timeline=False):
     require(read_only_input is None or (continuous and read_only_input in ACTIONS),
             "Read-only input needs a continuous status and video session")
+    require(not check_timeline or (continuous and seconds == 90),
+            "Use timeline measurement with 90 seconds of continuous playback")
     stability = continuous and seconds == 1800
     require(not stability or read_only_input is not None, "30-minute playback needs a read-only input")
     pending_input = read_only_input
-    require(not continuous or not (check_latency or full_latency), "Continuous playback has no full latency map")
+    require(not continuous or not (check_latency or full_latency), "Use timeline mode for continuous playback latency")
     require(not with_status or full_latency or continuous, "Concurrent status needs full or continuous replay")
     require(continuous or seconds == 90, "Only continuous playback accepts a duration")
     if continuous:
@@ -210,7 +213,7 @@ async def verify(path, configuration, evidence, report, *, check_latency=False, 
     if continuous:
         require(0 < frame_count <= continuous_replay.MAX_SOURCE_FRAMES,
                 "Continuous playback needs a recording of at most 4800 frames")
-        capture = continuous_replay.ContinuousCapture(seconds)
+        capture = continuous_replay.ContinuousCapture(seconds, timeline=check_timeline)
         report["continuousLimits"] = capture.limits
     plugins = {"amqtt.plugins.authentication.AnonymousAuthPlugin": {"allow_anonymous": True}}
     console = None
@@ -248,7 +251,7 @@ async def verify(path, configuration, evidence, report, *, check_latency=False, 
                            "mqtt": {"host": "127.0.0.1", "port": mqtt_port, "robotId": 3},
                            "video": {"bindAddress": "127.0.0.1", "port": port}})
         async with open_window(config, title, configuration, trace_video=not extended,
-                               trace_replay=extended) as window:
+                               trace_replay=extended and not check_timeline, trace_timeline=check_timeline) as window:
             await window.observe("session ready", connectionValue="^订阅就绪$", videoPreviewStatus="^等待模拟画面$")
             waiting = await window.action("capturePreview")
             if resources:
@@ -320,7 +323,7 @@ async def verify(path, configuration, evidence, report, *, check_latency=False, 
             send_span = trace.frames[-1][3] - trace.frames[0][3]
             require(send_span > 0, "Missing sender duration")
             report.update(sendElapsedNs=send_span, sendAverageFps=(len(trace.frames) - 1) * 1_000_000_000 / send_span)
-            if full_latency:
+            if full_latency or check_timeline:
                 report["fullLatency"] = unverified(len(trace.frames))
             await window.action("diagnosticsTab")
             view = await window.observe("decoder drained", videoDecodeLabel=r"等待输入.*已解码 [1-9]\d* 帧")
@@ -374,6 +377,13 @@ async def verify(path, configuration, evidence, report, *, check_latency=False, 
     if continuous:
         report["continuous"] = continuous_replay.check_continuous(
             trace, sent_inputs, rows, report, console.samples, source)
+        if check_timeline:
+            from video_timeline_latency import verify_timeline
+            print("Playback stopped. Verifying every input and picture offline...", flush=True)
+            try:
+                verify_timeline(evidence, path, report)
+            except Exception:
+                report["timelineError"] = traceback.format_exc()
     elif full_latency:
         verify_full_replay(trace.capture, trace.frames, rows, sent_inputs, evidence, report)
     else:
@@ -449,7 +459,9 @@ def check_pacing(report):
     # Compare before rounding, including when a displayed value rounds up to 55.
     if intervals * 1_000_000_000 < 55 * elapsed_ns:
         problems["displayRate"] = f"Qt sink delivery below 55 fps: {intervals} intervals in {elapsed_ns} ns"
-    if "fullLatency" in report and report["fullLatency"]["passed"] is not True:
+    if "timelineError" in report:
+        problems["timeline"] = report["timelineError"]
+    elif "fullLatency" in report and report["fullLatency"]["passed"] is not True:
         problems["latency"] = "Fewer than 95% of inputs reached Qt within 100 ms"
     report["failedChecks"] = list(problems)
     require(not problems, " | ".join(problems.values()))
@@ -466,6 +478,8 @@ if __name__ == "__main__":
     latency.add_argument("--check-continuous", nargs="?", type=int, const=90, choices=tuple(continuous_replay.BUDGETS),
                          help="Status and resources. Default 90 s, 225 s into battle, 640 s into round 2, "
                               "1800 s into round 3 (requires --read-only-input)")
+    parser.add_argument("--check-timeline", action="store_true",
+                        help="Verify all assembly-to-Qt times with --check-continuous 90 after stopping the window")
     parser.add_argument("--with-status", action="store_true",
                         help="Run the full replay in the simulator while it publishes infantry status")
     parser.add_argument("--measure-resources", action="store_true",
@@ -473,6 +487,8 @@ if __name__ == "__main__":
     parser.add_argument("--read-only-input", choices=tuple(ACTIONS),
                         help="Exercise one infantry action during continuous playback in a fresh window")
     args = parser.parse_args()
+    if args.check_timeline and args.check_continuous != 90:
+        parser.error("--check-timeline requires --check-continuous 90")
     if args.read_only_input and not args.check_continuous:
         parser.error("--read-only-input requires --check-continuous")
     if args.check_continuous == 1800 and not args.read_only_input:
@@ -487,7 +503,10 @@ if __name__ == "__main__":
               "timingWindow": "One loop plus at least 60 more frames. Consecutive successful UDP sends "
                               "between frames and first deliveries of new pictures to Qt up to the last accepted input; "
                               "excludes initial startup and the final decoder drain."}
-    if args.check_continuous:
+    if args.check_timeline:
+        report["timingWindow"] = ("Continuous replay. Assembly-to-Qt includes startup and drain. "
+                                  "Delivery intervals end at the last accepted input. Offline mapping after shutdown.")
+    elif args.check_continuous:
         report["timingWindow"] = (f"At least {args.check_continuous} seconds of continuous replay. "
                                   "Delivery intervals end at the last "
                                   "accepted input. Counts include the drain. Only the first 4096 inputs and "
@@ -498,7 +517,7 @@ if __name__ == "__main__":
                            check_latency=args.check_latency, full_latency=args.check_full_latency,
                            with_status=args.with_status, measure_resources=args.measure_resources,
                            continuous=args.check_continuous is not None, seconds=args.check_continuous or 90,
-                           read_only_input=args.read_only_input))
+                           read_only_input=args.read_only_input, check_timeline=args.check_timeline))
         if args.measure_resources:
             data = report["resources"]
             print(f"Resources: {data['samples']} playback samples, combined private memory up to "
@@ -521,10 +540,11 @@ if __name__ == "__main__":
         if args.check_continuous:
             counts = report["continuous"]
             queue = report["decodeQueue"]
+            tail = counts["after4096Undelivered"] if args.check_timeline else counts["unsampledUndelivered"]
             print(f"Continuous: {counts['durationSeconds']:.3f} s, ID wraps at {counts['wrapInputs']}, "
                   f"{queue['delivered']}/{queue['decoded']} delivered, {queue['undelivered']} undelivered "
-                  f"({len(counts['sampledUndelivered'])} in the prefix, {counts['unsampledUndelivered']} in the tail).")
-        if args.check_full_latency:
+                  f"({queue['undelivered'] - tail} in the prefix, {tail} in the tail).")
+        if args.check_full_latency or args.check_timeline:
             stats = report["fullLatency"]
             print(f"Full replay: {stats['within100ms']}/{stats['inputs']} within 100 ms, "
                   f"rank {stats['rank']} at {stats['p95Ns'] / 1e6:.4f} ms including startup and drain.")

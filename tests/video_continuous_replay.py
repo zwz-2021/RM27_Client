@@ -8,6 +8,7 @@ from check_mqtt_receive import require
 from video_assembly_peaks import LIMITS
 from video_frame_latency import receptions
 from video_replay_samples import LIMIT, read_replay
+from video_timeline import LIMIT as TIMELINE_LIMIT
 
 
 # Input 4095 is 65535, the last sampled input is 0, the first omitted one is 1.
@@ -25,10 +26,13 @@ BUDGETS = {
 class ContinuousCapture:
     """Digest payloads after successful sendto, without storing datagrams or whole frames."""
 
-    def __init__(self, seconds=90):
+    def __init__(self, seconds=90, *, timeline=False):
         require(type(seconds) is int and seconds in BUDGETS, "Invalid continuous playback duration")
+        require(not timeline or seconds == 90, "Timeline replay requires 90 seconds")
         self.seconds = seconds
-        self.limits = dict(**BUDGETS[seconds], sampledInputs=LIMIT, sampledPictures=LIMIT)
+        self.timeline = timeline
+        maximum = TIMELINE_LIMIT if timeline else LIMIT
+        self.limits = dict(**BUDGETS[seconds], sampledInputs=maximum, sampledPictures=maximum)
         self.inputs = []
         self.inspected = 0
         self.random_access = []
@@ -183,7 +187,9 @@ def check_continuous(trace, sent, rows, report, samples, source_port):
             "Simulator start or stop frame counter disagrees with the wire")
     group, = receptions(rows, 1)
     check_receiver(group, report["window"], frames, source_port)
-    counts = delivery_counts(group, capture.inputs, report["decodeQueue"], report["displayWhileReceiving"])
+    # A timeline has no legacy 4096-picture log. Its counts require the independently mapped output order.
+    counts = {} if capture.timeline else delivery_counts(
+        group, capture.inputs, report["decodeQueue"], report["displayWhileReceiving"])
     indices, intervals = check_wraps(frames, capture.seconds)
     duration = trace.last_at - trace.first_at
     if capture.seconds == 1800:

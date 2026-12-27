@@ -29,8 +29,8 @@ def pack(name, content, times, is_picture):
     return records
 
 
-def fixture(n, missing=()):
-    sent = [dict(index=i, frameId=(i + 65533) % 65536, bytes=17, sha256=f"{i:064x}") for i in range(1, n + 1)]
+def fixture(n, missing=(), *, first_id=65534, width=32, height=32):
+    sent = [dict(index=i, frameId=(first_id + i - 1) % 65536, bytes=17, sha256=f"{i:064x}") for i in range(1, n + 1)]
     pixels = [f"{i % 900:064x}" for i in range(n)]
     assembled = [(i + 1) * 16666667 for i in range(n)]
     delivered = [None if i + 1 in missing else t + 33333334 for i, t in enumerate(assembled)]
@@ -46,7 +46,7 @@ def fixture(n, missing=()):
                   lastNs=received[-1][1] if received else None, longest=pair)
     records = [row("input_samples", [dict(s, assembledNs=t) for s, t in zip(sent[:32], assembled)])]
     for i, (sha, t) in enumerate(zip(pixels[:32], delivered), 1):
-        records.append(row("decode_frame", dict(index=i, width=32, height=32, sha256=sha, presentedNs=t)))
+        records.append(row("decode_frame", dict(index=i, width=width, height=height, sha256=sha, presentedNs=t)))
     missed = dict(limitPerRange=32)
     for key, low, high in (("prefix", 0, 4096), ("tail", 4096, n)):
         positions = sorted(i for i in missing if low < i <= high)
@@ -56,7 +56,7 @@ def fixture(n, missing=()):
     records.append(row("timeline_undelivered", missed))
     inputs = [(s["frameId"], 17, s["sha256"]) for s in sent]
     records.extend(pack("timeline_inputs", inputs, assembled, False))
-    records.extend(pack("timeline_frames", [(32, 32, sha) for sha in pixels], delivered, True))
+    records.extend(pack("timeline_frames", [(width, height, sha) for sha in pixels], delivered, True))
     records.append(row("timeline_trace", dict(limit=131072, batch=1024, inputs=n, pictures=n,
                                               omittedInputs=0, omittedPictures=0, complete=True)))
     records.append(row("decode_queue", dict(accepted=n, decoded=n, delivered=n - len(missing),

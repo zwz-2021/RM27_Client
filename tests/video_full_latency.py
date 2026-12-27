@@ -19,8 +19,14 @@ def unverified(count):
 
 def latency_statistics(result):
     """Nearest rank, without interpolation. Only actual deliveries can meet a time bound."""
+    require_capacity(len(result))
+    return population_statistics(result)
+
+
+def population_statistics(result):
+    """Callers validate the recording limit for their own mode before comparing the entire population."""
     count = len(result)
-    require_capacity(count)
+    check(count > 0, "Empty latency population")
     durations = []
     omitted = 0
     for item in result:

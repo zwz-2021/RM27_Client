@@ -45,7 +45,7 @@ class ReplayCapture:
         check(index == len(self.packets) and index > 0, "Unexpected trailing datagram or empty replay")
 
 
-def measure_prefix(mapping, sent, inputs, pictures, *, full=False):
+def measure_prefix(mapping, sent, inputs, pictures, *, full=False, first_id=0):
     """A B picture can put either end of a pair outside the bounded prefix."""
     limit = len(mapping) if full else min(len(mapping), 32)
     check(0 < limit == len(inputs) == len(pictures) == len(sent), "Missing sampled input or output")
@@ -64,7 +64,8 @@ def measure_prefix(mapping, sent, inputs, pictures, *, full=False):
         if index > limit:
             continue
         sample = inputs[index - 1]
-        expected = dict(index=index, bytes=ref["size"], sha256=ref["encodedSha256"], frameId=(index - 1) % 65536)
+        expected = dict(index=index, bytes=ref["size"], sha256=ref["encodedSha256"],
+                        frameId=(first_id + index - 1) % 65536)
         check(sent[index - 1] == expected and sample == dict(expected, assembledNs=sample["assembledNs"]),
               f"Input {index} differs from the sent datagrams")
         item = dict(inputIndex=index, outputIndex=output, frameId=sample["frameId"],
