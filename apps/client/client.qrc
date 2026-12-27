@@ -25,6 +25,8 @@
     <file alias="components/EventHistoryPanel.qml">qml/components/EventHistoryPanel.qml</file>
     <file alias="components/StatusSummary.qml">qml/components/StatusSummary.qml</file>
     <file alias="components/RespawnPanel.qml">qml/components/RespawnPanel.qml</file>
+    <file alias="components/ModuleStatusPanel.qml">qml/components/ModuleStatusPanel.qml</file>
+    <file alias="components/TopicStatusPanel.qml">qml/components/TopicStatusPanel.qml</file>
     <file alias="pages/OverviewPage.qml">qml/pages/OverviewPage.qml</file>
     <file alias="pages/DiagnosticsPage.qml">qml/pages/DiagnosticsPage.qml</file>
     <file alias="defaults.json">../../configs/defaults.json</file>

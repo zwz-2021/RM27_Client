@@ -271,50 +271,12 @@ ScrollView {
       }
     }
 
-    Frame {
+    ModuleStatusPanel {
       Layout.fillWidth: true
       visible: !root.viewModel.preview
-      padding: 20
-      ColumnLayout {
-        anchors.fill: parent
-        spacing: 10
-        Label {
-          objectName: "moduleStatus"
-          Accessible.id: "moduleStatus"
-          text: "机器人模块 · " + root.viewModel.moduleStatusText
-          font.bold: true
-        }
-        GridLayout {
-          Layout.fillWidth: true
-          columns: root.availableWidth >= 900 ? 2 : 1
-          columnSpacing: 24
-          rowSpacing: 10
-          Repeater {
-            model: root.viewModel.moduleRows
-            delegate: Label {
-              required property var modelData
-              Layout.fillWidth: true
-              Layout.preferredWidth: 1
-              objectName: "module_" + modelData.field
-              Accessible.id: objectName
-              text: modelData.label + "：" + modelData.text
-              textFormat: Text.PlainText
-              wrapMode: Text.Wrap
-              color: modelData.state === "online" || modelData.state === "permission_granted" ? "#067647"
-                : (modelData.state === "offline" || modelData.state === "installation_invalid" ? "#b42318"
-                  : (modelData.state === "stale" ? "#b45309" : "#526078"))
-            }
-          }
-        }
-        Label {
-          objectName: "moduleSummary"
-          Accessible.id: "moduleSummary"
-          Layout.fillWidth: true
-          text: root.viewModel.moduleSummary
-          color: "#748096"
-          wrapMode: Text.Wrap
-        }
-      }
+      status: root.viewModel.moduleStatusText
+      rows: root.viewModel.moduleRows
+      summary: root.viewModel.moduleSummary
     }
 
     Frame {
@@ -374,44 +336,11 @@ ScrollView {
       viewModel: root.viewModel
     }
 
-    Frame {
+    TopicStatusPanel {
       Layout.fillWidth: true
       visible: !root.viewModel.preview
-      padding: 20
-      ColumnLayout {
-        anchors.fill: parent
-        spacing: 10
-        Label { text: "逐消息接收状态"; font.bold: true }
-        Repeater {
-          id: topicList
-          // Keep delegates for a stable topic count. Receipt times belong to diagnostics.
-          readonly property var rows: root.viewModel.visibleTopicRows
-          model: rows.length
-          delegate: RowLayout {
-            required property int index
-            readonly property var modelData: topicList.rows[index] ?? ({topic: "", state: ""})
-            Layout.fillWidth: true
-            Label {
-              Layout.fillWidth: true
-              text: modelData.topic
-              wrapMode: Text.WrapAnywhere
-              color: "#526078"
-            }
-            Label {
-              objectName: modelData.topic + "Status"
-              text: modelData.state
-              color: modelData.stale ? "#b45309" : (modelData.received ? "#067647" : "#748096")
-            }
-          }
-        }
-        Label {
-          Layout.fillWidth: true
-          visible: root.viewModel.infantrySeat
-          text: "图传 UDP 收包计数可在“运行信息”查看。"
-          color: "#748096"
-          wrapMode: Text.Wrap
-        }
-      }
+      rows: root.viewModel.visibleTopicRows
+      showVideoHint: root.viewModel.infantrySeat
     }
 
     GridLayout {
