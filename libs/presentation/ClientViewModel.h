@@ -79,6 +79,8 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString unitsSummary READ unitsSummary NOTIFY basicStateChanged)
     Q_PROPERTY(QString mechanismStatusText READ mechanismStatusText NOTIFY basicStateChanged)
     Q_PROPERTY(QString mechanismSummary READ mechanismSummary NOTIFY basicStateChanged)
+    Q_PROPERTY(QString penaltyStatusText READ penaltyStatusText NOTIFY basicStateChanged)
+    Q_PROPERTY(QString penaltySummary READ penaltySummary NOTIFY basicStateChanged)
     Q_PROPERTY(QString eliminationEventStatus READ eliminationEventStatus NOTIFY basicStateChanged)
     Q_PROPERTY(QString eliminationEventSummary READ eliminationEventSummary NOTIFY basicStateChanged)
     Q_PROPERTY(QString assemblyResultEventStatus READ assemblyResultEventStatus NOTIFY basicStateChanged)
@@ -318,6 +320,8 @@ public:
     QString unitsSummary() const;
     QString mechanismStatusText() const;
     QString mechanismSummary() const;
+    QString penaltyStatusText() const;
+    QString penaltySummary() const;
 
     // 分类摘要显示本局该类最近一次有效通知，不随五条历史滚动而清除。
     QString eliminationEventStatus() const;

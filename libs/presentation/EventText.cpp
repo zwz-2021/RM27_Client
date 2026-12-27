@@ -176,6 +176,34 @@ QString eventDescription(const domain::EventData &event, int receiverId)
 
 } // namespace
 
+QString ClientViewModel::penaltyStatusText() const
+{
+    const auto &state = session_.basicState();
+    const auto &penalty = state.penaltyInfo.value;
+    if (!penalty) {
+        return eventStatus(state, false);
+    }
+
+    // §2.2.15 只显示实收类型。判罚时长和数量不作为复活或遮挡计时器。
+    static const QStringList names{
+        QStringLiteral("黄牌"), QStringLiteral("双方黄牌"), QStringLiteral("红牌"),
+        QStringLiteral("超功率"), QStringLiteral("超热"), QStringLiteral("超射速")};
+    return enumeration(penalty->penalty_type, names, 1);
+}
+
+QString ClientViewModel::penaltySummary() const
+{
+    const auto &penalty = session_.basicState().penaltyInfo.value;
+    if (!penalty) {
+        return {};
+    }
+
+    const auto duration = penalty->penalty_effect_sec
+        ? QStringLiteral("%1 秒").arg(*penalty->penalty_effect_sec) : QStringLiteral("—");
+    return QStringLiteral("效果时长 %1 · 当前判罚数量 %2")
+        .arg(duration, number(penalty->total_penalty_num));
+}
+
 QString ClientViewModel::eliminationEventStatus() const
 {
     const auto &state = session_.basicState();

@@ -113,6 +113,19 @@ ScrollView {
       }
     }
 
+    Frame {
+      Layout.fillWidth: true
+      visible: !root.viewModel.preview && root.viewModel.infantrySeat
+      padding: 20
+      StatusSummary {
+        anchors.fill: parent
+        key: "penalty"
+        heading: "最近一次判罚"
+        status: root.viewModel.penaltyStatusText
+        summary: root.viewModel.penaltySummary
+      }
+    }
+
     ReceiverEditor {
       Layout.fillWidth: true
       viewModel: root.viewModel

@@ -54,8 +54,11 @@ QVariantMap ClientViewModel::basicEvidence() const
         {QStringLiteral("logistics"), logisticsSummary()},
         {QStringLiteral("units"), unitsSummary()},
         {QStringLiteral("topics"), topicStates()},
+        {QStringLiteral("customByteSummary"), customByteSummary()},
         {QStringLiteral("mechanismStatus"), mechanismStatusText()},
         {QStringLiteral("mechanismSummary"), mechanismSummary()},
+        {QStringLiteral("penaltyStatus"), penaltyStatusText()},
+        {QStringLiteral("penaltySummary"), penaltySummary()},
 
         // 伤害、复活、模块和自检
         {QStringLiteral("diagnostic"), diagnosticText()},
