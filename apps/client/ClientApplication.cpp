@@ -1,7 +1,7 @@
 #include "ClientApplication.h"
 #include "HeavyControlFocus.h"
 #include "LinkDiagnostics.h"
-#include "SimulationVideoDecode.h"
+#include "VideoPlayback.h"
 
 #include "application/ClientSession.h"
 #include "config/AppConfig.h"
@@ -37,7 +37,7 @@ using application::ClientSession;
 using presentation::ClientViewModel;
 using transport::UdpVideoReceiver;
 using video::UdpVideoState;
-using Trace = SimulationVideoDecode::Trace;
+using Trace = VideoPlayback::Trace;
 
 QString logDirectory(const QCommandLineParser &parser, const config::AppConfig &settings,
                      const QString &configPath)
@@ -165,19 +165,19 @@ void bindSessionLog(ClientSession &session, ClientLog &log)
     });
 }
 
-std::unique_ptr<SimulationVideoDecode> createDecoder(UdpVideoReceiver &udp, ClientViewModel &viewModel,
-                                                     ClientLog &log, Trace trace)
+std::unique_ptr<VideoPlayback> createDecoder(UdpVideoReceiver &udp, ClientViewModel &viewModel,
+                                             ClientLog &log, Trace trace, domain::RunMode mode)
 {
-    auto decoder = std::make_unique<SimulationVideoDecode>(udp, trace);
-    QObject::connect(decoder.get(), &SimulationVideoDecode::statusChanged,
+    auto decoder = std::make_unique<VideoPlayback>(udp, trace, mode);
+    QObject::connect(decoder.get(), &VideoPlayback::statusChanged,
                      &viewModel, &ClientViewModel::setVideoDecodeText);
-    QObject::connect(decoder.get(), &SimulationVideoDecode::decodeRateChanged,
+    QObject::connect(decoder.get(), &VideoPlayback::decodeRateChanged,
                      &viewModel, &ClientViewModel::setVideoDecodeRateText);
-    QObject::connect(decoder.get(), &SimulationVideoDecode::presentationRateChanged,
+    QObject::connect(decoder.get(), &VideoPlayback::presentationRateChanged,
                      &viewModel, &ClientViewModel::setVideoPresentationRateText);
-    QObject::connect(decoder.get(), &SimulationVideoDecode::receiveHealthChanged,
+    QObject::connect(decoder.get(), &VideoPlayback::receiveHealthChanged,
                      &viewModel, &ClientViewModel::setVideoReceiveHealth);
-    QObject::connect(decoder.get(), &SimulationVideoDecode::logRecord, &viewModel,
+    QObject::connect(decoder.get(), &VideoPlayback::logRecord, &viewModel,
                      [&log](const QString &level, const QString &event, const QString &detail) {
         log.write(level, event, detail);
     });
@@ -257,7 +257,7 @@ void bindPersonalConfig(ClientSession &session, ClientViewModel &viewModel, appl
 }
 
 bool loadWindow(QQmlApplicationEngine &engine, ClientViewModel &viewModel,
-                SimulationVideoDecode *decoder, const config::WindowConfig &window)
+                VideoPlayback *decoder, const config::WindowConfig &window)
 {
     qmlRegisterUncreatableType<ClientViewModel>(
         "RM27.Client", 1, 0, "ClientViewModel", QStringLiteral("由应用组合根创建"));
@@ -267,6 +267,7 @@ bool loadWindow(QQmlApplicationEngine &engine, ClientViewModel &viewModel,
     }
     engine.setInitialProperties({
         {QStringLiteral("viewModel"), QVariant::fromValue(&viewModel)},
+        // 沿用既有 QML 属性名，指向当前会话共用的播放对象。
         {QStringLiteral("simulationVideo"), QVariant::fromValue(static_cast<QObject *>(decoder))},
         {QStringLiteral("title"), window.title},
         {QStringLiteral("width"), window.width},
@@ -324,9 +325,10 @@ int ClientApplication::run(QGuiApplication &app)
     bindSessionLog(session, log);
     ClientViewModel viewModel(session, mode, startupError, logPath, nullptr, settings.video.simulationPreview);
     const auto trace = mode == domain::RunMode::Simulation ? videoTrace(parser) : Trace::Off;
-    std::unique_ptr<SimulationVideoDecode> decoder;
-    if (mode == domain::RunMode::Simulation) {
-        decoder = createDecoder(udp, viewModel, log, trace);
+    std::unique_ptr<VideoPlayback> decoder;
+    // 允许在停机时保存步兵身份后重新绑定。只有 UDP 绑定成功才启动解码线程。
+    if (mode && *mode != domain::RunMode::Preview) {
+        decoder = createDecoder(udp, viewModel, log, trace, *mode);
     }
     bindVideoReception(session, udp, viewModel, settings, trace, log);
     bindPersonalConfig(session, viewModel, *source, result, configPath, log);

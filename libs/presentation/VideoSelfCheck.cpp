@@ -124,14 +124,8 @@ void ClientViewModel::appendVideoChecks(QVariantList &rows) const
     auto assembly = udp;
     auto decode = udp;
     auto delivery = udp;
-    const bool receiving = session_.active() && udp.state != "error";
-    if (receiving) {
+    if (session_.active() && udp.state != "error") {
         assembly = checkAssembly(udpStatus_, udp.state == "ready");
-    }
-    if (mode_ != domain::RunMode::Simulation) {
-        decode = {"unverified", QStringLiteral("当前只接入本机模拟解码，官方图源解码尚未验证。")};
-        delivery = {"unverified", QStringLiteral("官方图源的控件交付待现场核实。")};
-    } else if (receiving) {
         decode = checkDecode(videoReceiveHealth_);
         delivery = checkDelivery(videoReceiveHealth_.delivery, decode);
     }

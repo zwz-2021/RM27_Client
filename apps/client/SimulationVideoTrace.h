@@ -1,6 +1,6 @@
 #pragma once
 
-#include "SimulationVideoDecode.h"
+#include "VideoPlayback.h"
 #include "SimulationVideoTimeline.h"
 #include <QJsonObject>
 #include <QThreadPool>
@@ -14,7 +14,7 @@ class SimulationVideoTrace final {
 public:
     using Clock = std::chrono::steady_clock;
     using Log = SimulationVideoTimeline::Log;
-    explicit SimulationVideoTrace(SimulationVideoDecode::Trace mode);
+    explicit SimulationVideoTrace(VideoPlayback::Trace mode);
 
     // 输入、交付在界面线程记录。压缩数据和像素只保留摘要，不保存原文。
     void start();

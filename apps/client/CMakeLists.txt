@@ -4,8 +4,8 @@ qt_add_executable(RM27_Client WIN32
     ClientApplication.h
     HeavyControlFocus.cpp
     HeavyControlFocus.h
-    SimulationVideoDecode.cpp
-    SimulationVideoDecode.h
+    VideoPlayback.cpp
+    VideoPlayback.h
     SimulationVideoTrace.cpp
     SimulationVideoTrace.h
     SimulationVideoTimeline.cpp
@@ -187,7 +187,7 @@ if(BUILD_TESTING)
         get_filename_component(ffmpeg_dir "${RM27_FFMPEG_EXECUTABLE}" DIRECTORY)
         function(add_simulation_video_check name source)
             set(target RM27_${source})
-            add_executable(${target} ../../tests/${source}.cpp SimulationVideoDecode.cpp SimulationVideoDecode.h
+            add_executable(${target} ../../tests/${source}.cpp VideoPlayback.cpp VideoPlayback.h
                 SimulationVideoTrace.cpp SimulationVideoTrace.h
                 SimulationVideoTimeline.cpp SimulationVideoTimeline.h)
             target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")

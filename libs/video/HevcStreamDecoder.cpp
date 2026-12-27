@@ -145,7 +145,7 @@ void HevcStreamDecoder::feedDecoder(QProcess &decoder, Segment &segment)
     if (segment.inputClosed) {
         auto &progress = segment.drainProgress;
         if (progress.isValid() && progress.hasExpired(DrainProgressTimeoutMs)) {
-            segment.drainError = QStringLiteral("模拟视频末帧排空超时");
+            segment.drainError = QStringLiteral("视频末帧排空超时");
             progress.invalidate();
             decoder.kill();
         }

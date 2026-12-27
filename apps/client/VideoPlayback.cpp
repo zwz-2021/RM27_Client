@@ -1,4 +1,4 @@
-#include "SimulationVideoDecode.h"
+#include "VideoPlayback.h"
 #include "SimulationVideoTrace.h"
 #include "transport/UdpVideoReceiver.h"
 
@@ -91,8 +91,9 @@ private:
 
 } // namespace
 
-SimulationVideoDecode::SimulationVideoDecode(transport::UdpVideoReceiver &receiver, Trace trace)
-    : trace_(trace == Trace::Off ? nullptr : std::make_unique<SimulationVideoTrace>(trace))
+VideoPlayback::VideoPlayback(transport::UdpVideoReceiver &receiver, Trace trace, domain::RunMode mode)
+    : mode_(mode),
+      trace_(trace == Trace::Off ? nullptr : std::make_unique<SimulationVideoTrace>(trace))
 {
     refresh_.setInterval(refreshIntervalMs);
     connect(&refresh_, &QTimer::timeout, this, [this] {
@@ -105,12 +106,12 @@ SimulationVideoDecode::SimulationVideoDecode(transport::UdpVideoReceiver &receiv
     connect(&receiver, &transport::UdpVideoReceiver::statusChanged, this, [this, &receiver] {
         onReceiverState(receiver.status().state);
     });
-    connect(&receiver, &transport::UdpVideoReceiver::frameAssembled, this, &SimulationVideoDecode::submitFrame);
+    connect(&receiver, &transport::UdpVideoReceiver::frameAssembled, this, &VideoPlayback::submitFrame);
 }
 
-SimulationVideoDecode::~SimulationVideoDecode() = default;
+VideoPlayback::~VideoPlayback() = default;
 
-void SimulationVideoDecode::onReceiverState(video::UdpVideoState state)
+void VideoPlayback::onReceiverState(video::UdpVideoState state)
 {
     if (state != video::UdpVideoState::Bound) {
         stop();
@@ -134,14 +135,15 @@ void SimulationVideoDecode::onReceiverState(video::UdpVideoState state)
         }
         queueFrame(std::move(frame));
     });
-    setDisplayState(QStringLiteral("等待模拟画面"));
+    setDisplayState(mode_ == domain::RunMode::Simulation
+        ? QStringLiteral("等待模拟画面") : QStringLiteral("等待视频画面"));
     refresh_.start();
     refreshRates();
     emit statusChanged(statusText(decoder_.status()));
     emit receiveHealthChanged(receiveHealth());
 }
 
-bool SimulationVideoDecode::acceptsSource(const QString &address, quint16 port) const
+bool VideoPlayback::acceptsSource(const QString &address, quint16 port) const
 {
     if (port_ == 0 || (port == port_ && address == address_)) {
         return true;
@@ -151,8 +153,8 @@ bool SimulationVideoDecode::acceptsSource(const QString &address, quint16 port) 
     return state.phase == video::HevcStreamPhase::Idle && state.pendingFrames == 0;
 }
 
-void SimulationVideoDecode::submitFrame(quint16 frameId, const QByteArray &bytes, const QString &address,
-                                        quint16 port, Clock::time_point assembledAt)
+void VideoPlayback::submitFrame(quint16 frameId, const QByteArray &bytes, const QString &address,
+                                quint16 port, Clock::time_point assembledAt)
 {
     if (!refresh_.isActive()) {
         return;
@@ -178,7 +180,7 @@ void SimulationVideoDecode::submitFrame(quint16 frameId, const QByteArray &bytes
     port_ = port;
 }
 
-void SimulationVideoDecode::setVideoSink(QVideoSink *sink)
+void VideoPlayback::setVideoSink(QVideoSink *sink)
 {
     if (sink_ == sink) {
         return;
@@ -193,7 +195,7 @@ void SimulationVideoDecode::setVideoSink(QVideoSink *sink)
     emit receiveHealthChanged(receiveHealth());
 }
 
-void SimulationVideoDecode::queueFrame(video::DecodedVideoFrame frame)
+void VideoPlayback::queueFrame(video::DecodedVideoFrame frame)
 {
     QMutexLocker lock(&frameMutex_);
     // 解码输出先计数再覆盖槽位。排空期间的画面按实际出画时刻计入。
@@ -206,26 +208,26 @@ void SimulationVideoDecode::queueFrame(video::DecodedVideoFrame frame)
     pendingSince_ = now;
     if (!deliveryScheduled_) {
         deliveryScheduled_ = true;
-        QMetaObject::invokeMethod(this, &SimulationVideoDecode::presentLatest, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(this, &VideoPlayback::presentLatest, Qt::QueuedConnection);
     }
 }
 
-SimulationVideoDecode::FrameRates SimulationVideoDecode::frameRates()
+VideoPlayback::FrameRates VideoPlayback::frameRates()
 {
     QMutexLocker lock(&frameMutex_);
     const auto nowMs = monotonicMs(Clock::now());
     return {decodeRate_.countAt(nowMs), presentationRate_.countAt(nowMs)};
 }
 
-void SimulationVideoDecode::refreshRates()
+void VideoPlayback::refreshRates()
 {
     const auto rates = frameRates();
     emit decodeRateChanged(QStringLiteral("最近 1 秒解码输出：%1 帧/秒").arg(rates.decoded));
     emit presentationRateChanged(QStringLiteral("最近 1 秒控件交付：%1 帧/秒").arg(rates.presented));
 }
 
-bool SimulationVideoDecode::frameExpired(const video::HevcStreamStatus &state,
-                                         Clock::time_point now, bool newFrame) const
+bool VideoPlayback::frameExpired(const video::HevcStreamStatus &state,
+                                 Clock::time_point now, bool newFrame) const
 {
     // 新输入不能让旧画面重新生效。排空时有画面输出也不能掩盖断流。
     return !state.error.isEmpty() || state.phase == video::HevcStreamPhase::WaitingForPicture
@@ -233,7 +235,7 @@ bool SimulationVideoDecode::frameExpired(const video::HevcStreamStatus &state,
         || (stale_ && !newFrame);
 }
 
-QJsonObject SimulationVideoDecode::diagnosticSnapshot()
+QJsonObject VideoPlayback::diagnosticSnapshot()
 {
     const bool active = refresh_.isActive();
     const auto status = decoder_.status();
@@ -260,7 +262,7 @@ QJsonObject SimulationVideoDecode::diagnosticSnapshot()
     };
 }
 
-video::VideoDeliveryState SimulationVideoDecode::deliveryState(Clock::time_point now) const
+video::VideoDeliveryState VideoPlayback::deliveryState(Clock::time_point now) const
 {
     using Delivery = video::VideoDeliveryState;
     if (!sink_) {
@@ -273,7 +275,7 @@ video::VideoDeliveryState SimulationVideoDecode::deliveryState(Clock::time_point
     return now - lastSinkDelivery_ >= frameTimeout ? Delivery::Stale : Delivery::Fresh;
 }
 
-video::VideoReceiveHealth SimulationVideoDecode::receiveHealth() const
+video::VideoReceiveHealth VideoPlayback::receiveHealth() const
 {
     if (!refresh_.isActive()) {
         return {};
@@ -286,7 +288,7 @@ video::VideoReceiveHealth SimulationVideoDecode::receiveHealth() const
     return {state, waiting, status.error, deliveryState(now)};
 }
 
-void SimulationVideoDecode::deliverCurrentFrame()
+void VideoPlayback::deliverCurrentFrame()
 {
     if (!sink_) {
         return;
@@ -305,7 +307,7 @@ void SimulationVideoDecode::deliverCurrentFrame()
     sink_->setVideoFrame(frame);
 }
 
-void SimulationVideoDecode::presentLatest()
+void VideoPlayback::presentLatest()
 {
     std::optional<video::DecodedVideoFrame> frame;
     {
@@ -328,7 +330,7 @@ void SimulationVideoDecode::presentLatest()
     emit receiveHealthChanged(receiveHealth());
 }
 
-void SimulationVideoDecode::updateDisplay(const video::HevcStreamStatus &state, bool newFrame)
+void VideoPlayback::updateDisplay(const video::HevcStreamStatus &state, bool newFrame)
 {
     const bool hasFrame = currentFrame_.isValid();
     if (!state.error.isEmpty()) {
@@ -344,7 +346,7 @@ void SimulationVideoDecode::updateDisplay(const video::HevcStreamStatus &state, 
     }
 }
 
-void SimulationVideoDecode::setDisplayState(const QString &text, bool stale)
+void VideoPlayback::setDisplayState(const QString &text, bool stale)
 {
     if (displayStatus_ == text && stale_ == stale) {
         return;
@@ -354,7 +356,18 @@ void SimulationVideoDecode::setDisplayState(const QString &text, bool stale)
     emit displayStateChanged();
 }
 
-QString SimulationVideoDecode::statusText(const video::HevcStreamStatus &state) const
+QString VideoPlayback::sourceLabel() const
+{
+    // 只标注客户端选择的来源。收到画面无法证明设备身份或现场图源授权。
+    return mode_ == domain::RunMode::Simulation ? QStringLiteral("本机模拟录屏") : QStringLiteral("正式配置图传");
+}
+
+QString VideoPlayback::decoderLabel() const
+{
+    return mode_ == domain::RunMode::Simulation ? QStringLiteral("本机模拟解码") : QStringLiteral("正式配置解码");
+}
+
+QString VideoPlayback::statusText(const video::HevcStreamStatus &state) const
 {
     QString detail;
     switch (state.phase) {
@@ -379,10 +392,10 @@ QString SimulationVideoDecode::statusText(const video::HevcStreamStatus &state) 
     if (!state.diagnostic.isEmpty()) {
         detail += QStringLiteral("\nFFmpeg 最近诊断 · ") + state.diagnostic.simplified().right(maxDiagnosticCharacters);
     }
-    return QStringLiteral("本机模拟解码 · ") + detail;
+    return decoderLabel() + QStringLiteral(" · ") + detail;
 }
 
-void SimulationVideoDecode::clearFrames()
+void VideoPlayback::clearFrames()
 {
     // 解码已停止。排队的唤醒仍可复用，只会读到空槽位或新会话的画面。
     {
@@ -408,7 +421,7 @@ void SimulationVideoDecode::clearFrames()
     }
 }
 
-void SimulationVideoDecode::stop()
+void VideoPlayback::stop()
 {
     if (refresh_.isActive()) {
         refresh_.stop();
@@ -429,7 +442,7 @@ void SimulationVideoDecode::stop()
     setDisplayState(QStringLiteral("已停止"));
     emit decodeRateChanged(QStringLiteral("最近 1 秒解码输出：—"));
     emit presentationRateChanged(QStringLiteral("最近 1 秒控件交付：—"));
-    emit statusChanged(QStringLiteral("本机模拟解码 · 已停止 · 已解码 0 帧"));
+    emit statusChanged(decoderLabel() + QStringLiteral(" · 已停止 · 已解码 0 帧"));
     emit receiveHealthChanged(receiveHealth());
 }
 

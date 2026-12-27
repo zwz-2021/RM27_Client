@@ -179,12 +179,12 @@ void checkCapture()
             && !base.contains("SentryCtrlResult") && !base.contains("DartSelectTargetStatusSync"),
                 "rune diagnostics shown for an ineligible source or seat");
     };
-    // 正式配置也要导出实际组帧数。此处还没有正式解码入口。
+    // 两种配置使用同一份组帧和解码统计，快照只导出白名单字段。
     const auto official = client::captureLinkDiagnostics(session, domain::RunMode::Official, udp, decode);
     require(child(official, "udp").value("state") == "bound"
         && child(official, "assembly").value("state") == "bound"
         && child(official, "assembly").value("completed_frames_total") == "12"
-        && child(official, "decode").value("decoded_frames_total").isNull(), "official assembly or decode availability");
+        && child(official, "decode") == decoded, "official assembly or decode availability");
     for (const auto mode : {std::optional<domain::RunMode>{domain::RunMode::Preview}, std::optional<domain::RunMode>{}}) {
         const auto unavailable = client::captureLinkDiagnostics(session, mode, udp, decode);
         requireBaseTopics(unavailable);

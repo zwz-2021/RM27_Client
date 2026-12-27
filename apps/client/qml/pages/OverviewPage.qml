@@ -75,7 +75,8 @@ ScrollView {
       visible: active
       sourceComponent: SimulationVideoPreview {
         simulationVideo: root.simulationVideo
-        sourceLabel: root.viewModel.commanderSeat ? "指挥席收到的图传 · 本机模拟录屏" : "本机模拟录屏"
+        sourceLabel: (root.viewModel.commanderSeat ? "指挥席收到的图传 · " : "")
+                     + root.simulationVideo.sourceLabel
       }
     }
 

@@ -422,7 +422,8 @@ void checkScope()
     presentation::ClientViewModel official(session, domain::RunMode::Official, {}, {});
     session.start();
     state(official, "assembly", "missing");
-    state(official, "decode", "unverified");
+    state(official, "decode", "missing");
+    state(official, "delivery", "missing");
     session.stop();
     session.configureIdentity(3, "preview", domain::OperatorSeat::Unspecified);
     require(official.selfCheckRows().isEmpty(), "unsupported seat claimed covered");

@@ -60,9 +60,9 @@ QByteArray pixelDigest(const QByteArray &bytes)
 
 } // namespace
 
-SimulationVideoTrace::SimulationVideoTrace(SimulationVideoDecode::Trace mode)
-    : timeline_(mode == SimulationVideoDecode::Trace::Timeline ? std::make_unique<SimulationVideoTimeline>() : nullptr),
-      samples_(mode == SimulationVideoDecode::Trace::Replay ? ReplayLimit : TraceBatch)
+SimulationVideoTrace::SimulationVideoTrace(VideoPlayback::Trace mode)
+    : timeline_(mode == VideoPlayback::Trace::Timeline ? std::make_unique<SimulationVideoTimeline>() : nullptr),
+      samples_(mode == VideoPlayback::Trace::Replay ? ReplayLimit : TraceBatch)
 {
     if (extendedTrace()) {
         prefixMisses_.first.reserve(TraceBatch);
