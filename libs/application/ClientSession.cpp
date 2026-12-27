@@ -1,4 +1,7 @@
 #include "ClientSession.h"
+
+#include "SampleFreshness.h"
+
 #include <algorithm>
 #include <cmath>
 #include <type_traits>
@@ -6,51 +9,6 @@
 namespace rm27::application {
 
 namespace {
-// Local freshness windows, independent of the protocol's publication rates.
-constexpr qint64 fastSampleMs = 1000;
-constexpr qint64 slowSampleMs = 3000;
-
-template<class T>
-bool refreshAge(domain::BasicSample<T> &sample, qint64 now, qint64 timeout)
-{
-    const bool stale = sample.value && sample.receivedAtMs <= now - timeout;
-    if (stale == sample.stale) return false;
-    sample.stale = stale;
-    return true;
-}
-
-template<class T>
-const T *freshSample(const domain::BasicSample<T> &sample, qint64 elapsed, qint64 timeout)
-{
-    return sample.value && !sample.stale && sample.receivedAtMs > elapsed - timeout
-        ? &*sample.value : nullptr;
-}
-
-bool freshIdentity(const domain::BasicSample<domain::RobotStaticData> &identity, int robotId, qint64 elapsed)
-{
-    const auto *robot = freshSample(identity, elapsed, slowSampleMs);
-    return robot && robot->robot_id == static_cast<std::uint32_t>(robotId);
-}
-
-const domain::GameData *freshGame(const domain::BasicState &state, qint64 elapsed)
-{
-    return freshSample(state.game, elapsed, fastSampleMs);
-}
-
-// Check the old clock before replacing it. The event loop can be busy long
-// enough for the clock or the previous rune sample to expire between ticks.
-bool refreshRune(domain::BasicState &state, qint64 elapsed)
-{
-    auto &sample = state.rune;
-    if (!sample.value) return false;
-    const auto phase = sample.value->phase();
-    const bool expired = sample.receivedAtMs <= elapsed - slowSampleMs;
-    const bool changed = expired != sample.stale;
-    sample.stale = expired;
-    sample.value->observeGame(expired ? nullptr : freshGame(state, elapsed));
-    return changed || sample.value->phase() != phase;
-}
-
 void acceptPosition(domain::PositionReading &reading, const domain::RobotPosition &report,
                     std::uint32_t owner, qint64 receivedAt, bool stale)
 {
@@ -65,38 +23,7 @@ void acceptPosition(domain::PositionReading &reading, const domain::RobotPositio
         reading.rejection = domain::identifyRobot(*report.robot_id) ? Reason::OtherRobot : Reason::UnknownOwner;
     }
 }
-
-bool refreshBuff(domain::BuffReading &reading, qint64 elapsed)
-{
-    const bool changed = refreshAge(reading.sample, elapsed, slowSampleMs);
-    std::optional<std::uint32_t> estimate;
-    if (const auto &report = reading.sample.value; report && report->buff_left_time.value_or(0) > 0) {
-        const auto duration = *report->buff_left_time;
-        const auto seconds = (elapsed - reading.sample.receivedAtMs) / 1000;
-        estimate = seconds >= duration ? 0u : duration - static_cast<std::uint32_t>(seconds);
-    }
-    if (estimate == reading.remainingSeconds) return changed;
-    reading.remainingSeconds = estimate;
-    return true;
-}
-
-bool refreshSeatReadings(domain::BasicState &state, qint64 elapsed)
-{
-    bool changed = refreshRune(state, elapsed);
-    changed |= refreshAge(state.techCoreMotionState, elapsed, slowSampleMs);
-    changed |= refreshAge(state.performanceSelection, elapsed, slowSampleMs);
-    changed |= refreshAge(state.lastBuff, elapsed, slowSampleMs);
-    for (auto &reading : state.buffs.byType) changed |= refreshBuff(reading, elapsed);
-    changed |= refreshBuff(state.buffs.other, elapsed);
-    changed |= refreshAge(state.robotPosition.sample, elapsed, slowSampleMs);
-    changed |= refreshAge(state.sentryPosition.sample, elapsed, slowSampleMs);
-    changed |= refreshAge(state.sentryStatus, elapsed, slowSampleMs);
-    changed |= refreshAge(state.dartStatus, elapsed, slowSampleMs);
-    changed |= refreshAge(state.customByteBlock, elapsed, fastSampleMs);
-    return changed;
-}
-
-}
+} // namespace
 
 ClientSession::ClientSession(IDataSource &source, QObject *parent)
     : QObject(parent), source_(source)
@@ -845,35 +772,6 @@ void ClientSession::clearEventDiagnostic()
 {
     if (diagnostic_.startsWith(QStringLiteral("Event "))
         || diagnostic_.startsWith(QStringLiteral("已丢弃 Event 坏包"))) setDiagnostic({});
-}
-
-void ClientSession::refreshFreshness()
-{
-    if (!active_) return;
-    const auto generation = dataGeneration_;
-    const auto now = receiveClock_.elapsed();
-    bool changed = false;
-    const auto refresh = [&](auto &sample, qint64 timeout) {
-        changed |= refreshAge(sample, now, timeout);
-    };
-    refresh(basicState_.game, fastSampleMs);
-    refresh(basicState_.units, slowSampleMs);
-    refresh(basicState_.logistics, slowSampleMs);
-    refresh(basicState_.globalSpecialMechanism, slowSampleMs);
-    refresh(basicState_.robotStatic, slowSampleMs);
-    heavyControlInput_.revalidate();
-    if (generation != dataGeneration_) return; // The new session has its own clock.
-    refresh(basicState_.robotDynamic, fastSampleMs);
-    refresh(basicState_.robotModule, slowSampleMs);
-    refresh(basicState_.robotInjury, slowSampleMs);
-    refresh(basicState_.robotRespawn, slowSampleMs);
-    if (basicState_.robotStatic.stale) {
-        changed |= basicState_.clearSeatReadings();
-        changed |= basicState_.units.clear();
-    } else {
-        changed |= refreshSeatReadings(basicState_, now);
-    }
-    if (changed) emit basicStateChanged();
 }
 
 } // namespace rm27::application
