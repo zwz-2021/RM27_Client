@@ -8,6 +8,7 @@ add_library(rm27_domain STATIC
     MatchData.h
     ReportData.h
     BasicSample.h
+    BasicState.cpp
     BasicState.h
     SeatReadings.h
     EventData.cpp

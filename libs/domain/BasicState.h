@@ -75,6 +75,9 @@ struct BasicState {
         return changed;
     }
 
+    // 原样保存最近的实收事件。仅当编号和参数均可解释时更新分类结果与历史，并返回 true。
+    bool recordEvent(const EventData &report, std::int64_t receivedAtMs);
+
     void appendEvent(const EventData &notification)
     {
         detail::appendRecent(eventHistory, notification);
