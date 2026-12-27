@@ -282,6 +282,8 @@ ClientViewModel::ClientViewModel(application::ClientSession &session,
     connect(&udpPacketAgeRefresh_, &QTimer::timeout, this, &ClientViewModel::udpPacketAgeChanged);
     connect(this, &ClientViewModel::stateChanged, this, &ClientViewModel::refreshHeavyControl);
     connect(this, &ClientViewModel::identityChanged, this, &ClientViewModel::refreshHeavyControl);
+    connect(&session_, &application::ClientSession::operatorDraftsDiscarded,
+            this, &ClientViewModel::refreshDraftContext);
     connect(this, &ClientViewModel::basicStateChanged, this, &ClientViewModel::refreshDraftContext);
     connect(this, &ClientViewModel::stateChanged, this, &ClientViewModel::refreshDraftContext);
     connect(this, &ClientViewModel::identityChanged, this, &ClientViewModel::refreshDraftContext);

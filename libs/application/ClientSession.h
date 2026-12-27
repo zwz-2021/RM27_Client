@@ -79,9 +79,10 @@ public:
     HeavyControlState heavyControlState() const;
     HeavyControlInput &heavyControlInput() { return heavyControlInput_; }
     bool requestBusinessAction();
-    // Local previews only. A generation identifies one continuous seat/round,
-    // never an MQTT request or permission to send.
+    // Local drafts expire on focus loss as well as a seat or round change.
+    // Their generation is never an MQTT request or permission to send.
     quint64 draftGeneration() const;
+    void discardOperatorDrafts();
     using MapDraft = std::variant<domain::MapClickCmd, QString>;
     MapDraft checkMapDraft(quint64 generation, domain::MapClickCmd draft,
                            const std::vector<std::uint32_t> &recipients) const;
@@ -90,6 +91,7 @@ signals:
     void stateChanged();
     void snapshotChanged();
     void basicStateChanged();
+    void operatorDraftsDiscarded();
     void diagnosticChanged();
     void identityChanged();
     void actionFeedbackChanged();
@@ -115,6 +117,8 @@ private:
     bool active_ = false;
     quint64 dataGeneration_ = 0;
     quint64 draftGeneration_ = 0;
+    // Losing window focus must not reset received heat or remote supply status.
+    quint64 lifeGeneration_ = 0;
     quint64 dynamicLifeGeneration_ = 0;
     domain::BasicState basicState_;
     std::optional<std::uint32_t> lastKnownRound_;

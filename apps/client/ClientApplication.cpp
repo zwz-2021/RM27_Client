@@ -258,9 +258,18 @@ int ClientApplication::run(QGuiApplication &app)
     }
 
     if (result.config && settings.mode != domain::RunMode::Preview
-        && settings.seat == domain::OperatorSeat::Heavy) {
-        if (auto *window = qobject_cast<QWindow *>(engine.rootObjects().constFirst()))
-            bindHeavyControlFocus(app, *window, session);
+        && (settings.seat == domain::OperatorSeat::Heavy || settings.seat == domain::OperatorSeat::Commander)) {
+        if (auto *window = qobject_cast<QWindow *>(engine.rootObjects().constFirst())) {
+            if (settings.seat == domain::OperatorSeat::Heavy)
+                bindHeavyControlFocus(app, *window, session);
+            // Track the top-level window. Moving between editors in it is safe.
+            QObject::connect(window, &QWindow::activeChanged, &session, [window, &session] {
+                if (!window->isActive()) session.discardOperatorDrafts();
+            });
+            QObject::connect(window, &QWindow::visibilityChanged, &session, [&session](QWindow::Visibility state) {
+                if (state == QWindow::Minimized || state == QWindow::Hidden) session.discardOperatorDrafts();
+            });
+        }
     }
     QObject::connect(&app, &QCoreApplication::aboutToQuit,
                      &session, &application::ClientSession::stop);

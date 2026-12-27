@@ -242,7 +242,7 @@ std::optional<domain::ShotHeat> ClientSession::groundHeat() const
 {
     if (!active_ || connectionState_ != domain::ConnectionState::Connected
         || (!domain::isInfantryFieldSeat(seat_, robotId_) && !domain::isHeavySeat(seat_, robotId_))
-        || !dynamicLifeGeneration_ || dynamicLifeGeneration_ != draftGeneration_) return std::nullopt;
+        || !dynamicLifeGeneration_ || dynamicLifeGeneration_ != lifeGeneration_) return std::nullopt;
     const auto now = receiveClock_.elapsed();
     if (!freshIdentity(basicState_.robotStatic, robotId_, now)) return std::nullopt;
     const auto &limit = basicState_.robotStatic.value->max_heat;
@@ -266,7 +266,7 @@ std::optional<domain::HeavyResources> ClientSession::heavyResources() const
     if (const auto *units = freshSample(basicState_.units, now, slowSampleMs))
         resources.heal.baseHealth = units->base_health;
     resources.life = robot.alive_state;
-    if (dynamicLifeGeneration_ && dynamicLifeGeneration_ == draftGeneration_) {
+    if (dynamicLifeGeneration_ && dynamicLifeGeneration_ == lifeGeneration_) {
         if (const auto *dynamic = freshSample(basicState_.robotDynamic, now, fastSampleMs))
             resources.dynamic = *dynamic;
         else
@@ -427,6 +427,13 @@ QString ClientSession::businessActionPrerequisiteError() const
     return {};
 }
 
+void ClientSession::discardOperatorDrafts()
+{
+    if (!domain::isCommanderSeat(seat_, robotId_) && !domain::isHeavySeat(seat_, robotId_)) return;
+    ++draftGeneration_;
+    emit operatorDraftsDiscarded();
+}
+
 quint64 ClientSession::draftGeneration() const
 {
     if (!active_ || connectionState_ != domain::ConnectionState::Connected
@@ -441,7 +448,7 @@ ClientSession::MapDraft ClientSession::checkMapDraft(
     if (!domain::isCommanderSeat(seat_, robotId_)) return QStringLiteral("仅指挥席可核对标记草稿。");
     const auto reason = businessActionPrerequisiteError();
     if (!reason.isEmpty()) return reason;
-    if (!generation || generation != draftGeneration_) return QStringLiteral("席位或局次已变化，请重新填写。");
+    if (!generation || generation != draftGeneration_) return QStringLiteral("原输入已失效，请重新填写。");
     const auto team = domain::identifyRobot(robotId_)->team;
 
     // The editor supplies ordered decimal IDs. Never carry a previous list
@@ -624,6 +631,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
                     // §2.2.12 has no round number. Wait for a new installation permission.
                     if (domain::isHeavySeat(seat_, robotId_)) basicState_.robotModule.clear();
                     ++draftGeneration_;
+                    ++lifeGeneration_;
                     heavyControlInput_.clear();
                     basicState_.clearSeatReadings();
                     // Logistics carries no round number. A previous success must not carry over.
@@ -674,7 +682,10 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
                     observedDead_ = false;
                 }
                 // An expired identity may be replaced before the next freshness tick.
-                if (!identityReady) ++draftGeneration_;
+                if (!identityReady) {
+                    ++draftGeneration_;
+                    ++lifeGeneration_;
+                }
                 save(basicState_.robotStatic);
                 heavyControlInput_.revalidate();
                 if (generation != dataGeneration_) return;
@@ -700,7 +711,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
                 // across a round change, identity gap or a new life.
                 const auto &robot = *identity.value;
                 dynamicLifeGeneration_ = robot.alive_state == 1 && robot.connection_state == 1
-                    && robot.field_state == 0 ? draftGeneration_ : 0;
+                    && robot.field_state == 0 ? lifeGeneration_ : 0;
             }
             if constexpr (std::is_same_v<T, domain::RobotModuleData>) save(basicState_.robotModule);
             if constexpr (std::is_same_v<T, domain::RobotInjuryData>) save(basicState_.robotInjury);
