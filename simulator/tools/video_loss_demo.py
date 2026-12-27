@@ -7,12 +7,16 @@ import subprocess
 import time
 
 from simulator.server.hevc_annexb import HevcAnnexBFrameExtractor
-from simulator.server.video_datagrams import send_video_frame
+from simulator.server.video_datagrams import FRAME_ID_MODULUS, send_video_frame
 
 
 FPS = 60
 LOSS_GROUPS = 16
 LOSS_GROUP_SIZE = 12
+_CLIP_LOOPS = 5
+_OMITTED_SLICE = 1
+_GROUP_GAP_SEC = 0.5
+_STALE_WAIT_SEC = 2
 
 
 def make_clip(color: str) -> list[bytes]:
@@ -43,15 +47,23 @@ def dependent_frames(clip: list[bytes]) -> list[bytes]:
     return frames
 
 
-def send_clip(sock: socket.socket, port: int, first_id: int, clip: list[bytes], loops: int = 1,
-              *, reverse_first: bool = False) -> int:
+def send_clip(
+    sock: socket.socket,
+    port: int,
+    first_id: int,
+    clip: list[bytes],
+    loops: int = 1,
+    *,
+    reverse_first: bool = False,
+) -> int:
+    """按帧率定时发送并返回包数。倒序只作用于第一轮首帧，各轮帧号连续。"""
     target = ("127.0.0.1", port)
-    start = time.monotonic()
+    started_sec = time.monotonic()
     count = 0
     for index in range(len(clip) * loops):
-        remaining = start + index / FPS - time.monotonic()
-        if remaining > 0:
-            time.sleep(remaining)
+        remaining_sec = started_sec + index / FPS - time.monotonic()
+        if remaining_sec > 0:
+            time.sleep(remaining_sec)
         frame = clip[index % len(clip)]
         if reverse_first and index == 0:
             datagrams = _capture_fragments(target, first_id, frame)
@@ -86,12 +98,16 @@ def _capture_fragments(target: tuple[str, int], frame_id: int, frame: bytes) -> 
 def send_incomplete(sock: socket.socket, port: int, frame_id: int, frame: bytes) -> dict:
     target = ("127.0.0.1", port)
     datagrams = _capture_fragments(target, frame_id, frame)
-    omitted = 1
     for index, datagram in enumerate(datagrams):
-        if index != omitted:
+        if index != _OMITTED_SLICE:
             sock.sendto(datagram, target)
-    return {"frameId": frame_id % 65536, "frameBytes": len(frame), "sliceCount": len(datagrams),
-            "omittedSlice": omitted, "sentPackets": len(datagrams) - 1}
+    return {
+        "frameId": frame_id % FRAME_ID_MODULUS,
+        "frameBytes": len(frame),
+        "sliceCount": len(datagrams),
+        "omittedSlice": _OMITTED_SLICE,
+        "sentPackets": len(datagrams) - 1,
+    }
 
 
 def send_loss_series(sock: socket.socket, port: int, first_id: int, frame: bytes) -> list[dict]:
@@ -99,14 +115,59 @@ def send_loss_series(sock: socket.socket, port: int, first_id: int, frame: bytes
     manifest = []
     for group in range(LOSS_GROUPS):
         if group:
-            time.sleep(0.5)
+            time.sleep(_GROUP_GAP_SEC)
         for offset in range(LOSS_GROUP_SIZE):
             frame_id = first_id + group * LOSS_GROUP_SIZE + offset
             manifest.append(send_incomplete(sock, port, frame_id, frame))
     return manifest
 
 
-def main():
+def _interrupt_stream(sock: socket.socket, args: argparse.Namespace, next_id: int, frame: bytes) -> int:
+    """返回恢复时首个可用帧号。倒序场景只停发，不制造丢帧。"""
+    if args.reverse_first_frame:
+        print("红片已发完，图传已暂停。红色末帧应标为过期，累计丢帧应为 0。", flush=True)
+        return next_id
+
+    if args.consecutive_loss:
+        print(
+            f"开始发送 {LOSS_GROUPS} 组缺片样本，每组 {LOSS_GROUP_SIZE} 帧。"
+            "请观察红色末帧过期，并在网页更改血量，查看工作台是否更新。",
+            flush=True,
+        )
+        manifest = send_loss_series(sock, args.port, next_id, frame)
+        last_id = next_id + len(manifest) - 1
+        print(
+            f"已发完帧号 {next_id} 至 {last_id} 的 {len(manifest)} 个缺片帧，每帧漏发片号 {_OMITTED_SLICE}。"
+            "请在运行信息查看超时、超出预算和在途帧数。",
+            flush=True,
+        )
+        return last_id + 1
+
+    loss = send_incomplete(sock, args.port, next_id, frame)
+    print(
+        f"第 {next_id} 帧共 {loss['sliceCount']} 片，已故意漏发片号 {loss['omittedSlice']}。"
+        "图传已暂停，等待末帧过期。",
+        flush=True,
+    )
+    return next_id + 1
+
+
+def _send_without_keyframe(sock: socket.socket, port: int, next_id: int, ordinary: list[bytes]) -> int:
+    count = len(ordinary) * _CLIP_LOOPS
+    print(
+        f"约五秒内连续发送 {count} 个普通蓝帧，缺少参数集和起始关键帧。"
+        "请看运行信息中完整帧继续增加，工作台仍保留过期红帧。",
+        flush=True,
+    )
+    send_clip(sock, port, next_id, ordinary, _CLIP_LOOPS)
+    input(
+        "普通帧已发完。等尾部排空后，红色画面应仍过期，运行信息应显示解码失败、排队为零。"
+        "按回车发送完整蓝片。"
+    )
+    return next_id + count
+
+
+def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=3334, help="本机客户端的 UDP 端口，默认 3334")
     mode = parser.add_mutually_exclusive_group()
@@ -116,45 +177,30 @@ def main():
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("端口应在 1 至 65535 之间")
+    return args
+
+
+def main() -> None:
+    args = _parse_args()
     print("正在生成红、蓝两段 1080p60 测试片。请在客户端打开工作台，网页停止推流。", flush=True)
     red, blue = make_clip("red"), make_clip("blue")
     ordinary = dependent_frames(blue) if args.wait_for_keyframe else []
-    loops = 5
-    next_id = len(red) * loops
+    next_id = len(red) * _CLIP_LOOPS
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         print(f"向 127.0.0.1:{args.port} 发送五秒红色画面。", flush=True)
-        send_clip(sock, args.port, 0, red, loops)
-        if args.consecutive_loss:
-            print(f"开始发送 {LOSS_GROUPS} 组缺片样本，每组 {LOSS_GROUP_SIZE} 帧。"
-                  "请观察红色末帧过期，并在网页更改血量，查看工作台是否更新。", flush=True)
-            manifest = send_loss_series(sock, args.port, next_id, blue[0])
-            print(f"已发完帧号 {next_id} 至 {next_id + len(manifest) - 1} 的 {len(manifest)} 个缺片帧，每帧漏发片号 1。"
-                  "请在运行信息查看超时、超出预算和在途帧数。", flush=True)
-            next_id += len(manifest)
-        elif args.reverse_first_frame:
-            print("红片已发完，图传已暂停。红色末帧应标为过期，累计丢帧应为 0。", flush=True)
-        else:
-            loss = send_incomplete(sock, args.port, next_id, blue[0])
-            print(f"第 {next_id} 帧共 {loss['sliceCount']} 片，已故意漏发片号 {loss['omittedSlice']}。"
-                  "图传已暂停，等待末帧过期。", flush=True)
-            next_id += 1
-        time.sleep(2)
+        send_clip(sock, args.port, 0, red, _CLIP_LOOPS)
+        next_id = _interrupt_stream(sock, args, next_id, blue[0])
+        time.sleep(_STALE_WAIT_SEC)
         if args.reverse_first_frame:
             input(f"请检查红色末帧过期、运行信息中完整帧为 {next_id} 且丢帧为 0，再按回车。")
         else:
             input("请检查红色末帧过期、组帧超时及网页血量更新。确认后在这里按回车继续。")
         if ordinary:
-            count = len(ordinary) * loops
-            print(f"约五秒内连续发送 {count} 个普通蓝帧，缺少参数集和起始关键帧。"
-                  "请看运行信息中完整帧继续增加，工作台仍保留过期红帧。", flush=True)
-            send_clip(sock, args.port, next_id, ordinary, loops)
-            next_id += count
-            input("普通帧已发完。等尾部排空后，红色画面应仍过期，运行信息应显示解码失败、排队为零。"
-                  "按回车发送完整蓝片。")
+            next_id = _send_without_keyframe(sock, args.port, next_id, ordinary)
         if args.reverse_first_frame:
             print(f"蓝片首帧（帧号 {next_id}）的全部分片将倒序发出，后续帧按正常顺序发送。", flush=True)
         print("正在发送五秒蓝色画面。", flush=True)
-        send_clip(sock, args.port, next_id, blue, loops, reverse_first=args.reverse_first_frame)
+        send_clip(sock, args.port, next_id, blue, _CLIP_LOOPS, reverse_first=args.reverse_first_frame)
     print("发送结束。客户端应保留蓝色末帧，随后显示过期。")
 
 
