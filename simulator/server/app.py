@@ -19,7 +19,9 @@ from .console_status import ConsoleStatus
 from .mqtt_publisher import TRIGGERED_EVENT_IDS, MQTTPublisher
 from .common_command import parse_common_command_data
 from .respawn_tool import apply_respawn_tool
+from .match_commands import apply_match_command
 from .match_simulation_engine import MatchSimulationEngine
+from .referee_commands import register_referee_commands
 from .simulation_control import SimulationControl
 from .simulator_services import SimulatorServices
 from .state_manager import StateManager
@@ -142,18 +144,7 @@ def create_app(args):
     simulation = SimulationControl(resources, sio, console)
     sio.on("simulation_control", handler=simulation.handle)
 
-    @sio.event
-    async def referee_command(sid, data=None, *extra):
-        try:
-            if extra or not isinstance(data, dict):
-                raise ValueError("控制台请求格式有误，请刷新页面后重试")
-            details = await _apply_referee_command(sid, data)
-            return {"ok": True, **details}
-        except (TypeError, ValueError, OverflowError) as error:
-            state_manager.log("WebConsole", str(error), type="error")
-            return {"ok": False, "error": str(error)}
-
-    # Local console edits share the same form. Each setter checks its own seat and revision.
+    # 面板共用表单，类型、目标席位和版本分别由对应样本表校验。
     sample_commands = {
         "set_performance_sample": ("性能同步", "performanceGeneration", state_manager.set_performance_sample),
         "set_sentry_status_sample": ("哨兵姿态", "sentryStatusGeneration", state_manager.set_sentry_status_sample),
@@ -163,25 +154,11 @@ def create_app(args):
         ),
     }
 
-    async def _apply_referee_command(sid, data):
-        """
-        处理来自 Web 控制台的裁判指令
-        根据指令类型调用相应的组件方法
-        """
+    async def _apply_referee_command(sid, cmd, data) -> dict:
+        if apply_match_command(state_manager, cmd, data):
+            return {}
         details = {}
-        cmd = data.get("command")
-        print(f"收到指令: {cmd}, 数据: {data}")
-        state_manager.log("WebConsole", f"Command: {cmd}", type="command")
-
-        if cmd == "start":
-            state_manager.start_match()  # 开始比赛
-        elif cmd == "pause":
-            state_manager.pause_match()  # 暂停比赛
-        elif cmd == "resume":
-            state_manager.resume_match()  # 恢复比赛
-        elif cmd == "end":
-            state_manager.end_match()  # 结束比赛
-        elif cmd == "set_hp":
+        if cmd == "set_hp":
             # 设置机器人血量
             state_manager.set_robot_hp(data.get("robot_id"), data.get("hp"))
         elif cmd in ("set_base_hp", "adjust_base_hp", "trigger_base_under_attack"):
@@ -219,40 +196,8 @@ def create_app(args):
         elif cmd == "adjust_robot_hp":
             # 增减机器人血量
             state_manager.adjust_robot_hp(data.get("robot_id"), data.get("delta", 0))
-        elif cmd == "set_score":
-            # 设置比分
-            state_manager.set_score(data.get("team", "red"), data.get("score", 0))
-        elif cmd == "adjust_score":
-            # 比分增减
-            state_manager.adjust_score(data.get("team", "red"), data.get("delta", 0))
-        elif cmd == "set_round_config":
-            state_manager.set_round_config(
-                total_rounds=data.get("total_rounds"),
-                current_round=data.get("current_round"),
-            )
-        elif cmd == "set_match_stage":
-            state_manager.set_match_stage(
-                data.get("stage", 0),
-                data.get("countdown_sec"),
-            )
-        elif cmd == "set_base_game_status":
-            state_manager.set_base_game_status(data)
         elif cmd == "set_basic_robot_values":
             state_manager.set_basic_robot_values(data.get("robot_index"), data)
-        elif cmd == "set_economy":
-            # 设置经济
-            state_manager.set_economy(data.get("team", "red"), data.get("economy", 0))
-        elif cmd == "adjust_economy":
-            # 经济增减
-            state_manager.adjust_economy(data.get("team", "red"), data.get("delta", 0))
-        elif cmd == "set_logistics_protocol_state":
-            state_manager.set_logistics_protocol_state(
-                data.get("team", "red"),
-                total_economy_obtained=data.get("total_economy_obtained"),
-                total_damage=data.get("total_damage"),
-                tech_level=data.get("tech_level"),
-                encryption_level=data.get("encryption_level"),
-            )
         elif cmd == "set_position":
             # 设置机器人位置
             was_simulation_running, simulation_status = (
@@ -502,8 +447,6 @@ def create_app(args):
                     f"Publish DeployModeStatusSync failed: {exc}",
                     "error",
                 )
-        elif cmd == "set_stage_countdown":
-            state_manager.set_stage_countdown(data.get("seconds", 0))
         elif cmd == "set_base_protocol_state":
             if resources.mqtt_publisher is None:
                 raise ValueError("MQTT 未启动，无法提交基地护甲状态修改")
@@ -514,8 +457,6 @@ def create_app(args):
                 expected_round=data.get("expected_round"),
                 expected_robot_id=data.get("expected_robot_id"))
 
-        elif cmd == "skip_to_battle":
-            state_manager.skip_to_battle()
         elif cmd == "set_video":
             # 切换当前播放的视频文件
             resources.video_streamer.set_video_file(data.get("filename"))
@@ -677,9 +618,9 @@ def create_app(args):
         else:
             raise ValueError("控制台指令缺失或无法识别，请刷新后重试")
 
-        # 指令执行后立即广播最新状态
-        await sio.emit("update", console.snapshot())
         return details
+
+    register_referee_commands(sio, state_manager, console, _apply_referee_command)
 
     @sio.event
     async def common_command(sid, data):
