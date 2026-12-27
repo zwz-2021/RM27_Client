@@ -43,6 +43,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString freeRespawnText READ freeRespawnText NOTIFY freeRespawnChanged)
     Q_PROPERTY(QString paidRespawnText READ paidRespawnText NOTIFY paidRespawnChanged)
     Q_PROPERTY(QString remoteAmmoText READ remoteAmmoText NOTIFY remoteAmmoChanged)
+    Q_PROPERTY(QString remoteHealText READ remoteHealText NOTIFY remoteHealChanged)
     Q_PROPERTY(int configuredRobotId READ configuredRobotId NOTIFY identityChanged)
     Q_PROPERTY(QVariantList receiverChoices READ receiverChoices CONSTANT)
     Q_PROPERTY(QString personalConfigPath READ personalConfigPath NOTIFY personalConfigPathChanged)
@@ -156,6 +157,7 @@ public:
     QString freeRespawnText() const { return freeRespawnText_; }
     QString paidRespawnText() const { return paidRespawnText_; }
     QString remoteAmmoText() const { return remoteAmmoText_; }
+    QString remoteHealText() const { return remoteHealText_; }
     Q_INVOKABLE QString checkAmmoExchange(int calibre, const QString &rounds) const;
     int configuredRobotId() const { return session_.robotId(); }
     QVariantList receiverChoices() const;
@@ -276,6 +278,7 @@ signals:
     void freeRespawnChanged();
     void paidRespawnChanged();
     void remoteAmmoChanged();
+    void remoteHealChanged();
     void actionFeedbackChanged();
     void draftContextChanged();
     void personalConfigPathChanged();
@@ -315,6 +318,7 @@ private:
     QString freeRespawnText_;
     QString paidRespawnText_;
     QString remoteAmmoText_;
+    QString remoteHealText_;
     void refreshHeavyResources();
     QString startupError_;
     QString logPath_;

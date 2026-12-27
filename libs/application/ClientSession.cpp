@@ -213,7 +213,11 @@ std::optional<domain::HeavyResources> ClientSession::heavyResources() const
 
     domain::HeavyResources resources;
     const auto &robot = *basicState_.robotStatic.value;
-    resources.common = domain::resourceBlock(freshGame(basicState_, now), robot);
+    const auto *game = freshGame(basicState_, now);
+    resources.common = domain::resourceBlock(game, robot);
+    if (game && game->current_stage == 4) resources.heal.remainingSeconds = game->stage_countdown_sec;
+    if (const auto *units = freshSample(basicState_.units, now, slowSampleMs))
+        resources.heal.baseHealth = units->base_health;
     resources.life = robot.alive_state;
     if (dynamicLifeGeneration_ && dynamicLifeGeneration_ == draftGeneration_) {
         if (const auto *dynamic = freshSample(basicState_.robotDynamic, now, fastSampleMs))

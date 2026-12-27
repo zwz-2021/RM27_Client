@@ -54,6 +54,14 @@ ColumnLayout {
     wrapMode: Text.Wrap
     text: "远程补弹 · " + root.viewModel.remoteAmmoText
   }
+  Label {
+    objectName: "heavyRemoteHeal"
+    Accessible.id: objectName
+    Layout.fillWidth: true
+    Layout.minimumWidth: 0
+    wrapMode: Text.Wrap
+    text: "远程回血 · " + root.viewModel.remoteHealText
+  }
   Flow {
     Layout.fillWidth: true
     Layout.minimumWidth: 0

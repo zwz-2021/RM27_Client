@@ -45,6 +45,24 @@ QString funding(const domain::HeavyResources &resources, std::uint32_t cost)
     return QStringLiteral("余额可覆盖本次费用");
 }
 
+QString remoteHeal(const domain::HeavyResources &resources)
+{
+    using Block = domain::ResourceBlock;
+    const auto block = resources.remoteHealBlock();
+    if (block != Block::None && block != Block::Shortfall && block != Block::MissingBalance
+        && block != Block::MissingCost) return blockReason(block);
+
+    const auto price = resources.heal.price();
+    const auto percent = resources.heal.percent();
+    const auto quote = price ? QStringLiteral("需 %1 金币，%2").arg(*price).arg(funding(resources, *price))
+                             : QStringLiteral("比赛剩余时间无效或未知，费用未知");
+    const auto effect = percent ? QStringLiteral("按当前基地血量，恢复上限的 %1%，不超过满血")
+                                      .arg(QString::number(*percent, 'g', 5))
+                                : QStringLiteral("己方基地血量无效或未知，回血比例未知");
+    return QStringLiteral("%1。%2。确认后 %3 秒生效，期间战亡则失效且不退金币。")
+        .arg(quote, effect).arg(domain::RemoteHeal::delaySeconds);
+}
+
 QString remoteAmmo(const domain::HeavyResources &resources)
 {
     using Block = domain::ResourceBlock;
@@ -93,6 +111,11 @@ void ClientViewModel::refreshHeavyResources()
     if (ammoText != remoteAmmoText_) {
         remoteAmmoText_ = ammoText;
         emit remoteAmmoChanged();
+    }
+    const auto healText = resources ? remoteHeal(*resources) : QString{};
+    if (healText != remoteHealText_) {
+        remoteHealText_ = healText;
+        emit remoteHealChanged();
     }
     const auto balance = resources && resources->balance ? QString::number(*resources->balance) : QStringLiteral("未知");
     if (balance != heavyBalance_) {
