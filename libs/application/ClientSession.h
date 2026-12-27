@@ -3,6 +3,9 @@
 #include "HeavyControlInput.h"
 #include "IDataSource.h"
 #include "domain/AssemblyPrerequisite.h"
+#include "domain/MapClickCmd.h"
+#include <variant>
+#include <vector>
 #include "domain/PositionAccess.h"
 #include <QElapsedTimer>
 #include <QTimer>
@@ -63,6 +66,12 @@ public:
     HeavyControlState heavyControlState() const;
     HeavyControlInput &heavyControlInput() { return heavyControlInput_; }
     bool requestBusinessAction();
+    // Local previews only. A generation identifies one continuous seat/round,
+    // never an MQTT request or permission to send.
+    quint64 draftGeneration() const;
+    using MapDraft = std::variant<domain::MapClickCmd, QString>;
+    MapDraft checkMapDraft(quint64 generation, domain::MapClickCmd draft,
+                           const std::vector<std::uint32_t> &recipients) const;
 
 signals:
     void stateChanged();
@@ -92,6 +101,7 @@ private:
     bool hasSnapshot_ = false;
     bool active_ = false;
     quint64 dataGeneration_ = 0;
+    quint64 draftGeneration_ = 0;
     domain::BasicState basicState_;
     std::optional<std::uint32_t> lastKnownRound_;
     bool observedDead_ = false;

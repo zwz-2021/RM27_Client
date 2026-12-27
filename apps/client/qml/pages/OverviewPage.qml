@@ -54,6 +54,14 @@ ScrollView {
         visible: root.showBusinessAction
         onClicked: root.viewModel.requestBusinessAction()
       }
+      Button {
+        objectName: "markDraftButton"
+        Accessible.id: objectName
+        visible: root.viewModel.commanderSeat
+        enabled: root.viewModel.draftContext.length > 0
+        text: markEditor.editing ? "收起并清空标记" : "标记草稿"
+        onClicked: markEditor.editing = !markEditor.editing
+      }
       Label {
         objectName: "heavyControlLabel"
         Accessible.id: objectName
@@ -83,6 +91,20 @@ ScrollView {
       text: root.viewModel.actionFeedback
       visible: root.showBusinessAction && text.length > 0
       wrapMode: Text.Wrap
+    }
+
+    Loader {
+      id: markEditor
+      property bool editing: false
+      Layout.fillWidth: true
+      Layout.minimumWidth: 0
+      visible: active
+      active: editing && root.viewModel.commanderSeat && root.viewModel.draftContext.length > 0
+      sourceComponent: MapClickDraft { viewModel: root.viewModel }
+      Connections {
+        target: root.viewModel
+        function onDraftContextChanged() { markEditor.editing = false }
+      }
     }
 
     Loader {

@@ -36,6 +36,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(bool infantrySeat READ infantrySeat NOTIFY identityChanged)
     Q_PROPERTY(bool heavySeat READ heavySeat NOTIFY identityChanged)
     Q_PROPERTY(bool commanderSeat READ commanderSeat NOTIFY identityChanged)
+    Q_PROPERTY(QString draftContext READ draftContext NOTIFY draftContextChanged)
     Q_PROPERTY(QString heavyControlText READ heavyControlText NOTIFY heavyControlChanged)
     Q_PROPERTY(int configuredRobotId READ configuredRobotId NOTIFY identityChanged)
     Q_PROPERTY(QVariantList receiverChoices READ receiverChoices CONSTANT)
@@ -134,6 +135,10 @@ public:
     bool infantrySeat() const;
     bool heavySeat() const;
     bool commanderSeat() const;
+    QString draftContext() const { return draftContext_; }
+    Q_INVOKABLE QString checkMapDraft(const QString &context, int scope, const QString &recipients,
+                                      int style, const QString &icon, int type, const QString &x,
+                                      const QString &y, const QString &opponent) const;
     QString heavyControlText() const { return heavyControlText_; }
     int configuredRobotId() const { return session_.robotId(); }
     QVariantList receiverChoices() const;
@@ -244,12 +249,15 @@ signals:
     void identityChanged();
     void heavyControlChanged();
     void actionFeedbackChanged();
+    void draftContextChanged();
     void personalConfigPathChanged();
     void configFeedbackChanged();
     void snapshotSaveChanged();
     void selfCheckChanged();
 
 private:
+    void refreshDraftContext();
+    QString draftContext_;
     void refreshHeavyControl();
     void refreshPerformanceReading();
     QString seatIdentityIssue() const;

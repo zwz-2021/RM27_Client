@@ -1,5 +1,7 @@
 #include "ClientSession.h"
 #include "domain/MatchClock.h"
+#include "domain/MapClickContent.h"
+#include "domain/MapClickRecipients.h"
 #include <algorithm>
 #include <cmath>
 #include <type_traits>
@@ -304,6 +306,61 @@ QString ClientSession::businessActionPrerequisiteError() const
     return {};
 }
 
+quint64 ClientSession::draftGeneration() const
+{
+    if (!active_ || connectionState_ != domain::ConnectionState::Connected
+        || (!domain::isCommanderSeat(seat_, robotId_) && !domain::isHeavySeat(seat_, robotId_))
+        || !freshIdentity(basicState_.robotStatic, robotId_, receiveClock_.elapsed())) return 0;
+    return draftGeneration_;
+}
+
+ClientSession::MapDraft ClientSession::checkMapDraft(
+    quint64 generation, domain::MapClickCmd draft, const std::vector<std::uint32_t> &recipients) const
+{
+    if (!domain::isCommanderSeat(seat_, robotId_)) return QStringLiteral("仅指挥席可核对标记草稿。");
+    const auto reason = businessActionPrerequisiteError();
+    if (!reason.isEmpty()) return reason;
+    if (!generation || generation != draftGeneration_) return QStringLiteral("席位或局次已变化，请重新填写。");
+    const auto team = domain::identifyRobot(robotId_)->team;
+
+    // The editor supplies ordered decimal IDs. Never carry a previous list
+    // into broadcast mode or assume which unused fields a server requires.
+    draft.robot_id.reset();
+    if (draft.is_send_all == 0u) {
+        auto list = domain::makeMapClickRecipients(team, recipients);
+        if (const auto *issue = std::get_if<domain::MapClickRecipientIssue>(&list)) {
+            using Issue = domain::MapClickRecipientIssue;
+            switch (*issue) {
+            case Issue::EmptySelection: return QStringLiteral("请填写己方接收编号。");
+            case Issue::TooMany: return QStringLiteral("最多指定 7 个接收编号。");
+            case Issue::OtherTeam: return QStringLiteral("接收列表中有对方编号，请改用己方编号。");
+            case Issue::ReservedId: return QStringLiteral("接收列表中有保留编号。");
+            default: return QStringLiteral("接收列表中有无法识别的编号。");
+            }
+        }
+        draft.robot_id = std::get<std::string>(std::move(list));
+    } else if (draft.is_send_all != 1u && draft.is_send_all != 2u) {
+        return QStringLiteral("请选择标记范围。");
+    }
+    if (domain::mapClickStyleProblem(draft))
+        return draft.mode == 4u ? QStringLiteral("图标限单个大写字母 C–L、N、O 或 Q–Z。")
+                                : QStringLiteral("请选择标记类型。");
+    if (const auto issue = domain::mapClickTargetProblem(draft, team)) {
+        using Issue = domain::MapClickTargetIssue;
+        switch (*issue) {
+        case Issue::OutsideField: return QStringLiteral("坐标超出场地范围。");
+        case Issue::MissingCoordinate:
+        case Issue::NonFiniteCoordinate: return QStringLiteral("请填写有效的 X 和 Y 米值。");
+        case Issue::OwnTeam: return QStringLiteral("目标为己方，请填写对方编号。");
+        case Issue::UnknownOpponent:
+        case Issue::MissingOpponent:
+        case Issue::ReservedOpponent: return QStringLiteral("请填写有效的对方编号。");
+        default: return QStringLiteral("请选择标记目标。");
+        }
+    }
+    return draft;
+}
+
 bool ClientSession::requestBusinessAction()
 {
     auto reason = businessActionPrerequisiteError();
@@ -415,6 +472,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
             if (data.current_round && *data.current_round > 0) {
                 if (lastKnownRound_ && lastKnownRound_ != data.current_round) {
                     roundChanged = true;
+                    ++draftGeneration_;
                     heavyControlInput_.clear();
                     basicState_.clearSeatReadings();
                     // Logistics carries no round number. A previous success must not carry over.
@@ -461,6 +519,8 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
                     basicState_.robotRespawn = {};
                     observedDead_ = false;
                 }
+                // An expired identity may be replaced before the next freshness tick.
+                if (!identityReady) ++draftGeneration_;
                 save(basicState_.robotStatic);
                 heavyControlInput_.revalidate();
                 if (generation != dataGeneration_) return;

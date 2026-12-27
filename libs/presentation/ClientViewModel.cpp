@@ -279,6 +279,10 @@ ClientViewModel::ClientViewModel(application::ClientSession &session,
     connect(&udpPacketAgeRefresh_, &QTimer::timeout, this, &ClientViewModel::udpPacketAgeChanged);
     connect(this, &ClientViewModel::stateChanged, this, &ClientViewModel::refreshHeavyControl);
     connect(this, &ClientViewModel::identityChanged, this, &ClientViewModel::refreshHeavyControl);
+    connect(this, &ClientViewModel::basicStateChanged, this, &ClientViewModel::refreshDraftContext);
+    connect(this, &ClientViewModel::stateChanged, this, &ClientViewModel::refreshDraftContext);
+    connect(this, &ClientViewModel::identityChanged, this, &ClientViewModel::refreshDraftContext);
+    refreshDraftContext();
     connect(this, &ClientViewModel::basicStateChanged, this, &ClientViewModel::refreshHeavyControl);
     refreshHeavyControl();
     connect(this, &ClientViewModel::basicStateChanged, this, &ClientViewModel::refreshPerformanceReading);
@@ -481,6 +485,15 @@ QString ClientViewModel::seatText() const
     if (commanderSeat()) return QStringLiteral("本地席位 · 指挥（只读）");
     return infantrySeat() ? QStringLiteral("本地席位 · 步兵（只读）")
                           : QStringLiteral("本地席位 · 未指定（只读）");
+}
+
+void ClientViewModel::refreshDraftContext()
+{
+    const auto generation = (commanderSeat() || heavySeat()) ? session_.draftGeneration() : 0;
+    const auto next = generation ? QString::number(generation) : QString{};
+    if (next == draftContext_) return;
+    draftContext_ = next;
+    emit draftContextChanged();
 }
 
 void ClientViewModel::refreshHeavyControl()
