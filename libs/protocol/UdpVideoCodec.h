@@ -11,8 +11,9 @@ namespace rm27::protocol {
 // 对能够识别帧号的包保留原字段，净载荷矛盾由收包诊断和组帧器共同处理。
 inline std::optional<video::UdpVideoHeader> decodeVideoHeader(QByteArrayView datagram)
 {
-    if (datagram.size() < video::VideoHeaderBytes || datagram.size() > video::MaxVideoDatagramBytes)
+    if (datagram.size() < video::VideoHeaderBytes || datagram.size() > video::MaxVideoDatagramBytes) {
         return std::nullopt;
+    }
 
     const char *bytes = datagram.data();
     return video::UdpVideoHeader{

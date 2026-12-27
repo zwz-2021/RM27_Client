@@ -23,8 +23,9 @@ HevcStreamDecoder::~HevcStreamDecoder()
 
 bool HevcStreamDecoder::start(HevcFileDecoder::FrameHandler onFrame)
 {
-    if (worker_ || !onFrame)
+    if (worker_ || !onFrame) {
         return false;
+    }
     {
         QMutexLocker lock(&mutex_);
         status_ = {};
@@ -39,16 +40,21 @@ bool HevcStreamDecoder::start(HevcFileDecoder::FrameHandler onFrame)
 HevcSubmission::Result HevcStreamDecoder::checkInput(qsizetype inputBytes) const
 {
     using Result = HevcSubmission::Result;
-    if (!accepting_)
+    if (!accepting_) {
         return !stopping_ && !status_.error.isEmpty() ? Result::DecoderError : Result::Inactive;
-    if (inputBytes == 0)
+    }
+    if (inputBytes == 0) {
         return Result::Empty;
-    if (inputBytes > MaxAccessUnitBytes)
+    }
+    if (inputBytes > MaxAccessUnitBytes) {
         return Result::TooLarge;
-    if (status_.pendingFrames >= MaxPendingFrames)
+    }
+    if (status_.pendingFrames >= MaxPendingFrames) {
         return Result::FrameLimit;
-    if (inputBytes > MaxPendingBytes - status_.pendingBytes)
+    }
+    if (inputBytes > MaxPendingBytes - status_.pendingBytes) {
         return Result::ByteLimit;
+    }
     return Result::Accepted;
 }
 
@@ -65,8 +71,9 @@ bool HevcStreamDecoder::submit(const QByteArray &accessUnit, HevcSubmission *obs
     } else if (result != Result::Inactive) {
         ++status_.droppedFrames;
     }
-    if (observation)
+    if (observation) {
         *observation = {result, status_.pendingFrames, status_.pendingBytes};
+    }
     return result == Result::Accepted;
 }
 
@@ -106,10 +113,12 @@ HevcStreamStatus HevcStreamDecoder::stop()
 bool HevcStreamDecoder::waitForInput()
 {
     QMutexLocker lock(&mutex_);
-    while (queue_.empty() && !stopping_)
+    while (queue_.empty() && !stopping_) {
         inputReady_.wait(&mutex_);
-    if (stopping_)
+    }
+    if (stopping_) {
         return false;
+    }
     status_.error.clear();
     status_.phase = HevcStreamPhase::WaitingForPicture;
     return true;
@@ -118,8 +127,9 @@ bool HevcStreamDecoder::waitForInput()
 QByteArray HevcStreamDecoder::takeInput()
 {
     QMutexLocker lock(&mutex_);
-    if (queue_.empty())
+    if (queue_.empty()) {
         return {};
+    }
     auto bytes = std::move(queue_.front());
     queue_.pop_front();
     --status_.pendingFrames;
@@ -129,8 +139,9 @@ QByteArray HevcStreamDecoder::takeInput()
 
 void HevcStreamDecoder::feedDecoder(QProcess &decoder, Segment &segment)
 {
-    if (stopping_ || decoder.state() != QProcess::Running)
+    if (stopping_ || decoder.state() != QProcess::Running) {
         return;
+    }
     if (segment.inputClosed) {
         auto &progress = segment.drainProgress;
         if (progress.isValid() && progress.hasExpired(DrainProgressTimeoutMs)) {
@@ -142,8 +153,9 @@ void HevcStreamDecoder::feedDecoder(QProcess &decoder, Segment &segment)
     }
 
     // 上一帧写完再取下一帧，QProcess 自己的队列最多多占一个访问单元。
-    if (decoder.bytesToWrite() > 0)
+    if (decoder.bytesToWrite() > 0) {
         return;
+    }
     const QByteArray bytes = takeInput();
     if (!bytes.isEmpty()) {
         if (decoder.write(bytes) != bytes.size()) {
@@ -168,35 +180,41 @@ void HevcStreamDecoder::deliverFrame(DecodedVideoFrame frame, Segment &segment,
 {
     {
         QMutexLocker lock(&mutex_);
-        if (stopping_)
+        if (stopping_) {
             return;
+        }
         frame.index = static_cast<int>(++status_.decodedFrames);
         status_.width = frame.width;
         status_.height = frame.height;
         status_.phase = HevcStreamPhase::Decoding;
         status_.error.clear();
-        if (!segment.hasDiagnostic)
+        if (!segment.hasDiagnostic) {
             status_.diagnostic.clear();
+        }
     }
     // 回调可读取状态或提交下一帧，调用时不能持队列锁。
     onFrame(std::move(frame));
-    if (segment.drainProgress.isValid())
+    if (segment.drainProgress.isValid()) {
         segment.drainProgress.restart();
+    }
 }
 
 bool HevcStreamDecoder::finishSegment(const Segment &segment, const HevcDecodeResult &result)
 {
     QMutexLocker lock(&mutex_);
     status_.phase = HevcStreamPhase::Idle;
-    if (stopping_)
+    if (stopping_) {
         return false;
+    }
 
     status_.diagnostic = result.diagnostic;
     status_.error = segment.writeError.isEmpty() ? result.error : segment.writeError;
-    if (!segment.drainError.isEmpty())
+    if (!segment.drainError.isEmpty()) {
         status_.error = segment.drainError;
-    if (segment.lastWrite.isValid() && segment.writeError.isEmpty())
+    }
+    if (segment.lastWrite.isValid() && segment.writeError.isEmpty()) {
         return true;
+    }
 
     // 启动或输入管道失败，继续消费同一队列不会有进展，等所有者重开。
     status_.clearedOnError += status_.pendingFrames;
@@ -220,8 +238,9 @@ void HevcStreamDecoder::run(const HevcFileDecoder::FrameHandler &onFrame)
             status_.diagnostic = message;
         };
         const auto result = detail::decodeHevc({}, stopping_, deliver, feed, diagnostic);
-        if (!finishSegment(segment, result))
+        if (!finishSegment(segment, result)) {
             return;
+        }
     }
 }
 

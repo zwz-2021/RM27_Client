@@ -37,20 +37,23 @@ namespace {
 constexpr int OffsetBytes = 5;
 constexpr qint64 MissingOffset = (qint64(1) << (8 * OffsetBytes)) - 1;
 
-qint64 timeOffset(qint64 timeNs, qint64 &originNs, qint64 &previousNs, bool input, bool &valid)
+qint64 timeOffsetNs(qint64 timeNs, qint64 &originNs, qint64 &previousNs, bool input, bool &valid)
 {
     if (timeNs < 0) {
-        if (input || timeNs != -1)
+        if (input || timeNs != -1) {
             valid = false;
+        }
         return MissingOffset;
     }
-    if (originNs < 0)
+    if (originNs < 0) {
         originNs = timeNs;
+    }
     const qint64 deltaNs = timeNs - originNs;
     const bool ordered = timeNs >= previousNs && deltaNs >= 0 && deltaNs < MissingOffset;
     previousNs = timeNs;
-    if (!ordered)
+    if (!ordered) {
         valid = false;
+    }
     return ordered ? deltaNs : MissingOffset;
 }
 
@@ -81,11 +84,12 @@ int writeBatches(std::vector<SimulationVideoTimeline::Sample> &samples, qint64 t
         qint64 originNs = -1;
         for (int i = base; i < end; ++i) {
             auto &sample = samples[i];
-            const auto offset = timeOffset(sample.timeNs, originNs, previousNs, input, valid);
-            if (!sample.second || (!input && !sample.first))
+            const auto offsetNs = timeOffsetNs(sample.timeNs, originNs, previousNs, input, valid);
+            if (!sample.second || (!input && !sample.first)) {
                 valid = false;
-            char bytes[sizeof(offset)];
-            qToBigEndian(offset, bytes);
+            }
+            char bytes[sizeof(offsetNs)];
+            qToBigEndian(offsetNs, bytes);
             offsets.append(bytes + sizeof(bytes) - OffsetBytes, OffsetBytes);
             appendDigest(hash, quint32(i + 1), sample);
             sample = {};

@@ -49,6 +49,12 @@ private:
         return timeline_ || samples_.size() == ReplayLimit;
     }
     FrameSample *sampleFor(qint64 index);
+    struct SampleCounts {
+        int inputs = 0;
+        int pictures = 0;
+    };
+    void writeBatch(int base, SampleCounts &counts, const Log &log);
+    void writeUndelivered(const Log &log);
     void writeSamples(const video::HevcStreamStatus &last, const Log &log);
     qint64 traceTimeNs(Clock::time_point at) const;
     struct DisplayTiming {

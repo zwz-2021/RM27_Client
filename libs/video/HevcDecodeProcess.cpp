@@ -45,8 +45,9 @@ public:
                 return {};
             }
             if (byte == '\n') {
-                if (line.isEmpty())
+                if (line.isEmpty()) {
                     error_ = QStringLiteral("FFmpeg 像素流的头部为空");
+                }
                 return line;
             }
             line.append(byte);
@@ -55,8 +56,9 @@ public:
                 return {};
             }
         }
-        if (!line.isEmpty() && error_.isEmpty() && !stopRequested_)
+        if (!line.isEmpty() && error_.isEmpty() && !stopRequested_) {
             error_ = QStringLiteral("FFmpeg 像素流的头部中断");
+        }
         return {};
     }
 
@@ -71,8 +73,9 @@ public:
                 break;
             }
         }
-        if (pixels->size() != frameBytes)
+        if (pixels->size() != frameBytes) {
             *pixels = QByteArray(frameBytes, Qt::Uninitialized);
+        }
         char *output = pixels->data();
         qsizetype receivedBytes = 0;
         while (receivedBytes < frameBytes && waitForData()) {
@@ -83,10 +86,12 @@ public:
             }
             receivedBytes += count;
         }
-        if (receivedBytes == frameBytes)
+        if (receivedBytes == frameBytes) {
             return *pixels;
-        if (error_.isEmpty() && !stopRequested_)
+        }
+        if (error_.isEmpty() && !stopRequested_) {
             error_ = QStringLiteral("FFmpeg 像素流在帧内中断");
+        }
         return {};
     }
 
@@ -98,14 +103,18 @@ private:
                 error_ = QStringLiteral("本地短片解码超时");
                 return false;
             }
-            if (socket_.bytesAvailable() > 0)
+            if (socket_.bytesAvailable() > 0) {
                 return true;
-            if (socket_.state() == QLocalSocket::UnconnectedState)
+            }
+            if (socket_.state() == QLocalSocket::UnconnectedState) {
                 break;
-            if (pump_)
+            }
+            if (pump_) {
                 pump_();
-            if (!socket_.waitForReadyRead(pollMs_))
+            }
+            if (!socket_.waitForReadyRead(pollMs_)) {
                 QCoreApplication::processEvents(); // 未出画时也要读取错误输出。
+            }
         }
         return false;
     }
@@ -123,17 +132,19 @@ private:
 bool parseFormat(const QByteArray &header, int &width, int &height)
 {
     const auto fields = header.split(' ');
-    if (fields.first() != "YUV4MPEG2")
+    if (fields.first() != "YUV4MPEG2") {
         return false;
+    }
     bool yuv420p = false;
     for (const auto &field : fields) {
-        if (field.startsWith('W'))
+        if (field.startsWith('W')) {
             width = field.sliced(1).toInt();
-        else if (field.startsWith('H'))
+        } else if (field.startsWith('H')) {
             height = field.sliced(1).toInt();
-        else if (field.startsWith('C'))
+        } else if (field.startsWith('C')) {
             yuv420p = field == "C420" || field == "C420jpeg" ||
                       field == "C420mpeg2" || field == "C420paldv";
+        }
     }
     return yuv420p && width > 0 && width <= MaxWidth && height > 0 && height <= MaxHeight;
 }
@@ -144,8 +155,9 @@ void deliverFrames(QLocalSocket &socket, const std::atomic_bool &stopRequested, 
 {
     PixelPipe pipe(socket, stopRequested, deadline, result.error, pollMs, pump);
     const auto header = pipe.readLine();
-    if (header.isEmpty())
+    if (header.isEmpty()) {
         return;
+    }
     int width = 0;
     int height = 0;
     if (!parseFormat(header, width, height)) {
@@ -156,19 +168,22 @@ void deliverFrames(QLocalSocket &socket, const std::atomic_bool &stopRequested, 
     const int frameBytes = width * height + 2 * chromaPlaneBytes;
     while (!stopRequested) {
         const auto marker = pipe.readLine();
-        if (marker.isEmpty())
+        if (marker.isEmpty()) {
             break; // 文件末尾、主动停止或管道已经报告错误。
+        }
         if (marker != "FRAME" && !marker.startsWith("FRAME ")) {
             result.error = QStringLiteral("FFmpeg 像素流缺少帧标记");
             break;
         }
         auto pixels = pipe.readPixels(frameBytes);
-        if (pixels.isEmpty() || stopRequested)
+        if (pixels.isEmpty() || stopRequested) {
             break;
+        }
         onFrame({++result.frames, width, height, std::move(pixels)});
         QCoreApplication::processEvents(); // 持续出画时也需及时处理诊断。
-        if (pump)
+        if (pump) {
             pump();
+        }
     }
 }
 
@@ -201,8 +216,9 @@ void readDecoderOutput(QLocalServer &server, QProcess &decoder,
             pump();
         }
         server.waitForNewConnection(pollMs);
-        if (decoder.state() == QProcess::NotRunning || decoder.waitForFinished(0))
+        if (decoder.state() == QProcess::NotRunning || decoder.waitForFinished(0)) {
             break;
+        }
     }
     if (auto *socket = server.nextPendingConnection()) {
         socket->setReadBufferSize(PixelPipeBufferBytes);
@@ -253,8 +269,9 @@ HevcDecodeResult detail::decodeHevc(const QString &file, const std::atomic_bool 
         const auto bytes = decoder.readAllStandardError();
         if (!bytes.isEmpty()) {
             diagnostics = (diagnostics + bytes.right(MaxDiagnosticBytes)).right(MaxDiagnosticBytes);
-            if (onDiagnostic)
+            if (onDiagnostic) {
                 onDiagnostic(QString::fromUtf8(diagnostics.trimmed()));
+            }
         }
     };
     QObject::connect(&decoder, &QProcess::readyReadStandardError, drainDiagnostics);
@@ -265,20 +282,23 @@ HevcDecodeResult detail::decodeHevc(const QString &file, const std::atomic_bool 
                                                : QDeadlineTimer(ShortClipTimeoutMs);
     const int pollMs = pumpInput ? StreamPollMs : StopPollMs;
     std::function<void()> pump;
-    if (pumpInput)
+    if (pumpInput) {
         pump = [&] { pumpInput(decoder); };
+    }
     if (!decoder.waitForStarted()) {
         result.error = QStringLiteral("无法启动 FFmpeg，请检查 PATH：%1").arg(decoder.errorString());
     } else {
         readDecoderOutput(server, decoder, stopRequested, deadline, onFrame, result, pollMs, pump);
         while (!stopRequested && result.error.isEmpty() && !deadline.hasExpired()
                && decoder.state() != QProcess::NotRunning) {
-            if (pump)
+            if (pump) {
                 pump();
+            }
             decoder.waitForFinished(pollMs);
         }
-        if (!stopRequested && deadline.hasExpired() && result.error.isEmpty())
+        if (!stopRequested && deadline.hasExpired() && result.error.isEmpty()) {
             result.error = QStringLiteral("本地短片解码超时");
+        }
     }
     result.stopped = stopRequested.load();
     if (decoder.state() != QProcess::NotRunning) {
@@ -288,10 +308,11 @@ HevcDecodeResult detail::decodeHevc(const QString &file, const std::atomic_bool 
     drainDiagnostics();
     result.diagnostic = QString::fromUtf8(diagnostics.trimmed());
     if (result.error.isEmpty() && !result.stopped) {
-        if (decoder.exitStatus() != QProcess::NormalExit || decoder.exitCode() != 0)
+        if (decoder.exitStatus() != QProcess::NormalExit || decoder.exitCode() != 0) {
             result.error = QStringLiteral("FFmpeg 解码失败（退出码 %1）").arg(decoder.exitCode());
-        else if (!result.frames)
+        } else if (!result.frames) {
             result.error = QStringLiteral("未解码出完整视频帧");
+        }
     }
     return result;
 }

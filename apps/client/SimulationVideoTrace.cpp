@@ -15,6 +15,9 @@
 namespace rm27::client {
 namespace {
 
+// 日志 over100ms 固定记录超过 100 毫秒的间隔，与画面过期阈值无关。
+constexpr auto LongInterval = std::chrono::milliseconds(100);
+
 QString rejectionReason(video::HevcSubmission::Result result)
 {
     using Result = video::HevcSubmission::Result;
@@ -43,11 +46,13 @@ QByteArray pixelDigest(const QByteArray &bytes)
         const bool ok = BCryptCreateHash(algorithm, &hash, nullptr, 0, nullptr, 0, 0) == 0
             && BCryptHashData(hash, data, ULONG(bytes.size()), 0) == 0
             && BCryptFinishHash(hash, reinterpret_cast<PUCHAR>(digest.data()), ULONG(digest.size()), 0) == 0;
-        if (hash)
+        if (hash) {
             BCryptDestroyHash(hash);
+        }
         BCryptCloseAlgorithmProvider(algorithm, 0);
-        if (ok)
+        if (ok) {
             return digest;
+        }
     }
 #endif
     return QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
@@ -83,12 +88,14 @@ void SimulationVideoTrace::recordInput(quint16 frameId, const QByteArray &bytes,
     timingAtLastInput_ = displayTiming_;
     auto *sample = sampleFor(queueTrace_.accepted);
     auto *entry = timeline_ ? timeline_->input(queueTrace_.accepted) : nullptr;
-    if (!sample && !entry)
+    if (!sample && !entry) {
         return;
+    }
     const auto digest = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
     const auto assembledNs = traceTimeNs(assembledAt);
-    if (sample)
+    if (sample) {
         sample->input = {frameId, bytes.size(), assembledNs, digest};
+    }
     if (entry) {
         entry->timeNs = assembledNs;
         entry->setContent(frameId, quint32(bytes.size()), digest);
@@ -99,29 +106,35 @@ void SimulationVideoTrace::recordPicture(const video::DecodedVideoFrame &frame)
 {
     auto *sample = sampleFor(frame.index);
     auto *entry = timeline_ ? timeline_->picture(frame.index) : nullptr;
-    if (!sample && !entry)
+    if (!sample && !entry) {
         return;
+    }
 
     // 摘要线程最多多持有一帧。它忙时在解码线程直接完成，避免另起无界队列。
     const auto record = [sample, entry, frame] {
         const auto digest = pixelDigest(frame.pixels);
-        if (sample)
+        if (sample) {
             sample->picture = {frame.width, frame.height, digest};
-        if (entry)
+        }
+        if (entry) {
             entry->setContent(frame.width, frame.height, digest);
+        }
     };
-    if (!hashWorker_.tryStart(record))
+    if (!hashWorker_.tryStart(record)) {
         record();
+    }
 }
 
 void SimulationVideoTrace::recordDelivery(int index, Clock::time_point now)
 {
     ++queueTrace_.delivered;
     displayTiming_.record(now, index);
-    if (auto *sample = sampleFor(index))
+    if (auto *sample = sampleFor(index)) {
         sample->presentedNs = traceTimeNs(now);
-    if (auto *entry = timeline_ ? timeline_->picture(index) : nullptr)
+    }
+    if (auto *entry = timeline_ ? timeline_->picture(index) : nullptr) {
         entry->timeNs = traceTimeNs(now);
+    }
 }
 
 SimulationVideoTrace::FrameSample *SimulationVideoTrace::sampleFor(qint64 index)
@@ -129,66 +142,86 @@ SimulationVideoTrace::FrameSample *SimulationVideoTrace::sampleFor(qint64 index)
     return index > 0 && index <= qint64(samples_.size()) ? &samples_[index - 1] : nullptr;
 }
 
+void SimulationVideoTrace::writeBatch(int base, SampleCounts &counts, const Log &log)
+{
+    QJsonArray compressed;
+    QJsonArray decoded;
+    for (int i = base; i < base + TraceBatch; ++i) {
+        auto &sample = samples_[i];
+        const auto &input = sample.input;
+        if (input.bytes) {
+            compressed.append(QJsonObject{{"index", i + 1}, {"frameId", input.frameId}, {"bytes", input.bytes},
+                {"assembledNs", input.assembledNs}, {"sha256", QString::fromLatin1(input.digest.toHex())}});
+        }
+        const auto &picture = sample.picture;
+        if (picture.width) {
+            const auto presentedNs = sample.presentedNs ? QJsonValue(*sample.presentedNs) : QJsonValue(QJsonValue::Null);
+            decoded.append(QJsonObject{{"index", i + 1}, {"width", picture.width}, {"height", picture.height},
+                {"sha256", QString::fromLatin1(picture.digest.toHex())}, {"presentedNs", presentedNs}});
+        }
+        sample = {};
+    }
+    counts.inputs += int(compressed.size());
+    counts.pictures += int(decoded.size());
+    if (base == 0) {
+        log(QStringLiteral("video.input_samples"), QJsonDocument(compressed));
+        for (const auto &item : std::as_const(decoded)) {
+            log(QStringLiteral("video.decode_frame"), QJsonDocument(item.toObject()));
+        }
+    } else {
+        if (!compressed.isEmpty()) {
+            log(QStringLiteral("video.replay_inputs"), QJsonDocument(compressed));
+        }
+        if (!decoded.isEmpty()) {
+            log(QStringLiteral("video.replay_frames"), QJsonDocument(decoded));
+        }
+    }
+}
+
+void SimulationVideoTrace::writeUndelivered(const Log &log)
+{
+    const auto examples = [](const MissedRange &range) {
+        QJsonArray items;
+        for (const auto &item : range.first) {
+            items.append(QJsonObject{{"index", item.index}, {"reason", QString::fromLatin1(item.reason)}});
+        }
+        return items;
+    };
+    const QJsonObject misses{{"limitPerRange", TraceBatch}, {"prefix", examples(prefixMisses_)},
+        {"tail", examples(tailMisses_)},
+        {"omittedPrefix", prefixMisses_.count - qint64(prefixMisses_.first.size())},
+        {"omittedTail", tailMisses_.count - qint64(tailMisses_.first.size())}};
+    log(timeline_ ? QStringLiteral("video.timeline_undelivered") : QStringLiteral("video.replay_undelivered"),
+        QJsonDocument(misses));
+    prefixMisses_.first.clear();
+    tailMisses_.first.clear();
+    prefixMisses_.count = tailMisses_.count = 0;
+}
+
 void SimulationVideoTrace::writeSamples(const video::HevcStreamStatus &last, const Log &log)
 {
-    // 保持首批日志格式，后续只按固定大小分批写入。
+    // 首批沿用逐帧记录格式，后续按固定大小写出，保持离线工具兼容。
     static_assert(ReplayLimit % TraceBatch == 0);
-    int inputs = 0;
-    int pictures = 0;
+    SampleCounts counts;
     for (int base = 0; base < int(samples_.size()); base += TraceBatch) {
-        QJsonArray compressed;
-        QJsonArray decoded;
-        for (int i = base; i < base + TraceBatch; ++i) {
-            auto &sample = samples_[i];
-            const auto &input = sample.input;
-            if (input.bytes)
-                compressed.append(QJsonObject{{"index", i + 1}, {"frameId", input.frameId}, {"bytes", input.bytes},
-                    {"assembledNs", input.assembledNs}, {"sha256", QString::fromLatin1(input.digest.toHex())}});
-            const auto &picture = sample.picture;
-            if (picture.width) {
-                const auto time = sample.presentedNs ? QJsonValue(*sample.presentedNs) : QJsonValue(QJsonValue::Null);
-                decoded.append(QJsonObject{{"index", i + 1}, {"width", picture.width}, {"height", picture.height},
-                    {"sha256", QString::fromLatin1(picture.digest.toHex())}, {"presentedNs", time}});
-            }
-            sample = {};
-        }
-        inputs += int(compressed.size());
-        pictures += int(decoded.size());
-        if (base == 0) {
-            log(QStringLiteral("video.input_samples"), QJsonDocument(compressed));
-            for (const auto &item : std::as_const(decoded))
-                log(QStringLiteral("video.decode_frame"), QJsonDocument(item.toObject()));
-        } else {
-            if (!compressed.isEmpty())
-                log(QStringLiteral("video.replay_inputs"), QJsonDocument(compressed));
-            if (!decoded.isEmpty())
-                log(QStringLiteral("video.replay_frames"), QJsonDocument(decoded));
-        }
+        writeBatch(base, counts, log);
     }
-    if (extendedTrace()) {
-        const auto examples = [](const MissedRange &range) {
-            QJsonArray items;
-            for (const auto &item : range.first)
-                items.append(QJsonObject{{"index", item.index}, {"reason", QString::fromLatin1(item.reason)}});
-            return items;
-        };
-        const QJsonObject misses{{"limitPerRange", TraceBatch}, {"prefix", examples(prefixMisses_)},
-            {"tail", examples(tailMisses_)},
-            {"omittedPrefix", prefixMisses_.count - qint64(prefixMisses_.first.size())},
-            {"omittedTail", tailMisses_.count - qint64(tailMisses_.first.size())}};
-        log(timeline_ ? QStringLiteral("video.timeline_undelivered") : QStringLiteral("video.replay_undelivered"),
-            QJsonDocument(misses));
-        prefixMisses_.first.clear();
-        tailMisses_.first.clear();
-        prefixMisses_.count = tailMisses_.count = 0;
-        if (timeline_) {
-            timeline_->writeAndClear(queueTrace_.accepted, qint64(last.decodedFrames), log);
-            return;
-        }
-        const QJsonObject summary{{"limit", ReplayLimit}, {"inputs", inputs}, {"pictures", pictures},
-            {"omittedInputs", queueTrace_.accepted - inputs}, {"omittedPictures", qint64(last.decodedFrames) - pictures}};
-        log(QStringLiteral("video.replay_trace"), QJsonDocument(summary));
+    if (!extendedTrace()) {
+        return;
     }
+    writeUndelivered(log);
+    if (timeline_) {
+        timeline_->writeAndClear(queueTrace_.accepted, qint64(last.decodedFrames), log);
+        return;
+    }
+    const QJsonObject summary{
+        {"limit", ReplayLimit},
+        {"inputs", counts.inputs},
+        {"pictures", counts.pictures},
+        {"omittedInputs", queueTrace_.accepted - counts.inputs},
+        {"omittedPictures", qint64(last.decodedFrames) - counts.pictures}
+    };
+    log(QStringLiteral("video.replay_trace"), QJsonDocument(summary));
 }
 
 qint64 SimulationVideoTrace::traceTimeNs(Clock::time_point at) const
@@ -199,15 +232,17 @@ qint64 SimulationVideoTrace::traceTimeNs(Clock::time_point at) const
 void SimulationVideoTrace::recordUndelivered(int index, const char *reason)
 {
     ++queueTrace_.undelivered;
-    if (!extendedTrace())
+    if (!extendedTrace()) {
         return;
+    }
     // 两端替换画面的先后顺序不固定，保留最小的输出序号。
     auto &range = index <= ReplayLimit ? prefixMisses_ : tailMisses_;
     ++range.count;
     auto &items = range.first;
     if (items.size() == TraceBatch) {
-        if (index > items.back().index)
+        if (index > items.back().index) {
             return;
+        }
         items.pop_back();
     }
     const auto position = std::lower_bound(items.begin(), items.end(), index,
@@ -245,8 +280,9 @@ void SimulationVideoTrace::DisplayTiming::record(Clock::time_point now, int outp
         const auto gap = now - *previous;
         ++intervals;
         elapsed += gap;
-        if (gap > std::chrono::milliseconds(100))
+        if (gap > LongInterval) {
             ++over100Ms;
+        }
         // 间隔并列时保留最早的一对。
         if (intervals == 1 || gap > maxGap) {
             maxGap = gap;

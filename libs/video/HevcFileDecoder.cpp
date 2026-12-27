@@ -13,8 +13,9 @@ HevcFileDecoder::~HevcFileDecoder()
 
 bool HevcFileDecoder::start(const QString &file, FrameHandler onFrame)
 {
-    if (worker_ || !onFrame)
+    if (worker_ || !onFrame) {
         return false;
+    }
     stopRequested_ = false;
     result_ = {};
     worker_.reset(QThread::create([this, file, onFrame = std::move(onFrame)] {
