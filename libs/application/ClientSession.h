@@ -166,9 +166,12 @@ public:
     // targetDifficulty 为 1～4，超范围或缺少必要的成功记录时前置状态为 Unknown。
     std::optional<domain::AssemblyPrerequisite> assemblyPrerequisite(std::uint32_t targetDifficulty) const;
 
+    // 指挥席在会话线程查询。时段和条件独立判读，失去有效身份时返回未知或空，不代表授权。
     domain::SentrySelectionWindow sentrySelectionWindow() const;
     std::optional<domain::SentryIntervention> sentryIntervention() const;
+    // 返回按比赛时间已产生的开闸次数（0～2），无法由此得出剩余次数。
     std::optional<unsigned> dartOpportunitiesGenerated() const;
+    // target 为协议目标编号 1～5。非法编号或缺少当前同步时返回 Unknown。
     domain::DartTargetChange dartTargetChange(std::uint32_t target) const;
     domain::DartLimits dartLimits() const;
 

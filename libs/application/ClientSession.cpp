@@ -155,57 +155,6 @@ void ClientSession::configureIdentity(int robotId, const QString &description, d
     emit identityChanged();
 }
 
-std::optional<domain::SentryIntervention> ClientSession::sentryIntervention() const
-{
-    if (!active_ || connectionState_ != domain::ConnectionState::Connected
-        || !domain::isCommanderSeat(seat_, robotId_)) return std::nullopt;
-    const auto now = receiveClock_.elapsed();
-    if (!freshIdentity(basicState_.robotStatic, robotId_, now)) return std::nullopt;
-    domain::SentryIntervention intervention;
-    if (const auto *posture = freshSample(basicState_.sentryStatus, now, slowSampleMs))
-        intervention.postureReport = *posture;
-    const auto &units = basicState_.units;
-    if (const auto *report = freshSample(units, now, slowSampleMs))
-        intervention.stock = domain::SentryIntervention::Stock::fromReport(*report);
-    else
-        intervention.stockStale = units.value.has_value();
-    const auto *game = freshGame(basicState_, now);
-    intervention.supplyIfUnclaimed = domain::sentrySupplyIfUnclaimed(game);
-    if (game && game->current_stage == 4)
-        intervention.heal.remainingSeconds = game->stage_countdown_sec;
-    if (const auto *logistics = freshSample(basicState_.logistics, now, slowSampleMs))
-        intervention.balance = logistics->remaining_economy;
-    return intervention;
-}
-
-domain::SentrySelectionWindow ClientSession::sentrySelectionWindow() const
-{
-    if (!domain::isCommanderSeat(seat_, robotId_)) return domain::SentrySelectionWindow::Unknown;
-    return domain::sentrySelectionWindow(freshGameForIdentity());
-}
-
-domain::DartLimits ClientSession::dartLimits() const
-{
-    const auto now = receiveClock_.elapsed();
-    if (!active_ || connectionState_ != domain::ConnectionState::Connected || !receivesDartStatus()
-        || !freshIdentity(basicState_.robotStatic, robotId_, now)) return {};
-    return domain::dartLimits(freshGame(basicState_, now), freshSample(basicState_.dartStatus, now, slowSampleMs));
-}
-
-domain::DartTargetChange ClientSession::dartTargetChange(std::uint32_t target) const
-{
-    const auto now = receiveClock_.elapsed();
-    if (!active_ || connectionState_ != domain::ConnectionState::Connected || !receivesDartStatus()
-        || !freshIdentity(basicState_.robotStatic, robotId_, now)) return domain::DartTargetChange::Unknown;
-    return domain::dartTargetChange(freshSample(basicState_.dartStatus, now, slowSampleMs), target);
-}
-
-std::optional<unsigned> ClientSession::dartOpportunitiesGenerated() const
-{
-    if (!receivesDartStatus()) return std::nullopt;
-    return domain::dartOpportunitiesGenerated(freshGameForIdentity());
-}
-
 HeavyControlState ClientSession::heavyControlState() const
 {
     using State = HeavyControlState;

@@ -13,6 +13,7 @@ add_library(rm27_application STATIC
     MapClickValidation.cpp
     SampleFreshness.cpp
     SampleFreshness.h
+    SessionCommander.cpp
     SessionResources.cpp
     SessionMessages.cpp
     SessionSeatReports.cpp
