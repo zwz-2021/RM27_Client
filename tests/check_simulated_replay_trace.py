@@ -79,7 +79,7 @@ async def send_bursts(window, target, name, units):
     check(snapshot["decode"]["decoded_frames_total"] == str(count), "Snapshot is from another reception")
     raw = (folder / "link-snapshot.json").read_bytes()
     check(not any(key in raw for key in (b"sha256", b"presentedNs", b"assembledNs", b"replay_",
-                                         b"longest", b"lastNs", b"fromOutput", b"toOutput",
+                                         b"longest", b"lastNs", b"fromOutput", b"toOutput", b"timeline_", b"offsets",
                                          b"omittedInputs", b"omittedPictures", b"omittedTail", b"omittedPrefix",
                                          b"pendingReplaced", b"assembly_peaks", b"frameFragments")), "Trace data leaked into the snapshot")
     await stop_and_check(window, target[1])
@@ -88,6 +88,7 @@ async def send_bursts(window, target, name, units):
 
 def verify_session(rows, sent, expected, mode):
     events = [row["event"] for row in rows]
+    check(not any(event.startswith("video.timeline_") for event in events), "Unexpected timeline")
     if mode != "replay":
         check(not any(event.startswith("video.replay_") for event in events), "Unexpected extended trace")
     if mode == "off":

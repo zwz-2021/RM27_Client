@@ -96,9 +96,10 @@ constexpr auto FrameTimeout = std::chrono::seconds(1);
 
 SimulationVideoDecode::SimulationVideoDecode(transport::UdpVideoReceiver &receiver, Trace trace)
     : traceVideo_(trace != Trace::Off),
+      timeline_(trace == Trace::Timeline ? std::make_unique<SimulationVideoTimeline>() : nullptr),
       samples_(trace == Trace::Replay ? ReplayLimit : traceVideo_ ? TraceBatch : 0)
 {
-    if (trace == Trace::Replay) {
+    if (extendedTrace()) {
         prefixMisses_.first.reserve(TraceBatch);
         tailMisses_.first.reserve(TraceBatch);
     }
@@ -125,12 +126,18 @@ SimulationVideoDecode::SimulationVideoDecode(transport::UdpVideoReceiver &receiv
         if (traceVideo_)
             traceOrigin_ = Clock::now();
         decoder_.start([this](video::DecodedVideoFrame frame) {
-            if (auto *sample = sampleFor(frame.index)) {
+            auto *sample = sampleFor(frame.index);
+            auto *entry = timeline_ ? timeline_->picture(frame.index) : nullptr;
+            if (sample || entry) {
                 // Hashing 1080p pixels inline can block the decoder past the
                 // input queue budget. Share at most one frame with a helper.
                 // When busy, hash here instead of queuing or skipping samples.
-                const auto record = [sample, frame, replay = samples_.size() == ReplayLimit] {
-                    sample->picture = {frame.width, frame.height, pixelDigest(frame.pixels, replay)};
+                const auto record = [sample, entry, frame, replay = extendedTrace()] {
+                    const auto digest = pixelDigest(frame.pixels, replay);
+                    if (sample)
+                        sample->picture = {frame.width, frame.height, digest};
+                    if (entry)
+                        entry->setContent(frame.width, frame.height, digest);
                 };
                 if (!hashWorker_.tryStart(record))
                     record();
@@ -167,9 +174,16 @@ SimulationVideoDecode::SimulationVideoDecode(transport::UdpVideoReceiver &receiv
                 timingAtLastInput_ = displayTiming_;
                 // Input and output ordinals can differ (e.g. delayed B pictures).
                 // Keep only a digest, after admission and outside the queue lock.
-                if (auto *sample = sampleFor(queueTrace_.accepted)) {
-                    sample->input = {frameId, bytes.size(), traceTimeNs(assembledAt),
-                                     QCryptographicHash::hash(bytes, QCryptographicHash::Sha256)};
+                auto *sample = sampleFor(queueTrace_.accepted);
+                auto *entry = timeline_ ? timeline_->input(queueTrace_.accepted) : nullptr;
+                if (sample || entry) {
+                    const auto digest = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
+                    if (sample)
+                        sample->input = {frameId, bytes.size(), traceTimeNs(assembledAt), digest};
+                    if (entry) {
+                        entry->timeNs = traceTimeNs(assembledAt);
+                        entry->setContent(frameId, quint32(bytes.size()), digest);
+                    }
                 }
             }
             address_ = address;
@@ -223,7 +237,7 @@ void SimulationVideoDecode::writeSamples(const video::HevcStreamStatus &last)
                 log(QStringLiteral("video.replay_frames"), QJsonDocument(decoded));
         }
     }
-    if (samples_.size() == ReplayLimit) {
+    if (extendedTrace()) {
         const auto examples = [](const MissedRange &range) {
             QJsonArray items;
             for (const auto &item : range.first)
@@ -234,10 +248,15 @@ void SimulationVideoDecode::writeSamples(const video::HevcStreamStatus &last)
             {"tail", examples(tailMisses_)},
             {"omittedPrefix", prefixMisses_.count - qint64(prefixMisses_.first.size())},
             {"omittedTail", tailMisses_.count - qint64(tailMisses_.first.size())}};
-        log(QStringLiteral("video.replay_undelivered"), QJsonDocument(misses));
+        log(timeline_ ? QStringLiteral("video.timeline_undelivered") : QStringLiteral("video.replay_undelivered"),
+            QJsonDocument(misses));
         prefixMisses_.first.clear();
         tailMisses_.first.clear();
         prefixMisses_.count = tailMisses_.count = 0;
+        if (timeline_) {
+            timeline_->writeAndClear(queueTrace_.accepted, qint64(last.decodedFrames), log);
+            return;
+        }
         const QJsonObject summary{{"limit", ReplayLimit}, {"inputs", inputs}, {"pictures", pictures},
             {"omittedInputs", queueTrace_.accepted - inputs}, {"omittedPictures", qint64(last.decodedFrames) - pictures}};
         log(QStringLiteral("video.replay_trace"), QJsonDocument(summary));
@@ -263,7 +282,7 @@ void SimulationVideoDecode::setVideoSink(QVideoSink *sink)
 void SimulationVideoDecode::recordUndelivered(int index, const char *reason)
 {
     ++queueTrace_.undelivered;
-    if (samples_.size() != ReplayLimit)
+    if (!extendedTrace())
         return;
     // The GUI can retire an older picture after several newer ones in the
     // worker slot. Keep the lowest output ordinals, not the first callbacks.
@@ -425,6 +444,10 @@ void SimulationVideoDecode::deliverCurrentFrame()
             displayTiming_.record(now, currentIndex_);
             if (auto *sample = sampleFor(currentIndex_))
                 sample->presentedNs = traceTimeNs(now);
+            if (timeline_) {
+                if (auto *entry = timeline_->picture(currentIndex_))
+                    entry->timeNs = traceTimeNs(now);
+            }
         }
     }
     sink_->setVideoFrame(frame);
@@ -539,7 +562,7 @@ void SimulationVideoDecode::stop()
             QJsonObject data{{"intervals", timing.intervals}, {"elapsedNs", elapsedNs},
                 {"over100ms", timing.over100ms},
                 {"maxGapMs", std::chrono::duration<double, std::milli>(timing.maxGap).count()}};
-            if (samples_.size() == ReplayLimit) {
+            if (extendedTrace()) {
                 // Freeze both endpoints at the same last accepted input as the
                 // existing counters. Drain deliveries still count in the queue.
                 data["lastNs"] = timing.previous ? QJsonValue(traceTimeNs(*timing.previous)) : QJsonValue::Null;

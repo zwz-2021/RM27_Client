@@ -17,6 +17,8 @@ param(
     [switch]$TraceSimulatedVideo,
     [Parameter(ParameterSetName = 'Client')]
     [switch]$TraceSimulatedReplay,
+    [Parameter(ParameterSetName = 'Client')]
+    [switch]$TraceSimulatedTimeline,
 
     [Parameter(Mandatory, ParameterSetName = 'Hevc')]
     [string[]]$HevcFile,
@@ -80,7 +82,10 @@ try {
         }
         $programArguments += @('--log-dir', $LogDirectory)
     }
-    if ($TraceSimulatedReplay) {
+    if ($TraceSimulatedTimeline) {
+        $programArguments += '--trace-simulated-timeline'
+    }
+    elseif ($TraceSimulatedReplay) {
         $programArguments += '--trace-simulated-replay'
     }
     elseif ($TraceSimulatedVideo) {

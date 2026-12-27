@@ -95,6 +95,8 @@ int ClientApplication::run(QGuiApplication &app)
                                      "with first sink delivery times, assembly peaks, queue and display timing summaries for local simulation")});
     parser.addOption({QStringLiteral("trace-simulated-replay"),
                       QStringLiteral("Extend local simulation video tracing to 4096 inputs and pictures per reception")});
+    parser.addOption({QStringLiteral("trace-simulated-timeline"),
+                      QStringLiteral("Record bounded assembly and delivery times with ordered digests for long local replays")});
     parser.process(app);
 
     const QString configPath = parser.value(QStringLiteral("config"));
@@ -146,7 +148,8 @@ int ClientApplication::run(QGuiApplication &app)
     };
     using video::UdpVideoState;
     using Trace = SimulationVideoDecode::Trace;
-    const auto trace = parser.isSet(QStringLiteral("trace-simulated-replay")) ? Trace::Replay
+    const auto trace = parser.isSet(QStringLiteral("trace-simulated-timeline")) ? Trace::Timeline
+                     : parser.isSet(QStringLiteral("trace-simulated-replay")) ? Trace::Replay
                      : parser.isSet(QStringLiteral("trace-simulated-video")) ? Trace::Prefix : Trace::Off;
     std::unique_ptr<SimulationVideoDecode> simulationDecode;
     // The active session checks the seat before binding UDP, including after personal config edits.

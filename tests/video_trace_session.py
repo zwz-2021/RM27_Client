@@ -10,7 +10,8 @@ from check_udp_receive import open_window
 from live_udp import live_udp_port
 
 
-async def run_sessions(directory, configuration, streams, send_clip, *, trace_video=False, trace_replay=False):
+async def run_sessions(directory, configuration, streams, send_clip, *,
+                       trace_video=False, trace_replay=False, trace_timeline=False):
     broker = Broker({
         "listeners": {"default": {"type": "tcp", "bind": "127.0.0.1:0"}},
         "plugins": {"amqtt.plugins.authentication.AnonymousAuthPlugin": {"allow_anonymous": True},
@@ -29,7 +30,8 @@ async def run_sessions(directory, configuration, streams, send_clip, *, trace_vi
                            "window": {"width": 960, "height": 760, "title": title},
                            "mqtt": {"host": "127.0.0.1", "port": mqtt_port, "robotId": 3},
                            "video": {"bindAddress": target[0], "port": target[1]}})
-        async with open_window(config, title, configuration, trace_video=trace_video, trace_replay=trace_replay) as window:
+        async with open_window(config, title, configuration, trace_video=trace_video, trace_replay=trace_replay,
+                               trace_timeline=trace_timeline) as window:
             for name, units in streams.items():
                 if sent:
                     await window.action("overviewTab")

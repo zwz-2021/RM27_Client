@@ -1,5 +1,6 @@
 #pragma once
 
+#include "SimulationVideoTimeline.h"
 #include "video/HevcStreamDecoder.h"
 #include "video/VideoReceiveHealth.h"
 #include "transport/OneSecondCountWindow.h"
@@ -12,6 +13,7 @@
 #include <QVideoFrame>
 #include <QVideoSink>
 #include <chrono>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -26,7 +28,7 @@ class SimulationVideoDecode final : public QObject {
     Q_PROPERTY(QString statusText READ displayStatus NOTIFY displayStateChanged)
     Q_PROPERTY(bool stale READ stale NOTIFY displayStateChanged)
 public:
-    enum class Trace { Off, Prefix, Replay };
+    enum class Trace { Off, Prefix, Replay, Timeline };
     SimulationVideoDecode(transport::UdpVideoReceiver &receiver, Trace trace);
     QVideoSink *videoSink() const { return sink_.data(); }
     void setVideoSink(QVideoSink *sink);
@@ -66,6 +68,7 @@ private:
         } picture;
         std::optional<qint64> presentedNs;
     };
+    bool extendedTrace() const { return timeline_ || samples_.size() == ReplayLimit; }
     FrameSample *sampleFor(qint64 index);
     void writeSamples(const video::HevcStreamStatus &last);
     qint64 traceTimeNs(Clock::time_point at) const;
@@ -134,6 +137,7 @@ private:
     Clock::time_point pendingSince_;
     bool deliveryScheduled_ = false;
     // Fixed storage outlives both the decoder and the optional hash work.
+    const std::unique_ptr<SimulationVideoTimeline> timeline_;
     std::vector<FrameSample> samples_; // never resized after construction
     int currentIndex_ = 0; // GUI thread, follows currentFrame_ even beyond the sample limit
     QThreadPool hashWorker_;

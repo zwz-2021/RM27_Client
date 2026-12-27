@@ -6,6 +6,8 @@ qt_add_executable(RM27_Client WIN32
     HeavyControlFocus.h
     SimulationVideoDecode.cpp
     SimulationVideoDecode.h
+    SimulationVideoTimeline.cpp
+    SimulationVideoTimeline.h
     LinkDiagnostics.cpp
     LinkDiagnostics.h
     client.qrc
@@ -183,7 +185,8 @@ if(BUILD_TESTING)
         get_filename_component(ffmpeg_dir "${RM27_FFMPEG_EXECUTABLE}" DIRECTORY)
         function(add_simulation_video_check name source)
             set(target RM27_${source})
-            add_executable(${target} ../../tests/${source}.cpp SimulationVideoDecode.cpp SimulationVideoDecode.h)
+            add_executable(${target} ../../tests/${source}.cpp SimulationVideoDecode.cpp SimulationVideoDecode.h
+                SimulationVideoTimeline.cpp SimulationVideoTimeline.h)
             target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
             target_link_libraries(${target} PRIVATE rm27_transport Qt6::Multimedia Qt6::Test)
             if(WIN32)
@@ -195,5 +198,6 @@ if(BUILD_TESTING)
         endfunction()
         add_simulation_video_check(simulation_frame_delivery SimulationFrameDeliveryCheck)
         add_simulation_video_check(simulation_replay_omissions SimulationReplayOmissionCheck)
+        add_simulation_video_check(simulation_video_timeline SimulationVideoTimelineCheck)
     endif()
 endif()
