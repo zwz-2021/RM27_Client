@@ -1,6 +1,6 @@
 #pragma once
 
-#include "domain/OperatorSeat.h"
+#include "domain/OperationGrants.h"
 #include "domain/RunMode.h"
 #include <QByteArray>
 #include <QString>
@@ -50,6 +50,7 @@ struct AppConfig {
     MqttConfig mqtt;
     VideoConfig video;
     domain::OperatorSeat seat = domain::OperatorSeat::Unspecified;
+    domain::OperationGrants permissions;
 };
 
 // 成功时 config 与 revision 对应同一次读取或保存，失败时 error 带文件路径。

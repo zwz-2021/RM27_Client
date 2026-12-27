@@ -7,6 +7,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHostAddress>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
@@ -79,7 +80,7 @@ QString checkReceiveId(int robotId)
 
 QString readProfile(const QJsonObject &object, AppConfig &config)
 {
-    const auto error = checkKeys(object, {"mode", "seat", "window", "simulation", "logging", "mqtt", "video"});
+    const auto error = checkKeys(object, {"mode", "seat", "window", "simulation", "logging", "mqtt", "video", "permissions"});
     if (!error.isEmpty()) {
         return error;
     }
@@ -237,6 +238,46 @@ QString readMqtt(const QJsonObject &object, AppConfig &config)
                        MinConnectTimeoutMs, MaxConnectTimeoutMs, config.mqtt.connectTimeoutMs);
 }
 
+QString readPermissions(const QJsonObject &root, AppConfig &config)
+{
+    if (!root.contains("permissions")) {
+        return {}; // 兼容既有文件，默认没有任何发送许可。
+    }
+    QJsonObject section;
+    const auto error = readSection(root, "permissions", {"robotId", "actions"}, section);
+    if (!error.isEmpty()) {
+        return error;
+    }
+    const auto robotId = config.mqtt.robotId;
+    if (config.mode == domain::RunMode::Preview || !domain::isOperatorSeat(config.seat, robotId)) {
+        return QStringLiteral("只有重装和指挥席的网络配置可填写 permissions。步兵只读。");
+    }
+    // 复制旧配置更换编号时，不能把前一个机器人的清单带给新身份。
+    if (!root.value("mqtt").toObject().contains("robotId") || section.value("robotId").toInt(-1) != robotId) {
+        return QStringLiteral("permissions.robotId 必须显式填写且与 mqtt.robotId 一致。");
+    }
+    const auto actions = section.value("actions");
+    if (!actions.isArray()) {
+        return QStringLiteral("permissions.actions 必须是操作名数组。");
+    }
+    domain::OperationGrants permissions;
+    for (const auto &item : actions.toArray()) {
+        const QString key = item.toString();
+        const auto *spec = domain::operationForKey(key.toStdString());
+        if (!spec) {
+            return QStringLiteral("permissions.actions 出现无效操作名：%1。").arg(key);
+        }
+        if (permissions.allows(spec->action, config.seat, robotId)) {
+            return QStringLiteral("permissions.actions 重复列出 %1。").arg(key);
+        }
+        if (!permissions.record(spec->action, config.seat, robotId)) {
+            return QStringLiteral("当前席位不支持 permissions.actions 中的 %1。").arg(key);
+        }
+    }
+    config.permissions = permissions;
+    return {};
+}
+
 QString readWindow(const QJsonObject &object, AppConfig &config)
 {
     QJsonObject window;
@@ -321,7 +362,8 @@ ConfigResult readConfig(const QString &source, QJsonObject &object)
     object = document.object();
     // 先确定席位和默认端点。保持校验顺序，错误只报告第一个无效字段。
     AppConfig config;
-    for (const auto parse : {readProfile, readVideo, readMqtt, readWindow, readSimulation, readLogging}) {
+    for (const auto parse : {readProfile, readVideo, readMqtt, readPermissions,
+                             readWindow, readSimulation, readLogging}) {
         const auto error = parse(object, config);
         if (!error.isEmpty()) {
             return configError(source, error);
