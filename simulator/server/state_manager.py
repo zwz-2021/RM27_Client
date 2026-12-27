@@ -108,24 +108,7 @@ class StateManager:
         self._reset_performance_samples_locked()
         self._reset_seat_samples_locked()
 
-        self.air_support = {
-            "red_status": 0,
-            "blue_status": 0,
-            "red_left_time": 30,
-            "blue_left_time": 30,
-            "red_default_time": 30,
-            "blue_default_time": 30,
-            "red_cost_coins": 0,
-            "blue_cost_coins": 0,
-            "red_mode": "free",
-            "blue_mode": "free",
-            "red_is_being_targeted": 0,
-            "blue_is_being_targeted": 0,
-            "red_shooter_status": 1,
-            "blue_shooter_status": 1,
-            "active_team": "",
-            "last_command_team": "",
-        }
+        self.air_support = self._new_air_support()
 
         self.tech_core_motion_state = {
             "maximum_difficulty_level": 1,
@@ -246,25 +229,9 @@ class StateManager:
         self.double_yellow_count = 0
 
         # 复活信息以 robot_id 为键保存
-        self.respawn_info = {}
-        for rid in self.robot_ids:
-            self.respawn_info[rid] = {
-                "is_pending": False,              # 是否在复活队列中
-                "start_ts": 0.0,                  # 触发时间戳
-                "total_progress": 0,              # 需要的总进度
-                "current_progress": 0,            # 当前进度
-                "can_free": False,                # 是否允许免费复活
-                "can_pay": False,                # 是否允许金币买活
-                "gold_cost": 100,                 # 默认金币消耗
-                "immediate_exchange_count": 0,    # 累计立即复活次数
-                "is_dead": False,                 # 是否处于死亡状态
-                "last_immediate_ts": 0.0,         # 最近一次立即复活时间戳
-                "notified_complete": False        # 读条完成是否已通知（防止重复入队）
-            }
-
-        # 进度推进时间基准
-        self._last_respawn_tick = time.time()
         self._default_respawn_gold_cost = 100
+        self.respawn_info = {robot_id: self._new_respawn_info() for robot_id in self.robot_ids}
+        self._last_respawn_tick = time.time()
 
         # --- 飞镖相关 ---
         self.dart_status_by_team = {
@@ -697,11 +664,7 @@ class StateManager:
         status["stage_elapsed_sec"] += 1
         if status["stage_countdown_sec"] <= 0:
             next_stage = stage + 1
-            status.update(
-                current_stage=next_stage,
-                stage_countdown_sec=self._stage_default_countdown(next_stage),
-                stage_elapsed_sec=0,
-            )
+            self._enter_stage_locked(next_stage)
             labels = {
                 2: "自动进入自检阶段 (Stage 2)",
                 3: "自动进入五秒倒计时 (Stage 3)",
@@ -811,66 +774,48 @@ class StateManager:
         })
         self.log("Referee", f"Robot {robot_id} {detail}. Issuing level {penalty_type} penalty.")
 
-    # --- 裁判动作 ---
-    def start_match(self):
-        """
-        开始比赛流程
-        按照官方协议阶段流转: 0(未开始) -> 1(准备阶段) -> 2(自检阶段) -> 3(五秒倒计时) -> 4(比赛中) -> 5(结算)
-        """
+    def start_match(self) -> None:
+        """控制台推进一个阶段。比赛中忽略，结算时另按总局数处理。"""
         with self.lock:
-            if self.game_status["current_stage"] == 0:
-                # 从未开始 -> 准备阶段
-                self.game_status["current_stage"] = 1  # 准备阶段
-                self.game_status["stage_countdown_sec"] = 180  # 准备阶段 3 分钟
-                self.game_status["stage_elapsed_sec"] = 0
-                self.game_status["is_paused"] = False
-                self.log("Referee", "进入准备阶段 (Stage 1)")
-            elif self.game_status["current_stage"] == 1:
-                # 准备阶段 -> 自检阶段
-                self.game_status["current_stage"] = 2  # 自检阶段
-                self.game_status["stage_countdown_sec"] = 15  # 15秒自检
-                self.game_status["stage_elapsed_sec"] = 0
-                self.log("Referee", "进入自检阶段 (Stage 2)")
-            elif self.game_status["current_stage"] == 2:
-                # 自检阶段 -> 五秒倒计时
-                self.game_status["current_stage"] = 3  # 五秒倒计时
-                self.game_status["stage_countdown_sec"] = 5
-                self.game_status["stage_elapsed_sec"] = 0
-                self.log("Referee", "进入五秒倒计时 (Stage 3)")
-            elif self.game_status["current_stage"] == 3:
-                # 五秒倒计时 -> 比赛中
-                self.game_status["current_stage"] = 4  # 比赛中
-                self.game_status["stage_countdown_sec"] = 420  # 7分钟比赛
-                self.game_status["stage_elapsed_sec"] = 0
-                self.log("Referee", "比赛开始! (Stage 4)")
-            elif self.game_status["current_stage"] == 5:
-                # 结算阶段：再次点击“开始比赛”进入下一轮（仅当未到最后一轮）
-                current_round = int(self.game_status.get("current_round", 1))
-                total_rounds = max(1, int(self.game_status.get("total_rounds", 1)))
-
-                if current_round < total_rounds:
-                    self.game_status["current_round"] = current_round + 1
-                    # 进入下一轮时保留当前大比分（red_score/blue_score）
-                    self._reset_game_state(reset_series_score=False)
-                    self.game_status["current_stage"] = 1  # 准备阶段
-                    self.game_status["stage_countdown_sec"] = 180  # 准备阶段 3 分钟
-                    self.log("Referee", f"进入第 {self.game_status['current_round']} 轮准备阶段 (Stage 1)")
-                else:
-                    # 最后一轮结算完成后点击“开始比赛”回到未开始状态
-                    self._reset_game_state()
-                    self.game_status["current_stage"] = 0  # 回到未开始状态
-                    self.game_status["stage_countdown_sec"] = self._stage_default_countdown(0)
-                    self.game_status["stage_elapsed_sec"] = 0
+            stage = self.game_status["current_stage"]
+            if stage == 5:
+                self._start_next_round_locked()
+            elif stage in (0, 1, 2, 3):
+                next_stage = stage + 1
+                self._enter_stage_locked(next_stage)
+                if stage == 0:
                     self.game_status["is_paused"] = False
-                    self.log("Referee", "已是最后一轮结算，点击开始比赛回到未开始状态")
-    '''
-            elif self.game_status["current_stage"] in [4, 5]:
-                # 如果在比赛中或结算阶段，重置为未开始状态，然后进入准备阶段
-                self._reset_game_state()
-                self.game_status["current_stage"] = 1  # 准备阶段
-                self.game_status["stage_countdown_sec"] = 180  # 准备阶段 3 分钟
-                self.log("Referee", "重置比赛，进入准备阶段 (Stage 1)")
-    '''
+                messages = {
+                    1: "进入准备阶段 (Stage 1)",
+                    2: "进入自检阶段 (Stage 2)",
+                    3: "进入五秒倒计时 (Stage 3)",
+                    4: "比赛开始! (Stage 4)",
+                }
+                self.log("Referee", messages[next_stage])
+            else:
+                return
+
+    def _enter_stage_locked(self, stage: int) -> None:
+        self.game_status.update(
+            current_stage=stage,
+            stage_countdown_sec=self._stage_default_countdown(stage),
+            stage_elapsed_sec=0,
+        )
+
+    def _start_next_round_locked(self) -> None:
+        current = int(self.game_status.get("current_round", 1))
+        total = max(1, int(self.game_status.get("total_rounds", 1)))
+        if current < total:
+            self.game_status["current_round"] = current + 1
+            self._reset_game_state(reset_series_score=False)
+            self._enter_stage_locked(1)
+            self.log("Referee", f"进入第 {current + 1} 轮准备阶段 (Stage 1)")
+            return
+
+        # 末局后回到未开始，沿用控制台当前局号设置。
+        self._reset_game_state()
+        self._enter_stage_locked(0)
+        self.log("Referee", "已是最后一轮结算，点击开始比赛回到未开始状态")
 
     def skip_to_battle(self):
         with self.lock:
@@ -878,101 +823,124 @@ class StateManager:
 
     def _skip_to_battle_locked(self):
         previous_stage = int(self.game_status.get("current_stage", 0))
-        self.game_status["current_stage"] = 4
-        self.game_status["stage_countdown_sec"] = 420
-        self.game_status["stage_elapsed_sec"] = 0
+        self._enter_stage_locked(4)
         self.game_status["is_paused"] = False
         self._sync_rune_clock_locked()
         self.log("Referee", f"Skip to battle stage: {previous_stage} -> 4")
 
-    def _reset_game_state(self, reset_series_score=True):
-        """重置比赛状态到初始值"""
+    @classmethod
+    def _new_air_support(cls) -> dict:
+        support = {}
+        for team in cls.TEAM_NAMES:
+            support.update({
+                f"{team}_status": 0,
+                f"{team}_left_time": simulation_frame.DEMO_SUPPORT_SECONDS,
+                f"{team}_default_time": simulation_frame.DEMO_SUPPORT_SECONDS,
+                f"{team}_cost_coins": 0,
+                f"{team}_mode": "free",
+                f"{team}_is_being_targeted": 0,
+                f"{team}_shooter_status": 1,
+            })
+        support.update(active_team="", last_command_team="")
+        return support
+
+    def _new_respawn_info(self) -> dict:
+        """旧工具读条与 RM27 的 RobotRespawnStatus 独立保存，时间戳单位为秒。"""
+        return {
+            "is_pending": False,
+            "start_ts": 0.0,
+            "total_progress": 0,
+            "current_progress": 0,
+            "can_free": False,
+            "can_pay": False,
+            "gold_cost": self._default_respawn_gold_cost,
+            "immediate_exchange_count": 0,
+            "is_dead": False,
+            "last_immediate_ts": 0.0,
+            "notified_complete": False,
+        }
+
+    def _reset_game_state(self, reset_series_score=True) -> None:
+        """持有状态锁时调用。换局保留系列比分，整场重置清除比分。"""
         if reset_series_score:
-            self.game_status["red_score"] = 0
-            self.game_status["blue_score"] = 0
+            self.game_status.update(red_score=0, blue_score=0)
         self.global_logistics_status = self._create_global_logistics_status_state()
-        self.game_status["stage_countdown_sec"] = self._stage_default_countdown(
-            self.game_status.get("current_stage", 0)
+        self.game_status.update(
+            stage_countdown_sec=self._stage_default_countdown(self.game_status.get("current_stage", 0)),
+            stage_elapsed_sec=0,
+            is_paused=False,
         )
-        self.game_status["stage_elapsed_sec"] = 0
-        self.game_status["is_paused"] = False
-        self._game_result_enqueued = False
-        self.penalty_counts = {}
         self.event_queue.clear()
-        self.warning_queue.clear()
+        self._game_result_enqueued = False
+        self._reset_penalties_locked()
         self.game_result_queue.clear()
-        self.last_yellow_ts = {rid: 0.0 for rid in self.robot_ids}
-        self.yellow_streak = {rid: 0 for rid in self.robot_ids}
-        self.yellow_count = {rid: 0 for rid in self.robot_ids}
+        self._reset_round_units_locked()
+        self._reset_round_samples_locked()
+        self._reset_round_robots_locked()
+        self.log("Referee", "比赛状态已重置")
+
+    def _reset_penalties_locked(self) -> None:
+        self.penalty_counts = {}
+        self.warning_queue.clear()
+        self.last_yellow_ts = dict.fromkeys(self.robot_ids, 0.0)
+        self.yellow_streak = dict.fromkeys(self.robot_ids, 0)
+        self.yellow_count = dict.fromkeys(self.robot_ids, 0)
         self.double_yellow_count = 0
-        # 重置血量
-        self.global_unit_status["robot_max_hp"] = [self._opening_hp(rid) for rid in self.robot_ids]
-        for i in range(len(self.global_unit_status["robot_health"])):
-            self.global_unit_status["robot_health"][i] = int(self.global_unit_status["robot_max_hp"][i])
-            self.global_unit_status["robot_bullets"][i] = 0
-            self.global_unit_status["robot_heat"][i] = 0
-            self.global_unit_status["robot_heat_manual_hold"][i] = True
-            self.global_unit_status["robot_fire_rate"][i] = 0
-            self.global_unit_status["robot_speed_over_limit"][i] = False
-            self.global_unit_status["robot_power_over_limit"][i] = False
-            self.global_unit_status["robot_level"][i] = 1
-            self.global_unit_status["robot_power"][i] = 0
-        self.global_unit_status["base_health"] = self.BASE_HP_MAX
-        self.global_unit_status["base_status"] = 0
-        self.global_unit_status["base_shield"] = 1
-        self.global_unit_status["outpost_health"] = self.OUTPOST_HP_MAX
-        self.global_unit_status["outpost_status"] = 1
-        self.global_unit_status["red_base_health"] = self.BASE_HP_MAX
-        self.global_unit_status["blue_base_health"] = self.BASE_HP_MAX
-        self.global_unit_status["red_base_status"] = 0
-        self.global_unit_status["blue_base_status"] = 0
-        self.global_unit_status["red_base_shield"] = 1
-        self.global_unit_status["blue_base_shield"] = 1
-        self.global_unit_status["red_outpost_health"] = self.OUTPOST_HP_MAX
-        self.global_unit_status["blue_outpost_health"] = self.OUTPOST_HP_MAX
-        self.global_unit_status["red_outpost_status"] = 1
-        self.global_unit_status["blue_outpost_status"] = 1
+
+    def _reset_round_units_locked(self) -> None:
+        units = self.global_unit_status
+        opening_hp = [self._opening_hp(robot_id) for robot_id in self.robot_ids]
+        units["robot_max_hp"] = opening_hp
+        # 原地更新旧工具持有的名单数组，保留其他独立设置。
+        defaults = {
+            "robot_bullets": 0,
+            "robot_heat": 0,
+            "robot_heat_manual_hold": True,
+            "robot_fire_rate": 0,
+            "robot_speed_over_limit": False,
+            "robot_power_over_limit": False,
+            "robot_level": 1,
+            "robot_power": 0,
+        }
+        for index in range(len(units["robot_health"])):
+            units["robot_health"][index] = int(opening_hp[index])
+            for field, default in defaults.items():
+                units[field][index] = default
+        units.update(
+            base_health=self.BASE_HP_MAX,
+            outpost_health=self.OUTPOST_HP_MAX,
+            outpost_status=1,
+            total_damage_red=0,
+            total_damage_blue=0,
+        )
+        for team in self.TEAM_NAMES:
+            units[f"{team}_base_health"] = self.BASE_HP_MAX
+            units[f"{team}_outpost_health"] = self.OUTPOST_HP_MAX
+            units[f"{team}_outpost_status"] = 1
+            units[f"{team}_outpost_destroyed"] = False
         self.stopped_outposts.clear()
         self._base_notice_due.clear()
         self.pending_outpost_stops.clear()
-        self.global_unit_status["red_outpost_destroyed"] = False
-        self.global_unit_status["blue_outpost_destroyed"] = False
-        self.global_unit_status["total_damage_red"] = 0
-        self.global_unit_status["total_damage_blue"] = 0
+        units.update(base_status=0, base_shield=1)
+        for team in self.TEAM_NAMES:
+            units[f"{team}_base_status"] = 0
+            units[f"{team}_base_shield"] = 1
+
+    def _reset_round_samples_locked(self) -> None:
+        # 重置同一编号的局次也要更换请求与样本代次，避免旧表单继续生效。
         self._reset_rune_states()
         self._reset_request_context_locked()
         self._reset_performance_samples_locked()
         self._reset_seat_samples_locked()
-        self.air_support["red_status"] = 0
-        self.air_support["blue_status"] = 0
-        self.air_support["red_left_time"] = 30
-        self.air_support["blue_left_time"] = 30
-        self.air_support["red_default_time"] = 30
-        self.air_support["blue_default_time"] = 30
-        self.air_support["red_cost_coins"] = 0
-        self.air_support["blue_cost_coins"] = 0
-        self.air_support["red_mode"] = "free"
-        self.air_support["blue_mode"] = "free"
-        self.air_support["red_is_being_targeted"] = 0
-        self.air_support["blue_is_being_targeted"] = 0
-        self.air_support["red_shooter_status"] = 1
-        self.air_support["blue_shooter_status"] = 1
-        self.air_support["active_team"] = ""
-        self.air_support["last_command_team"] = ""
+        self.air_support.update(self._new_air_support())
         self.deploy_mode_status_by_team = self._create_deploy_mode_status_by_team()
         self.deploy_mode_status = 0
         self._clear_mechanism_samples_locked()
-        self.robot_performance_selection_sync["shooter"] = 1
-        self.robot_performance_selection_sync["chassis"] = 1
-        self.robot_performance_selection_sync["sentry_control"] = 0
-        self.sentry_status_sync["posture_id"] = 0
-        self.sentry_status_sync["is_weakened"] = False
-        self.robot_path_plan_info["intention"] = 1
-        self.robot_path_plan_info["start_pos_x"] = 0
-        self.robot_path_plan_info["start_pos_y"] = 0
-        self.robot_path_plan_info["offset_x"] = []
-        self.robot_path_plan_info["offset_y"] = []
-        self.robot_path_plan_info["sender_id"] = 7
+        self.robot_performance_selection_sync.update(shooter=1, chassis=1, sentry_control=0)
+        self.sentry_status_sync.update(posture_id=0, is_weakened=False)
+        self.robot_path_plan_info.update(
+            intention=1, start_pos_x=0, start_pos_y=0, offset_x=[], offset_y=[], sender_id=7
+        )
         self._reset_life_fixtures_locked()
         self.dart_status_by_team = {
             team_name: self._create_dart_status() for team_name in self.TEAM_NAMES
@@ -995,29 +963,20 @@ class StateManager:
         self.pending_game_result_end_reason = 255
         self.game_status["game_result"] = 255
         self.game_status["end_reason"] = 255
-        saved_robot_id = self.current_robot_id
-        for rid in self.robot_ids:
-            self.current_robot_id = rid
-            self.robot_static_by_id[rid] = self._create_robot_static_status_state()
-            self.robot_dynamic_by_id[rid] = self._create_robot_dynamic_status_state()
-        self.current_robot_id = saved_robot_id
+
+    def _reset_round_robots_locked(self) -> None:
+        # 初始读数依赖当前编号，遍历后必须恢复操作者原先选中的席位。
+        selected_id = self.current_robot_id
+        try:
+            for robot_id in self.robot_ids:
+                self.current_robot_id = robot_id
+                self.robot_static_by_id[robot_id] = self._create_robot_static_status_state()
+                self.robot_dynamic_by_id[robot_id] = self._create_robot_dynamic_status_state()
+        finally:
+            self.current_robot_id = selected_id
         self._sync_basic_robot_locked()
-        # 重置 respawn 状态
-        for rid, info in self.respawn_info.items():
-            info.update({
-                "is_pending": False,
-                "start_ts": 0.0,
-                "total_progress": 0,
-                "current_progress": 0,
-                "can_free": False,
-                "can_pay": False,
-                "gold_cost": self._default_respawn_gold_cost,
-                "immediate_exchange_count": 0,
-                "is_dead": False,
-                "last_immediate_ts": 0.0,
-                "notified_complete": False
-            })
-        self.log("Referee", "比赛状态已重置")
+        for info in self.respawn_info.values():
+            info.update(self._new_respawn_info())
 
     def kick_all(self):
         """踢出所有客户端：标记 kicked_all 并推送事件"""
@@ -1030,8 +989,7 @@ class StateManager:
         """全局重置：阶段回到未开始，重置所有状态并清除踢出标记"""
         with self.lock:
             self._reset_game_state()
-            self.game_status["current_stage"] = 0
-            self.game_status["stage_countdown_sec"] = 300
+            self._enter_stage_locked(0)
             self.kicked_all = False
             self.event_queue.append({"id": 3002, "type": "reset_all"})
             self.log("Referee", "全局重置，阶段回到未开始")
