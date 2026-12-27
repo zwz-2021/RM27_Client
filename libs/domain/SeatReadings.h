@@ -1,0 +1,68 @@
+#pragma once
+
+#include "BasicData.h"
+#include "BasicSample.h"
+
+#include <array>
+
+namespace rm27::domain {
+
+struct PositionReading {
+    // 只记录拒绝原因，收到其他机器人的坐标不能刷新本机读数。
+    enum class Rejection { None, MissingOwner, UnknownOwner, OtherRobot, NonFinite };
+    BasicSample<RobotPosition> sample;
+    Rejection rejection = Rejection::None;
+    std::optional<std::uint32_t> rejectedOwner;
+
+    bool clear()
+    {
+        const bool populated = sample.value || rejection != Rejection::None;
+        *this = {};
+        return populated;
+    }
+};
+
+struct BuffReading {
+    BasicSample<Buff> sample;
+    // 只对正时长估算倒计时，零表示已倒完。原始报文不随倒计时改变。
+    std::optional<std::uint32_t> remainingSeconds;
+};
+
+struct BuffReadings {
+    // §2.2.14 以类型 1 为首项。未知或缺失的类型共用一个诊断槽，避免无限增长。
+    static constexpr std::size_t typeCount = 7;
+    static constexpr std::size_t exchangeType = 6;
+    std::array<BuffReading, typeCount> byType{};
+    BuffReading other;
+
+    BuffReading &select(std::uint32_t code)
+    {
+        return code >= 1 && code <= byType.size() ? byType[code - 1] : other;
+    }
+};
+
+// §2.2.32 指令类型无法唯一标识请求。count 统计收到的报文数，不能推断执行次数。
+struct SentryResultReadings {
+    BasicSample<SentryCtrlResult> latest;
+    std::deque<SentryCtrlResult> history;
+    std::uint64_t count = 0;
+
+    void append(const SentryCtrlResult &report, std::int64_t receivedAtMs)
+    {
+        detail::appendRecent(history, report);
+        latest = {report, false, receivedAtMs};
+        ++count;
+    }
+
+    bool clear()
+    {
+        if (!latest.clear()) {
+            return false;
+        }
+        history.clear();
+        count = 0;
+        return true;
+    }
+};
+
+} // namespace rm27::domain
