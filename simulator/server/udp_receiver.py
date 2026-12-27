@@ -1,9 +1,18 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2025 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
+"""可选的旧 UDP 3333 调试接收器，仅记录命令，不控制客户端或机器人。"""
 
 import socket
-import threading
 import struct
+import threading
+
 from . import protocol
-from . import crc
+
+
+_RECEIVE_BYTES = 1024
+_RECEIVE_TIMEOUT_SEC = 0.2
+_JOIN_TIMEOUT_SEC = 2
+
 
 class UDPReceiver:
     def __init__(self, state_manager, host="0.0.0.0", port=3333):
@@ -12,85 +21,58 @@ class UDPReceiver:
         self.port = port
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
-            self.sock.bind((self.host, self.port))
+            self.sock.bind((host, port))
+            self.sock.settimeout(_RECEIVE_TIMEOUT_SEC)
         except OSError:
             self.sock.close()
             raise
-        self.sock.settimeout(0.2)
         self.running = False
         self._worker = None
-        print(f"UDP Receiver listening on {self.host}:{self.port}")
+        print(f"UDP Receiver listening on {host}:{port}")
 
-    def start(self):
-        if self.running:
-            return
-        self.running = True
-        self._worker = threading.Thread(target=self._receive_loop, daemon=True)
-        self._worker.start()
+    def start(self) -> None:
+        if not self.running:
+            self.running = True
+            self._worker = threading.Thread(target=self._receive_loop, daemon=True)
+            self._worker.start()
 
-    def stop(self):
+    def stop(self) -> None:
+        """关闭套接字解除接收等待，已停止的实例不再复用。"""
         self.running = False
         self.sock.close()
         if self._worker is not None and self._worker is not threading.current_thread():
-            self._worker.join(timeout=2)
+            self._worker.join(timeout=_JOIN_TIMEOUT_SEC)
 
-    def _receive_loop(self):
+    def _receive_loop(self) -> None:
         while self.running:
             try:
-                data, addr = self.sock.recvfrom(1024)
+                data, _ = self.sock.recvfrom(_RECEIVE_BYTES)
                 if self.running:
                     self._process_packet(data)
             except socket.timeout:
                 continue
-            except Exception as e:
+            except Exception as error:
                 if self.running:
-                    print(f"UDP Receive Error: {e}")
+                    print(f"UDP Receive Error: {error}")
 
-    def _process_packet(self, data):
-        if len(data) < 9:  # 至少包含 7 字节帧头和 2 字节 CRC16
+    def _process_packet(self, data: bytes) -> None:
+        try:
+            command = protocol.unpack_frame(data)
+        except ValueError as error:
+            print(error)
             return
+        if command is not None:
+            self._record_command(*command)
 
-        # 1. 校验帧起始字节
-        if data[0] != protocol.SOF:
-            return
-
-        # 2. 校验帧头 CRC8。CRC8 位于索引 4，覆盖前 4 字节
-        # （SOF、数据长度和序号），与 C++ 侧 Verify_CRC8_Check_Sum(data, 5) 保持一致。
-        calc_crc8 = crc.get_crc8_check_sum(data[:4], 4, 0xff)
-        if calc_crc8 != data[4]:
-            print("CRC8 Failed")
-            return
-
-        # 3. 解析帧头：<BHBBH 依次为 SOF、长度、序号、CRC8 和 CmdID
-        header = struct.unpack(protocol.HEADER_FMT, data[:7])
-        data_len = header[1]
-        cmd_id = header[4]
-
-        # 4. 校验完整帧长度
-        if len(data) < 7 + data_len + 2:
-            print("Packet too short")
-            return
-
-        # 5. 校验整帧 CRC16，帧尾两字节按小端序保存接收值
-        received_crc16 = data[-2] | (data[-1] << 8)
-        calc_crc16 = crc.get_crc16_check_sum(data[:-2], len(data)-2, 0xffff)
-
-        if calc_crc16 != received_crc16:
-            print("CRC16 Failed")
-            return
-
-        # 6. 处理数据域
-        payload = data[7:7+data_len]
-
+    def _record_command(self, cmd_id: int, payload: bytes) -> None:
         if cmd_id == protocol.CmdID.ROBOT_CONTROL:
-            # <BB 依次为指令类型和目标 ID
-            cmd_type, target_id = struct.unpack(protocol.ROBOT_CONTROL_FMT, payload)
-            print(f"Received Robot Control: Type={cmd_type}, ID={target_id}")
-            # 控制指令的状态更新仍由客户端处理，模拟器在这里保留接收日志。
-            self.state_manager.log("UDP", f"Robot Control: Type={cmd_type}, ID={target_id}")
-
+            action, target_id = struct.unpack(protocol.ROBOT_CONTROL_FMT, payload)
+            message = f"Robot Control: Type={action}, ID={target_id}"
+            print(f"Received {message}")
         elif cmd_id == protocol.CmdID.MAP_INTERACTION:
-            # <ffB 依次为 x、y 和标记类型
             x, y, mark_type = struct.unpack(protocol.MAP_INTERACTION_FMT, payload)
             print(f"Received Map Interaction: X={x}, Y={y}, Type={mark_type}")
-            self.state_manager.log("UDP", f"Map Mark: X={x:.2f}, Y={y:.2f}, Type={mark_type}")
+            message = f"Map Mark: X={x:.2f}, Y={y:.2f}, Type={mark_type}"
+        else:
+            return
+        self.state_manager.log("UDP", message)

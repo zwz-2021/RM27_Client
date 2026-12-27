@@ -1,3 +1,10 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2025 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
+"""旧 UDP 工具的帧校验。查找表按旧接口保留。"""
+
+
+CRC8_INITIAL = 0xFF
+CRC16_INITIAL = 0xFFFF
 
 # CRC8 查找表
 CRC8_TAB = [
@@ -55,34 +62,28 @@ CRC16_TAB = [
     0x7bc7, 0x6a4e, 0x58d5, 0x495c, 0x3de3, 0x2c6a, 0x1ef1, 0x0f78
 ]
 
-def get_crc8_check_sum(message, length, crc8):
-    for i in range(length):
-        index = crc8 ^ message[i]
-        crc8 = CRC8_TAB[index]
+
+def get_crc8_check_sum(message, length, crc8) -> int:
+    """处理从头开始的 length 字节，保留调用方指定的初值。"""
+    for index in range(length):
+        crc8 = CRC8_TAB[crc8 ^ message[index]]
     return crc8
 
-def append_crc8_check_sum(message):
-    """
-    将 CRC8 校验值追加到字节数组末尾。
-    """
-    crc8 = 0xff
-    length = len(message)
-    # 该接口直接追加校验字节，调用方不需要预留空间。
-    crc8 = get_crc8_check_sum(message, length, crc8)
-    message.append(crc8)
 
-def get_crc16_check_sum(message, length, crc16):
-    for i in range(length):
-        byte = message[i]
-        crc16 = ((crc16 >> 8) ^ CRC16_TAB[(crc16 ^ byte) & 0x00ff]) & 0xFFFF
+def append_crc8_check_sum(message) -> None:
+    """直接向可变字节数组末尾追加校验值，无需预留空间。"""
+    message.append(get_crc8_check_sum(message, len(message), CRC8_INITIAL))
+
+
+def get_crc16_check_sum(message, length, crc16) -> int:
+    for index in range(length):
+        table_index = (crc16 ^ message[index]) & 0xFF
+        crc16 = ((crc16 >> 8) ^ CRC16_TAB[table_index]) & 0xFFFF
     return crc16
 
-def append_crc16_check_sum(message):
-    """
-    将 CRC16 校验值追加到字节数组末尾。
-    """
-    crc16 = 0xffff
-    length = len(message)
-    crc16 = get_crc16_check_sum(message, length, crc16)
-    message.append(crc16 & 0x00ff)
-    message.append((crc16 >> 8) & 0x00ff)
+
+def append_crc16_check_sum(message) -> None:
+    """对已有全部字节计算校验，低字节在前。"""
+    checksum = get_crc16_check_sum(message, len(message), CRC16_INITIAL)
+    message.append(checksum & 0xFF)
+    message.append(checksum >> 8)

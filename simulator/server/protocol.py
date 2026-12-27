@@ -1,23 +1,15 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 # SPDX-License-Identifier: MIT
-"""
-RoboMaster 裁判系统通信协议定义
-
-@file protocol.py
-@brief 定义协议CmdID、帧结构和CRC校验
-@author Fudan EGA Team
-@date 2025-12-07
-@copyright Copyright (c) 2025 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
-
-协议参考: RoboMaster 2026 机甲大师高校系列赛通信协议 V1.2.0
-"""
+# Copyright (c) 2025 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
+"""RM26 旧 UDP 调试格式，仅在模拟器显式开启时使用。主图传分片见 video_datagrams。"""
 
 import struct
 from enum import IntEnum
 
-# 帧起始字节
+from . import crc
+
+
 SOF = 0xA5
+
 
 class CmdID(IntEnum):
     VIDEO_DATA = 0x0009
@@ -41,6 +33,7 @@ class CmdID(IntEnum):
 
     MAP_INTERACTION = 0x0301
     ROBOT_CONTROL = 0x0401
+
 
 # 结构体格式（小端序 <）
 # B、H、I、f 分别表示 uint8、uint16、uint32 和 float。
@@ -78,31 +71,49 @@ EVENT_DATA_FMT = "<IB64s"
 # 0x0104 判罚警告：等级、违规机器人编号和累计次数。
 REFEREE_WARNING_FMT = "<BBB"
 
-# 0x0003 全场单位血量（GlobalUnitStatus）
-# 官方协议：己方1号英雄、工程、3号步兵、4号步兵、保留、7号哨兵、前哨站、基地 (各2字节)
-# 简化：16字节 = 8 个 uint16
+# 旧调试工具的八列，不等同于 RM27 MQTT 的数组顺序。
 GAME_ROBOT_HP_FMT = "<HHHHHHHH"
 
-def pack_header(data_len, seq, cmd_id):
-    # CRC8 在数据装配完成后计算
-    return struct.pack(HEADER_FMT, SOF, data_len, seq, 0, cmd_id)
+_HEADER = struct.Struct(HEADER_FMT)
+_TRAILER = struct.Struct("<H")
+_HEADER_CRC_OFFSET = 4
+SIMPLE_HEADER_FMT = "<HH"
+SIMPLE_HEADER_SIZE = struct.calcsize(SIMPLE_HEADER_FMT)
 
-# =============================================================================
-# 自定义客户端协议：简化帧格式 (无 CRC 校验)
-# =============================================================================
-# 帧结构: CmdID(2B) + Length(2B) + Data(NB)
-SIMPLE_HEADER_FMT = "<HH"  # CmdID(uint16) + Length(uint16)
-SIMPLE_HEADER_SIZE = struct.calcsize(SIMPLE_HEADER_FMT)  # 4 字节
 
-def pack_simple_header(cmd_id, data_len):
-    """
-    构造简化帧头
+def pack_header(data_len, seq, cmd_id) -> bytes:
+    """data_len 只计数据域字节。保留旧接口，CRC8 位置为零，完整帧使用 pack_frame。"""
+    return _HEADER.pack(SOF, data_len, seq, 0, cmd_id)
 
-    参数:
-        cmd_id: 命令 ID
-        data_len: 数据域长度
 
-    返回:
-        bytes: 简化帧头 (4 字节)
-    """
+def pack_frame(cmd_id: int, payload: bytes, seq: int) -> bytearray:
+    """完整帧使用小端字段，CRC8 只覆盖起始字节、长度和序号。"""
+    packet = bytearray(pack_header(len(payload), seq, cmd_id))
+    packet[_HEADER_CRC_OFFSET] = crc.get_crc8_check_sum(packet, _HEADER_CRC_OFFSET, crc.CRC8_INITIAL)
+    packet.extend(payload)
+    crc.append_crc16_check_sum(packet)
+    return packet
+
+
+def unpack_frame(packet: bytes) -> tuple[int, bytes] | None:
+    """非本工具报文返回 None。校验失败抛出 ValueError，成功返回命令编号和声明长度内的数据。"""
+    if len(packet) < _HEADER.size + _TRAILER.size or packet[0] != SOF:
+        return None
+    _, payload_bytes, _, checksum, cmd_id = _HEADER.unpack_from(packet)
+    if crc.get_crc8_check_sum(packet, _HEADER_CRC_OFFSET, crc.CRC8_INITIAL) != checksum:
+        raise ValueError("CRC8 Failed")
+
+    # 旧工具允许声明数据之后有额外字节，均参与校验，但不交给命令解释。
+    payload_end = _HEADER.size + payload_bytes
+    tail = len(packet) - _TRAILER.size
+    if payload_end > tail:
+        raise ValueError("Packet too short")
+    received, = _TRAILER.unpack_from(packet, tail)
+    if crc.get_crc16_check_sum(packet, tail, crc.CRC16_INITIAL) != received:
+        raise ValueError("CRC16 Failed")
+    return cmd_id, packet[_HEADER.size:payload_end]
+
+
+def pack_simple_header(cmd_id, data_len) -> bytes:
+    """旧简化帧只有命令编号和数据域字节数，均为小端 uint16。"""
     return struct.pack(SIMPLE_HEADER_FMT, cmd_id, data_len)
