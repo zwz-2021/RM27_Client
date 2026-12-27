@@ -253,10 +253,13 @@ public:
     QString dynamicSummary() const;
     QString robotIdentityText() const;
     QString staticSummary() const;
+
+    // 仅按当前实收阶段展示。时间单位为秒，比分和结算字段不从其他报文推断。
     QString gameText() const;
     QString gameSummary() const;
     QString economyText() const;
     QString logisticsSummary() const;
+    // 己敌按接收身份判定，固定 R、B 前哨不随席位交换。
     QString unitsSummary() const;
     QString mechanismStatusText() const;
     QString mechanismSummary() const;
