@@ -573,6 +573,8 @@ QString validateEvent(const domain::EventData &value)
         reason = QStringLiteral("飞镖命中须按命中方（1 或 2）、目标（1 至 5）用英文逗号分隔");
     } else if (value.event_id == 10 && !value.isOpponentDartGateOpened()) {
         reason = QStringLiteral("对方飞镖开闸不应携带参数");
+    } else if (value.event_id == 11 && !value.isOwnBaseAttacked()) {
+        reason = QStringLiteral("基地受击通知不应携带参数");
     } else if (value.event_id == 12 && !value.isOpponentOutpostStop()) {
         reason = QStringLiteral("对方前哨站停转事件应无参数");
     } else if (value.event_id == 13 && !value.isOpponentBaseArmorOpen()) {

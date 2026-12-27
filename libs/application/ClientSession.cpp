@@ -794,6 +794,9 @@ void ClientSession::acceptEvent(const domain::EventData &event, qint64 receivedA
         basicState_.lastDartHit = hit;
     } else if (event.isOpponentDartGateOpened()) {
         basicState_.receivedOpponentDartGateOpened = true;
+    } else if (event.isOwnBaseAttacked()) {
+        // Event 11 has no damage amount, timestamp or matching health sample.
+        basicState_.receivedOwnBaseAttacked = true;
     } else if (event.isOpponentOutpostStop()) {
         basicState_.receivedOpponentOutpostStop = true;
     } else if (event.isOpponentBaseArmorOpen()) {

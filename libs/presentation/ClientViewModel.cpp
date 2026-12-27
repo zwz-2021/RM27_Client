@@ -933,6 +933,33 @@ static QString largeRuneResultText(const domain::LargeRuneResult &result)
     return QStringLiteral("激活灯臂数 %1 · 平均环数 %2").arg(result.activatedArms).arg(display);
 }
 
+static const QStringList &dartTargetLabels();
+
+static QString battlefieldNotice(const domain::EventData &event, int robotId)
+{
+    if (const auto hit = event.dartHit()) {
+        const auto team = hit->team == domain::Team::Red ? QStringLiteral("红方") : QStringLiteral("蓝方");
+        return QStringLiteral("%1飞镖命中%2")
+            .arg(team, dartTargetLabels().value(static_cast<int>(hit->target)));
+    }
+    const auto receiver = domain::identifyRobot(static_cast<std::uint32_t>(robotId));
+    if (event.isOpponentDartGateOpened()) {
+        if (!receiver) return QStringLiteral("对方飞镖闸门开启");
+        return receiver->team == domain::Team::Red ? QStringLiteral("对方飞镖闸门开启（蓝方）")
+                                                    : QStringLiteral("对方飞镖闸门开启（红方）");
+    }
+    if (!receiver) return QStringLiteral("己方基地遭到攻击");
+    return receiver->team == domain::Team::Red ? QStringLiteral("己方基地遭到攻击（红方）")
+                                                : QStringLiteral("己方基地遭到攻击（蓝方）");
+}
+
+QString ClientViewModel::operatorEventHistory() const
+{
+    if ((!heavySeat() && !commanderSeat()) || !session_.draftGeneration()
+        || session_.basicState().eventHistory.empty()) return {};
+    return eventHistorySummary();
+}
+
 QString ClientViewModel::eventHistorySummary() const
 {
     const auto &state = session_.basicState();
@@ -944,6 +971,8 @@ QString ClientViewModel::eventHistorySummary() const
         else if (event.isHeavyBufferEntry()) rows.append(heavyBufferText());
         else if (event.isModularLauncherInstalled()) rows.append(moduleInstalledText());
         else if (const auto team = event.destroyedOutpostTeam()) rows.append(destroyedOutpostText(*team));
+        else if (event.dartHit() || event.isOpponentDartGateOpened() || event.isOwnBaseAttacked())
+            rows.append(battlefieldNotice(event, session_.robotId()));
         else if (event.isOpponentOutpostStop()) rows.append(stoppedOutpostText(session_.robotId()));
         else if (event.isOpponentBaseArmorOpen()) rows.append(baseArmorText(session_.robotId()));
         else if (const auto result = event.largeRuneResult()) rows.append(largeRuneResultText(*result));

@@ -203,6 +203,11 @@ struct EventData {
         return event_id == 10 && (!param || param->empty());
     }
 
+    bool isOwnBaseAttacked() const
+    {
+        return event_id == 11 && (!param || param->empty());
+    }
+
     bool isOpponentOutpostStop() const
     {
         return event_id == 12 && (!param || param->empty());

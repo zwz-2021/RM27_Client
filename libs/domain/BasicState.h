@@ -107,6 +107,7 @@ struct BasicState {
     std::optional<Team> lastDestroyedOutpost;
     std::optional<DartHit> lastDartHit;
     bool receivedOpponentDartGateOpened = false;
+    bool receivedOwnBaseAttacked = false;
     bool receivedOpponentOutpostStop = false;
     bool receivedOpponentBaseArmorOpen = false;
     std::deque<EventData> eventHistory;
@@ -150,6 +151,7 @@ struct BasicState {
         lastDestroyedOutpost.reset();
         lastDartHit.reset();
         receivedOpponentDartGateOpened = false;
+        receivedOwnBaseAttacked = false;
         receivedOpponentOutpostStop = false;
         receivedOpponentBaseArmorOpen = false;
         eventHistory.clear();

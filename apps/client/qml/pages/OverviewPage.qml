@@ -315,6 +315,19 @@ ScrollView {
       wrapMode: Text.WrapAnywhere
     }
 
+    Label {
+      objectName: "operatorEventHistory"
+      Accessible.id: objectName
+      Accessible.name: text
+      Layout.fillWidth: true
+      Layout.minimumWidth: 0
+      visible: root.viewModel.operatorEventHistory.length > 0
+      text: "本局比赛通知（最近 5 条，旧到新）\n" + root.viewModel.operatorEventHistory
+      textFormat: Text.PlainText
+      wrapMode: Text.Wrap
+      color: "#29486b"
+    }
+
     Loader {
       Layout.fillWidth: true
       Layout.minimumWidth: 0
