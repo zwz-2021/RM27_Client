@@ -1,0 +1,7 @@
+{
+  "mode": "official",
+  "seat": "infantry",
+  "mqtt": {
+    "robotId": 3
+  }
+}

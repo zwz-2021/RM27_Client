@@ -1,0 +1,10 @@
+{
+  "mode": "official",
+  "seat": "commander",
+  "mqtt": {
+    "robotId": 6
+  },
+  "video": {
+    "enabled": true
+  }
+}

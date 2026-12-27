@@ -1,6 +1,8 @@
 {
   "mode": "simulation",
-  "mqtt": { "host": "127.0.0.1", "port": 3333, "robotId": 1, "connectTimeoutMs": 5000 },
+  "mqtt": {
+    "robotId": 1
+  },
   "window": {
     "title": "RM27 Client - Simulation",
     "width": 1280,
@@ -8,8 +10,5 @@
   },
   "simulation": {
     "intervalMs": 1000
-  },
-  "logging": {
-    "directory": "D:/Competition/RM/RM27/code/RM27_Client/logs"
   }
 }
