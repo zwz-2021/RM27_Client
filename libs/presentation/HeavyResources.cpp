@@ -91,7 +91,12 @@ QString paidRespawn(const domain::HeavyResources &resources)
     const auto cost = *resources.respawn->gold_cost_for_respawn;
     const auto status = block == Block::None ? QStringLiteral("余额足够，未发送，仍待静态存活确认")
                                              : funding(resources, cost);
-    return QStringLiteral("需 %1 金币，%2").arg(cost).arg(status);
+    auto text = QStringLiteral("需 %1 金币，%2").arg(cost).arg(status);
+    const auto expected = resources.expectedRespawnPrice;
+    if (!expected) return text + QStringLiteral("。本局等级或比赛剩余时间不明，无法核对报价。");
+    text += QStringLiteral("。规则价 %1 金币，").arg(*expected);
+    return text + (*expected == cost ? QStringLiteral("与实收相符。")
+                                     : QStringLiteral("与实收不符，余额按实收价核对。"));
 }
 
 } // namespace

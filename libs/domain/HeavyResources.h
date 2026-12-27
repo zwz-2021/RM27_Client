@@ -29,11 +29,26 @@ inline ResourceBlock resourceBlock(const GameData *game, const RobotStaticData &
     return Block::None;
 }
 
+// Table 5-7 rounds the elapsed fraction up to whole minutes before the
+// 80-coin multiplier. Never substitute this check for the reported quote.
+inline std::optional<std::uint32_t> heavyRespawnPrice(const GameData *game,
+                                                     std::optional<std::uint32_t> level)
+{
+    if (!game || game->current_stage != 4 || !game->stage_countdown_sec) return std::nullopt;
+    const auto remaining = *game->stage_countdown_sec;
+    if (remaining < 0 || remaining > 420) return std::nullopt;
+    // §5.5.1 and table 5-12. Only the actual heavy robot's level is admissible.
+    if (level != 1 && level != 5 && level != 7 && level != 10) return std::nullopt;
+    const auto minutes = (420u - remaining + 59u) / 60u;
+    return minutes * 80u + *level * 20u;
+}
+
 struct HeavyResources {
     ResourceBlock common = ResourceBlock::UnknownMatch;
     std::optional<std::uint32_t> life;
     std::optional<RobotRespawnData> respawn;
     bool staleRespawn = false;
+    std::optional<std::uint32_t> expectedRespawnPrice;
     std::optional<std::uint32_t> balance;
     std::optional<RobotDynamicData> dynamic;
     bool staleDynamic = false;

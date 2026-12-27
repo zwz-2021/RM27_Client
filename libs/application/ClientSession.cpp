@@ -274,6 +274,8 @@ std::optional<domain::HeavyResources> ClientSession::heavyResources() const
     const auto &robot = *basicState_.robotStatic.value;
     const auto *game = freshGame(basicState_, now);
     resources.common = domain::resourceBlock(game, robot);
+    if (staticFromCurrentRound_)
+        resources.expectedRespawnPrice = domain::heavyRespawnPrice(game, robot.level);
     if (game && game->current_stage == 4) resources.heal.remainingSeconds = game->stage_countdown_sec;
     if (const auto *units = freshSample(basicState_.units, now, slowSampleMs))
         resources.heal.baseHealth = units->base_health;
