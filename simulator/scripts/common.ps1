@@ -14,24 +14,32 @@ function Open-SimulatorLock {
     try {
         return [IO.File]::Open((Join-Path $script:RuntimeRoot 'lifecycle.lock'),
             [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
-    } catch { throw 'Another simulator start/stop operation is active. Retry after it finishes.' }
+    } catch {
+        throw 'Another simulator start/stop operation is active. Retry after it finishes.'
+    }
 }
 
 function Read-SimulatorState {
     if (Test-Path -LiteralPath $script:StatePath) {
-        $state = Get-Content -LiteralPath $script:StatePath -Raw | ConvertFrom-Json
+        $state = Get-Content -LiteralPath $script:StatePath -Encoding UTF8 -Raw | ConvertFrom-Json
         if ($state.version -ne 1 -or $state.root -ne $script:SimulatorRoot) {
             throw 'The simulator ownership record belongs to another workspace or version.'
         }
         return $state
     }
-    return [pscustomobject]@{version = 1; root = $script:SimulatorRoot; processes = @(); broker = $null}
+    return [pscustomobject]@{
+        version = 1
+        root = $script:SimulatorRoot
+        processes = @()
+        broker = $null
+    }
 }
 
 function Write-SimulatorState($State) {
+    # 同目录写完临时文件再替换，启停均由外层锁保护。
     $temporary = Join-Path $script:RuntimeRoot ('state-' + [guid]::NewGuid().ToString('N') + '.tmp')
     $json = $State | ConvertTo-Json -Depth 8
-    [IO.File]::WriteAllText($temporary, $json, (New-Object Text.UTF8Encoding($false)))
+    [IO.File]::WriteAllText($temporary, $json, [Text.UTF8Encoding]::new($false))
     Move-Item -LiteralPath $temporary -Destination $script:StatePath -Force
 }
 
