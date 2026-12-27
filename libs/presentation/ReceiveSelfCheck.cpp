@@ -267,6 +267,33 @@ void ClientViewModel::appendVideoChecks(QVariantList &rows) const
         }
     }
     rows.append(item("decode", QStringLiteral("像素解码"), decodeState, decodeReason));
+
+    using Delivery = video::VideoDeliveryState;
+    const auto delivery = videoReceiveHealth_.delivery;
+    QString deliveryState, deliveryReason;
+    if (!simulation) {
+        deliveryState = QStringLiteral("unverified");
+        deliveryReason = QStringLiteral("官方图源的控件交付待现场核实。");
+    } else if (!running || udpState == "error") {
+        deliveryState = udpState;
+        deliveryReason = udpReason;
+    } else if (delivery == Delivery::Detached) {
+        deliveryState = decodeState == "ready" ? QStringLiteral("error") : QStringLiteral("missing");
+        deliveryReason = QStringLiteral("未接入视频控件，无法交付画面。");
+    } else if (decodeState != "ready") {
+        deliveryState = decodeState;
+        deliveryReason = QStringLiteral("控件已接入，等待新鲜的解码画面。");
+    } else if (delivery == Delivery::Waiting) {
+        deliveryState = QStringLiteral("missing");
+        deliveryReason = QStringLiteral("已有解码画面，当前控件尚未收到新帧。");
+    } else if (delivery == Delivery::Stale) {
+        deliveryState = QStringLiteral("stale");
+        deliveryReason = QStringLiteral("解码仍在更新，最近 1 秒未向当前控件交付新帧。");
+    } else {
+        deliveryState = QStringLiteral("ready");
+        deliveryReason = QStringLiteral("最近 1 秒已向当前控件交付新帧，屏幕实际刷新待现场核实。");
+    }
+    rows.append(item("delivery", QStringLiteral("视频控件交付"), deliveryState, deliveryReason));
 }
 
 } // namespace rm27::presentation

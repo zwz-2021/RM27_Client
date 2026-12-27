@@ -64,7 +64,7 @@ void checkStateAndLifecycle()
     application::ClientSession session(source);
     session.configureIdentity(3, "local test", domain::OperatorSeat::Infantry);
     presentation::ClientViewModel view(session, domain::RunMode::Simulation, {}, {});
-    const QStringList primary{"mqtt", "identity", "modules", "udp", "assembly", "decode"};
+    const QStringList primary{"mqtt", "identity", "modules", "udp", "assembly", "decode", "delivery"};
     for (const auto &id : primary) state(view, id, "stopped");
     for (const auto &id : {"controller", "authorization", "physical_installation", "official_video", "field_conditions"})
         state(view, id, "unverified");

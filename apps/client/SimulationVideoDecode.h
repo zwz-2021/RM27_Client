@@ -121,6 +121,7 @@ private:
     QVideoFrame currentFrame_;
     // GUI-thread state: remounting the same picture is not a new frame.
     bool currentFrameDelivered_ = false;
+    Clock::time_point lastSinkDelivery_{};
     transport::OneSecondCountWindow presentationRate_;
     Clock::time_point lastInput_, lastOutput_;
     const bool traceVideo_;

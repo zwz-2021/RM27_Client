@@ -271,8 +271,10 @@ void SimulationVideoDecode::setVideoSink(QVideoSink *sink)
     if (sink_)
         sink_->setVideoFrame({});
     sink_ = sink;
+    lastSinkDelivery_ = {};
     deliverCurrentFrame();
     emit videoSinkChanged();
+    emit receiveHealthChanged(receiveHealth());
 }
 
 void SimulationVideoDecode::recordUndelivered(int index, const char *reason)
@@ -368,13 +370,19 @@ video::VideoReceiveHealth SimulationVideoDecode::receiveHealth() const
 {
     if (!refresh_.isActive()) return {};
     const auto state = decoder_.status();
-    const bool waiting = state.phase == video::HevcStreamPhase::WaitingForPicture;
-    if (!state.error.isEmpty()) return {video::VideoReceiveState::Error, waiting, state.error};
-    if (!currentFrame_.isValid()) return {video::VideoReceiveState::Waiting, waiting, {}};
     const auto now = Clock::now();
+    using Delivery = video::VideoDeliveryState;
+    auto delivery = Delivery::Detached;
+    if (sink_) {
+        if (lastSinkDelivery_ == Clock::time_point{}) delivery = Delivery::Waiting;
+        else delivery = now - lastSinkDelivery_ >= FrameTimeout ? Delivery::Stale : Delivery::Fresh;
+    }
+    const bool waiting = state.phase == video::HevcStreamPhase::WaitingForPicture;
+    if (!state.error.isEmpty()) return {video::VideoReceiveState::Error, waiting, state.error, delivery};
+    if (!currentFrame_.isValid()) return {video::VideoReceiveState::Waiting, waiting, {}, delivery};
     const bool expired = stale_ || waiting || now - lastInput_ >= FrameTimeout
         || now - lastOutput_ >= FrameTimeout;
-    return {expired ? video::VideoReceiveState::Stale : video::VideoReceiveState::Playing, waiting, {}};
+    return {expired ? video::VideoReceiveState::Stale : video::VideoReceiveState::Playing, waiting, {}, delivery};
 }
 
 void SimulationVideoDecode::QueueTrace::record(quint16 frameId, qsizetype bytes,
@@ -434,6 +442,7 @@ void SimulationVideoDecode::deliverCurrentFrame()
     if (!currentFrameDelivered_ && frame.isValid() && refresh_.isActive()) {
         currentFrameDelivered_ = true;
         const auto now = Clock::now();
+        lastSinkDelivery_ = now;
         presentationRate_.record(std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count());
         if (traceVideo_) {
             ++queueTrace_.delivered;
@@ -544,6 +553,7 @@ void SimulationVideoDecode::stop()
         currentFrame_ = {};
         currentIndex_ = 0;
         currentFrameDelivered_ = false;
+        lastSinkDelivery_ = {};
         presentationRate_.clear();
         if (sink_)
             sink_->setVideoFrame({});

@@ -166,7 +166,8 @@ async def verify(configuration, evidence, window_width):
                         udpLastFrameLabel=source,
                         selfcheck_udp='就绪', selfcheck_assembly='就绪', selfcheck_decode='就绪',
                         selfcheck_modules='就绪',
-                        selfCheckSummary='就绪 15 项 · 待处理 0 项 · 不适用 2 项 · 未验证 5 项.*不代表比赛合格')
+                        selfcheck_delivery='就绪.*交付新帧',
+                        selfCheckSummary='就绪 16 项 · 待处理 0 项 · 不适用 2 项 · 未验证 5 项.*不代表比赛合格')
                     await capture('selfcheck-local-ready')
                     await window.action('overviewTab')
                     await window.observe('actual red frame is playing', videoPreviewStatus='^正在播放$')
