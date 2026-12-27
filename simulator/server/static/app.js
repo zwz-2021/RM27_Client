@@ -40,7 +40,8 @@ const consoleEditors = [
     ['/console_injury.js', window.consoleInjury],
     ['/console_mechanism.js', window.consoleMechanism],
     ['/console_buff.js', window.consoleBuff],
-    ['/console_bytes.js', window.consoleBytes]
+    ['/console_bytes.js', window.consoleBytes],
+    ['/console_rune.js', window.consoleRune]
 ];
 
 function reportMissingScripts(paths) {
@@ -86,29 +87,7 @@ const consoleOptions = socket && {
         baseInputError: '',
         currentRobotId: 1, // 当前登录机器人 ID
         statusRobotId: 1,
-        runeTeam: 'red',
-        runeType: 1,
         dartGateTeam: 'red',
-        refereeInfo: {
-            rune_status: 1,
-            activated_arms: 0,
-            average_rings: 0,
-            last_rune_activation: ''
-        },
-        refereeInfoByTeam: {
-            red: {
-                rune_status: 1,
-                activated_arms: 0,
-                average_rings: 0,
-                last_rune_activation: ''
-            },
-            blue: {
-                rune_status: 1,
-                activated_arms: 0,
-                average_rings: 0,
-                last_rune_activation: ''
-            }
-        },
         airSupport: {
             red_status: 0,
             blue_status: 0,
@@ -138,11 +117,6 @@ const consoleOptions = socket && {
             red_shooter_status: 1,
             blue_shooter_status: 1
         },
-        runeInputs: {
-            activated_arms: 0,
-            average_rings: 0
-        },
-        isEditingRuneMetrics: false,
         controlValues: {
             red_score: 0,
             blue_score: 0,
@@ -178,8 +152,6 @@ const consoleOptions = socket && {
         deployModeStatus: 0,
         // 每队的英雄部署状态（0 未部署 / 1 已部署）
         deployStatusByTeam: { red: 0, blue: 0 },
-        runeFinishFeedback: '',
-        runeEditRevision: 0,
         teamFireRateEdits: {},
         sentryStatusSync: {
             posture_id: 0,
@@ -363,10 +335,6 @@ const consoleOptions = socket && {
             if (!input.value || !input.reportValidity()) return;
             this.sendCommand('set_basic_robot_values', { robot_index: index, [key]: input.valueAsNumber });
         },
-        getRuneInfo(team) {
-            const teamName = team === 'blue' ? 'blue' : 'red';
-            return this.refereeInfoByTeam[teamName] || this.refereeInfo;
-        },
         getDartStatus(team) {
             const teamName = team === 'blue' ? 'blue' : 'red';
             return this.dartStatusByTeam[teamName] || this.dartStatus;
@@ -381,40 +349,6 @@ const consoleOptions = socket && {
         getSentryCommandName(commandId) {
             const option = this.sentryCommandOptions.find((item) => Number(item.value) === Number(commandId));
             return option ? option.label : `指令 ${Number(commandId) || 0}`;
-        },
-        syncRuneMetricsDraft() {
-            const selectedRuneInfo = this.getRuneInfo(this.runeTeam);
-            this.isEditingRuneMetrics = false;
-            this.runeInputs.activated_arms = selectedRuneInfo.activated_arms ?? 0;
-            this.runeInputs.average_rings = selectedRuneInfo.average_rings_text ?? selectedRuneInfo.average_rings ?? 0;
-        },
-        changeRuneSelection() {
-            this.runeFinishFeedback = '';
-            this.syncRuneMetricsDraft();
-        },
-        activateRune() {
-            if (!this.runeManualEnabled) return;
-            this.isEditingRuneMetrics = false;
-            this.runeEditRevision++;
-            this.submitEvent({ command: 'activate_rune', team: this.runeTeam, rune_type: Number(this.runeType) },
-                'runeFinishFeedback', '已开始模拟激活');
-        },
-        finishactivateRune() {
-            if (!this.runeManualEnabled) return;
-            this.runeEditRevision++;
-            const large = this.runeType === 2;
-            this.submitEvent({ command: 'finish_activate_rune', team: this.runeTeam,
-                rune_type: this.runeType, ...(large ? this.runeInputs : {}) },
-                'runeFinishFeedback', reply => large && !reply.submitted_events.includes(3)
-                    ? '已按原成绩补发事件 4'
-                    : `已完成激活并提交事件 ${reply.submitted_events.join('、')}`);
-        },
-        resetactivateRune() {
-            if (!this.runeManualEnabled) return;
-            this.isEditingRuneMetrics = false;
-            this.runeEditRevision++;
-            this.submitEvent({ command: 'reset_activate_rune', team: this.runeTeam, rune_type: Number(this.runeType) },
-                'runeFinishFeedback', '已重置模拟机关');
         },
         startAirSupport(team, mode = 'free') {
             const teamName = team === 'blue' ? 'blue' : 'red';
@@ -528,51 +462,6 @@ const consoleOptions = socket && {
                     this.sentryCtrlFeedback = reply?.error || '未确认提交，请核对收件记录。';
                 }
             });
-        },
-        startEditRuneMetrics() {
-            this.isEditingRuneMetrics = true;
-            this.runeEditRevision++;
-        },
-        finishEditRuneMetrics(event, beginAfterSave = false) {
-            if (!this.runeManualEnabled) return;
-            // Completion carries both current fields. A simultaneous draft write is unnecessary.
-            if (event?.relatedTarget?.closest('.rune-inputs, .rune-actions, .rune-type-selector, .team-selector, #rune-scenario-begin')) return;
-            if (!socket.connected || !this.isEditingRuneMetrics) return;
-            const revision = ++this.runeEditRevision;
-            const connection = socket.id;
-            const round = this.gameStatus.current_round;
-            const team = this.runeTeam;
-            const request = Object.freeze({ command: 'set_rune_metrics', team, expected_round: round,
-                expected_generation: this.runeScenario.generation, ...this.runeInputs });
-            if (beginAfterSave) this.runeScenarioPending = request;
-            socket.volatile.timeout(5000).emit('referee_command', request, (error, reply) => {
-                if (this.runeScenarioPending === request) this.runeScenarioPending = null;
-                if (socket.id !== connection || this.gameStatus.current_round !== round || this.runeTeam !== team
-                    || !this.isEditingRuneMetrics || this.runeEditRevision !== revision) return;
-                if (error || !reply?.ok) {
-                    this.runeFinishFeedback = error ? '草稿回执超时，请核对机关数据' : reply?.error || '机关草稿保存失败';
-                    return;
-                }
-                this.isEditingRuneMetrics = false;
-                this.runeFinishFeedback = '机关草稿已保存';
-                if (beginAfterSave) this.sendRuneScenario('begin');
-            });
-        },
-        getRuneStatusName(status) {
-            const statusMap = {
-                1: '未激活',
-                2: '正在激活',
-                3: '已激活'
-            };
-            return statusMap[status] || '未知状态';
-        },
-        getRunePhaseName() {
-            if (Number(this.gameStatus.current_stage) !== 4) {
-                return '非战斗阶段';
-            }
-            const elapsed = this.gameStatus.stage_elapsed_sec;
-            if (!Number.isInteger(elapsed) || elapsed < 0 || elapsed >= 420) return '机关时段未知';
-            return elapsed < 180 ? '小能量机关阶段' : '大能量机关阶段';
         },
         getAirSupportStatusName(status) {
             const statusMap = {
