@@ -13,14 +13,6 @@ ScrollView {
   contentWidth: availableWidth
   clip: true
 
-  Shortcut {
-    sequence: "F6"
-    context: Qt.WindowShortcut
-    enabled: root.visible && root.showBusinessAction
-    autoRepeat: false
-    onActivated: root.viewModel.requestBusinessAction()
-  }
-
   ColumnLayout {
     width: root.availableWidth
     spacing: 16
@@ -33,66 +25,12 @@ ScrollView {
       description: root.viewModel.connectionDetail
     }
 
-    RowLayout {
+    SessionControls {
       Layout.fillWidth: true
-      spacing: 12
-      Button {
-        objectName: "startButton"
-        text: "启动数据源"
-        enabled: root.viewModel.canStart
-        onClicked: root.viewModel.start()
-      }
-      Button {
-        objectName: "stopButton"
-        text: "停止"
-        enabled: root.viewModel.active
-        onClicked: root.viewModel.stop()
-      }
-      Button {
-        objectName: "competitionActionButton"
-        text: "赛事操作 (F6)"
-        visible: root.showBusinessAction
-        onClicked: root.viewModel.requestBusinessAction()
-      }
-      Button {
-        objectName: "markDraftButton"
-        Accessible.id: objectName
-        visible: root.viewModel.commanderSeat
-        enabled: root.viewModel.draftContext.length > 0
-        text: markEditor.editing ? "收起并清空标记" : "标记草稿"
-        onClicked: markEditor.editing = !markEditor.editing
-      }
-      Label {
-        objectName: "heavyControlLabel"
-        Accessible.id: objectName
-        Layout.fillWidth: true
-        Layout.minimumWidth: 0
-        visible: root.viewModel.heavySeat
-        text: "重装控制 · " + root.viewModel.heavyControlText
-        color: "#29486b"
-        wrapMode: Text.Wrap
-      }
-      Label {
-        Layout.fillWidth: true
-        visible: !root.viewModel.heavySeat
-        text: root.viewModel.preview
-          ? "内置心跳仅用于界面预览。"
-          : root.viewModel.commanderSeat
-            ? root.viewModel.videoReception
-              ? "指挥席按空中编号接入，模拟图传不代表实际机位。赛事操作尚未开放。"
-              : "指挥席按空中编号接入。图传和赛事操作尚未开放。"
-            : "订阅就绪后仍需等待数据。请留意各项接收状态。"
-        color: "#526078"
-        wrapMode: Text.Wrap
-      }
-    }
-
-    Label {
-      Layout.fillWidth: true
-      objectName: "actionFeedbackLabel"
-      text: root.viewModel.actionFeedback
-      visible: root.showBusinessAction && text.length > 0
-      wrapMode: Text.Wrap
+      viewModel: root.viewModel
+      showBusinessAction: root.showBusinessAction
+      editingMark: markEditor.editing
+      onToggleMark: markEditor.editing = !markEditor.editing
     }
 
     Label {
@@ -249,59 +187,9 @@ ScrollView {
       }
     }
 
-    Frame {
+    ReceiverEditor {
       Layout.fillWidth: true
-      visible: root.viewModel.personalConfigPath.length > 0
-      padding: 12
-      ColumnLayout {
-        anchors.fill: parent
-        RowLayout {
-          Layout.fillWidth: true
-          Label { text: "接收机器人" }
-          ComboBox {
-            id: receiverBox
-            objectName: "receiverRobotBox"
-            Accessible.name: "接收机器人"
-            enabled: !root.viewModel.active
-            model: root.viewModel.receiverChoices
-            textRole: "label"
-            valueRole: "id"
-            implicitContentWidthPolicy: ComboBox.WidestTextWhenCompleted
-            Component.onCompleted: currentIndex = indexOfValue(root.viewModel.configuredRobotId)
-            Connections {
-              target: root.viewModel
-              function onIdentityChanged() {
-                receiverBox.currentIndex = receiverBox.indexOfValue(root.viewModel.configuredRobotId)
-              }
-              function onStateChanged() {
-                if (root.viewModel.active)
-                  receiverBox.currentIndex = receiverBox.indexOfValue(root.viewModel.configuredRobotId)
-              }
-            }
-          }
-          Button {
-            objectName: "saveReceiverButton"
-            text: "保存步兵只读配置"
-            enabled: !root.viewModel.active && receiverBox.currentIndex >= 0
-            onClicked: root.viewModel.saveInfantryConfig(receiverBox.currentValue)
-          }
-        }
-        Label {
-          Layout.fillWidth: true
-          text: (root.viewModel.active ? "停止数据源后可修改 · " : "个人配置 · ") + root.viewModel.personalConfigPath
-          textFormat: Text.PlainText
-          color: "#526078"
-          wrapMode: Text.WrapAnywhere
-        }
-        Label {
-          objectName: "configFeedbackLabel"
-          Layout.fillWidth: true
-          text: root.viewModel.configFeedback
-          textFormat: Text.PlainText
-          visible: text.length > 0
-          wrapMode: Text.WrapAnywhere
-        }
-      }
+      viewModel: root.viewModel
     }
 
     Label {

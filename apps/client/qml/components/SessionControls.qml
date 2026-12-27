@@ -1,0 +1,92 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import RM27.Client 1.0
+
+ColumnLayout {
+  id: root
+  required property ClientViewModel viewModel
+  required property bool showBusinessAction
+  required property bool editingMark
+  signal toggleMark()
+
+  spacing: 16
+
+  function connectionHint()
+  {
+    if (viewModel.preview) {
+      return "内置心跳仅用于界面预览。"
+    }
+    if (!viewModel.commanderSeat) {
+      return "订阅就绪后仍需等待数据。请留意各项接收状态。"
+    }
+    return viewModel.videoReception
+      ? "指挥席按空中编号接入，模拟图传不代表实际机位。赛事操作尚未开放。"
+      : "指挥席按空中编号接入。图传和赛事操作尚未开放。"
+  }
+
+  // 按钮和快捷键都由会话复核席位与权限。工作台隐藏时不接收 F6。
+  Shortcut {
+    sequence: "F6"
+    context: Qt.WindowShortcut
+    enabled: root.visible && root.showBusinessAction
+    autoRepeat: false
+    onActivated: root.viewModel.requestBusinessAction()
+  }
+
+  RowLayout {
+    Layout.fillWidth: true
+    spacing: 12
+    Button {
+      objectName: "startButton"
+      text: "启动数据源"
+      enabled: root.viewModel.canStart
+      onClicked: root.viewModel.start()
+    }
+    Button {
+      objectName: "stopButton"
+      text: "停止"
+      enabled: root.viewModel.active
+      onClicked: root.viewModel.stop()
+    }
+    Button {
+      objectName: "competitionActionButton"
+      text: "赛事操作 (F6)"
+      visible: root.showBusinessAction
+      onClicked: root.viewModel.requestBusinessAction()
+    }
+    Button {
+      objectName: "markDraftButton"
+      Accessible.id: objectName
+      visible: root.viewModel.commanderSeat
+      enabled: root.viewModel.draftContext.length > 0
+      text: root.editingMark ? "收起并清空标记" : "标记草稿"
+      onClicked: root.toggleMark()
+    }
+    Label {
+      objectName: "heavyControlLabel"
+      Accessible.id: objectName
+      Layout.fillWidth: true
+      Layout.minimumWidth: 0
+      visible: root.viewModel.heavySeat
+      text: "重装控制 · " + root.viewModel.heavyControlText
+      color: "#29486b"
+      wrapMode: Text.Wrap
+    }
+    Label {
+      Layout.fillWidth: true
+      visible: !root.viewModel.heavySeat
+      text: root.connectionHint()
+      color: "#526078"
+      wrapMode: Text.Wrap
+    }
+  }
+
+  Label {
+    Layout.fillWidth: true
+    objectName: "actionFeedbackLabel"
+    text: root.viewModel.actionFeedback
+    visible: root.showBusinessAction && text.length > 0
+    wrapMode: Text.Wrap
+  }
+}
