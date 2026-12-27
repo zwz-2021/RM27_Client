@@ -10,7 +10,7 @@ import time
 from datetime import datetime
 from uuid import uuid4
 
-from . import match_result, respawn_tool, robot_readings, simulation_frame, simulation_tick
+from . import legacy_role_state, match_result, respawn_tool, robot_readings, simulation_frame, simulation_tick
 from ..protocol.sentry_ctrl import checked_sentry_ctrl_command_id, encode_sentry_ctrl_result
 from .commander_samples import CommanderSamples
 from .dart_status_sample import checked_dart_status_sample
@@ -133,7 +133,7 @@ class StateManager:
         self._reset_request_context_locked()
         self._reset_performance_samples_locked()
         self._reset_seat_samples_locked()
-        self.air_support = self._new_air_support()
+        self.air_support = legacy_role_state.new_support(self.TEAM_NAMES)
         self.tech_core_motion_state = {
             "maximum_difficulty_level": 1,
             "basic_state": 1,
@@ -747,22 +747,6 @@ class StateManager:
         self._sync_rune_clock_locked()
         self.log("Referee", f"Skip to battle stage: {previous_stage} -> 4")
 
-    @classmethod
-    def _new_air_support(cls) -> dict:
-        support = {}
-        for team in cls.TEAM_NAMES:
-            support.update({
-                f"{team}_status": 0,
-                f"{team}_left_time": simulation_frame.DEMO_SUPPORT_SECONDS,
-                f"{team}_default_time": simulation_frame.DEMO_SUPPORT_SECONDS,
-                f"{team}_cost_coins": 0,
-                f"{team}_mode": "free",
-                f"{team}_is_being_targeted": 0,
-                f"{team}_shooter_status": 1,
-            })
-        support.update(active_team="", last_command_team="")
-        return support
-
     def _new_respawn_info(self) -> dict:
         """旧工具读条与 RM27 的 RobotRespawnStatus 独立保存，时间戳单位为秒。"""
         return {
@@ -851,7 +835,7 @@ class StateManager:
         self._reset_request_context_locked()
         self._reset_performance_samples_locked()
         self._reset_seat_samples_locked()
-        self.air_support.update(self._new_air_support())
+        self.air_support.update(legacy_role_state.new_support(self.TEAM_NAMES))
         self.deploy_mode_status_by_team = self._create_deploy_mode_status_by_team()
         self.deploy_mode_status = 0
         self._clear_mechanism_samples_locked()
@@ -2001,199 +1985,77 @@ class StateManager:
                 self.log("Referee", f"Set {team.upper()} base protocol fields: {', '.join(updates)}")
             return result
 
-    def start_air_support(self, team, mode="free", duration_sec=None):
+    def start_air_support(self, team, mode="free", duration_sec=None) -> None:
+        """旧面板开启支援。duration_sec 为缺省时长，省略则沿用上一设置。"""
         with self.lock:
-            team_name = self._normalize_team(team)
-            other_team = "blue" if team_name == "red" else "red"
-
-            status_key = f"{team_name}_status"
-            left_key = f"{team_name}_left_time"
-            default_key = f"{team_name}_default_time"
-            cost_key = f"{team_name}_cost_coins"
-            mode_key = f"{team_name}_mode"
-            other_status_key = f"{other_team}_status"
-            other_mode_key = f"{other_team}_mode"
-            mode_name = str(mode or "free").strip().lower()
-            if mode_name not in ("free", "paid"):
-                mode_name = "free"
-            if duration_sec is not None:
-                self.air_support[default_key] = max(0, int(duration_sec))
-            default_time = max(0, int(self.air_support.get(default_key, 30)))
-
-            if mode_name == "free":
-                self.air_support[left_key] = default_time
-            else:
-                if int(self.air_support.get(status_key, 0)) == 0:
-                    self.air_support[left_key] = default_time
-                else:
-                    self.air_support[left_key] = max(
-                        0, int(self.air_support.get(left_key, 0))
-                    )
-
-            self.air_support[status_key] = 1
-            self.air_support[mode_key] = mode_name
-            self.air_support[other_status_key] = 0
-            self.air_support[other_mode_key] = "free"
-            self.air_support[f"{team_name}_is_being_targeted"] = 0
-            self.air_support[f"{team_name}_shooter_status"] = 1
-            self.air_support["active_team"] = team_name
-            self.air_support["last_command_team"] = team_name
-
+            team = self._normalize_team(team)
+            support = self.air_support
+            legacy_role_state.start(support, team, mode, duration_sec)
             self.log(
                 "Referee",
-                f"Air support started: team={team_name}, mode={mode_name}, "
-                f"default={default_time}, left={self.air_support[left_key]}, "
-                f"cost={self.air_support[cost_key]}",
+                f"Air support started: team={team}, mode={support[f'{team}_mode']}, "
+                f"default={support[f'{team}_default_time']}, left={support[f'{team}_left_time']}, "
+                f"cost={support[f'{team}_cost_coins']}",
             )
 
-    def _stop_air_support_locked(self, team=None):
-        active_team = str(self.air_support.get("active_team", "")).strip().lower()
-        team_name = self._normalize_team(team) if team is not None else active_team
-        if team_name not in ("red", "blue"):
-            return None
-
-        self.air_support[f"{team_name}_status"] = 0
-        self.air_support[f"{team_name}_mode"] = "free"
-        if active_team == team_name:
-            self.air_support["active_team"] = ""
-        self.air_support["last_command_team"] = team_name
-        return team_name
-
-    def stop_air_support(self, team=None):
+    def stop_air_support(self, team=None) -> None:
         with self.lock:
-            team_name = self._stop_air_support_locked(team)
-            if team_name is None:
-                return
+            target = None if team is None else self._normalize_team(team)
+            stopped = legacy_role_state.stop(self.air_support, target)
+            if stopped is not None:
+                self.log("Referee", f"Air support stopped: team={stopped}")
 
-            self.log("Referee", f"Air support stopped: team={team_name}")
-
-    def set_air_support_duration(self, team="red", duration_sec=30):
+    def set_air_support_duration(self, team="red", duration_sec=simulation_frame.DEMO_SUPPORT_SECONDS) -> None:
+        """同时更新旧工具的缺省秒数和剩余秒数。"""
         with self.lock:
-            team_name = self._normalize_team(team)
-            duration_value = max(0, int(duration_sec))
-            self.air_support[f"{team_name}_default_time"] = duration_value
-            self.air_support[f"{team_name}_left_time"] = duration_value
-            self.air_support["last_command_team"] = team_name
-            self.log(
-                "Referee",
-                f"Set air support default duration: team={team_name}, duration={duration_value}",
-            )
+            team = self._normalize_team(team)
+            seconds = max(0, int(duration_sec))
+            self.air_support[f"{team}_default_time"] = seconds
+            self.air_support[f"{team}_left_time"] = seconds
+            self.air_support["last_command_team"] = team
+            self.log("Referee", f"Set air support default duration: team={team}, duration={seconds}")
 
     def set_air_support_status_sync(
-        self,
-        team="red",
-        airsupport_status=None,
-        left_time=None,
-        cost_coins=None,
-        is_being_targeted=None,
-        shooter_status=None,
-    ):
+        self, team="red", airsupport_status=None, left_time=None, cost_coins=None,
+        is_being_targeted=None, shooter_status=None,
+    ) -> None:
+        """只填写旧面板读数。left_time 单位为秒，cost_coins 是演示累计金币。"""
+        inputs = {
+            "status": airsupport_status,
+            "left_time": left_time,
+            "cost_coins": cost_coins,
+            "is_being_targeted": is_being_targeted,
+            "shooter_status": shooter_status,
+        }
         with self.lock:
-            team_name = self._normalize_team(team)
-            other_team = "blue" if team_name == "red" else "red"
+            team = self._normalize_team(team)
+            fields = legacy_role_state.edit(self.air_support, team, inputs)
+            details = ", ".join(f"{name}={value}" for name, value in fields.items())
+            self.log("Referee", f"Set AirSupportStatusSync: team={team}, {details}")
 
-            status_key = f"{team_name}_status"
-            left_key = f"{team_name}_left_time"
-            cost_key = f"{team_name}_cost_coins"
-            targeted_key = f"{team_name}_is_being_targeted"
-            shooter_key = f"{team_name}_shooter_status"
-            other_status_key = f"{other_team}_status"
-
-            current_status = int(self.air_support.get(status_key, 0))
-            current_left_time = int(self.air_support.get(left_key, 0))
-            current_cost_coins = int(self.air_support.get(cost_key, 0))
-            current_targeted = int(self.air_support.get(targeted_key, 0))
-            current_shooter_status = int(self.air_support.get(shooter_key, 1))
-
-            status_value = self._normalize_robot_status_uint(
-                airsupport_status,
-                default=current_status,
-                minimum=0,
-                maximum=2,
-            )
-            left_time_value = self._normalize_robot_status_uint(
-                left_time,
-                default=current_left_time,
-                minimum=0,
-                maximum=999,
-            )
-            cost_coins_value = self._normalize_robot_status_uint(
-                cost_coins,
-                default=current_cost_coins,
-                minimum=0,
-                maximum=9999,
-            )
-            targeted_value = self._normalize_robot_status_uint(
-                is_being_targeted,
-                default=current_targeted,
-                minimum=0,
-                maximum=1,
-            )
-            shooter_status_value = self._normalize_robot_status_uint(
-                shooter_status,
-                default=current_shooter_status,
-                minimum=0,
-                maximum=2,
-            )
-
-            self.air_support[status_key] = status_value
-            self.air_support[left_key] = left_time_value
-            self.air_support[cost_key] = cost_coins_value
-            self.air_support[targeted_key] = targeted_value
-            self.air_support[shooter_key] = shooter_status_value
-            self.air_support["last_command_team"] = team_name
-
-            if status_value > 0:
-                self.air_support["active_team"] = team_name
-                self.air_support[other_status_key] = 0
-            elif str(self.air_support.get("active_team", "")).strip().lower() == team_name:
-                self.air_support["active_team"] = ""
-
-            self.log(
-                "Referee",
-                "Set AirSupportStatusSync: "
-                f"team={team_name}, status={status_value}, left_time={left_time_value}, "
-                f"cost_coins={cost_coins_value}, is_being_targeted={targeted_value}, "
-                f"shooter_status={shooter_status_value}",
-            )
-
-    def reset_air_support_cost(self, team="red"):
+    def reset_air_support_cost(self, team="red") -> None:
         with self.lock:
-            team_name = self._normalize_team(team)
-            self.air_support[f"{team_name}_cost_coins"] = 0
-            self.air_support["last_command_team"] = team_name
-            self.log("Referee", f"Reset air support cost: team={team_name}")
+            team = self._normalize_team(team)
+            self.air_support[f"{team}_cost_coins"] = 0
+            self.air_support["last_command_team"] = team
+            self.log("Referee", f"Reset air support cost: team={team}")
 
-    def get_air_support_status(self):
+    def get_air_support_status(self) -> dict:
         with self.lock:
             return dict(self.air_support)
 
-    def counter_air_support(self, team):
+    def counter_air_support(self, team) -> bool:
+        """返回操作后发射机构是否仍被反制。"""
         with self.lock:
-            team_name = self._normalize_team(team)
-            if team_name not in ("red", "blue"):
-                return False
-            current_shooter_status = int(
-                self.air_support.get(f"{team_name}_shooter_status", 1)
-            )
-            if current_shooter_status == 2:
-                self.air_support[f"{team_name}_shooter_status"] = 1
-                self.air_support[f"{team_name}_is_being_targeted"] = 0
-                self.air_support["last_command_team"] = team_name
-                self.log(
-                    "Referee",
-                    f"Air support restored: team={team_name}, shooter_status=1, is_being_targeted=0",
-                )
-                return False
-            self._stop_air_support_locked(team_name)
-            self.air_support[f"{team_name}_shooter_status"] = 2
-            self.air_support[f"{team_name}_is_being_targeted"] = 1
-            self.air_support["last_command_team"] = team_name
+            team = self._normalize_team(team)
+            disabled = legacy_role_state.counter(self.air_support, team)
+            action = "countered" if disabled else "restored"
+            shooter = self.air_support[f"{team}_shooter_status"]
             self.log(
                 "Referee",
-                f"Air support countered: team={team_name}, shooter_status=2, is_being_targeted=1",
+                f"Air support {action}: team={team}, shooter_status={shooter}, is_being_targeted={int(disabled)}",
             )
-            return True
+            return disabled
 
     def rune_request_context(self, team):
         """等待前读取，写入时在锁内复核本次机关操作是否仍有效。"""
@@ -2587,25 +2449,20 @@ class StateManager:
             team_name = self._normalize_team(team or self._current_team_name())
             return int(self.deploy_mode_status_by_team.get(team_name, 0))
 
-    def set_deploy_mode_status(self, status, team=None):
+    def set_deploy_mode_status(self, status, team=None) -> None:
+        """旧英雄面板按队保存展开状态，单值栏始终跟随本机阵营。"""
         with self.lock:
-            normalized_status = 1 if int(status) == 1 else 0
-            team_name = self._normalize_team(team or self._current_team_name())
-            self.deploy_mode_status_by_team[team_name] = normalized_status
-            self.deploy_mode_status = int(
-                self.deploy_mode_status_by_team.get(self._current_team_name(), 0)
-            )
-            self.log(
-                "Referee",
-                f"Set DeployModeStatusSync: team={team_name}, status={normalized_status}",
-            )
+            mode = legacy_role_state.deploy_mode(status)
+            current = self._current_team_name()
+            team = self._normalize_team(team or current)
+            self.deploy_mode_status_by_team[team] = mode
+            self.deploy_mode_status = int(self.deploy_mode_status_by_team.get(current, 0))
+            self.log("Referee", f"Set DeployModeStatusSync: team={team}, status={mode}")
 
-    def log_deploy_mode_publish(self, status, source="Referee", team=None):
-        team_name = self._normalize_team(team or self._current_team_name())
-        self.log(
-            source,
-            f"Publish DeployModeStatusSync: team={team_name}, status={1 if int(status) == 1 else 0}",
-        )
+    def log_deploy_mode_publish(self, status, source="Referee", team=None) -> None:
+        team = self._normalize_team(team or self._current_team_name())
+        mode = legacy_role_state.deploy_mode(status)
+        self.log(source, f"Publish DeployModeStatusSync: team={team}, status={mode}")
 
     def get_positions(self):
         with self.lock:

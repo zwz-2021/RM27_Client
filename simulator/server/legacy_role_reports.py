@@ -2,6 +2,7 @@
 """仅供 RM26 模拟器工具兼容。展开与空中支援不在 RM27 桌面端的消息清单内。"""
 
 from ..protocol import robomaster_pb2 as legacy
+from .legacy_role_state import SHOOTER_READY, deploy_mode
 
 
 def deploy_report(status, team: str, state: dict) -> legacy.DeployModeStatusSync:
@@ -9,7 +10,7 @@ def deploy_report(status, team: str, state: dict) -> legacy.DeployModeStatusSync
     if status is None:
         by_team = state.get("deployModeStatusByTeam", {})
         status = by_team.get(team) if isinstance(by_team, dict) else state.get("deployModeStatus", 0)
-    return legacy.DeployModeStatusSync(status=1 if int(status) == 1 else 0)
+    return legacy.DeployModeStatusSync(status=deploy_mode(status))
 
 
 def air_support_report(state: dict, team: str) -> legacy.AirSupportStatusSync:
@@ -24,7 +25,7 @@ def air_support_report(state: dict, team: str) -> legacy.AirSupportStatusSync:
         left_time=value("left_time"),
         cost_coins=value("cost_coins"),
         is_being_targeted=value("is_being_targeted"),
-        shooter_status=value("shooter_status", 1),
+        shooter_status=value("shooter_status", SHOOTER_READY),
     )
 
 
