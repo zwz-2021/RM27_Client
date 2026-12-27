@@ -6,12 +6,11 @@
 
 import asyncio
 import os
-import shutil
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import socketio
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
@@ -32,6 +31,7 @@ from .state_manager import StateManager
 from .structure_commands import apply_structure_command
 from .udp_receiver import UDPReceiver
 from .udp_sender import UDPSender
+from .video_commands import apply_video_command, register_video_upload
 from .video_streamer import VideoStreamer
 from .industrial_camera_streamer import IndustrialCameraStreamer
 
@@ -113,39 +113,7 @@ def create_app(args):
     # 将 SocketIO 应用挂载到 FastAPI
     socket_app = socketio.ASGIApp(sio, app)
 
-    # 挂载静态文件目录，用于提供 Web 控制台页面
-    static_dir = os.path.join(os.path.dirname(__file__), "static")
-    project_root = str(Path(__file__).resolve().parents[1])
-
-    @app.post("/upload")
-    async def upload_video(file: UploadFile = File(...)):
-        """
-        处理视频文件上传接口
-        将上传的视频保存到 resources/videos 目录，并通知前端更新视频列表
-        """
-        try:
-            video_resource_dir = resources.video_streamer.video_resource_path
-            os.makedirs(video_resource_dir, exist_ok=True)
-            safe_name = Path((file.filename or "").replace("\\", "/")).name
-            if safe_name in {"", ".", ".."}:
-                raise HTTPException(status_code=400, detail="Invalid video filename")
-            file_location = os.path.join(video_resource_dir, safe_name)
-            with open(file_location, "wb+") as file_object:
-                shutil.copyfileobj(file.file, file_object)
-
-            # 广播完整状态，避免前端把局部 update 当成全量状态导致页面崩溃。
-            await sio.emit("update", console.snapshot())
-
-            try:
-                rel_path = os.path.relpath(file_location, project_root)
-            except ValueError:
-                rel_path = os.path.abspath(file_location)
-            return {"info": f"文件 '{safe_name}' 已保存至 '{rel_path}'"}
-        except HTTPException:
-            raise
-        except Exception as e:
-            return {"error": str(e)}
-
+    register_video_upload(app, resources, sio, console)
     map_commands = MapCommands(resources, sio)
     simulation = SimulationControl(resources, sio, console)
     sio.on("simulation_control", handler=simulation.handle)
@@ -153,7 +121,7 @@ def create_app(args):
     async def _apply_referee_command(sid, cmd, data) -> dict:
         if apply_match_command(state_manager, cmd, data):
             return {}
-        for handler in (apply_structure_command, apply_robot_command, apply_seat_command):
+        for handler in (apply_structure_command, apply_robot_command, apply_seat_command, apply_video_command):
             result = handler(resources, cmd, data)
             if result is not None:
                 return result
@@ -181,25 +149,6 @@ def create_app(args):
                     f"Publish DeployModeStatusSync failed: {exc}",
                     "error",
                 )
-        elif cmd == "set_video":
-            # 切换当前播放的视频文件
-            resources.video_streamer.set_video_file(data.get("filename"))
-        elif cmd == "video_control":
-            # 视频推流控制（开始、暂停、停止）
-            action = data.get("action")
-            if action == "start":
-                resources.video_streamer.start_streaming()
-            elif action == "pause":
-                resources.video_streamer.pause()
-            elif action == "resume":
-                resources.video_streamer.resume()
-            elif action == "stop":
-                resources.video_streamer.stop_streaming()
-        elif cmd == "set_custom_url":
-            # 设置自定义视频源 URL/路径
-            url = data.get("url", "")
-            if url:
-                resources.video_streamer.set_video_file(url)
         elif cmd == "set_current_robot":
             previous_robot_id = int(
                 getattr(state_manager, "current_robot_id", args.current_robot_id)
@@ -237,20 +186,6 @@ def create_app(args):
                 f"mqtt={getattr(resources.mqtt_publisher, 'current_robot_id', robot_id)}, "
                 f"udp={getattr(resources.udp_sender, 'current_robot_id', robot_id) if resources.udp_sender else 'disabled'}",
             )
-        elif cmd == "set_industrial_video":
-            # 切换工业相机当前播放的视频文件
-            resources.industrial_camera_streamer.set_video_file(data.get("filename"))
-        elif cmd == "industrial_camera_control":
-            # 工业相机推流控制（开始、暂停、恢复、停止）
-            action = data.get("action")
-            if action == "start":
-                resources.industrial_camera_streamer.start_streaming()
-            elif action == "pause":
-                resources.industrial_camera_streamer.pause()
-            elif action == "resume":
-                resources.industrial_camera_streamer.resume()
-            elif action == "stop":
-                resources.industrial_camera_streamer.stop_streaming()
         elif cmd == "kick_all":
             state_manager.kick_all()
         elif cmd == "reset_all":
@@ -367,6 +302,8 @@ def create_app(args):
         await sio.emit("update", console.snapshot())
 
     # 静态根目录最后挂载，避免遮挡上传和服务管理路由。
+    # 根路径最后挂载，避免遮住上传和健康检查接口。
+    static_dir = Path(__file__).with_name("static")
     app.mount("/", StaticFiles(directory=static_dir, html=True), name="static")
     socket_app.fastapi_app = app
     return socket_app
