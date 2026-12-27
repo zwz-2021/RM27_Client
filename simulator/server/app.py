@@ -22,6 +22,7 @@ from .respawn_tool import apply_respawn_tool
 from .match_commands import apply_match_command
 from .match_simulation_engine import MatchSimulationEngine
 from .referee_commands import register_referee_commands
+from .robot_commands import apply_robot_command
 from .simulation_control import SimulationControl
 from .simulator_services import SimulatorServices
 from .state_manager import StateManager
@@ -158,19 +159,12 @@ def create_app(args):
     async def _apply_referee_command(sid, cmd, data) -> dict:
         if apply_match_command(state_manager, cmd, data):
             return {}
-        result = apply_structure_command(resources, cmd, data)
-        if result is not None:
-            return result
+        for handler in (apply_structure_command, apply_robot_command):
+            result = handler(resources, cmd, data)
+            if result is not None:
+                return result
         details = {}
-        if cmd == "set_hp":
-            # 设置机器人血量
-            state_manager.set_robot_hp(data.get("robot_id"), data.get("hp"))
-        elif cmd == "adjust_robot_hp":
-            # 增减机器人血量
-            state_manager.adjust_robot_hp(data.get("robot_id"), data.get("delta", 0))
-        elif cmd == "set_basic_robot_values":
-            state_manager.set_basic_robot_values(data.get("robot_index"), data)
-        elif cmd == "set_position":
+        if cmd == "set_position":
             # 设置机器人位置
             was_simulation_running, simulation_status = (
                 match_simulation_engine.pause_for_manual_override()
@@ -217,26 +211,6 @@ def create_app(args):
                     "Paused because a robot position was changed manually",
                 )
                 await sio.emit("simulation_status", simulation_status)
-        elif cmd == "penalty":
-            # 实施判罚
-            state_manager.apply_penalty(data.get("robot_id"), data.get("damage"))
-        elif cmd == "referee_warning":
-            # 裁判警告（黄牌/红牌/双方黄牌）
-            state_manager.issue_referee_warning(data.get("level", 2), data.get("robot_id"))
-            if resources.mqtt_publisher:
-                # 触发式发送 PenaltyInfo，立即通知客户端
-                resources.mqtt_publisher.publish_pending_warnings()
-        elif cmd == "set_robot_detail":
-            # 设置机器人详细状态（等级、热量、功率、射速）
-            state_manager.set_robot_detail(
-                data.get("robot_id"),
-                data.get("level"),
-                data.get("heat"),
-                data.get("power"),
-                bullets=data.get("bullets", 0),
-                hold_heat=data.get("hold_heat", False),
-                **({"fire_rate": data["fire_rate"]} if "fire_rate" in data else {}),
-            )
         elif cmd == "set_tech_core_motion_state":
             state_manager.set_tech_core_motion_state(
                 maximum_difficulty_level=data.get("maximum_difficulty_level"),
@@ -261,23 +235,6 @@ def create_app(args):
                 data.get("enabled"), data.get("expected_generation")
             )
 
-        elif cmd == "set_robot_injury_stat":
-            fields = {k: v for k, v in data.items()
-                      if k not in ("command", "robot_id", "expected_generation")}
-            state_manager.set_robot_injury_stat(
-                data.get("robot_id"), expected_generation=data.get("expected_generation"), **fields
-            )
-        elif cmd == "set_robot_respawn_status":
-            fields = {k: v for k, v in data.items()
-                      if k not in ("command", "robot_id", "expected_generation")}
-            state_manager.set_robot_respawn_status(
-                data.get("robot_id"), expected_generation=data.get("expected_generation"), **fields
-            )
-        elif cmd == "set_robot_respawn_publishing":
-            state_manager.set_robot_respawn_publishing(data.get("enabled"))
-        elif cmd == "set_robot_injury_publishing":
-            state_manager.set_robot_injury_publishing(data.get("enabled"))
-
         elif cmd == "set_robot_path_plan":
             state_manager.set_robot_path_plan(
                 intention=data.get("intention", 0),
@@ -289,18 +246,6 @@ def create_app(args):
             )
             if resources.mqtt_publisher:
                 resources.mqtt_publisher._publish_robot_path_plan_info(state_manager.get_state())
-        elif cmd == "send_robot_static_status":
-            # The 1 Hz worker publishes the saved snapshot for both static editors.
-            state_manager.set_robot_static_status(data)
-        elif cmd == "send_robot_dynamic_status":
-            state_manager.set_robot_dynamic_status(data)
-            # The 10 Hz worker publishes the saved sample, including manual heat edits.
-        elif cmd == "send_robot_module_status":
-            state_manager.set_robot_module_status(data)
-            # Save a fixture; the existing 1 Hz worker is the only publish path
-            # for the console, so repeated clicks cannot exceed the frequency.
-        elif cmd == "set_robot_module_publishing":
-            state_manager.set_robot_module_publishing(data.get("enabled"))
         elif isinstance(cmd, str) and cmd in sample_commands:
             label, generation_key, save = sample_commands[cmd]
             # Only an explicit null clears the sample. {} is a configured empty report.
