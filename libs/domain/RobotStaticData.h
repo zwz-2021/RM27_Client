@@ -24,6 +24,12 @@ struct RobotStaticData {
     std::optional<std::uint32_t> max_buffer_energy;   // J
     std::optional<std::uint32_t> max_chassis_energy;  // 保留原值，单位待确认
 
+    // §2.2.10 的在场编码为 0。三项都明确才可把动态报文关联到当前这次存活。
+    bool activeOnField() const
+    {
+        return connection_state == 1 && field_state == 0 && alive_state == 1;
+    }
+
     // 只有实收的有效编号能确定身份与阵营。
     std::optional<RobotIdentity> identity() const
     {

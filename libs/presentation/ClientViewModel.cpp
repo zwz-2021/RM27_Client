@@ -1146,7 +1146,9 @@ QString ClientViewModel::sentryPositionText() const
 QString ClientViewModel::groundHeatText() const
 {
     const auto heat = session_.groundHeat();
-    if (!heat) return {};
+    if (!heat) {
+        return {};
+    }
     const auto values = QStringLiteral("射击热量 %1 / 上限 %2 · ")
         .arg(float32Text(heat->current)).arg(heat->limit);
     using Relation = domain::ShotHeat::Relation;

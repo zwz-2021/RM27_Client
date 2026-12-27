@@ -30,6 +30,7 @@ add_library(rm27_domain STATIC
     RemoteHeal.h
     HeavyResources.h
     HeavyResources.cpp
+    ShotHeat.h
     FieldBounds.h
     MapClickCmd.h
     MapClickContent.h

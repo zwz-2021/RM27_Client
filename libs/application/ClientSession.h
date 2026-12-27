@@ -59,6 +59,7 @@ public:
     using AssemblyPrerequisites = AssemblyProgress::Prerequisites;
     std::optional<AssemblyProgress> assemblyProgress() const;
     std::optional<domain::HeavyResources> heavyResources() const;
+    // 会话线程返回热量和上限的副本。缺少任一新鲜值、身份无效或跨存活期返回空。
     std::optional<domain::ShotHeat> groundHeat() const;
     std::optional<domain::BaseLogistics> baseLogistics() const;
     std::optional<AssemblyPrerequisites> assemblyPrerequisites() const;
@@ -99,6 +100,7 @@ signals:
     void actionFeedbackChanged();
 
 private:
+    bool hasCurrentLifeDynamic() const;
     quint64 clearSessionData();
     void acceptEvent(const domain::EventData &event, qint64 receivedAtMs);
     void clearEventDiagnostic();

@@ -250,16 +250,28 @@ std::optional<domain::BaseLogistics> ClientSession::baseLogistics() const
     return units ? domain::BaseLogistics::fromHealth(units->base_health) : std::nullopt;
 }
 
+bool ClientSession::hasCurrentLifeDynamic() const
+{
+    return dynamicLifeGeneration_ != 0 && dynamicLifeGeneration_ == lifeGeneration_;
+}
+
 std::optional<domain::ShotHeat> ClientSession::groundHeat() const
 {
-    if (!active_ || connectionState_ != domain::ConnectionState::Connected
-        || (!domain::isInfantryFieldSeat(seat_, robotId_) && !domain::isHeavySeat(seat_, robotId_))
-        || !dynamicLifeGeneration_ || dynamicLifeGeneration_ != lifeGeneration_) return std::nullopt;
-    const auto now = receiveClock_.elapsed();
-    if (!freshIdentity(basicState_.robotStatic, robotId_, now)) return std::nullopt;
+    const bool groundSeat = domain::isInfantryFieldSeat(seat_, robotId_) || domain::isHeavySeat(seat_, robotId_);
+    if (!active_ || connectionState_ != domain::ConnectionState::Connected || !groundSeat || !hasCurrentLifeDynamic()) {
+        return std::nullopt;
+    }
+
+    // 静态 1 Hz、动态 10 Hz。以同一个时刻分别检查时效，不能用旧存活期的当前热量。
+    const auto nowMs = receiveClock_.elapsed();
+    if (!freshIdentity(basicState_.robotStatic, robotId_, nowMs)) {
+        return std::nullopt;
+    }
     const auto &limit = basicState_.robotStatic.value->max_heat;
-    const auto *dynamic = freshSample(basicState_.robotDynamic, now, fastSampleMs);
-    if (!limit || !dynamic || !dynamic->current_heat) return std::nullopt;
+    const auto *dynamic = freshSample(basicState_.robotDynamic, nowMs, fastSampleMs);
+    if (!limit || !dynamic || !dynamic->current_heat) {
+        return std::nullopt;
+    }
     return domain::ShotHeat{*dynamic->current_heat, *limit};
 }
 
@@ -284,7 +296,7 @@ std::optional<domain::HeavyResources> ClientSession::heavyResources() const
     }
     resources.life = robot.alive_state;
     resources.maxHealth = robot.max_health;
-    if (dynamicLifeGeneration_ && dynamicLifeGeneration_ == lifeGeneration_) {
+    if (hasCurrentLifeDynamic()) {
         if (const auto *dynamic = freshSample(basicState_.robotDynamic, now, fastSampleMs))
             resources.dynamic = *dynamic;
         else
@@ -732,8 +744,9 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
             } else {
                 identityRejected_ = false;
                 rejectedRobotId_.reset();
-                if (data.alive_state != 1 || data.connection_state != 1 || data.field_state != 0)
+                if (!data.activeOnField()) {
                     dynamicLifeGeneration_ = 0;
+                }
                 if (data.alive_state == 2) observedDead_ = true;
                 if (data.alive_state == 1 && observedDead_) {
                     basicState_.robotInjury = {};
@@ -767,11 +780,8 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
             if constexpr (std::is_same_v<T, domain::GlobalSpecialMechanismData>) save(basicState_.globalSpecialMechanism);
             if constexpr (std::is_same_v<T, domain::RobotDynamicData>) {
                 save(basicState_.robotDynamic);
-                // Keep the independent readout. Never carry a permission
-                // across a round change, identity gap or a new life.
-                const auto &robot = *identity.value;
-                dynamicLifeGeneration_ = robot.alive_state == 1 && robot.connection_state == 1
-                    && robot.field_state == 0 ? lifeGeneration_ : 0;
+                // 保留独立读数，只有当前存活期收到的样本才参与上限对照和资源许可判断。
+                dynamicLifeGeneration_ = identity.value->activeOnField() ? lifeGeneration_ : 0;
             }
             if constexpr (std::is_same_v<T, domain::RobotModuleData>) save(basicState_.robotModule);
             if constexpr (std::is_same_v<T, domain::RobotInjuryData>) save(basicState_.robotInjury);
