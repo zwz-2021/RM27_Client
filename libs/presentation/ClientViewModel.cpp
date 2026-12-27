@@ -1,18 +1,25 @@
 #include "ClientViewModel.h"
 
-#include "DisplayText.h"
-
-#include <QStringList>
-#include <algorithm>
 #include <utility>
 
 namespace rm27::presentation {
 
 ClientViewModel::ClientViewModel(application::ClientSession &session,
-                               std::optional<domain::RunMode> mode,
-                               QString startupError, QString logPath, QObject *parent, bool simulationPreview)
+                                 std::optional<domain::RunMode> mode,
+                                 QString startupError, QString logPath, QObject *parent, bool simulationPreview)
     : QObject(parent), session_(session), mode_(mode), simulationPreview_(simulationPreview),
       startupError_(std::move(startupError)), logPath_(std::move(logPath))
+{
+    // Qt 同线程信号按连接顺序调用。先准备主题与分席数据，再由自检读取本轮状态。
+    bindSessionSignals();
+    constexpr int packetAgeRefreshMs = 200;
+    udpPacketAgeRefresh_.setInterval(packetAgeRefreshMs);
+    connect(&udpPacketAgeRefresh_, &QTimer::timeout, this, &ClientViewModel::udpPacketAgeChanged);
+    bindSeatReadings();
+    bindSelfCheck();
+}
+
+void ClientViewModel::bindSessionSignals()
 {
     connect(&session_, &application::ClientSession::stateChanged,
             this, &ClientViewModel::stateChanged);
@@ -31,9 +38,10 @@ ClientViewModel::ClientViewModel(application::ClientSession &session,
             this, &ClientViewModel::identityChanged);
     connect(&session_, &application::ClientSession::actionFeedbackChanged,
             this, &ClientViewModel::actionFeedbackChanged);
-    constexpr int packetAgeRefreshMs = 200;
-    udpPacketAgeRefresh_.setInterval(packetAgeRefreshMs);
-    connect(&udpPacketAgeRefresh_, &QTimer::timeout, this, &ClientViewModel::udpPacketAgeChanged);
+}
+
+void ClientViewModel::bindSeatReadings()
+{
     bindOperatorState();
 
     // 身份或报文变化时重新判读，并在首屏加载前按当前会话初始化一次。
@@ -48,7 +56,10 @@ ClientViewModel::ClientViewModel(application::ClientSession &session,
     bindReading(&ClientViewModel::refreshDartReading);
     bindReading(&ClientViewModel::refreshSentryResultReading);
     bindReading(&ClientViewModel::refreshRuneReading);
+}
 
+void ClientViewModel::bindSelfCheck()
+{
     connect(this, &ClientViewModel::stateChanged, this, &ClientViewModel::refreshSelfCheck);
     connect(this, &ClientViewModel::basicStateChanged, this, &ClientViewModel::refreshSelfCheck);
     connect(this, &ClientViewModel::identityChanged, this, &ClientViewModel::refreshSelfCheck);

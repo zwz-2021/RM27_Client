@@ -488,6 +488,9 @@ signals:
 
 private:
     void appendEventEvidence(QVariantMap &evidence) const;
+    void bindSessionSignals();
+    void bindSeatReadings();
+    void bindSelfCheck();
     void bindOperatorState();
     void refreshDraftContext();
     void refreshHeavyControl();
