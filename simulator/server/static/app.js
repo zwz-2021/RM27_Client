@@ -27,7 +27,8 @@ const consoleEditors = [
     ['/console_simulation.js', window.consoleSimulation],
     ['/console_robots.js', window.consoleRobots],
     ['/console_minimap.js', window.consoleMinimap],
-    ['/console_path_preview.js', window.consolePathPreview]
+    ['/console_path_preview.js', window.consolePathPreview],
+    ['/console_path_canvas.js', window.consolePathCanvas]
 ];
 
 function reportMissingScripts(paths) {
@@ -53,6 +54,7 @@ function connectConsole() {
         ['/vendor/socket.io.min.js', typeof window.io === 'function'],
         ['/vendor/vue.min.js', typeof window.Vue === 'function'],
         ['/seat_sample.js', window.seatSampleEditor],
+        ['/console_drawing.js', window.consoleDrawing],
         ...consoleEditors
     ];
     const missing = dependencies.filter(([, loaded]) => !loaded).map(([path]) => path);
@@ -439,9 +441,6 @@ const consoleOptions = socket && {
         ],
         isEditingBuffCommand: false,
         logs: [],
-        pathPlanCanvas: null,
-        pathPlanCtx: null,
-        draggingPathPlanPoint: -1,
         videos: [],
         selectedVideo: '',
         customVideoUrl: '',
@@ -976,23 +975,6 @@ const consoleOptions = socket && {
                 if (command === 'set_robot_injury_stat') this.robotInjuryDirty = false;
                 const enabled = command === 'set_robot_injury_publishing' ? payload.enabled : this.robotInjuryPublishing;
                 this.robotInjuryFeedback = enabled ? '已保存，有样本时按 1 Hz 发布' : '已保存，伤害统计周期发布已暂停';
-            });
-        },
-        markRobotPathPlanDirty() {
-            if (!this.isSyncingRobotPathPlanForm) {
-                this.robotPathPlanDirty = true;
-            }
-        },
-        sendRobotPathPlan() {
-            this.syncRobotPathPlanFormFromPoints();
-            this.robotPathPlanDirty = true;
-            this.sendCommand('set_robot_path_plan', {
-                intention: this.clampPathPlanIntention(this.robotPathPlanForm.intention),
-                start_pos_x: Number(this.robotPathPlanForm.start_pos_x),
-                start_pos_y: Number(this.robotPathPlanForm.start_pos_y),
-                offset_x: [...this.robotPathPlanForm.offset_x],
-                offset_y: [...this.robotPathPlanForm.offset_y],
-                sender_id: this.clampPathPlanSenderId(this.robotPathPlanForm.sender_id)
             });
         },
         robotStaticValue(key) {
@@ -1645,157 +1627,6 @@ const consoleOptions = socket && {
                 power: 150,
                 bullets: Number(this.globalUnitStatus.robot_bullets[index] ?? 0)
             });
-        },
-        usePathPlanSender(robotId) {
-            this.markRobotPathPlanDirty();
-            this.robotPathPlanForm.sender_id = this.clampPathPlanSenderId(robotId);
-        },
-        initPathPlanCanvas() {
-            this.pathPlanCanvas = document.getElementById('pathPlanCanvas');
-            if (!this.pathPlanCanvas) {
-                return;
-            }
-            this.pathPlanCtx = this.pathPlanCanvas.getContext('2d');
-            this.drawRobotPathPlanCanvas();
-        },
-        getPathPlanMousePos(evt) {
-            const rect = this.pathPlanCanvas.getBoundingClientRect();
-            const scaleX = this.pathPlanCanvas.width / rect.width;
-            const scaleY = this.pathPlanCanvas.height / rect.height;
-            return {
-                x: (evt.clientX - rect.left) * scaleX,
-                y: (evt.clientY - rect.top) * scaleY
-            };
-        },
-        startPathPlanDrag(evt) {
-            if (!this.pathPlanCanvas) {
-                return;
-            }
-            const mouse = this.getPathPlanMousePos(evt);
-            let hitIndex = -1;
-            let bestDistance = Number.POSITIVE_INFINITY;
-            this.robotPathPlanPoints.forEach((point, index) => {
-                const dx = mouse.x - point.x;
-                const dy = mouse.y - point.y;
-                const distance = Math.sqrt(dx * dx + dy * dy);
-                if (distance < 14 && distance < bestDistance) {
-                    bestDistance = distance;
-                    hitIndex = index;
-                }
-            });
-            this.draggingPathPlanPoint = hitIndex;
-            if (hitIndex !== -1) {
-                this.markRobotPathPlanDirty();
-                this.isEditingRobotPathPlanForm = true;
-            }
-        },
-        onPathPlanDrag(evt) {
-            if (this.draggingPathPlanPoint === -1 || !this.pathPlanCanvas) {
-                return;
-            }
-            const mouse = this.getPathPlanMousePos(evt);
-            const nextPoint = {
-                x: this.normalizeCanvasCoordinate(mouse.x, this.pathPlanWidth),
-                y: this.normalizeCanvasCoordinate(mouse.y, this.pathPlanHeight)
-            };
-            this.$set(this.robotPathPlanPoints, this.draggingPathPlanPoint, nextPoint);
-            this.syncRobotPathPlanFormFromPoints();
-            this.drawRobotPathPlanCanvas();
-        },
-        stopPathPlanDrag() {
-            if (this.draggingPathPlanPoint !== -1) {
-                this.syncRobotPathPlanFormFromPoints();
-                this.drawRobotPathPlanCanvas();
-            }
-            this.draggingPathPlanPoint = -1;
-            this.isEditingRobotPathPlanForm = false;
-        },
-        drawRobotPathPlanCanvas() {
-            if (!this.pathPlanCtx || !this.pathPlanCanvas) {
-                return;
-            }
-
-            const ctx = this.pathPlanCtx;
-            const w = this.pathPlanCanvas.width;
-            const h = this.pathPlanCanvas.height;
-            const points = this.robotPathPlanPoints;
-            const drawRoundedRect = (left, top, width, height, radius) => {
-                const corner = Math.min(radius, width / 2, height / 2);
-                ctx.beginPath();
-                ctx.moveTo(left + corner, top);
-                ctx.lineTo(left + width - corner, top);
-                ctx.quadraticCurveTo(left + width, top, left + width, top + corner);
-                ctx.lineTo(left + width, top + height - corner);
-                ctx.quadraticCurveTo(left + width, top + height, left + width - corner, top + height);
-                ctx.lineTo(left + corner, top + height);
-                ctx.quadraticCurveTo(left, top + height, left, top + height - corner);
-                ctx.lineTo(left, top + corner);
-                ctx.quadraticCurveTo(left, top, left + corner, top);
-                ctx.closePath();
-            };
-
-            ctx.clearRect(0, 0, w, h);
-            ctx.save();
-            ctx.fillStyle = 'rgba(5, 10, 18, 0.18)';
-            ctx.fillRect(0, 0, w, h);
-            ctx.strokeStyle = 'rgba(162, 184, 223, 0.12)';
-            ctx.lineWidth = 1;
-            for (let x = this.pathPlanPadding; x <= w - this.pathPlanPadding; x += 32) {
-                ctx.beginPath();
-                ctx.moveTo(x, this.pathPlanPadding);
-                ctx.lineTo(x, h - this.pathPlanPadding);
-                ctx.stroke();
-            }
-            for (let y = this.pathPlanPadding; y <= h - this.pathPlanPadding; y += 32) {
-                ctx.beginPath();
-                ctx.moveTo(this.pathPlanPadding, y);
-                ctx.lineTo(w - this.pathPlanPadding, y);
-                ctx.stroke();
-            }
-
-            ctx.strokeStyle = '#67b3ff';
-            ctx.lineWidth = 3;
-            ctx.beginPath();
-            points.forEach((point, index) => {
-                if (index === 0) {
-                    ctx.moveTo(point.x, point.y);
-                } else {
-                    ctx.lineTo(point.x, point.y);
-                }
-            });
-            ctx.stroke();
-
-            points.forEach((point, index) => {
-                const isStart = index === 0;
-                const isActive = index === this.draggingPathPlanPoint;
-                ctx.save();
-                ctx.fillStyle = isStart ? '#ffb347' : '#2f7bff';
-                ctx.strokeStyle = isActive ? '#ffe082' : '#ffffff';
-                ctx.lineWidth = isActive ? 3 : 2;
-                ctx.beginPath();
-                ctx.arc(point.x, point.y, isStart ? 7 : 6, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.stroke();
-
-                const label = isStart ? '起点' : `P${index}`;
-                const pillWidth = isStart ? 34 : 24;
-                const pillX = point.x - pillWidth / 2;
-                const pillY = point.y - 24;
-                ctx.fillStyle = 'rgba(8, 13, 24, 0.92)';
-                ctx.strokeStyle = isStart ? 'rgba(255, 179, 71, 0.9)' : 'rgba(103, 179, 255, 0.9)';
-                ctx.lineWidth = 1;
-                drawRoundedRect(pillX, pillY, pillWidth, 16, 8);
-                ctx.fill();
-                ctx.stroke();
-
-                ctx.fillStyle = '#ffffff';
-                ctx.font = 'bold 10px "Segoe UI"';
-                ctx.textAlign = 'center';
-                ctx.textBaseline = 'middle';
-                ctx.fillText(label, point.x, pillY + 8);
-                ctx.restore();
-            });
-            ctx.restore();
         },
         setDetail(index, options = {}) {
             this.sendCommand('set_robot_detail', {

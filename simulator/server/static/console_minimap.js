@@ -11,12 +11,7 @@ window.consoleMinimap = function () {
         canvas.height / referenceHeightPx
     ));
 
-    function line(ctx, x1, y1, x2, y2) {
-        ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, y2);
-        ctx.stroke();
-    }
+    const { line, roundedRect } = window.consoleDrawing;
 
     function drawGrid(ctx, canvas, field) {
         ctx.save();
@@ -41,21 +36,6 @@ window.consoleMinimap = function () {
             x: pose.x / vm.mapWidth * vm.canvas.width,
             y: (1 - pose.y / vm.mapHeight) * vm.canvas.height
         };
-    }
-
-    function roundedRect(ctx, left, top, width, height, cornerRadius) {
-        const r = Math.min(cornerRadius, width / 2, height / 2);
-        ctx.beginPath();
-        ctx.moveTo(left + r, top);
-        ctx.lineTo(left + width - r, top);
-        ctx.quadraticCurveTo(left + width, top, left + width, top + r);
-        ctx.lineTo(left + width, top + height - r);
-        ctx.quadraticCurveTo(left + width, top + height, left + width - r, top + height);
-        ctx.lineTo(left + r, top + height);
-        ctx.quadraticCurveTo(left, top + height, left, top + height - r);
-        ctx.lineTo(left, top + r);
-        ctx.quadraticCurveTo(left, top, left + r, top);
-        ctx.closePath();
     }
 
     function drawMarker(ctx, x, y, visual, scale) {
