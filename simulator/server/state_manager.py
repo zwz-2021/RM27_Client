@@ -934,20 +934,25 @@ class StateManager:
         if generation is not None and generation != self.mechanism_form_generation:
             raise ValueError("阵营或局次已变化，请重新填写机制计时")
 
-    def set_global_special_mechanism(self, mechanism_id, mechanism_time_sec, expected_generation=None):
-        if not isinstance(mechanism_id, list) or not isinstance(mechanism_time_sec, list):
+    @staticmethod
+    def _mechanism_fields(ids, times_seconds) -> dict:
+        if not isinstance(ids, list) or not isinstance(times_seconds, list):
             raise ValueError("机制编号和对应秒数必须各为一个整数列表")
-        if len(mechanism_id) != len(mechanism_time_sec):
+        if len(ids) != len(times_seconds):
             raise ValueError("机制编号与对应秒数的个数必须相同")
-        if any(type(value) is not int or not 0 <= value <= 4294967295 for value in mechanism_id):
+        if any(type(value) is not int or not 0 <= value <= robot_readings.UINT32_MAX for value in ids):
             raise ValueError("机制编号必须是 0 到 4294967295 的整数")
-        if any(type(value) is not int or not -2147483648 <= value <= 2147483647 for value in mechanism_time_sec):
+        if any(type(value) is not int or not -(1 << 31) <= value < (1 << 31) for value in times_seconds):
             raise ValueError("机制秒数必须是 -2147483648 到 2147483647 的整数")
+        # 两列逐项对应。阵地读数的正负表示推进方，不能截到零，也不能按编号去重。
+        return {"mechanism_id": ids.copy(), "mechanism_time_sec": times_seconds.copy()}
+
+    def set_global_special_mechanism(self, mechanism_id, mechanism_time_sec, expected_generation=None) -> None:
+        """替换当前阵营的独立样本。换局或切席前的表单不可覆盖新读数。"""
+        sample = self._mechanism_fields(mechanism_id, mechanism_time_sec)
         with self.lock:
             self._check_mechanism_context_locked(expected_generation)
-            self.mechanism_samples_by_team[self._current_team_name()] = {
-                "mechanism_id": mechanism_id.copy(), "mechanism_time_sec": mechanism_time_sec.copy(),
-            }
+            self.mechanism_samples_by_team[self._current_team_name()] = sample
 
     def set_global_special_mechanism_publishing(self, enabled, expected_generation=None):
         if not isinstance(enabled, bool):
@@ -1443,72 +1448,48 @@ class StateManager:
         self.log("Referee", message)
         return effect
 
-    def set_buff_status(
-        self,
-        robot_id=0,
-        buff_type=1,
-        buff_level=1,
-        buff_max_time=0,
-        buff_left_time=0,
-    ):
+    @staticmethod
+    def _buff_details(fields) -> str:
+        return ", ".join(f"{key}={value}" for key, value in fields.items())
+
+    def set_buff_status(self, robot_id=0, buff_type=1, buff_level=1, buff_max_time=0, buff_left_time=0) -> None:
+        """旧工具按秒设置增益时间，防御等级可为负。"""
         with self.lock:
-            self.last_buff_status = {
+            fields = {
                 "robot_id": max(0, int(robot_id or 0)),
                 "buff_type": max(0, int(buff_type or 0)),
                 "buff_level": int(buff_level or 0),
                 "buff_max_time": max(0, int(buff_max_time or 0)),
                 "buff_left_time": max(0, int(buff_left_time or 0)),
             }
-            self.log(
-                "Referee",
-                "Set Buff status: "
-                f"robot_id={self.last_buff_status['robot_id']}, "
-                f"buff_type={self.last_buff_status['buff_type']}, "
-                f"buff_level={self.last_buff_status['buff_level']}, "
-                f"buff_max_time={self.last_buff_status['buff_max_time']}, "
-                f"buff_left_time={self.last_buff_status['buff_left_time']}",
-            )
+            self.last_buff_status = fields
+            self.log("Referee", f"Set Buff status: {self._buff_details(fields)}")
 
     def get_buff_status(self):
         with self.lock:
             return dict(self.last_buff_status)
 
-    def set_last_event_command(self, event_id=0, param=""):
+    def set_last_event_command(self, event_id=0, param="") -> None:
+        """只保存事件草稿，发布结果由对应的通道记录。"""
         with self.lock:
-            self.last_event_command = {
-                "event_id": max(0, int(event_id or 0)),
-                "param": str(param or ""),
-            }
-            self.log(
-                "Referee",
-                "Set Event command draft: "
-                f"event_id={self.last_event_command['event_id']}, "
-                f"param={self.last_event_command['param']!r}",
-            )
+            number = max(0, int(event_id or 0))
+            text = str(param or "")
+            self.last_event_command = {"event_id": number, "param": text}
+            self.log("Referee", f"Set Event command draft: event_id={number}, param={text!r}")
 
-    def set_custom_byte_block(
-        self,
-        payload_bytes,
-        *,
-        encoding="hex",
-        hex_data=None,
-        text_data=None,
-    ):
-        normalized = bytes(payload_bytes or b"")
+    def set_custom_byte_block(self, payload_bytes, *, encoding="hex", hex_data=None, text_data=None) -> bytes:
+        """保存字节副本和独立的编辑内容。界面编码选择不改变返回的原始字节。"""
+        payload = bytes(payload_bytes or b"")
+        selected = str(encoding or "hex").strip().lower()
         with self.lock:
-            self.custom_byte_block_hex = normalized.hex(" ")
-            normalized_encoding = str(encoding or "hex").strip().lower()
-            if normalized_encoding not in {"hex", "utf8"}:
-                normalized_encoding = "hex"
+            self.custom_byte_block_hex = payload.hex(" ")
             self.custom_byte_block_form = {
-                "encoding": normalized_encoding,
-                "hex_data": str(
-                    self.custom_byte_block_hex if hex_data is None else hex_data
-                ),
-                "text_data": str("" if text_data is None else text_data),
+                "encoding": selected if selected in {"hex", "utf8"} else "hex",
+                "hex_data": self.custom_byte_block_hex if hex_data is None else str(hex_data),
+                "text_data": "" if text_data is None else str(text_data),
             }
-            self.log("Referee", f"Set CustomByteBlock: {len(normalized)} bytes")
-        return normalized
+            self.log("Referee", f"Set CustomByteBlock: {len(payload)} bytes")
+        return payload
 
     def pause_match(self) -> None:
         self._set_paused(True)
@@ -2591,23 +2572,15 @@ class StateManager:
             f"Publish Event: event_id={int(event_id)}, param={str(param)}",
         )
 
-    def log_buff_publish(
-        self,
-        robot_id,
-        buff_type,
-        buff_level=1,
-        buff_max_time=0,
-        buff_left_time=0,
-    ):
-        self.log(
-            "Referee",
-            "Publish Buff: "
-            f"robot_id={int(robot_id)}, "
-            f"buff_type={int(buff_type)}, "
-            f"buff_level={int(buff_level)}, "
-            f"buff_max_time={int(buff_max_time)}, "
-            f"buff_left_time={int(buff_left_time)}",
-        )
+    def log_buff_publish(self, robot_id, buff_type, buff_level=1, buff_max_time=0, buff_left_time=0) -> None:
+        fields = {
+            "robot_id": int(robot_id),
+            "buff_type": int(buff_type),
+            "buff_level": int(buff_level),
+            "buff_max_time": int(buff_max_time),
+            "buff_left_time": int(buff_left_time),
+        }
+        self.log("Referee", f"Publish Buff: {self._buff_details(fields)}")
 
     def get_deploy_mode_status(self, team=None):
         with self.lock:
