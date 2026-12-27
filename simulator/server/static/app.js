@@ -23,7 +23,8 @@ const consoleEditors = [
     ['/dart_status_sample.js', window.dartStatusSampleEditor],
     ['/tech_core_motion_state_sample.js', window.techCoreMotionStateSampleEditor],
     ['/console_session.js', window.consoleSession],
-    ['/console_snapshot.js', window.consoleSnapshot]
+    ['/console_snapshot.js', window.consoleSnapshot],
+    ['/console_simulation.js', window.consoleSimulation]
 ];
 
 function reportMissingScripts(paths) {
@@ -480,28 +481,6 @@ const consoleOptions = socket && {
         positions: Array.from({length: 12}, (_, index) => ({
             x: 2 + (index % 6) * 2, y: index < 6 ? 2 : 10, angle: index < 6 ? 0 : 180
         })),
-        simulationConfig: {
-            mode: 'quick',
-            speed: 1,
-            features: {
-                positions: true,
-                hp: true,
-                events: true
-            }
-        },
-        simulationStatus: {
-            state: 'idle',
-            mode: 'quick',
-            speed: 1,
-            elapsed: 0,
-            remaining: 90,
-            duration: 90,
-            message: '选择演示模式后即可一键启动',
-            recentEvents: [],
-            lastFrameAt: ''
-        },
-        simulationUiMessage: '',
-        simulationManualOverride: false,
         isMapFullscreen: false,
         fullscreenChangeHandler: null,
         windowResizeHandler: null,
@@ -578,236 +557,6 @@ const consoleOptions = socket && {
                     this.baseInputError = reply.error || '基础输入未应用';
                 }
             });
-        },
-        sendSimulationControl(action) {
-            if (!this.connected) {
-                this.simulationUiMessage = '仿真服务未连接，无法发送赛事控制指令';
-                return;
-            }
-
-            const normalizedSpeed = Number(this.simulationConfig.speed) === 2 ? 2 : 1;
-            const payload = {
-                action,
-                mode: this.simulationConfig.mode === 'full' ? 'full' : 'quick',
-                speed: normalizedSpeed,
-                features: {
-                    positions: Boolean(this.simulationConfig.features.positions),
-                    hp: Boolean(this.simulationConfig.features.hp),
-                    events: Boolean(this.simulationConfig.features.events)
-                }
-            };
-
-            if (action === 'start') {
-                const duration = payload.mode === 'full' ? 420 : 90;
-                this.simulationManualOverride = false;
-                this.simulationUiMessage = '正在启动赛事演示…';
-                this.simulationStatus = Object.assign({}, this.simulationStatus, {
-                    state: 'starting',
-                    mode: payload.mode,
-                    speed: payload.speed,
-                    elapsed: 0,
-                    remaining: duration,
-                    duration,
-                    recentEvents: []
-                });
-            } else if (action === 'pause') {
-                this.simulationUiMessage = '正在暂停赛事演示…';
-                this.simulationStatus = Object.assign({}, this.simulationStatus, { state: 'pausing' });
-            } else if (action === 'resume') {
-                this.simulationManualOverride = false;
-                this.simulationUiMessage = '正在继续赛事演示…';
-                this.simulationStatus = Object.assign({}, this.simulationStatus, { state: 'resuming' });
-            } else if (action === 'stop') {
-                this.simulationManualOverride = false;
-                this.simulationUiMessage = '正在停止并复位赛事演示…';
-                this.simulationStatus = Object.assign({}, this.simulationStatus, { state: 'stopping' });
-            } else if (action === 'configure') {
-                this.simulationUiMessage = '赛事演示配置已更新';
-            }
-
-            socket.emit('simulation_control', payload);
-        },
-        onSimulationConfigChanged() {
-            this.simulationConfig.speed = Number(this.simulationConfig.speed) === 2 ? 2 : 1;
-            if (this.simulationIsActive) {
-                this.sendSimulationControl('configure');
-                return;
-            }
-
-            const duration = this.simulationConfig.mode === 'full' ? 420 : 90;
-            this.simulationStatus = Object.assign({}, this.simulationStatus, {
-                mode: this.simulationConfig.mode,
-                speed: this.simulationConfig.speed,
-                elapsed: 0,
-                remaining: duration,
-                duration
-            });
-        },
-        normalizeSimulationState(value, source = {}) {
-            if (source.paused === true || source.is_paused === true) {
-                return 'paused';
-            }
-            if ((source.running === true || source.is_running === true) && source.paused !== true) {
-                return 'running';
-            }
-
-            const numericStates = {
-                0: 'idle',
-                1: 'running',
-                2: 'paused',
-                3: 'completed'
-            };
-            if (typeof value === 'number' && numericStates[value]) {
-                return numericStates[value];
-            }
-
-            const normalized = String(value ?? '').trim().toLowerCase();
-            const aliases = {
-                idle: 'idle',
-                stopped: 'idle',
-                reset: 'idle',
-                ready: 'idle',
-                start: 'running',
-                started: 'running',
-                active: 'running',
-                playing: 'running',
-                run: 'running',
-                running: 'running',
-                pause: 'paused',
-                paused: 'paused',
-                complete: 'completed',
-                completed: 'completed',
-                finish: 'completed',
-                finished: 'completed',
-                ended: 'completed',
-                starting: 'starting',
-                pausing: 'pausing',
-                resuming: 'resuming',
-                stopping: 'stopping'
-            };
-            return aliases[normalized] || this.simulationStatus.state || 'idle';
-        },
-        applySimulationPayload(payload, isFrame) {
-            if (!payload || typeof payload !== 'object') {
-                return;
-            }
-
-            const nestedStatus = payload.status && typeof payload.status === 'object'
-                ? payload.status
-                : {};
-            const source = Object.assign({}, payload, nestedStatus);
-            const pick = (...values) => values.find(value => value !== undefined && value !== null);
-            const fallbackDuration = (pick(source.mode, this.simulationConfig.mode) === 'full') ? 420 : 90;
-            const duration = Number(pick(
-                source.duration,
-                source.duration_sec,
-                source.total,
-                source.total_sec,
-                this.simulationStatus.duration,
-                fallbackDuration
-            ));
-            const elapsed = Number(pick(
-                source.elapsed,
-                source.elapsed_sec,
-                source.elapsed_seconds,
-                this.simulationStatus.elapsed,
-                0
-            ));
-            const remaining = Number(pick(
-                source.remaining,
-                source.remaining_sec,
-                source.remaining_seconds,
-                source.time_left,
-                Number.isFinite(duration) && Number.isFinite(elapsed) ? duration - elapsed : undefined,
-                this.simulationStatus.remaining,
-                fallbackDuration
-            ));
-            const stateValue = typeof payload.status === 'string'
-                ? payload.status
-                : pick(source.state, source.phase, source.engine_state, this.simulationStatus.state);
-            const state = this.normalizeSimulationState(stateValue, source);
-            const mode = pick(source.mode, source.simulation_mode, this.simulationStatus.mode, this.simulationConfig.mode) === 'full'
-                ? 'full'
-                : 'quick';
-            const speed = Number(pick(source.speed, source.playback_speed, this.simulationStatus.speed, 1)) === 2 ? 2 : 1;
-            const message = String(pick(source.message, source.detail, source.reason, source.error, '') || '');
-            const pauseReason = String(pick(source.pause_reason, source.pauseReason, '') || '');
-            const rawEvents = pick(source.recent_events, source.recentEvents, source.events);
-            const recentEvents = Array.isArray(rawEvents)
-                ? rawEvents.slice(-10).map((event, index) => this.normalizeSimulationEvent(event, index))
-                : this.simulationStatus.recentEvents;
-
-            this.simulationStatus = Object.assign({}, this.simulationStatus, {
-                state,
-                mode,
-                speed,
-                elapsed: Number.isFinite(elapsed) ? Math.max(0, elapsed) : 0,
-                remaining: Number.isFinite(remaining) ? Math.max(0, remaining) : 0,
-                duration: Number.isFinite(duration) && duration > 0 ? duration : fallbackDuration,
-                message,
-                recentEvents,
-                lastFrameAt: isFrame ? new Date().toISOString() : this.simulationStatus.lastFrameAt
-            });
-
-            if (source.features && typeof source.features === 'object') {
-                this.simulationConfig.features = Object.assign({}, this.simulationConfig.features, source.features);
-            }
-            if (source.mode !== undefined || source.simulation_mode !== undefined) {
-                this.simulationConfig.mode = mode;
-            }
-            if (source.speed !== undefined || source.playback_speed !== undefined) {
-                this.simulationConfig.speed = speed;
-            }
-
-            this.applySimulationRobotFrame(source);
-            if (state === 'running' || state === 'paused' || state === 'completed' || state === 'idle') {
-                this.simulationUiMessage = '';
-            }
-            if (state === 'running') {
-                this.simulationManualOverride = false;
-            }
-            if (state === 'paused' && ['manual_position', 'manual_drag', 'position_override'].includes(pauseReason)) {
-                this.simulationManualOverride = true;
-            }
-            if (state === 'idle' && Number(this.simulationStatus.elapsed) === 0) {
-                this.simulationManualOverride = false;
-            }
-            this.$nextTick(() => this.drawMinimap());
-        },
-        normalizeSimulationEvent(event, index) {
-            if (typeof event === 'string' || typeof event === 'number') {
-                return {
-                    key: `event-${index}-${String(event)}`,
-                    message: String(event),
-                    timeLabel: ''
-                };
-            }
-
-            const value = event && typeof event === 'object' ? event : {};
-            const message = value.message
-                ?? value.text
-                ?? value.title
-                ?? value.label
-                ?? value.description
-                ?? value.name
-                ?? value.event
-                ?? (value.event_id !== undefined ? `Event ${value.event_id}` : '赛事状态更新');
-            const seconds = Number(value.elapsed ?? value.elapsed_sec ?? value.at_sec ?? value.time_sec);
-            const timestamp = value.timestamp ?? value.time;
-            let timeLabel = '';
-            if (Number.isFinite(seconds)) {
-                timeLabel = `${this.formatSimulationTime(seconds)} `;
-            } else if (timestamp) {
-                const date = new Date(timestamp);
-                if (!Number.isNaN(date.getTime())) {
-                    timeLabel = `${date.toLocaleTimeString()} `;
-                }
-            }
-            return {
-                key: String(value.id ?? value.key ?? value.event_id ?? `event-${index}-${message}`),
-                message: String(message),
-                timeLabel
-            };
         },
         applySimulationRobotFrame(source) {
             if (Array.isArray(source.positions)) {
@@ -890,15 +639,6 @@ const consoleOptions = socket && {
                     robot_max_hp: nextMaximum
                 });
             }
-        },
-        formatSimulationTime(value) {
-            const seconds = Math.max(0, Math.round(Number(value) || 0));
-            const minutes = Math.floor(seconds / 60);
-            return `${String(minutes).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
-        },
-        formatSimulationTimestamp(value) {
-            const date = new Date(value);
-            return Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString();
         },
         buildTeamHpSummary(team) {
             const robots = this.getTeamRobotIds(team).map((id) => {
@@ -2760,58 +2500,6 @@ const consoleOptions = socket && {
                         1: '红方临时控制', 2: '红方完全控制', 3: '蓝方临时控制', 4: '蓝方完全控制'
                     } };
             }
-        },
-        simulationState() {
-            return this.normalizeSimulationState(this.simulationStatus.state, this.simulationStatus);
-        },
-        simulationIsActive() {
-            return ['starting', 'running', 'pausing', 'paused', 'resuming', 'stopping'].includes(this.simulationState);
-        },
-        simulationCanStop() {
-            // 比赛演示完成后仍允许显式停止或重置，使操作者无需先启动下一局
-            // 就能恢复初始位置和血量。
-            return !['idle', 'stopping'].includes(this.simulationState);
-        },
-        simulationStateLabel() {
-            if (!this.connected) {
-                return '服务未连接';
-            }
-            const labels = {
-                idle: '等待开始',
-                starting: '正在启动',
-                running: '赛事演示进行中',
-                pausing: '正在暂停',
-                paused: this.simulationManualOverride ? '手动接管 · 已暂停' : '赛事演示已暂停',
-                resuming: '正在继续',
-                stopping: '正在停止并复位',
-                completed: '赛事演示已完成'
-            };
-            return labels[this.simulationState] || '赛事引擎状态更新中';
-        },
-        simulationDuration() {
-            const value = Number(this.simulationStatus.duration);
-            if (Number.isFinite(value) && value > 0) {
-                return value;
-            }
-            return this.simulationConfig.mode === 'full' ? 420 : 90;
-        },
-        simulationRemaining() {
-            const value = Number(this.simulationStatus.remaining);
-            return Number.isFinite(value)
-                ? Math.max(0, Math.min(this.simulationDuration, value))
-                : Math.max(0, this.simulationDuration - Number(this.simulationStatus.elapsed || 0));
-        },
-        simulationProgressPercent() {
-            const elapsed = Math.max(
-                Number(this.simulationStatus.elapsed) || 0,
-                this.simulationDuration - this.simulationRemaining
-            );
-            return Math.max(0, Math.min(100, elapsed / this.simulationDuration * 100));
-        },
-        simulationRecentEvents() {
-            return Array.isArray(this.simulationStatus.recentEvents)
-                ? this.simulationStatus.recentEvents
-                : [];
         },
         redTeamHpSummary() {
             return this.buildTeamHpSummary('red');
