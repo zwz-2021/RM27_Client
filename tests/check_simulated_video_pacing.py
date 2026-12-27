@@ -193,8 +193,8 @@ async def verify(path, configuration, evidence, report, *, check_latency=False, 
                  check_timeline=False):
     require(read_only_input is None or (continuous and read_only_input in ACTIONS),
             "Read-only input needs a continuous status and video session")
-    require(not check_timeline or (continuous and seconds == 90),
-            "Use timeline measurement with 90 seconds of continuous playback")
+    require(not check_timeline or (continuous and seconds in continuous_replay.TIMELINE_SECONDS),
+            "Use timeline measurement with 90 or 1800 seconds of continuous playback")
     stability = continuous and seconds == 1800
     require(not stability or read_only_input is not None, "30-minute playback needs a read-only input")
     pending_input = read_only_input
@@ -379,6 +379,9 @@ async def verify(path, configuration, evidence, report, *, check_latency=False, 
             trace, sent_inputs, rows, report, console.samples, source)
         if check_timeline:
             from video_timeline_latency import verify_timeline
+            if stability:
+                # The offline passes can take longer than the playback. Keep the unverified live results.
+                json_file(evidence / "playback.json", report)
             print("Playback stopped. Verifying every input and picture offline...", flush=True)
             try:
                 verify_timeline(evidence, path, report)
@@ -479,7 +482,7 @@ if __name__ == "__main__":
                          help="Status and resources. Default 90 s, 225 s into battle, 640 s into round 2, "
                               "1800 s into round 3 (requires --read-only-input)")
     parser.add_argument("--check-timeline", action="store_true",
-                        help="Verify all assembly-to-Qt times with --check-continuous 90 after stopping the window")
+                        help="Verify all assembly-to-Qt times after --check-continuous 90 or 1800")
     parser.add_argument("--with-status", action="store_true",
                         help="Run the full replay in the simulator while it publishes infantry status")
     parser.add_argument("--measure-resources", action="store_true",
@@ -487,8 +490,8 @@ if __name__ == "__main__":
     parser.add_argument("--read-only-input", choices=tuple(ACTIONS),
                         help="Exercise one infantry action during continuous playback in a fresh window")
     args = parser.parse_args()
-    if args.check_timeline and args.check_continuous != 90:
-        parser.error("--check-timeline requires --check-continuous 90")
+    if args.check_timeline and args.check_continuous not in continuous_replay.TIMELINE_SECONDS:
+        parser.error("--check-timeline requires --check-continuous 90 or 1800")
     if args.read_only_input and not args.check_continuous:
         parser.error("--read-only-input requires --check-continuous")
     if args.check_continuous == 1800 and not args.read_only_input:

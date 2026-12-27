@@ -15,6 +15,7 @@ from video_timeline import LIMIT as TIMELINE_LIMIT
 FIRST_ID = 65536 - LIMIT + 1
 MAX_SOURCE_FRAMES = 4800
 PAYLOAD = 1392
+TIMELINE_SECONDS = (90, 1800)
 BUDGETS = {
     90: dict(frames=8192, packets=131072, wireBytes=128 * 1024 * 1024, calls=65536),
     225: dict(frames=16384, packets=262144, wireBytes=256 * 1024 * 1024, calls=131072),
@@ -28,7 +29,7 @@ class ContinuousCapture:
 
     def __init__(self, seconds=90, *, timeline=False):
         require(type(seconds) is int and seconds in BUDGETS, "Invalid continuous playback duration")
-        require(not timeline or seconds == 90, "Timeline replay requires 90 seconds")
+        require(not timeline or seconds in TIMELINE_SECONDS, "Timeline replay requires 90 or 1800 seconds")
         self.seconds = seconds
         self.timeline = timeline
         maximum = TIMELINE_LIMIT if timeline else LIMIT
@@ -194,6 +195,9 @@ def check_continuous(trace, sent, rows, report, samples, source_port):
     duration = trace.last_at - trace.first_at
     if capture.seconds == 1800:
         counts.update(inspectedInputs=capture.inspected, keyPictures=len(capture.random_access), keyInterval=15)
+        if capture.timeline:
+            types = bytes(r["nalType"] for r in capture.random_access)
+            counts["keyNalSha256"] = hashlib.sha256(types).hexdigest()
     return dict(**counts, firstFrameId=FIRST_ID, wrapInput=indices[0], wrapInputs=indices, wrapGaps=intervals,
                 lastFrameId=frames[-1][0], encodedMbps=(capture.size - 8 * trace.packets) * 8 / duration / 1e6,
                 sourcePort=source_port, calls=len(calls), totalCalls=len(calls) + waits, wireBytes=capture.size,

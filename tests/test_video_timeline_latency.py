@@ -1,5 +1,6 @@
 """Independent timeline fixtures for complete presentation mappings, repeated pixels and failures."""
 import asyncio
+import hashlib
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -11,7 +12,7 @@ from test_video_timeline import fixture
 from video_continuous_replay import ContinuousCapture
 from video_decoder_reference import Frame
 from video_full_latency import latency_statistics, population_statistics, unverified
-from video_timeline_latency import measure, read_map, same
+from video_timeline_latency import check_key_pictures, measure, read_map, same
 
 
 def replay(n, missing=(), swap=(4096, 4097)):
@@ -61,6 +62,44 @@ class TimelineLatencyTest(unittest.TestCase):
         self.assertEqual((counts["after4096Delivered"], counts["after4096Undelivered"]), (3, 1))
         self.assertEqual([stats["segments"][part]["delivered"] for part in ("firstSecond", "receiving", "drain")],
                          [59, 4037, 2])
+
+    def test_second_wrap_reorder_and_missing_tail_at_capacity(self):
+        result, stats, window, counts = measure(*replay(131072, {69632, 131072}, swap=(69631, 69632)))
+        self.assertEqual([r["inputIndex"] for r in result if r["frameId"] == 0], [4096, 69632])
+        self.assertEqual(result[4095]["durationNs"], 33_333_334)
+        self.assertEqual((result[69630]["frameId"], result[69630]["outputIndex"],
+                          result[69630]["durationNs"]), (65535, 69632, None))
+        self.assertEqual(result[69631]["durationNs"], 16_666_667)
+        self.assertEqual([r["inputIndex"] for r in result if r["status"] == "undelivered"], [69631, 131072])
+        self.assertEqual((stats["inputs"], stats["rank"], stats["unknown"]), (131072, 124519, 0))
+        self.assertEqual((window["drainDeliveries"], counts["after4096Undelivered"]), (1, 2))
+
+    def test_key_pictures_must_match_sender_and_independent_mapping(self):
+        mapping = [dict(inputIndex=i, pictureType="I" if i % 15 == 1 else "P") for i in range(1, 4102)]
+        keys = [dict(index=i, frameId=(61440 + i) % 65536, nalType=20) for i in range(1, 4102, 15)]
+        report = dict(inspectedInputs=4101, keyInterval=15, keyPictures=len(keys),
+                      keyNalSha256=hashlib.sha256(bytes([20]) * len(keys)).hexdigest())
+        self.assertEqual(keys[-1]["frameId"], 0)
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            path = directory / "random-access.json"
+
+            def verify_keys(items):
+                path.write_text(json.dumps(items), encoding="ascii")
+                check_key_pictures(directory, report, mapping)
+
+            verify_keys(keys)
+            for field, value in (("index", 4095), ("frameId", False), ("nalType", 15), ("nalType", 21)):
+                with self.subTest(field=field, value=value), patch.dict(keys[-1], {field: value}), \
+                        self.assertRaises(AssertionError):
+                    verify_keys(keys)
+            with patch.dict(mapping[4095], pictureType="P"), self.assertRaises(AssertionError):
+                verify_keys(keys)
+            with patch.dict(report, inspectedInputs=4096), self.assertRaises(AssertionError):
+                verify_keys(keys)
+            for changed in (keys[:-1], keys + keys[:1], list(reversed(keys)), keys * 4):
+                with self.assertRaises(AssertionError):
+                    verify_keys(changed)
 
     def test_reject_reused_output_negative_time_wrong_size_and_missing_picture(self):
         with self.assertRaisesRegex(AssertionError, "Unverified"):
@@ -118,6 +157,10 @@ class TimelineLatencyTest(unittest.TestCase):
     def test_opt_in_limits_and_failure_reporting(self):
         self.assertEqual(ContinuousCapture().limits["sampledPictures"], 4096)
         self.assertEqual(ContinuousCapture(timeline=True).limits["sampledPictures"], 131072)
+        self.assertEqual(ContinuousCapture(1800, timeline=True).limits["sampledInputs"], 131072)
+        self.assertEqual(ContinuousCapture(1800).limits["sampledPictures"], 4096)
+        with self.assertRaisesRegex(AssertionError, "read-only input"):
+            asyncio.run(verify(None, "Release", None, {}, check_timeline=True, continuous=True, seconds=1800))
         with self.assertRaises(AssertionError):
             ContinuousCapture(225, timeline=True)
         for options in (dict(), dict(continuous=True, seconds=640), dict(continuous=True, full_latency=True)):

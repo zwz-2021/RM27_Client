@@ -5,14 +5,13 @@ from pathlib import Path
 
 from live_resources import MIB
 from video_decoder_reference import bounded
-from video_timeline_latency import measure, read_map, read_run, same
+from video_timeline_latency import measure_recording, read_run, same
 
 
 def recheck(directory):
     report = json.loads(bounded(directory / "summary.json", MIB))
     frames, sent, group = read_run(directory, report)
-    mapping = read_map(directory, frames)
-    result, stats, window, counts = measure(group, sent, mapping, report["displayWhileReceiving"])
+    result, stats, window, counts = measure_recording(directory, frames, sent, group, report)
     same(json.loads(bounded(directory / "full-latency.json", len(frames) * 512)), result, "per-input latency")
     same(report["verifiedDisplayWindow"], window, "delivery window")
     same(report["fullLatency"], stats, "latency statistics")

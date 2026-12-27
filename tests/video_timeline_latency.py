@@ -1,5 +1,6 @@
 """Match one continuous simulator recording to its actual packet and Qt timing evidence after shutdown."""
 import csv
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -9,7 +10,7 @@ from check_hevc_decode import HEIGHT, WIDTH, check, json_file
 from hevc_recording_map import match_recording, read_frame_hashes, recording_map
 from live_resources import MIB
 from video_assembly_peaks import check_serial_peaks
-from video_continuous_replay import BUDGETS, FIRST_ID, check_receiver, check_wraps
+from video_continuous_replay import BUDGETS, FIRST_ID, TIMELINE_SECONDS, check_receiver, check_wraps
 from video_decoder_reference import NS, bounded, reconstruct, timeline
 from video_delivery_samples import check_complete_decode
 from video_frame_latency import receptions
@@ -34,7 +35,7 @@ def read_run(directory, report):
     """Bind the same sender, receiver, counters and time window both live and during offline review."""
     continuous = report["continuous"]
     seconds = continuous["minimumSeconds"]
-    check(type(seconds) is int and seconds == 90, "Expected 90-second timeline evidence")
+    check(type(seconds) is int and seconds in TIMELINE_SECONDS, "Expected a 90- or 1800-second timeline")
     budget = BUDGETS[seconds]
     same(report["continuousLimits"], dict(**budget, sampledInputs=LIMIT, sampledPictures=LIMIT), "timeline limits")
     maximum = budget["frames"]
@@ -80,7 +81,7 @@ def read_map(directory, frames):
     """Reconstruct the assignment from independent raw probe and tag outputs, not just a saved table."""
     n = len(frames)
     check(0 < n <= LIMIT, "Too many reference packets")
-    check(sum((directory / name).stat().st_size for name in MAP_FILES) <= n * 2048 + MIB,
+    check(sum((directory / name).stat().st_size for name in MAP_FILES) <= min(n * 2048 + MIB, 256 * MIB),
           "Oversized recording evidence")
     source, tagged, tags, raw, saved = (bounded(directory / name, n * 768 + MIB) for name in MAP_FILES)
     original = json.loads(source)
@@ -131,6 +132,33 @@ def measure(group, sent, mapping, timing):
     return result, stats, window, counts
 
 
+def check_key_pictures(directory, continuous, mapping):
+    """Correlate the sender's observed HEVC access points with independently located pictures."""
+    n = len(mapping)
+    expected = range(1, n + 1, 15)
+    for field, value in (("inspectedInputs", n), ("keyInterval", 15), ("keyPictures", len(expected))):
+        same(continuous[field], value, field)
+    keys = json.loads(bounded(directory / "random-access.json", len(expected) * 128))
+    check(isinstance(keys, list) and len(keys) == len(expected), "Wrong key picture count")
+    types = bytearray()
+    for index, item in zip(expected, keys, strict=True):
+        kind = item["nalType"]
+        check(type(kind) is int and 16 <= kind <= 21, f"Wrong key picture type at input {index}")
+        same(item, dict(index=index, frameId=(FIRST_ID + index - 1) % 65536, nalType=kind), "key picture")
+        picture = mapping[index - 1]
+        check(picture["inputIndex"] == index and picture["pictureType"] == "I",
+              f"Random access input {index} did not map to an I-picture")
+        types.append(kind)
+    check(hashlib.sha256(types).hexdigest() == continuous["keyNalSha256"], "Different key picture types")
+
+
+def measure_recording(directory, frames, sent, group, report):
+    mapping = read_map(directory, frames)
+    if report["continuous"]["minimumSeconds"] == 1800:
+        check_key_pictures(directory, report["continuous"], mapping)
+    return measure(group, sent, mapping, report["displayWhileReceiving"])
+
+
 def verify_timeline(directory, recording, report):
     frames, sent, group = read_run(directory, report)
     ffmpeg = shutil.which("ffmpeg")
@@ -140,10 +168,12 @@ def verify_timeline(directory, recording, report):
         with clip.open("xb") as stream:
             reconstruct(recording, frames, stream, Path(ffmpeg))
         # The reconstruction checks every byte range against actual sent data. Probe the exact final boundary.
-        recording_map(clip, directory)
-    mapping = read_map(directory, frames)
-    result, stats, window, counts = measure(group, sent, mapping, report["displayWhileReceiving"])
-    json_file(directory / "full-latency.json", result)
+        print(f"Mapping {len(frames)} verified inputs to decoded pictures...", flush=True)
+        recording_map(clip, directory, timeout=3600 if report["continuous"]["minimumSeconds"] == 1800 else 300)
+    result, stats, window, counts = measure_recording(directory, frames, sent, group, report)
+    path = directory / "full-latency.json"
+    json_file(path, result)
+    check(0 < path.stat().st_size <= len(frames) * 512, "Oversized per-input latency evidence")
     report["fullLatency"] = stats
     report["verifiedDisplayWindow"] = window
     report["continuous"].update(counts)
