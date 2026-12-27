@@ -62,6 +62,11 @@ window.consoleEvents = function (socket) {
             eventRobotLabel(id) {
                 return id ? `${this.getRobotLabel(id)}（${id}）` : '未选择';
             },
+            changeControlEvent() {
+                // 事件切换后先选新参数表的第一项，不能沿用上一事件的值和反馈。
+                this.controlEventParam = Object.keys(this.controlEventParameters.options)[0];
+                this.controlEventFeedback = '';
+            },
             sendControlEvent() {
                 const eventId = this.controlEventId;
                 if (eventId === 1 && (!this.eliminationVictim || !this.eliminationKiller)) {

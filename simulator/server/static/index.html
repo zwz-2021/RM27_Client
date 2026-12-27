@@ -65,7 +65,8 @@
                 <span class="hud-chip"><small>T−</small>{{ gameStatus.stage_countdown_sec }}s</span>
                 <div class="robot-selector">
                     <label>OPERATOR</label>
-                    <select v-model="currentRobotId" @change="onCurrentRobotChanged" :disabled="!connected || simulationIsActive">
+                    <select v-model="currentRobotId" @change="onCurrentRobotChanged"
+                        :disabled="!connected || simulationIsActive">
                         <option v-for="id in robotIds" :key="id" :value="id">{{ getRobotLabel(id) }}</option>
                     </select>
                 </div>
@@ -82,11 +83,29 @@
                 <div class="score-control-grid">
                     <div class="score-control-card">
                         <h4>比赛阶段和时间（秒）</h4>
-                        <div class="control-line"><label for="baseGameStage">阶段</label><select id="baseGameStage" v-model.number="baseGameForm.current_stage" @change="$set(baseGameEdits, 'current_stage', true)"><option v-for="stage in [0,1,2,3,4,5]" :key="stage" :value="stage">{{ stage }}: {{ getStageName(stage) }}</option></select></div>
-                        <div class="control-line"><label for="baseGameRemaining">阶段剩余秒数</label><input id="baseGameRemaining" type="number" min="-2147483648" max="2147483647" v-model.number="baseGameForm.stage_countdown_sec" @input="$set(baseGameEdits, 'stage_countdown_sec', true)"></div>
-                        <div class="control-line"><label for="baseGameElapsed">阶段已过秒数</label><input id="baseGameElapsed" type="number" min="-2147483648" max="2147483647" v-model.number="baseGameForm.stage_elapsed_sec" @input="$set(baseGameEdits, 'stage_elapsed_sec', true)"></div>
+                        <div class="control-line">
+                            <label for="baseGameStage">阶段</label>
+                            <select id="baseGameStage" v-model.number="baseGameForm.current_stage"
+                                @change="$set(baseGameEdits, 'current_stage', true)">
+                                <option v-for="stage in [0,1,2,3,4,5]" :key="stage" :value="stage">{{ stage }}: {{ getStageName(stage) }}</option>
+                            </select>
+                        </div>
+                        <div class="control-line">
+                            <label for="baseGameRemaining">阶段剩余秒数</label>
+                            <input id="baseGameRemaining" type="number" min="-2147483648" max="2147483647"
+                                v-model.number="baseGameForm.stage_countdown_sec"
+                                @input="$set(baseGameEdits, 'stage_countdown_sec', true)">
+                        </div>
+                        <div class="control-line">
+                            <label for="baseGameElapsed">阶段已过秒数</label>
+                            <input id="baseGameElapsed" type="number" min="-2147483648" max="2147483647"
+                                v-model.number="baseGameForm.stage_elapsed_sec"
+                                @input="$set(baseGameEdits, 'stage_elapsed_sec', true)">
+                        </div>
                         <label><input type="checkbox" v-model="baseGameForm.is_paused" @change="$set(baseGameEdits, 'is_paused', true)"> 暂停倒计时，固定测试值</label>
-                        <div class="actions"><button @click="applyBaseGameStatus" :disabled="!gameStatusReady || !runeScenarioReady">应用比赛基础数据</button></div>
+                        <div class="actions">
+                            <button @click="applyBaseGameStatus" :disabled="!gameStatusReady || !runeScenarioReady">应用比赛基础数据</button>
+                        </div>
                         <p class="base-game-current" v-if="gameStatusReady">当前：{{ getStageName(gameStatus.current_stage) }}，剩余 {{ gameStatus.stage_countdown_sec }} 秒，已过 {{ gameStatus.stage_elapsed_sec }} 秒，{{ gameStatus.is_paused ? '已暂停' : '计时未暂停' }}。</p>
                         <p class="base-game-current" v-else>等待比赛状态。</p>
                     </div>
@@ -102,7 +121,7 @@
                     </div>
                 </div>
             </section>
-            <!-- 机器人状态控制 -->
+            <!-- 比赛、单机状态与下行样本 -->
             <section class="panel score-economy">
                 <h3>2027 当前机器人基础状态</h3>
                 <p class="hint">静态、动态及模块状态已按 2027 协议更新。已填的血量、热量与全队输入共用数值。全局 int32 累计发弹量与这里 uint32 剩余允许发弹量分别设置，不表示实弹库存。模块状态保存后按 1 Hz 周期发布。</p>
@@ -110,24 +129,42 @@
                     <div class="score-control-card robot-status-card">
                         <h4>RobotStaticStatus</h4>
                         <p class="hint">静态性能与<a href="#performance-sample">步兵性能同步样本</a>分开保存。指挥席可编辑<a href="#sentry-sample">哨兵姿态同步样本</a>和<a href="#dart-sample">飞镖目标与闸门同步样本</a>。重装可编辑<a href="#tech-core-sample">科技核心运动状态样本</a>。</p>
-                        <div class="control-line"><label>连接状态</label><input type="number" v-model.number="robotStaticStatusForm.connection_state" min="0"></div>
-                        <div class="control-line"><label>上场状态</label><input type="number" v-model.number="robotStaticStatusForm.field_state" min="0"></div>
-                        <div class="control-line"><label>存活状态</label><input type="number" v-model.number="robotStaticStatusForm.alive_state" min="0"></div>
-                        <div class="control-line"><label>机器人编号</label><strong>{{ getRobotLabel(currentRobotId) }}（在顶部选择）</strong></div>
-                        <div class="control-line"><label>类型编号 / 名称</label><strong>{{ robotStaticStatusForm.robot_type }} / {{ getRobotRole(robotStaticStatusForm.robot_id) }}（随机器人编号确定）</strong></div>
+                        <div class="control-line">
+                            <label>连接状态</label><input type="number" v-model.number="robotStaticStatusForm.connection_state" min="0">
+                        </div>
+                        <div class="control-line">
+                            <label>上场状态</label><input type="number" v-model.number="robotStaticStatusForm.field_state" min="0">
+                        </div>
+                        <div class="control-line">
+                            <label>存活状态</label><input type="number" v-model.number="robotStaticStatusForm.alive_state" min="0">
+                        </div>
+                        <div class="control-line">
+                            <label>机器人编号</label><strong>{{ getRobotLabel(currentRobotId) }}（在顶部选择）</strong>
+                        </div>
+                        <div class="control-line">
+                            <label>类型编号 / 名称</label><strong>{{ robotStaticStatusForm.robot_type }} / {{ getRobotRole(robotStaticStatusForm.robot_id) }}（随机器人编号确定）</strong>
+                        </div>
                         <p class="hint">P-003 按用户指定的旧代码约定，结合 2027 编号解释；红蓝同类使用相同类型编号。</p>
-                        <div class="control-line"><label>发射机构</label><input type="number" v-model.number="robotStaticStatusForm.performance_system_shooter" min="0"></div>
-                        <div class="control-line"><label>底盘</label><input type="number" v-model.number="robotStaticStatusForm.performance_system_chassis" min="0"></div>
-                        <div class="control-line"><label>当前等级</label><input type="number" v-model.number="robotStaticStatusForm.level" min="0"></div>
+                        <div class="control-line">
+                            <label>发射机构</label><input type="number" v-model.number="robotStaticStatusForm.performance_system_shooter" min="0">
+                        </div>
+                        <div class="control-line">
+                            <label>底盘</label><input type="number" v-model.number="robotStaticStatusForm.performance_system_chassis" min="0">
+                        </div>
+                        <div class="control-line">
+                            <label>当前等级</label><input type="number" v-model.number="robotStaticStatusForm.level" min="0">
+                        </div>
                         <div class="control-line" v-for="field in robotStaticLimits" :key="field.key">
                             <label :for="field.id">{{ field.label }}</label>
                             <input :id="field.id" type="text" :inputmode="field.float ? 'decimal' : 'numeric'" placeholder="省略字段"
                                 :disabled="!staticFormReady" :value="robotLimitDrafts[field.key] ?? robotStaticValue(field.key) ?? ''"
-                                @input="$set(robotLimitDrafts, field.key, $event.target.value); robotStaticFeedback = ''">
+                                @input="editRobotStaticStatusField(field.key, $event.target.value)">
                             <strong :id="field.id + '-value'">{{ robotStaticValue(field.key) ?? '—' }}</strong>
                         </div>
                         <p class="hint">每秒冷却可填小数。底盘功率上限填整数瓦，最大缓冲能量填整数焦耳。最大底盘能量只填原始整数，单位待确认。修改上限或冷却速率不会改变当前血量、热量或缓冲能量。留空省略字段。血量上限填 0、留空或超过 65535 点时，模拟血条沿用上次有效上限。</p>
-                        <div class="actions"><button :disabled="!staticFormReady" @click="sendRobotStaticStatus">发送静态状态</button></div>
+                        <div class="actions">
+                            <button :disabled="!staticFormReady" @click="sendRobotStaticStatus">发送静态状态</button>
+                        </div>
                         <p id="robot-static-feedback" class="hint" role="status">{{ robotStaticFeedback }}</p>
                     </div>
                     <div class="score-control-card robot-status-card">
@@ -169,7 +206,9 @@
                             远程补弹许可　<strong id="robot-can-remote-ammo-value">{{ savedDynamicFlag('can_remote_ammo') }}</strong><br>
                             未填即省略。修改许可不影响血量和剩余允许发弹量。
                         </p>
-                        <div class="actions"><button :disabled="!canSendRobotDynamicStatus" @click="sendRobotDynamicStatus">发送动态状态</button></div>
+                        <div class="actions">
+                            <button :disabled="!canSendRobotDynamicStatus" @click="sendRobotDynamicStatus">发送动态状态</button>
+                        </div>
                         <p id="robot-dynamic-feedback" class="hint" role="status">{{ robotDynamicFeedback }}</p>
                     </div>
                     <div id="robot-module-status" class="score-control-card robot-status-card">
@@ -177,7 +216,8 @@
                         <p class="hint">0 离线 / 1 在线 / 2 安装不规范（视为离线）。未提供会省略该字段，不等于在线。装甲只有一个协议状态，不能推断四块装甲各自状态。42mm 安装权限仅适用于重装。</p>
                         <div class="control-line" v-for="field in robotModuleFields" :key="field.key">
                             <label :for="'module-' + field.key">{{ field.label }}</label>
-                            <select :id="'module-' + field.key" v-model="robotModuleStatusForm[field.key]" :disabled="!isRobotModuleApplicable(field) || robotModuleBusy">
+                            <select :id="'module-' + field.key" v-model="robotModuleStatusForm[field.key]"
+                                :disabled="!isRobotModuleApplicable(field) || robotModuleBusy">
                                 <option value="">未提供</option>
                                 <option value="0">{{ field.key === 'modular_42mm' ? '0 无权限' : '0 离线' }}</option>
                                 <option value="1">{{ field.key === 'modular_42mm' ? '1 有权限' : '1 在线' }}</option>
@@ -185,8 +225,16 @@
                             </select>
                             <span v-if="!isRobotModuleApplicable(field)">本角色不适用</span>
                         </div>
-                        <div class="control-line"><label for="module-publishing">模块周期发布（1 Hz）</label><input id="module-publishing" type="checkbox" :checked="robotModulePublishing" :disabled="!connected || robotModuleBusy" @change="setRobotModulePublishing($event.target.checked)"></div>
-                        <div class="actions"><button id="module-save" @click="sendRobotModuleStatus" :disabled="!connected || robotModuleBusy">保存模块状态</button></div>
+                        <div class="control-line">
+                            <label for="module-publishing">模块周期发布（1 Hz）</label>
+                            <input id="module-publishing" type="checkbox" :checked="robotModulePublishing"
+                                :disabled="!connected || robotModuleBusy"
+                                @change="setRobotModulePublishing($event.target.checked)">
+                        </div>
+                        <div class="actions">
+                            <button id="module-save" @click="sendRobotModuleStatus"
+                                :disabled="!connected || robotModuleBusy">保存模块状态</button>
+                        </div>
                         <p id="module-feedback" role="status" class="hint">{{ robotModuleFeedback }}</p>
                     </div>
                     <div id="robot-injury-stat" class="score-control-card robot-status-card">
@@ -202,7 +250,10 @@
                             <input id="injury-publishing" type="checkbox" :checked="robotInjuryPublishing" :disabled="!connected || robotInjuryBusy"
                                 @change="sendInjuryCommand('set_robot_injury_publishing', { enabled: $event.target.checked })">
                         </div>
-                        <div class="actions"><button id="injury-save" @click="sendRobotInjuryStat" :disabled="!connected || robotInjuryBusy || injuryFormGeneration == null">保存受伤统计</button></div>
+                        <div class="actions">
+                            <button id="injury-save" @click="sendRobotInjuryStat"
+                                :disabled="!connected || robotInjuryBusy || injuryFormGeneration == null">保存受伤统计</button>
+                        </div>
                         <p id="injury-feedback" role="status" class="hint">{{ robotInjuryFeedback }}</p>
                     </div>
                     <div id="robot-respawn-status" class="score-control-card robot-status-card">
@@ -222,7 +273,10 @@
                             <input id="respawn-publishing" type="checkbox" :checked="respawnRequestedPublishing == null ? respawnPublishing : respawnRequestedPublishing" :disabled="!connected || respawnBusy || injuryFormGeneration == null"
                                 @change="sendRespawnCommand('set_robot_respawn_publishing', { enabled: $event.target.checked })">
                         </div>
-                        <div class="actions"><button id="respawn-save" @click="saveRespawnStatus" :disabled="!connected || respawnBusy || injuryFormGeneration == null">保存复活状态</button></div>
+                        <div class="actions">
+                            <button id="respawn-save" @click="saveRespawnStatus"
+                                :disabled="!connected || respawnBusy || injuryFormGeneration == null">保存复活状态</button>
+                        </div>
                         <p id="respawn-feedback" role="status" class="hint">{{ respawnFeedback }}</p>
                     </div>
                     <div id="global-special-mechanism" class="score-control-card robot-status-card">
@@ -246,28 +300,34 @@
                                 :disabled="!connected || mechanismBusy || mechanismGeneration == null"
                                 @change="sendMechanismCommand('set_global_special_mechanism_publishing', { enabled: $event.target.checked })">
                         </div>
-                        <div class="actions"><button id="mechanism-save" @click="saveMechanism" :disabled="!connected || mechanismBusy || mechanismGeneration == null">保存机制计时</button></div>
+                        <div class="actions">
+                            <button id="mechanism-save" @click="saveMechanism"
+                                :disabled="!connected || mechanismBusy || mechanismGeneration == null">保存机制计时</button>
+                        </div>
                         <p id="mechanism-feedback" role="status" class="hint">{{ mechanismFeedback }}</p>
                     </div>
                     <div id="outpost-control-event" class="score-control-card robot-status-card">
                         <h4>全局事件通知</h4>
                         <div class="control-line">
                             <label for="outpost-event-id">事件</label>
-                            <select id="outpost-event-id" v-model.number="controlEventId" :disabled="controlEventBusy" @change="controlEventParam = Object.keys(controlEventParameters.options)[0]; controlEventFeedback = ''">
+                            <select id="outpost-event-id" v-model.number="controlEventId"
+                                :disabled="controlEventBusy" @change="changeControlEvent">
                                 <option v-for="(name, id) in controlEventNames" :key="id" :value="Number(id)">{{ name }}</option>
                             </select>
                         </div>
                         <template v-if="controlEventId === 1">
                             <div class="control-line">
                                 <label for="elimination-victim">被淘汰方</label>
-                                <select id="elimination-victim" v-model="eliminationVictim" :disabled="controlEventBusy" @change="controlEventFeedback = ''">
+                                <select id="elimination-victim" v-model="eliminationVictim"
+                                    :disabled="controlEventBusy" @change="controlEventFeedback = ''">
                                     <option value="">请选择被淘汰方</option>
                                     <option v-for="id in eliminationRobotIds" :key="id" :value="id">{{ eventRobotLabel(id) }}</option>
                                 </select>
                             </div>
                             <div class="control-line">
                                 <label for="elimination-killer">淘汰方</label>
-                                <select id="elimination-killer" v-model="eliminationKiller" :disabled="controlEventBusy" @change="controlEventFeedback = ''">
+                                <select id="elimination-killer" v-model="eliminationKiller"
+                                    :disabled="controlEventBusy" @change="controlEventFeedback = ''">
                                     <option value="">请选择淘汰方</option>
                                     <option v-for="id in eliminationRobotIds" :key="id" :value="id">{{ eventRobotLabel(id) }}</option>
                                 </select>
@@ -277,8 +337,10 @@
                         <p v-else-if="controlEventId === 16" class="hint">模拟裁判通知重装机器人成功安装模块化 42 mm 发射机构。无需参数。</p>
                         <div v-else class="control-line">
                             <label for="outpost-event-param">{{ controlEventParameters.label }}</label>
-                            <select id="outpost-event-param" v-model="controlEventParam" :disabled="controlEventBusy" @change="controlEventFeedback = ''">
-                                <option v-for="(label, code) in controlEventParameters.options" :key="code" :value="code">{{ label }}</option>
+                            <select id="outpost-event-param" v-model="controlEventParam"
+                                :disabled="controlEventBusy" @change="controlEventFeedback = ''">
+                                <option v-for="(label, code) in controlEventParameters.options" :key="code"
+                                    :value="code">{{ label }}</option>
                             </select>
                         </div>
                         <output id="outpost-event-selection" aria-label="所选通知" aria-atomic="true">
@@ -289,7 +351,10 @@
                             </template>
                             <span v-else>{{ controlEventParameters.options[controlEventParam] }}</span>
                         </output>
-                        <div class="actions"><button id="outpost-event-send" @click="sendControlEvent" :disabled="!connected || controlEventBusy">触发一次事件</button></div>
+                        <div class="actions">
+                            <button id="outpost-event-send" @click="sendControlEvent"
+                                :disabled="!connected || controlEventBusy">触发一次事件</button>
+                        </div>
                         <p id="outpost-event-feedback" role="status" class="hint">{{ controlEventFeedback }}</p>
                     </div>
                 </div>
@@ -304,33 +369,45 @@
                         <h4>红方</h4>
                         <div class="control-line">
                             <label>比分</label>
-                            <input type="number" v-model.number="controlValues.red_score" min="0" max="999" @focus="isEditingControlValues=true" @blur="isEditingControlValues=false">
+                            <input type="number" v-model.number="controlValues.red_score" min="0" max="999"
+                                @focus="isEditingControlValues=true" @blur="isEditingControlValues=false">
                             <button @click="applyScore('red')">设置</button>
                             <button @click="adjustScore('red', 1)">+1</button>
                             <button @click="adjustScore('red', -1)">-1</button>
                         </div>
                         <div class="control-line">
                             <label>经济</label>
-                            <input type="number" v-model.number="controlValues.red_economy" min="0" max="4294967295" @focus="isEditingControlValues=true" @blur="isEditingControlValues=false">
+                            <input type="number" v-model.number="controlValues.red_economy" min="0"
+                                max="4294967295" @focus="isEditingControlValues=true"
+                                @blur="isEditingControlValues=false">
                             <button @click="applyEconomy('red')">设置</button>
                             <button @click="adjustEconomy('red', 50)">+50</button>
                             <button @click="adjustEconomy('red', -50)">-50</button>
                         </div>
                         <div class="control-line">
                             <label>累计经济</label>
-                            <input type="text" inputmode="numeric" pattern="[0-9]+" v-model="globalLogisticsStatus.red_total_economy_obtained" @focus="isEditingGlobalLogisticsStatus=true" @blur="isEditingGlobalLogisticsStatus=false">
+                            <input type="text" inputmode="numeric" pattern="[0-9]+"
+                                v-model="globalLogisticsStatus.red_total_economy_obtained"
+                                @focus="isEditingGlobalLogisticsStatus=true"
+                                @blur="isEditingGlobalLogisticsStatus=false">
                         </div>
                         <div class="control-line">
                             <label>累计总伤害（本次不发送）</label>
-                            <input type="number" v-model.number="globalLogisticsStatus.red_total_damage" min="0" @focus="isEditingGlobalLogisticsStatus=true" @blur="isEditingGlobalLogisticsStatus=false">
+                            <input type="number" v-model.number="globalLogisticsStatus.red_total_damage" min="0"
+                                @focus="isEditingGlobalLogisticsStatus=true"
+                                @blur="isEditingGlobalLogisticsStatus=false">
                         </div>
                         <div class="control-line">
                             <label>科技等级</label>
-                            <input type="number" v-model.number="globalLogisticsStatus.red_tech_level" min="0" @focus="isEditingGlobalLogisticsStatus=true" @blur="isEditingGlobalLogisticsStatus=false">
+                            <input type="number" v-model.number="globalLogisticsStatus.red_tech_level" min="0"
+                                @focus="isEditingGlobalLogisticsStatus=true"
+                                @blur="isEditingGlobalLogisticsStatus=false">
                         </div>
                         <div class="control-line">
                             <label>加密等级</label>
-                            <input type="number" v-model.number="globalLogisticsStatus.red_encryption_level" min="0" @focus="isEditingGlobalLogisticsStatus=true" @blur="isEditingGlobalLogisticsStatus=false">
+                            <input type="number" v-model.number="globalLogisticsStatus.red_encryption_level"
+                                min="0" @focus="isEditingGlobalLogisticsStatus=true"
+                                @blur="isEditingGlobalLogisticsStatus=false">
                             <button @click="setLogisticsProtocolState('red')">同步协议字段</button>
                         </div>
                     </div>
@@ -338,33 +415,45 @@
                         <h4>蓝方</h4>
                         <div class="control-line">
                             <label>比分</label>
-                            <input type="number" v-model.number="controlValues.blue_score" min="0" max="999" @focus="isEditingControlValues=true" @blur="isEditingControlValues=false">
+                            <input type="number" v-model.number="controlValues.blue_score" min="0" max="999"
+                                @focus="isEditingControlValues=true" @blur="isEditingControlValues=false">
                             <button @click="applyScore('blue')">设置</button>
                             <button @click="adjustScore('blue', 1)">+1</button>
                             <button @click="adjustScore('blue', -1)">-1</button>
                         </div>
                         <div class="control-line">
                             <label>经济</label>
-                            <input type="number" v-model.number="controlValues.blue_economy" min="0" max="4294967295" @focus="isEditingControlValues=true" @blur="isEditingControlValues=false">
+                            <input type="number" v-model.number="controlValues.blue_economy" min="0"
+                                max="4294967295" @focus="isEditingControlValues=true"
+                                @blur="isEditingControlValues=false">
                             <button @click="applyEconomy('blue')">设置</button>
                             <button @click="adjustEconomy('blue', 50)">+50</button>
                             <button @click="adjustEconomy('blue', -50)">-50</button>
                         </div>
                         <div class="control-line">
                             <label>累计经济</label>
-                            <input type="text" inputmode="numeric" pattern="[0-9]+" v-model="globalLogisticsStatus.blue_total_economy_obtained" @focus="isEditingGlobalLogisticsStatus=true" @blur="isEditingGlobalLogisticsStatus=false">
+                            <input type="text" inputmode="numeric" pattern="[0-9]+"
+                                v-model="globalLogisticsStatus.blue_total_economy_obtained"
+                                @focus="isEditingGlobalLogisticsStatus=true"
+                                @blur="isEditingGlobalLogisticsStatus=false">
                         </div>
                         <div class="control-line">
                             <label>累计总伤害（本次不发送）</label>
-                            <input type="number" v-model.number="globalLogisticsStatus.blue_total_damage" min="0" @focus="isEditingGlobalLogisticsStatus=true" @blur="isEditingGlobalLogisticsStatus=false">
+                            <input type="number" v-model.number="globalLogisticsStatus.blue_total_damage" min="0"
+                                @focus="isEditingGlobalLogisticsStatus=true"
+                                @blur="isEditingGlobalLogisticsStatus=false">
                         </div>
                         <div class="control-line">
                             <label>科技等级</label>
-                            <input type="number" v-model.number="globalLogisticsStatus.blue_tech_level" min="0" @focus="isEditingGlobalLogisticsStatus=true" @blur="isEditingGlobalLogisticsStatus=false">
+                            <input type="number" v-model.number="globalLogisticsStatus.blue_tech_level" min="0"
+                                @focus="isEditingGlobalLogisticsStatus=true"
+                                @blur="isEditingGlobalLogisticsStatus=false">
                         </div>
                         <div class="control-line">
                             <label>加密等级</label>
-                            <input type="number" v-model.number="globalLogisticsStatus.blue_encryption_level" min="0" @focus="isEditingGlobalLogisticsStatus=true" @blur="isEditingGlobalLogisticsStatus=false">
+                            <input type="number" v-model.number="globalLogisticsStatus.blue_encryption_level"
+                                min="0" @focus="isEditingGlobalLogisticsStatus=true"
+                                @blur="isEditingGlobalLogisticsStatus=false">
                             <button @click="setLogisticsProtocolState('blue')">同步协议字段</button>
                         </div>
                     </div>
@@ -390,7 +479,8 @@
                     <div class="simulation-config" aria-label="赛事演示配置">
                         <label>
                             <span>演示时长</span>
-                            <select v-model="simulationConfig.mode" :disabled="simulationIsActive" @change="onSimulationConfigChanged">
+                            <select v-model="simulationConfig.mode" :disabled="simulationIsActive"
+                                @change="onSimulationConfigChanged">
                                 <option value="quick">快速演示 · 90 秒</option>
                                 <option value="full">完整赛事 · 7 分钟</option>
                             </select>
@@ -410,12 +500,16 @@
                     </div>
 
                     <div class="simulation-actions">
-                        <button class="simulation-start" @click="sendSimulationControl('start')" :disabled="!connected || simulationIsActive">
+                        <button class="simulation-start" @click="sendSimulationControl('start')"
+                            :disabled="!connected || simulationIsActive">
                             ▶ 一键开始
                         </button>
-                        <button @click="sendSimulationControl('pause')" :disabled="!connected || simulationState !== 'running'">暂停</button>
-                        <button @click="sendSimulationControl('resume')" :disabled="!connected || simulationState !== 'paused'">继续</button>
-                        <button class="danger" @click="sendSimulationControl('stop')" :disabled="!connected || !simulationCanStop">停止并复位</button>
+                        <button @click="sendSimulationControl('pause')"
+                            :disabled="!connected || simulationState !== 'running'">暂停</button>
+                        <button @click="sendSimulationControl('resume')"
+                            :disabled="!connected || simulationState !== 'paused'">继续</button>
+                        <button class="danger" @click="sendSimulationControl('stop')"
+                            :disabled="!connected || !simulationCanStop">停止并复位</button>
                     </div>
                 </div>
 
@@ -425,7 +519,8 @@
                         <span>{{ formatSimulationTime(simulationStatus.elapsed) }} / {{ formatSimulationTime(simulationDuration) }}</span>
                         <span class="simulation-remaining">剩余 {{ formatSimulationTime(simulationRemaining) }}</span>
                     </div>
-                    <div class="simulation-progress-track" role="progressbar" :aria-valuenow="simulationProgressPercent" aria-valuemin="0" aria-valuemax="100">
+                    <div class="simulation-progress-track" role="progressbar"
+                        :aria-valuenow="simulationProgressPercent" aria-valuemin="0" aria-valuemax="100">
                         <div class="simulation-progress-fill" :style="{ width: simulationProgressPercent + '%' }"></div>
                     </div>
                     <div v-if="simulationUiMessage || simulationStatus.message" class="simulation-message">
@@ -488,7 +583,8 @@
                         <span v-if="simulationStatus.lastFrameAt">数据更新 {{ formatSimulationTimestamp(simulationStatus.lastFrameAt) }}</span>
                     </div>
                     <div v-if="simulationRecentEvents.length" class="simulation-event-list">
-                        <span v-for="(event, index) in simulationRecentEvents" :key="event.key || index" class="simulation-event-chip">
+                        <span v-for="(event, index) in simulationRecentEvents" :key="event.key || index"
+                            class="simulation-event-chip">
                             <b v-if="event.timeLabel">{{ event.timeLabel }}</b>{{ event.message }}
                         </span>
                     </div>
@@ -541,7 +637,8 @@
                         <button @click="sendCommand('skip_to_battle')" :disabled="gameStatus.current_stage === 4">直接进入比赛</button>
                     </div>
                     <div class="button-group controls-actions">
-                        <button @click="sendCommand('pause')" :disabled="gameStatus.current_stage === 0 || gameStatus.is_paused">暂停</button>
+                        <button @click="sendCommand('pause')"
+                            :disabled="gameStatus.current_stage === 0 || gameStatus.is_paused">暂停</button>
                         <button @click="sendCommand('resume')" :disabled="!gameStatus.is_paused">恢复</button>
                         <button @click="sendCommand('end')" class="danger">结束比赛</button>
                         <button @click="issueDoubleYellow()">双方黄牌</button>
@@ -553,11 +650,13 @@
                             <h4>局次与流程</h4>
                             <div class="control-line">
                                 <label>当前局次</label>
-                                <input type="number" v-model.number="matchForm.current_round" min="1" max="9" @focus="isEditingMatchForm=true" @blur="isEditingMatchForm=false">
+                                <input type="number" v-model.number="matchForm.current_round" min="1" max="9"
+                                    @focus="isEditingMatchForm=true" @blur="isEditingMatchForm=false">
                             </div>
                             <div class="control-line">
                                 <label>总局数</label>
-                                <input type="number" v-model.number="matchForm.total_rounds" min="1" max="9" @focus="isEditingMatchForm=true" @blur="isEditingMatchForm=false">
+                                <input type="number" v-model.number="matchForm.total_rounds" min="1" max="9"
+                                    @focus="isEditingMatchForm=true" @blur="isEditingMatchForm=false">
                                 <button @click="applyRoundConfig()">应用局次</button>
                             </div>
                         </div>
@@ -595,28 +694,36 @@
                             <label><input type="radio" value="blue" v-model="baseTeam"> 蓝方</label>
                         </div>
                         <div class="hp-bar">
-                            <div class="fill" :style="{ width: (getBaseHp(baseTeam) / globalUnitStatus.base_max_health * 100) + '%' }"></div>
+                            <div class="fill"
+                                :style="{ width: (getBaseHp(baseTeam) / globalUnitStatus.base_max_health * 100) + '%' }"></div>
                         </div>
                         <div class="hp-text">{{ getBaseHp(baseTeam) }} / {{ globalUnitStatus.base_max_health }}</div>
 
                         <div class="control-line">
                             <label>旧版护盾输入（基础报文不发送）</label>
-                            <input type="number" v-model.number="baseShieldForm.shield" min="0" @focus="isEditingBaseShieldForm=true" @blur="isEditingBaseShieldForm=false">
+                            <input type="number" v-model.number="baseShieldForm.shield" min="0"
+                                @focus="isEditingBaseShieldForm=true" @blur="isEditingBaseShieldForm=false">
                         </div>
                         <div class="actions">
-                            <button @click="setBaseProtocolState(baseTeam, { shield: baseShieldForm.shield })" :disabled="!connected || controlEventBusy">应用旧版输入</button>
+                            <button @click="setBaseProtocolState(baseTeam, { shield: baseShieldForm.shield })"
+                                :disabled="!connected || controlEventBusy">应用旧版输入</button>
                         </div>
                         <div class="actions">
                             <button @click="changeBaseHp(baseTeam, -50)" :disabled="!connected || controlEventBusy">-50</button>
                             <button @click="changeBaseHp(baseTeam, 50)" :disabled="!connected || controlEventBusy">+50</button>
-                            <button @click="setBaseHp(baseTeam, globalUnitStatus.base_max_health)" :disabled="!connected || controlEventBusy">满血</button>
-                            <button @click="setBaseHp(baseTeam, globalUnitStatus.base_max_health / 2)" :disabled="!connected || controlEventBusy">半血</button>
+                            <button @click="setBaseHp(baseTeam, globalUnitStatus.base_max_health)"
+                                :disabled="!connected || controlEventBusy">满血</button>
+                            <button @click="setBaseHp(baseTeam, globalUnitStatus.base_max_health / 2)"
+                                :disabled="!connected || controlEventBusy">半血</button>
                             <button @click="setBaseHp(baseTeam, 0)" :disabled="!connected || controlEventBusy">摧毁</button>
                         </div>
                         <div class="actions">
-                            <button @click="setBaseProtocolState(baseTeam, { status: 0 })" :disabled="!connected || controlEventBusy">拥有100%防御增益</button>
-                            <button @click="setBaseProtocolState(baseTeam, { status: 1 })" :disabled="!connected || controlEventBusy">无100%防御增益 护甲未展开</button>
-                            <button id="base-armor-open" @click="setBaseProtocolState(baseTeam, { status: 2 })" :disabled="!connected || controlEventBusy">无100%防御增益 护甲展开</button>
+                            <button @click="setBaseProtocolState(baseTeam, { status: 0 })"
+                                :disabled="!connected || controlEventBusy">拥有100%防御增益</button>
+                            <button @click="setBaseProtocolState(baseTeam, { status: 1 })"
+                                :disabled="!connected || controlEventBusy">无100%防御增益 护甲未展开</button>
+                            <button id="base-armor-open" @click="setBaseProtocolState(baseTeam, { status: 2 })"
+                                :disabled="!connected || controlEventBusy">无100%防御增益 护甲展开</button>
                         </div>
                         <p class="hint">当前模拟状态 {{ getBaseStatus(baseTeam) }}。己方基地扣血触发受击通知，5 秒内不重复通知。对方基地护甲展开触发事件 13。</p>
                         <p id="base-armor-feedback" role="status" class="hint">{{ baseArmorFeedback }}</p>
@@ -628,29 +735,43 @@
                             <label><input type="radio" value="blue" v-model="outpostTeam" @change="changeOutpostTeam"> 蓝方</label>
                         </div>
                         <div class="hp-bar">
-                            <div class="fill" :style="{ width: (getOutpostHp(outpostTeam) / globalUnitStatus.outpost_max_health * 100) + '%' }"></div>
+                            <div class="fill"
+                                :style="{ width: (getOutpostHp(outpostTeam) / globalUnitStatus.outpost_max_health * 100) + '%' }"></div>
                         </div>
                         <div class="hp-text">{{ getOutpostHp(outpostTeam) }} / {{ globalUnitStatus.outpost_max_health }}</div>
 
                         <div class="actions">
-                            <button @click="submitOutpostHp('adjust_outpost_hp', { delta: -50 })" :disabled="!connected || controlEventBusy">-50</button>
-                            <button @click="submitOutpostHp('adjust_outpost_hp', { delta: -100 })" :disabled="!connected || controlEventBusy">-100</button>
-                            <button @click="submitOutpostHp('adjust_outpost_hp', { delta: -200 })" :disabled="!connected || controlEventBusy">-200</button>
-                            <button @click="submitOutpostHp('adjust_outpost_hp', { delta: -300 })" :disabled="!connected || controlEventBusy">-300</button>
+                            <button @click="submitOutpostHp('adjust_outpost_hp', { delta: -50 })"
+                                :disabled="!connected || controlEventBusy">-50</button>
+                            <button @click="submitOutpostHp('adjust_outpost_hp', { delta: -100 })"
+                                :disabled="!connected || controlEventBusy">-100</button>
+                            <button @click="submitOutpostHp('adjust_outpost_hp', { delta: -200 })"
+                                :disabled="!connected || controlEventBusy">-200</button>
+                            <button @click="submitOutpostHp('adjust_outpost_hp', { delta: -300 })"
+                                :disabled="!connected || controlEventBusy">-300</button>
                         </div>
                         <div class="actions">
-                            <button @click="submitOutpostHp('set_outpost_hp', { hp: globalUnitStatus.outpost_max_health })" :disabled="!connected || controlEventBusy">满血</button>
-                            <button @click="submitOutpostHp('set_outpost_hp', { hp: globalUnitStatus.outpost_max_health / 2 })" :disabled="!connected || controlEventBusy">半血</button>
-                            <button @click="submitOutpostHp('set_outpost_hp', { hp: 0 })" :disabled="!connected || controlEventBusy">摧毁</button>
+                            <button
+                                @click="submitOutpostHp('set_outpost_hp', { hp: globalUnitStatus.outpost_max_health })"
+                                :disabled="!connected || controlEventBusy">满血</button>
+                            <button
+                                @click="submitOutpostHp('set_outpost_hp', { hp: globalUnitStatus.outpost_max_health / 2 })"
+                                :disabled="!connected || controlEventBusy">半血</button>
+                            <button @click="submitOutpostHp('set_outpost_hp', { hp: 0 })"
+                                :disabled="!connected || controlEventBusy">摧毁</button>
                         </div>
                         <p role="status" class="hint">{{ outpostHealthFeedback }}</p>
                         <div class="control-line">
                             <label for="outpost-status-input">前哨装甲当前 {{ getOutpostStatus(outpostTeam) }}，拟设置为</label>
-                            <input id="outpost-status-input" type="number" v-model.number="outpostStatusForm.status" min="0" max="5" @focus="isEditingOutpostStatusForm=true" @blur="isEditingOutpostStatusForm=false">
+                            <input id="outpost-status-input" type="number"
+                                v-model.number="outpostStatusForm.status" min="0" max="5"
+                                @focus="isEditingOutpostStatusForm=true" @blur="isEditingOutpostStatusForm=false">
                         </div>
                         <div class="actions">
-                            <button @click="setOutpostStatus('trigger_outpost_stopped', 2)" :disabled="!connected || controlEventBusy">前哨站停转</button>
-                            <button @click="setOutpostStatus('set_outpost_status', outpostStatusForm.status)" :disabled="!connected || controlEventBusy">设置前哨站状态</button>
+                            <button @click="setOutpostStatus('trigger_outpost_stopped', 2)"
+                                :disabled="!connected || controlEventBusy">前哨站停转</button>
+                            <button @click="setOutpostStatus('set_outpost_status', outpostStatusForm.status)"
+                                :disabled="!connected || controlEventBusy">设置前哨站状态</button>
                         </div>
                         <p id="outpost-status-feedback" role="status" class="hint">{{ outpostStatusFeedback }}</p>
                     </div>
@@ -702,8 +823,10 @@
                             </div>
                             <p v-if="getRuneInfo(runeTeam).rune_status === 2 && runeType === 2" class="hint">完成激活时填写 5–10 个灯臂和 1–10 环的平均值。</p>
                             <div class="actions rune-actions">
-                                <button class="primary" @click="activateRune()" :disabled="!runeManualEnabled || controlEventBusy">能量机关激活</button>
-                                <button class="primary" @click="finishactivateRune()" :disabled="!runeManualEnabled || controlEventBusy">能量机关完成激活</button>
+                                <button class="primary" @click="activateRune()"
+                                    :disabled="!runeManualEnabled || controlEventBusy">能量机关激活</button>
+                                <button class="primary" @click="finishactivateRune()"
+                                    :disabled="!runeManualEnabled || controlEventBusy">能量机关完成激活</button>
                                 <button @click="resetactivateRune()" :disabled="!runeManualEnabled || controlEventBusy">能量机关重置</button>
                             </div>
                             <p v-if="runeFinishFeedback" role="status" class="hint">{{ runeFinishFeedback }}</p>
@@ -733,7 +856,8 @@
                                     @click="sendRuneScenario('end')">退出场景</button>
                             </div>
                             <div class="rune-scenario-teams">
-                                <div v-for="side in runeScenarioSides" :key="side.team" class="rune-scenario-side" :class="side.team">
+                                <div v-for="side in runeScenarioSides" :key="side.team" class="rune-scenario-side"
+                                    :class="side.team">
                                     <div class="rune-team-heading">
                                         <strong>{{ side.name }}</strong>
                                         <span :id="'rune-scenario-' + side.team + '-status'" class="rune-status-badge"
@@ -750,7 +874,8 @@
                             </div>
                             <p v-if="!runeScenarioReady" class="rune-scenario-warning">等待重新同步，暂时无法操作。</p>
                             <p v-else-if="!runeScenario.rune_type" class="rune-scenario-warning">本局计时已失效，请退出场景，在新一局重新开启。</p>
-                            <p v-else-if="runeScenarioSides.some(side => side.status === null)" class="rune-scenario-warning">跨阶段的尝试尚无结论，状态未知时暂不能开始。</p>
+                            <p v-else-if="runeScenarioSides.some(side => side.status === null)"
+                                class="rune-scenario-warning">跨阶段的尝试尚无结论，状态未知时暂不能开始。</p>
                             <p>每次开始消耗 1 次机会，比赛时间满 20 秒未完成时复位。退出后恢复手动样本，比赛计时不变。</p>
                         </section>
                         <p v-if="runeScenarioError" id="rune-scenario-error" class="rune-scenario-warning" role="alert">{{ runeScenarioError }}</p>
@@ -798,11 +923,13 @@
                                 </div>
                                 <div class="control-line">
                                     <label>是否被锁定</label>
-                                    <input type="number" v-model.number="airSupportDraft.red_is_being_targeted" min="0" max="1">
+                                    <input type="number" v-model.number="airSupportDraft.red_is_being_targeted"
+                                        min="0" max="1">
                                 </div>
                                 <div class="control-line">
                                     <label>射手状态</label>
-                                    <input type="number" v-model.number="airSupportDraft.red_shooter_status" min="0" max="2">
+                                    <input type="number" v-model.number="airSupportDraft.red_shooter_status"
+                                        min="0" max="2">
                                     <button @click="setAirSupportStatusSync('red')">发送字段</button>
                                 </div>
                                 <div class="actions air-support-actions">
@@ -851,11 +978,13 @@
                                 </div>
                                 <div class="control-line">
                                     <label>是否被锁定</label>
-                                    <input type="number" v-model.number="airSupportDraft.blue_is_being_targeted" min="0" max="1">
+                                    <input type="number" v-model.number="airSupportDraft.blue_is_being_targeted"
+                                        min="0" max="1">
                                 </div>
                                 <div class="control-line">
                                     <label>射手状态</label>
-                                    <input type="number" v-model.number="airSupportDraft.blue_shooter_status" min="0" max="2">
+                                    <input type="number" v-model.number="airSupportDraft.blue_shooter_status"
+                                        min="0" max="2">
                                     <button @click="setAirSupportStatusSync('blue')">发送字段</button>
                                 </div>
                                 <div class="actions air-support-actions">
@@ -899,7 +1028,8 @@
                                 <div class="actions air-support-actions">
                                     <button @click="setDartGateStatus(0, getDartStatus(dartGateTeam).target_id)">关闭</button>
                                     <button @click="setDartGateStatus(1, getDartStatus(dartGateTeam).target_id)">开启中</button>
-                                    <button class="primary" @click="setDartGateStatus(2, getDartStatus(dartGateTeam).target_id)">已开启</button>
+                                    <button class="primary"
+                                        @click="setDartGateStatus(2, getDartStatus(dartGateTeam).target_id)">已开启</button>
                                 </div>
                             </div>
                         </div>
@@ -913,39 +1043,47 @@
                         <div class="score-control-card">
                             <div class="control-line">
                                 <label>最高难度</label>
-                                <input type="number" v-model.number="techCoreMotionStateDraft.maximum_difficulty_level" min="0" @input="techCoreMotionStateDirty = true">
+                                <input type="number"
+                                    v-model.number="techCoreMotionStateDraft.maximum_difficulty_level" min="0"
+                                    @input="techCoreMotionStateDirty = true">
                             </div>
                             <div class="control-line">
                                 <label>已放入</label>
-                                <button @click="toggleTechCoreState('putin_state')" :class="{ active: techCoreMotionStateDraft.putin_state === 1 }">
+                                <button @click="toggleTechCoreState('putin_state')"
+                                    :class="{ active: techCoreMotionStateDraft.putin_state === 1 }">
                                     {{ techCoreMotionStateDraft.putin_state === 1 ? '恢复' : '已放入' }}
                                 </button>
                             </div>
                             <div class="control-line">
                                 <label>已平移</label>
-                                <button @click="toggleTechCoreState('move_state')" :class="{ active: techCoreMotionStateDraft.move_state === 1 }">
+                                <button @click="toggleTechCoreState('move_state')"
+                                    :class="{ active: techCoreMotionStateDraft.move_state === 1 }">
                                     {{ techCoreMotionStateDraft.move_state === 1 ? '恢复' : '已平移' }}
                                 </button>
                             </div>
                             <div class="control-line">
                                 <label>已旋转</label>
-                                <button @click="toggleTechCoreState('rotate_state')" :class="{ active: techCoreMotionStateDraft.rotate_state === 1 }">
+                                <button @click="toggleTechCoreState('rotate_state')"
+                                    :class="{ active: techCoreMotionStateDraft.rotate_state === 1 }">
                                     {{ techCoreMotionStateDraft.rotate_state === 1 ? '恢复' : '已旋转' }}
                                 </button>
                             </div>
                             <div class="control-line">
                                 <label>敌方核心开启</label>
-                                <button @click="toggleTechCoreState('enemy_core_status')" :class="{ active: techCoreMotionStateDraft.enemy_core_status === 1 }">
+                                <button @click="toggleTechCoreState('enemy_core_status')"
+                                    :class="{ active: techCoreMotionStateDraft.enemy_core_status === 1 }">
                                     {{ techCoreMotionStateDraft.enemy_core_status === 1 ? '恢复' : '敌方核心开启' }}
                                 </button>
                             </div>
                             <div class="control-line">
                                 <label>总剩余时间</label>
-                                <input type="number" v-model.number="techCoreMotionStateDraft.remain_time_all" min="0" @input="techCoreMotionStateDirty = true">
+                                <input type="number" v-model.number="techCoreMotionStateDraft.remain_time_all"
+                                    min="0" @input="techCoreMotionStateDirty = true">
                             </div>
                             <div class="control-line">
                                 <label>单步剩余时间</label>
-                                <input type="number" v-model.number="techCoreMotionStateDraft.remain_time_step" min="0" @input="techCoreMotionStateDirty = true">
+                                <input type="number" v-model.number="techCoreMotionStateDraft.remain_time_step"
+                                    min="0" @input="techCoreMotionStateDirty = true">
                             </div>
                             <div class="actions">
                                 <button @click="sendTechCoreMotionState">更新演示值</button>
@@ -960,7 +1098,7 @@
                 </div>
             </div>
 
-            <!-- 机器人状态 -->
+            <!-- 分队逐机编辑与判罚 -->
             <section class="panel robots">
                 <div class="robots-grid">
                 <div class="team-section">
@@ -970,7 +1108,8 @@
                             class="robot-card red-card">
                             <h4>机器人 {{ card.robotId }}</h4>
                             <div v-if="card.robotId === 1" class="actions hero-deploy">
-                                <button :class="{ primary: deployStatusByTeam.red === 0 }" @click="toggleHeroDeploy('red', deployStatusByTeam.red === 1 ? 0 : 1)">{{ deployStatusByTeam.red === 1 ? '退出部署' : 'Hero 部署' }}</button>
+                                <button :class="{ primary: deployStatusByTeam.red === 0 }"
+                                    @click="toggleHeroDeploy('red', deployStatusByTeam.red === 1 ? 0 : 1)">{{ deployStatusByTeam.red === 1 ? '退出部署' : 'Hero 部署' }}</button>
                             </div>
                             <div class="hp-bar">
                                 <div class="fill" :style="{ width: robotHpPercent(card.index) + '%' }"></div>
@@ -1012,7 +1151,8 @@
                                         :value="teamFireRateEdits[card.index]?.text ?? float32Value(globalUnitStatus.robot_fire_rate[card.index])"
                                         @input="editTeamFireRate(card.index, $event.target.value)"
                                         @keydown.enter.prevent="$event.target.blur()" @blur="saveTeamFireRate(card.index)"></label>
-                                <span v-if="teamFireRateEdits[card.index]?.error" class="team-fire-rate-error" role="alert">{{ teamFireRateEdits[card.index].error }}</span>
+                                <span v-if="teamFireRateEdits[card.index]?.error" class="team-fire-rate-error"
+                                    role="alert">{{ teamFireRateEdits[card.index].error }}</span>
                                 <label>功率: <input type="number" v-model.number="globalUnitStatus.robot_power[card.index]"
                                         @focus="startEditRobotDetail(card.index)"
                                         @blur="finishEditRobotDetail(card.index)"
@@ -1033,7 +1173,8 @@
                             class="robot-card blue-card">
                             <h4>机器人 {{ card.robotId }}</h4>
                             <div v-if="card.robotId === 101" class="actions hero-deploy">
-                                <button :class="{ primary: deployStatusByTeam.blue === 0 }" @click="toggleHeroDeploy('blue', deployStatusByTeam.blue === 1 ? 0 : 1)">{{ deployStatusByTeam.blue === 1 ? '退出部署' : 'Hero 部署' }}</button>
+                                <button :class="{ primary: deployStatusByTeam.blue === 0 }"
+                                    @click="toggleHeroDeploy('blue', deployStatusByTeam.blue === 1 ? 0 : 1)">{{ deployStatusByTeam.blue === 1 ? '退出部署' : 'Hero 部署' }}</button>
                             </div>
                             <div class="hp-bar">
                                 <div class="fill" :style="{ width: robotHpPercent(card.index) + '%' }"></div>
@@ -1075,7 +1216,8 @@
                                         :value="teamFireRateEdits[card.index]?.text ?? float32Value(globalUnitStatus.robot_fire_rate[card.index])"
                                         @input="editTeamFireRate(card.index, $event.target.value)"
                                         @keydown.enter.prevent="$event.target.blur()" @blur="saveTeamFireRate(card.index)"></label>
-                                <span v-if="teamFireRateEdits[card.index]?.error" class="team-fire-rate-error" role="alert">{{ teamFireRateEdits[card.index].error }}</span>
+                                <span v-if="teamFireRateEdits[card.index]?.error" class="team-fire-rate-error"
+                                    role="alert">{{ teamFireRateEdits[card.index].error }}</span>
                                 <label>功率: <input type="number" v-model.number="globalUnitStatus.robot_power[card.index]"
                                         @focus="startEditRobotDetail(card.index)"
                                         @blur="finishEditRobotDetail(card.index)"
@@ -1099,7 +1241,8 @@
                         <div class="seat-sample-heading">
                             <h4>{{ editor.title }}</h4>
                             <strong :id="editor.id + '-owner'" class="seat-sample-owner">{{ editor.owner }}</strong>
-                            <span :id="editor.id + '-link'" class="seat-sample-link" :class="{ offline: editor.mqtt === false }">
+                            <span :id="editor.id + '-link'" class="seat-sample-link"
+                                :class="{ offline: editor.mqtt === false }">
                                 {{ editor.link }}
                             </span>
                         </div>
@@ -1226,11 +1369,15 @@
                         <div class="path-plan-panel">
                             <div class="control-line">
                                 <label>哨兵意图</label>
-                                <input type="number" v-model.number="robotPathPlanForm.intention" min="1" max="3" @focus="isEditingRobotPathPlanForm=true" @blur="isEditingRobotPathPlanForm=false">
+                                <input type="number" v-model.number="robotPathPlanForm.intention" min="1" max="3"
+                                    @focus="isEditingRobotPathPlanForm=true"
+                                    @blur="isEditingRobotPathPlanForm=false">
                             </div>
                             <div class="control-line">
                                 <label>发送者 ID</label>
-                                <input type="number" v-model.number="robotPathPlanForm.sender_id" min="1" @focus="isEditingRobotPathPlanForm=true" @blur="isEditingRobotPathPlanForm=false">
+                                <input type="number" v-model.number="robotPathPlanForm.sender_id" min="1"
+                                    @focus="isEditingRobotPathPlanForm=true"
+                                    @blur="isEditingRobotPathPlanForm=false">
                             </div>
                             <div class="path-plan-canvas-wrap">
                                 <div class="path-plan-hint">拖拽 4 个点，自动生成起点和 3 组偏移量</div>
@@ -1264,18 +1411,24 @@
                         <h4>自定义字节块</h4>
                         <div class="control-line">
                             <label>编码方式</label>
-                            <select v-model="customByteBlockForm.encoding" @focus="isEditingCustomByteBlockForm=true" @blur="isEditingCustomByteBlockForm=false">
+                            <select v-model="customByteBlockForm.encoding"
+                                @focus="isEditingCustomByteBlockForm=true"
+                                @blur="isEditingCustomByteBlockForm=false">
                                 <option value="hex">hex</option>
                                 <option value="utf8">utf8</option>
                             </select>
                         </div>
                         <div class="control-line">
                             <label>十六进制数据</label>
-                            <input v-model="customByteBlockForm.hex_data" placeholder="例如 01 02 0A FF" @focus="isEditingCustomByteBlockForm=true" @blur="isEditingCustomByteBlockForm=false">
+                            <input v-model="customByteBlockForm.hex_data" placeholder="例如 01 02 0A FF"
+                                @focus="isEditingCustomByteBlockForm=true"
+                                @blur="isEditingCustomByteBlockForm=false">
                         </div>
                         <div class="control-line">
                             <label>文本数据</label>
-                            <input v-model="customByteBlockForm.text_data" placeholder="UTF-8 文本模式下发送" @focus="isEditingCustomByteBlockForm=true" @blur="isEditingCustomByteBlockForm=false">
+                            <input v-model="customByteBlockForm.text_data" placeholder="UTF-8 文本模式下发送"
+                                @focus="isEditingCustomByteBlockForm=true"
+                                @blur="isEditingCustomByteBlockForm=false">
                         </div>
                         <div class="control-line">
                             <label>最近发送</label>
@@ -1293,14 +1446,17 @@
                 <div class="score-control-card">
                     <div class="control-line">
                         <label>事件 ID</label>
-                        <input id="legacy-event-id" type="number" v-model.number="eventCommand.event_id" min="0" @focus="isEditingEventCommand=true" @blur="isEditingEventCommand=false">
+                        <input id="legacy-event-id" type="number" v-model.number="eventCommand.event_id" min="0"
+                            @focus="isEditingEventCommand=true" @blur="isEditingEventCommand=false">
                     </div>
                     <div class="control-line">
                         <label>事件参数</label>
-                        <input v-model="eventCommand.param" placeholder="字符串参数" @focus="isEditingEventCommand=true" @blur="isEditingEventCommand=false">
+                        <input v-model="eventCommand.param" placeholder="字符串参数" @focus="isEditingEventCommand=true"
+                            @blur="isEditingEventCommand=false">
                     </div>
                     <div class="actions">
-                        <button id="legacy-event-send" @click="sendEvent()" :disabled="[1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 15, 16].includes(Number(eventCommand.event_id))">发送事件</button>
+                        <button id="legacy-event-send" @click="sendEvent()"
+                            :disabled="[1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 15, 16].includes(Number(eventCommand.event_id))">发送事件</button>
                     </div>
                     <p v-if="Number(eventCommand.event_id) === 3" class="hint">事件 3 请在<a href="#rune-control">能量机关控制区</a>填写大机关结果并完成激活。</p>
                     <p v-if="Number(eventCommand.event_id) === 12" class="hint">事件 12 请在<a href="#outpost-health">前哨站状态区</a>选择阵营并设置停转。</p>
@@ -1314,25 +1470,32 @@
                 <div class="score-control-card">
                     <div class="control-line">
                         <label>机器人 ID</label>
-                        <input type="number" v-model.number="buffCommand.robot_id" min="0" placeholder="0=当前机器人" @focus="isEditingBuffCommand=true" @blur="isEditingBuffCommand=false">
+                        <input type="number" v-model.number="buffCommand.robot_id" min="0" placeholder="0=当前机器人"
+                            @focus="isEditingBuffCommand=true" @blur="isEditingBuffCommand=false">
                     </div>
                     <div class="control-line">
                         <label>增益类型</label>
-                        <select v-model.number="buffCommand.buff_type" @focus="isEditingBuffCommand=true" @blur="isEditingBuffCommand=false">
-                            <option v-for="option in buffPresetOptions" :key="option.buff_type" :value="option.buff_type">{{ option.buff_type }}: {{ option.label }}</option>
+                        <select v-model.number="buffCommand.buff_type" @focus="isEditingBuffCommand=true"
+                            @blur="isEditingBuffCommand=false">
+                            <option v-for="option in buffPresetOptions" :key="option.buff_type"
+                                :value="option.buff_type">{{ option.buff_type }}: {{ option.label }}</option>
                         </select>
                     </div>
                     <div class="control-line">
                         <label>增益值</label>
-                        <input type="number" v-model.number="buffCommand.buff_level" placeholder="Buff 等级" @focus="isEditingBuffCommand=true" @blur="isEditingBuffCommand=false">
+                        <input type="number" v-model.number="buffCommand.buff_level" placeholder="Buff 等级"
+                            @focus="isEditingBuffCommand=true" @blur="isEditingBuffCommand=false">
                     </div>
                     <div class="control-line">
                         <label>最大持续时间</label>
-                        <input type="number" v-model.number="buffCommand.buff_max_time" min="0" placeholder="最大持续时间" @focus="isEditingBuffCommand=true" @blur="isEditingBuffCommand=false">
+                        <input type="number" v-model.number="buffCommand.buff_max_time" min="0"
+                            placeholder="最大持续时间" @focus="isEditingBuffCommand=true"
+                            @blur="isEditingBuffCommand=false">
                     </div>
                     <div class="control-line">
                         <label>剩余持续时间</label>
-                        <input type="number" v-model.number="buffCommand.buff_left_time" min="0" placeholder="剩余时间" @focus="isEditingBuffCommand=true" @blur="isEditingBuffCommand=false">
+                        <input type="number" v-model.number="buffCommand.buff_left_time" min="0" placeholder="剩余时间"
+                            @focus="isEditingBuffCommand=true" @blur="isEditingBuffCommand=false">
                     </div>
                     <div class="control-line">
                         <label>当前状态</label>
@@ -1360,8 +1523,8 @@
             <section class="panel video-control">
                 <h3>图传控制</h3>
 
-                <!-- 推流状态显示 -->
-                <div class="status-row" style="margin-bottom: 15px; padding: 10px; background: rgba(0,0,0,0.3); border-radius: 5px;">
+                <div class="status-row"
+                    style="margin-bottom: 15px; padding: 10px; background: rgba(0,0,0,0.3); border-radius: 5px;">
                     <span>推流状态: </span>
                     <span :class="{ 'status-on': videoStatus.is_streaming, 'status-off': !videoStatus.is_streaming }">
                         {{ videoStatus.is_streaming ? (videoStatus.paused ? '已暂停' : '推流中') : '已停止' }}
@@ -1371,7 +1534,6 @@
                     <div v-if="videoStatus.error" role="alert">{{ videoStatus.error }}</div>
                 </div>
 
-                <!-- 推流控制按钮 -->
                 <div class="button-group" style="margin-bottom: 15px;">
                     <button @click="startStreaming" :disabled="videoStatus.is_streaming" class="primary">开始推流</button>
                     <button @click="stopStreaming" :disabled="!videoStatus.is_streaming" class="danger">停止推流</button>
@@ -1408,8 +1570,8 @@
             <section class="panel video-control">
                 <h3>工业相机预览 (H.264 over MQTT)</h3>
 
-                <!-- 推流状态显示 -->
-                <div class="status-row" style="margin-bottom: 15px; padding: 10px; background: rgba(0,0,0,0.3); border-radius: 5px;">
+                <div class="status-row"
+                    style="margin-bottom: 15px; padding: 10px; background: rgba(0,0,0,0.3); border-radius: 5px;">
                     <span>推流状态: </span>
                     <span :class="{ 'status-on': industrialCameraStatus.is_streaming, 'status-off': !industrialCameraStatus.is_streaming }">
                         {{ industrialCameraStatus.is_streaming ? (industrialCameraStatus.paused ? '已暂停' : '推流中') : '已停止' }}
@@ -1418,11 +1580,13 @@
                     <span style="margin-left: 15px;">当前视频: {{ industrialCameraStatus.current_video || '未设置' }}</span>
                 </div>
 
-                <!-- 推流控制按钮 -->
                 <div class="button-group" style="margin-bottom: 15px;">
-                    <button @click="startIndustrialCamera" :disabled="industrialCameraStatus.is_streaming" class="primary">开始推流</button>
-                    <button @click="stopIndustrialCamera" :disabled="!industrialCameraStatus.is_streaming" class="danger">停止推流</button>
-                    <button @click="pauseIndustrialCamera" :disabled="!industrialCameraStatus.is_streaming || industrialCameraStatus.paused">暂停</button>
+                    <button @click="startIndustrialCamera" :disabled="industrialCameraStatus.is_streaming"
+                        class="primary">开始推流</button>
+                    <button @click="stopIndustrialCamera" :disabled="!industrialCameraStatus.is_streaming"
+                        class="danger">停止推流</button>
+                    <button @click="pauseIndustrialCamera"
+                        :disabled="!industrialCameraStatus.is_streaming || industrialCameraStatus.paused">暂停</button>
                     <button @click="resumeIndustrialCamera" :disabled="!industrialCameraStatus.paused">恢复</button>
                 </div>
 

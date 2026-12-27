@@ -60,6 +60,11 @@ window.consoleRobotStatic = function (socket) {
                 const value = this.robotStaticStatus[key];
                 return key === 'heat_cooldown_rate' ? this.float32Value(value) : value;
             },
+            // 先保留输入原文，提交时才决定省略或发送零。
+            editRobotStaticStatusField(key, value) {
+                this.$set(this.robotLimitDrafts, key, value);
+                this.robotStaticFeedback = '';
+            },
             sendRobotStaticStatus() {
                 if (!this.staticFormReady) {
                     return;
