@@ -31,6 +31,12 @@ bool readMetres(const QString &text, double maximum, std::optional<float> &field
     field = metres;
     return true;
 }
+
+QVariantMap imagePoint(float x, float y)
+{
+    return {{QStringLiteral("u"), x / domain::fieldWidthMetres},
+            {QStringLiteral("v"), 1 - y / domain::fieldHeightMetres}};
+}
 } // namespace
 
 QVariantMap ClientViewModel::draftField() const
@@ -59,8 +65,21 @@ QVariantMap ClientViewModel::mapTargetMarker(const QString &x, const QString &y)
     if (!commanderSeat() || !session_.draftGeneration()
         || !readMetres(x, domain::fieldWidthMetres, mx)
         || !readMetres(y, domain::fieldHeightMetres, my)) return {};
-    return {{QStringLiteral("u"), *mx / domain::fieldWidthMetres},
-            {QStringLiteral("v"), 1 - *my / domain::fieldHeightMetres}};
+    return imagePoint(*mx, *my);
+}
+
+QVariantMap ClientViewModel::sentryMapMarker() const
+{
+    if (!commanderSeat() || !session_.draftGeneration()) return {};
+    const auto &reading = session_.basicState().sentryPosition.sample;
+    if (!reading.value || reading.stale) return {};
+    const auto &pose = *reading.value;
+    if (!pose.x || !pose.y || !domain::insideFieldMetres(*pose.x, *pose.y)) return {};
+
+    auto marker = imagePoint(*pose.x, *pose.y);
+    // Reduce only the display angle. Preserve the original report for the readout.
+    if (pose.yaw) marker.insert(QStringLiteral("yaw"), std::fmod(*pose.yaw, 360.f));
+    return marker;
 }
 
 QString ClientViewModel::checkMapDraft(const QString &context, int scope, const QString &recipients,

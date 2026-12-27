@@ -39,6 +39,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(bool commanderSeat READ commanderSeat NOTIFY identityChanged)
     Q_PROPERTY(QString draftContext READ draftContext NOTIFY draftContextChanged)
     Q_PROPERTY(QVariantMap draftField READ draftField NOTIFY draftContextChanged)
+    Q_PROPERTY(QVariantMap sentryMapMarker READ sentryMapMarker NOTIFY basicStateChanged)
     Q_PROPERTY(QString heavyControlText READ heavyControlText NOTIFY heavyControlChanged)
     Q_PROPERTY(QString heavyBalance READ heavyBalance NOTIFY heavyBalanceChanged)
     Q_PROPERTY(QString freeRespawnText READ freeRespawnText NOTIFY freeRespawnChanged)
@@ -152,6 +153,7 @@ public:
     bool commanderSeat() const;
     QString draftContext() const { return draftContext_; }
     QVariantMap draftField() const;
+    QVariantMap sentryMapMarker() const;
     Q_INVOKABLE QVariantMap pickMapTarget(const QString &context, double u, double v) const;
     Q_INVOKABLE QVariantMap mapTargetMarker(const QString &x, const QString &y) const;
     Q_INVOKABLE QString checkMapDraft(const QString &context, int scope, const QString &recipients,

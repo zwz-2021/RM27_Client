@@ -116,7 +116,7 @@ Frame {
       visible: root.picking
       text: map.status === Image.Error ? "地图无法加载，请手填坐标。"
             : (root.field.blue ? "蓝方视角 · 原点在右上" : "红方视角 · 原点在左下")
-              + " · 点选地图填写坐标，圆点仅表示本地目标"
+              + " · 点选地图填写坐标。7 为己方哨兵，黄点为本地目标。"
       Layout.fillWidth: true
       color: "#304d70"
       wrapMode: Text.Wrap
@@ -146,6 +146,50 @@ Frame {
             if (hit.x === undefined) return
             xInput.text = hit.x
             yInput.text = hit.y
+          }
+        }
+        Item {
+          id: sentry
+          readonly property var pose: root.viewModel.sentryMapMarker
+          objectName: "sentryMapMarker"
+          Accessible.id: objectName
+          Accessible.role: Accessible.Graphic
+          Accessible.name: root.viewModel.sentryPositionText
+          visible: pose.u !== undefined
+          x: (pose.u ?? 0) * map.width - width / 2
+          y: (pose.v ?? 0) * map.height - height / 2
+          width: 28
+          height: 28
+          // Keep the number upright. The nose follows the map's half turn.
+          rotation: -map.rotation
+          Item {
+            anchors.fill: parent
+            visible: sentry.pose.yaw !== undefined
+            rotation: (sentry.pose.yaw ?? 0) + map.rotation
+            Rectangle {
+              anchors.horizontalCenter: parent.horizontalCenter
+              y: -7
+              width: 8
+              height: 14
+              radius: 3
+              color: "white"
+              border.color: "#122942"
+              border.width: 2
+            }
+          }
+          Rectangle {
+            anchors.fill: parent
+            radius: width / 2
+            border.color: "white"
+            border.width: 2
+            color: root.field.blue ? "#085db3" : "#b22a33"
+            Text {
+              anchors.centerIn: parent
+              text: "7"
+              color: "white"
+              font.pixelSize: 16
+              font.bold: true
+            }
           }
         }
         Rectangle {
