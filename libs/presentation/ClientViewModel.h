@@ -263,6 +263,8 @@ public:
     QString unitsSummary() const;
     QString mechanismStatusText() const;
     QString mechanismSummary() const;
+
+    // 分类摘要显示本局该类最近一次有效通知，不随五条历史滚动而清除。
     QString eliminationEventStatus() const;
     QString eliminationEventSummary() const;
     QString assemblyResultEventStatus() const;
@@ -277,6 +279,8 @@ public:
     QString stoppedOutpostEventSummary() const;
     QString baseArmorEventStatus() const;
     QString baseArmorEventSummary() const;
+
+    // 本局有效事件由旧到新。操作席另需当前身份有效且历史非空才展示。
     QString eventHistorySummary() const;
     QString operatorEventHistory() const;
     QString outpostEventStatus() const;

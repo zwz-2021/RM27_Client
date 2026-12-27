@@ -74,4 +74,8 @@ QString unavailable(const domain::BasicSample<T> &sample)
                         : QStringLiteral("尚未收到本会话的数据。缺失值显示为 —。");
 }
 
+// 仅传入协议已解释的装配结果。目标列表按原编号查找，索引 0 为未定义值提示。
+QString assemblyResultDescription(domain::AssemblyResult result);
+const QStringList &dartTargetLabels();
+
 } // namespace rm27::presentation

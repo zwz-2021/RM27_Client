@@ -1,5 +1,6 @@
 #include "DisplayText.h"
 
+#include <array>
 #include <charconv>
 
 namespace rm27::presentation {
@@ -50,6 +51,24 @@ QString float32Text(const std::optional<float> &value, bool preserveSignedZero)
         return number(value);
     }
     return QString::fromLatin1(buffer, result.ptr - buffer);
+}
+
+QString assemblyResultDescription(domain::AssemblyResult result)
+{
+    static const std::array<QString, 9> descriptions{
+        QStringLiteral("成功"), QStringLiteral("拔出"), QStringLiteral("超时"),
+        QStringLiteral("离开装配区过久"), QStringLiteral("重装战亡"), QStringLiteral("四级难度未满足完成协作时限"),
+        QStringLiteral("主动退出"), QStringLiteral("完成装配但结算时未检测到有能量单元"),
+        QStringLiteral("缓冲期到期，装配流程强制结束")};
+    return descriptions.at(static_cast<std::size_t>(result));
+}
+
+const QStringList &dartTargetLabels()
+{
+    static const QStringList targets{
+        QStringLiteral("未知值 0"), QStringLiteral("前哨站"), QStringLiteral("基地固定目标"),
+        QStringLiteral("基地随机固定目标"), QStringLiteral("基地随机移动目标"), QStringLiteral("基地末端移动目标")};
+    return targets;
 }
 
 } // namespace rm27::presentation
