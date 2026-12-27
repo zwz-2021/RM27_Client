@@ -7,8 +7,7 @@
 #include <QJsonObject>
 #include <google/protobuf/unknown_field_set.h>
 
-#include <algorithm>
-#include <iterator>
+#include <cstddef>
 
 namespace rm27::protocol::detail {
 namespace {
@@ -61,13 +60,13 @@ QString eventIssue(const domain::EventData &value)
             : QStringLiteral("基地阵地事件 param 应为字符串 1 或 2");
     case EventKind::DartHit:
         return value.dartHit() ? QString{}
-            : QStringLiteral("飞镖命中须按命中方（1 或 2）、目标（1 至 5）用英文逗号分隔");
+            : QStringLiteral("飞镖命中事件 param 应为命中方（1 或 2）,命中目标（1 至 5），用英文逗号分隔");
     case EventKind::OpponentDartGateOpened:
         return value.isOpponentDartGateOpened() ? QString{}
-            : QStringLiteral("对方飞镖开闸不应携带参数");
+            : QStringLiteral("对方飞镖闸门开启事件应无参数");
     case EventKind::OwnBaseAttacked:
         return value.isOwnBaseAttacked() ? QString{}
-            : QStringLiteral("基地受击通知不应携带参数");
+            : QStringLiteral("己方基地遭到攻击事件应无参数");
     case EventKind::OpponentOutpostStop:
         return value.isOpponentOutpostStop() ? QString{}
             : QStringLiteral("对方前哨站停转事件应无参数");
@@ -76,7 +75,7 @@ QString eventIssue(const domain::EventData &value)
             : QStringLiteral("对方基地护甲展开事件应无参数");
     case EventKind::HeavyBufferEntry:
         return value.isHeavyBufferEntry() ? QString{}
-            : QStringLiteral("重装进入强制退出缓冲期事件未定义非空参数，本轮不解释该值");
+            : QStringLiteral("重装进入强制退出缓冲期事件未定义非空参数");
     case EventKind::AssemblyResult:
         if (!value.param) {
             return QStringLiteral("装配结果事件缺少 param");
@@ -115,56 +114,26 @@ QString receivedFields(const domain::EventData &value)
     return QString::fromUtf8(QJsonDocument(fields).toJson(QJsonDocument::Compact));
 }
 
-// 生成解析器会把线型不符的已知字段放进未知字段集。
-// 即使后面又出现合法值，也要保留原有事件诊断和逐次编号校验。
-struct EventFieldRule {
-    EventKind kind;
-    const char *name;
-    bool checkIdType;
-    bool checkRawId;
-    bool parameterRequired;
-};
-
 } // namespace
 
 QString checkEventFields(const wire::Event &event, const QByteArray &payload)
 {
-    static constexpr EventFieldRule rules[] = {
-        {EventKind::DartHit, "飞镖命中", false, true, true},
-        {EventKind::OpponentDartGateOpened, "对方飞镖闸门开启", false, true, false},
-        {EventKind::OpponentOutpostStop, "对方前哨站停转", false, false, false},
-        {EventKind::OpponentBaseArmorOpen, "对方基地护甲展开", false, false, false},
-        {EventKind::HeavyBufferEntry, "重装进入强制退出缓冲期", true, true, false},
-        {EventKind::AssemblyResult, "装配结果", true, true, true},
-        {EventKind::ModularLauncherInstalled, "重装安装 42 mm 模块", false, false, false},
-    };
-    const auto rule = std::find_if(std::begin(rules), std::end(rules), [&event](const EventFieldRule &item) {
-        return static_cast<std::int32_t>(item.kind) == event.event_id();
-    });
-    if (rule == std::end(rules)) {
-        return {};
-    }
+    // §2.2.7 所有编号共用同一对字段。错类型会被生成解析器当作扩展字段保留，
+    // 不能把它当成省略参数。真正的扩展编号仍可跳过。
     const auto &unknown = event.GetReflection()->GetUnknownFields(event);
     for (int i = 0; i < unknown.field_count(); ++i) {
         const int field = unknown.field(i).number();
-        if (field == wire::Event::kEventIdFieldNumber && rule->checkIdType) {
-            return QStringLiteral("%1事件 event_id 类型错误，应为整数。").arg(QString::fromUtf8(rule->name));
+        if (field == wire::Event::kEventIdFieldNumber) {
+            return QStringLiteral("事件 event_id 类型错误，应为整数。");
         }
         if (field == wire::Event::kParamFieldNumber) {
-            if (rule->kind == EventKind::DartHit || rule->kind == EventKind::OpponentDartGateOpened) {
-                return QStringLiteral("飞镖通知 param 必须是字符串。");
-            }
-            const auto reason = rule->parameterRequired
-                ? QStringLiteral("%1事件 param 类型错误，应为字符串。")
-                : QStringLiteral("%1事件 param 类型错误，应为可省略的字符串。");
-            return reason.arg(QString::fromUtf8(rule->name));
+            return QStringLiteral("事件 param 类型错误，应为字符串。");
         }
     }
-    if (!rule->checkRawId) {
-        return {};
-    }
-    return detail::validateWireFields(payload, *wire::Event::descriptor(),
-                              wire::Event::kEventIdFieldNumber, wire::Event::kEventIdFieldNumber);
+
+    // 每个原始编号都必须能表示为 int32。截窄后可能与已定义事件同号。
+    constexpr auto idField = wire::Event::kEventIdFieldNumber;
+    return validateWireFields(payload, *wire::Event::descriptor(), idField, idField);
 }
 
 QString validateEvent(const domain::EventData &value)
