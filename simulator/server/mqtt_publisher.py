@@ -46,6 +46,7 @@ from ..protocol import robomaster_pb2 as pb
 from ..protocol import rm27_base_pb2 as base_pb
 from .common_command import decode_common_command
 from .respawn_tool import apply_respawn_tool
+from .seat_receipts import SeatPrerequisite, wait_for_seat_receipts
 from .request_routes import REQUEST_ROUTES, dispatch_request
 from .map_click_cmd import decode_map_click_cmd
 from .performance_sync import INFANTRY_IDS, encode_performance_sample
@@ -84,37 +85,9 @@ ELIMINATION_ROBOT_IDS = tuple(str(team + role) for team in (0, 100)
                               for role in (1, 3, 4, 5, 6, 7, 8, 9, 10, 11))
 
 
-# These seats need a fresh pair of receipts even when a reset reuses both numbers.
+# 重装和指挥席在重置后即使局次与身份编号复用，也要重新确认。
 _EPOCH_CHECKED_IDS = COMMANDER_IDS + HEAVY_IDS
-
-
-class _SeatPrerequisite:
-    """One ordinary QoS 1 receipt for this seat/round epoch, including changes away and back."""
-
-    def __init__(self):
-        self.entry = None
-
-    @staticmethod
-    def _confirmed(receipt):
-        try:
-            value = receipt.is_published()
-            return value if type(value) is bool else None
-        except (AttributeError, TypeError, RuntimeError, ValueError):
-            return None
-
-    def remember(self, generation, value, receipt) -> bool:
-        # Later ticks must not bypass the first pending acknowledgement in this context.
-        previous = self.entry
-        if (previous is None or previous[:2] != (generation, value)
-                or self._confirmed(previous[2]) is None):
-            self.entry = generation, value, receipt
-            return True
-        return False
-
-    def ready(self, generation, value):
-        entry = self.entry
-        return (entry is not None and entry[:2] == (generation, value)
-                and self._confirmed(entry[2]) is True)
+_SEAT_IDS = INFANTRY_IDS + _EPOCH_CHECKED_IDS
 
 
 class MQTTPublisher:
@@ -187,8 +160,8 @@ class MQTTPublisher:
         self._round_status_receipt = None
         self._static_identity_receipt = None
         self._last_game_status_ok = False
-        self._seat_round = _SeatPrerequisite()
-        self._seat_identity = _SeatPrerequisite()
+        self._seat_round = SeatPrerequisite()
+        self._seat_identity = SeatPrerequisite()
         self._awaiting_replay = False
         self._publish_log_context = threading.local()
 
@@ -213,8 +186,8 @@ class MQTTPublisher:
         """先清空旧的局次与身份回执，再让发布线程看到新连接。"""
         with self._status_publish_lock:
             self._last_game_status_ok = False
-            self._seat_round.entry = None
-            self._seat_identity.entry = None
+            self._seat_round.clear()
+            self._seat_identity.clear()
             self._published_round = None
             self._round_status_receipt = None
             self._static_identity_receipt = None
@@ -267,8 +240,7 @@ class MQTTPublisher:
             return state
 
     def _sentry_ctrl_wait(self, context):
-        # Non-blocking both on entry and under the publication locks. In
-        # particular a callback cannot wait for its own Paho network loop.
+        # MQTT 网络线程不能阻塞等待自己处理的回执，此处只查询状态。
         generation, robot_id, current_round = context
         if self._stopping or not self.connected or not self.client or not self.client.is_connected():
             return "MQTT 未连接，不能提交哨兵演示结果。"
@@ -763,11 +735,10 @@ class MQTTPublisher:
             self._last_game_status_ok = self._publish_accepted(result)
             if self._last_game_status_ok and status.get("current_round") == msg.current_round:
                 first = self._seat_round.remember(state.get("sentryCtrlGeneration"), msg.current_round, result)
-                # A new seat/round context replaces even a pending ticket from before a reset.
                 if first and self.current_robot_id in _EPOCH_CHECKED_IDS:
                     self._round_status_receipt = result
             else:
-                self._seat_round.entry = None
+                self._seat_round.clear()
         if self._published_round != msg.current_round:
             self._published_round = None
             self._round_status_receipt = None
@@ -840,16 +811,17 @@ class MQTTPublisher:
             msg = base_pb.RobotRespawnStatus(**fixture)
             self._publish("RobotRespawnStatus", msg.SerializeToString())
 
-    def _seat_snapshot_id(self, state: dict, allowed_ids):
-        """Use a single seat, snapshot and static identity for the whole 1 Hz tick."""
+    def _seat_snapshot_id(self, state: dict, allowed_ids) -> Optional[int]:
+        """席位选择、状态快照和静态身份必须同时指向当前机器人。"""
         robot_id = state.get("currentRobotId")
         if type(robot_id) is not int or robot_id not in allowed_ids:
-            return
+            return None
         static = state.get("robotStaticStatus")
         owner = static.get("robot_id") if isinstance(static, dict) else None
-        if (type(self.current_robot_id) is not int or type(owner) is not int
-                or self.current_robot_id != robot_id or owner != robot_id):
-            return
+        if type(self.current_robot_id) is not int or type(owner) is not int:
+            return None
+        if self.current_robot_id != robot_id or owner != robot_id:
+            return None
         return robot_id
 
     def _publish_robot_path_plan_info(self, state: dict):
@@ -1005,7 +977,7 @@ class MQTTPublisher:
                 if first and msg.robot_id in _EPOCH_CHECKED_IDS:
                     self._static_identity_receipt = receipt
             else:
-                self._seat_identity.entry = None
+                self._seat_identity.clear()
         if (not msg.HasField("robot_id") or msg.robot_id != self.current_robot_id
                 or not self._publish_accepted(receipt)):
             self._static_identity_receipt = None
@@ -1273,60 +1245,70 @@ class MQTTPublisher:
             return False
 
     def _publish_seat_sync(self, state: dict, round_receipt, identity_receipt) -> None:
-        """Seat reports use a confirmed round and static identity from the same tick."""
+        """同一次取样的局次和身份确认后才能发出席位数据。"""
         if round_receipt is None or identity_receipt is None:
             return
         try:
             current_round = state["gameStatus"]["current_round"]
-            allowed_ids = INFANTRY_IDS + _EPOCH_CHECKED_IDS
-            robot_id = self._seat_snapshot_id(state, allowed_ids)
+            robot_id = self._seat_snapshot_id(state, _SEAT_IDS)
             if type(current_round) is not int or robot_id is None:
                 return
-            # Paho may return success for a QoS 1 packet still waiting for an in-flight
-            # slot. Wait outside all locks so a seat switch or shutdown can proceed.
-            deadline = time.monotonic() + 0.1
-            for prerequisite in (round_receipt, identity_receipt):
-                if prerequisite.is_published() is not True:
-                    remaining = deadline - time.monotonic()
-                    if remaining > 0:
-                        prerequisite.wait_for_publish(timeout=remaining)
-                    if prerequisite.is_published() is not True:
-                        raise ValueError("局次或身份尚未确认，等待下一周期")
+
+            wait_for_seat_receipts(round_receipt, identity_receipt)
             with self._status_publish_lock, self._connection_lock, self._periodic_publish_log_scope():
-                if (self._stopping or not self.connected or not self.client or not self.client.is_connected()
-                        or not self._last_game_status_ok or self._published_round != current_round
-                        or self._round_status_receipt is not round_receipt
-                        or self._static_identity_receipt is not identity_receipt
-                        or self._seat_snapshot_id(state, allowed_ids) != robot_id):
+                if not self._seat_still_current(state, robot_id, current_round, round_receipt, identity_receipt):
                     return
-                if robot_id in _EPOCH_CHECKED_IDS:
-                    if robot_id in COMMANDER_IDS:
-                        self._publish_seat_sample(
-                            state, "sentryStatusSample", "SentryStatusSync",
-                            encode_sentry_status_sample, self.state_manager.submit_sentry_status_sample)
-                    # This token tracks the seat/round context for all roles, independently
-                    # of sample edits. Returning to the same seat or round changes it too.
-                    epoch = state.get("sentryCtrlGeneration")
-                    if (not epoch or not self._seat_round.ready(epoch, current_round)
-                            or not self._seat_identity.ready(epoch, robot_id)):
-                        return
-                    self._publish_seat_position(state)
-                    if robot_id in HEAVY_IDS:
-                        self._publish_seat_sample(
-                            state, "techCoreMotionStateSample", "TechCoreMotionStateSync",
-                            encode_tech_core_motion_state_sample, self.state_manager.submit_tech_core_motion_state_sample)
-                    else:
-                        self._publish_seat_sample(
-                            state, "dartStatusSample", "DartSelectTargetStatusSync",
-                            encode_dart_status_sample, self.state_manager.submit_dart_status_sample)
-                    return
-                try:
-                    self.state_manager.submit_rune_sample(state, lambda: self._publish_rune_status_sync(state))
-                except Exception as error:
-                    print(f"MQTTPublisher: 跳过 RuneStatusSync - {error}")
-                self._publish_performance_sync(state)
+                self._publish_seat_reports(state, robot_id, current_round)
         except Exception as error:
             print(f"MQTTPublisher: 跳过本次席位同步 - {error}")
+
+    def _seat_still_current(
+        self, state: dict, robot_id: int, current_round: int, round_receipt, identity_receipt
+    ) -> bool:
+        # 等待时可能已经重连或换局，必须在状态锁和连接锁内比较原回执对象。
+        if self._stopping or not self.connected or not self.client or not self.client.is_connected():
+            return False
+        return (
+            self._last_game_status_ok
+            and self._published_round == current_round
+            and self._round_status_receipt is round_receipt
+            and self._static_identity_receipt is identity_receipt
+            and self._seat_snapshot_id(state, _SEAT_IDS) == robot_id
+        )
+
+    def _publish_seat_reports(self, state: dict, robot_id: int, current_round: int) -> None:
+        if robot_id in INFANTRY_IDS:
+            try:
+                self.state_manager.submit_rune_sample(state, lambda: self._publish_rune_status_sync(state))
+            except Exception as error:
+                print(f"MQTTPublisher: 跳过 RuneStatusSync - {error}")
+            self._publish_performance_sync(state)
+            return
+
+        if robot_id in COMMANDER_IDS:
+            # 哨兵样本有自己的提交代次，沿用状态管理器的独立检查。
+            self._publish_seat_sample(
+                state, "sentryStatusSample", "SentryStatusSync",
+                encode_sentry_status_sample, self.state_manager.submit_sentry_status_sample,
+            )
+
+        # 切回相同编号也会改变共用的席位代次，不能只比较局号和机器人编号。
+        generation = state.get("sentryCtrlGeneration")
+        if not generation or not self._seat_round.ready(generation, current_round):
+            return
+        if not self._seat_identity.ready(generation, robot_id):
+            return
+        self._publish_seat_position(state)
+        if robot_id in HEAVY_IDS:
+            self._publish_seat_sample(
+                state, "techCoreMotionStateSample", "TechCoreMotionStateSync",
+                encode_tech_core_motion_state_sample, self.state_manager.submit_tech_core_motion_state_sample,
+            )
+        else:
+            self._publish_seat_sample(
+                state, "dartStatusSample", "DartSelectTargetStatusSync",
+                encode_dart_status_sample, self.state_manager.submit_dart_status_sample,
+            )
 
     def _publish_seat_position(self, state):
         """§2.2.13. A heavy seat receives its own pose, a commander its sentry's."""
