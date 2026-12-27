@@ -217,6 +217,9 @@ private:
 
     // 合并本次收包变化和此前到期的读数，换连接后丢弃通知。
     void finishReading(const Reception &reception, bool changed);
+    // 返回 true 表示属于这组报文，包含因席位或数据无效而跳过更新的情况。
+    bool dispatchSeatMessage(const domain::BasicMessage &message, const Reception &reception);
+    bool acceptRune(const domain::RuneStatusSync &report, const Reception &reception);
     bool acceptPosition(const domain::RobotPosition &report, const Reception &reception);
     bool acceptBuff(const domain::Buff &buff, const Reception &reception);
     void acceptByteBlock(const domain::CustomByteBlock &block, const Reception &reception);

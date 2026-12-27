@@ -473,8 +473,6 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
     const auto now = elapsed - ageMs;
     const auto &identity = basicState_.robotStatic;
     const bool identityReady = freshIdentity(identity, robotId_, elapsed);
-    auto &results = basicState_.sentryResults;
-    auto &rune = basicState_.rune;
     bool readingsChanged = identityReady ? refreshSeatReadings(basicState_, elapsed)
                                          : basicState_.clearSeatReadings();
     if (!identityReady && domain::isHeavySeat(seat_, robotId_))
@@ -501,43 +499,7 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
         return;
     }
 
-    // These 1 Hz reports carry no owner. Replace the entire reading, even for
-    // a zero-byte packet, and keep the original arrival time across queuing.
-    const auto acceptSeatSample = [&](auto &reading, const auto &report, bool applicable) {
-        const bool accepted = identityReady && applicable;
-        if (accepted) reading = {report, ageMs >= slowSampleMs, now};
-        if ((accepted || readingsChanged) && generation == dataGeneration_) emit basicStateChanged();
-    };
-    if (const auto *sample = std::get_if<domain::TechCoreMotionStateSync>(&message))
-        return acceptSeatSample(basicState_.techCoreMotionState, *sample, receivesTechCoreMotionState());
-    if (const auto *sample = std::get_if<domain::RobotPerformanceSelectionSync>(&message))
-        return acceptSeatSample(basicState_.performanceSelection, *sample, receivesPerformanceSelection());
-    if (const auto *sample = std::get_if<domain::SentryStatusSync>(&message))
-        return acceptSeatSample(basicState_.sentryStatus, *sample, receivesSentryStatus());
-    if (const auto *sample = std::get_if<domain::DartSelectTargetStatusSync>(&message))
-        return acceptSeatSample(basicState_.dartStatus, *sample, receivesDartStatus());
-    if (const auto *result = std::get_if<domain::SentryCtrlResult>(&message)) {
-        const bool accepted = identityReady && receivesSentryCtrlResult();
-        // Silence is normal after a trigger. Do not refresh the posture or
-        // infer that this terminal requested the operation.
-        if (accepted) results.append(*result, now);
-        if ((accepted || readingsChanged) && generation == dataGeneration_) emit basicStateChanged();
-        return;
-    }
-    if (const auto *sample = std::get_if<domain::RuneStatusSync>(&message)) {
-        bool accepted = false;
-        if (identityReady && receivesRuneStatus()) {
-            if (sample->average_rings && !std::isfinite(*sample->average_rings)) {
-                setDiagnostic(QStringLiteral("已丢弃 RuneStatusSync 坏包，平均环数必须为有限数值。"));
-            } else {
-                const bool stale = ageMs >= slowSampleMs;
-                const auto *game = stale ? nullptr : freshGame(basicState_, elapsed);
-                const auto *previous = rune.value && !rune.stale ? &*rune.value : nullptr;
-                rune = {domain::RuneReading{*sample, game, previous}, stale, now};
-                accepted = true;
-            }
-        }
-        if ((accepted || readingsChanged) && generation == dataGeneration_) emit basicStateChanged();
+    if (dispatchSeatMessage(message, reception)) {
         return;
     }
     // A typed source can bypass the wire decoder. Reject the whole sample here too.
