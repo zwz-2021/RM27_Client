@@ -409,35 +409,49 @@ std::optional<unsigned> ClientSession::dartOpportunitiesGenerated() const
 HeavyControlState ClientSession::heavyControlState() const
 {
     using State = HeavyControlState;
-    if (!domain::isHeavySeat(seat_, robotId_)) return State::SeatDenied;
-    if (!active_) return State::Stopped;
-    if (connectionState_ != domain::ConnectionState::Connected) return State::WaitingForConnection;
-
-    // Recheck arrival times even if the Qt freshness timer hasn't run yet.
-    const auto now = receiveClock_.elapsed();
-    const auto *game = freshGame(basicState_, now);
-    // Rule 6.5 applies to the whole field, including a newly connected seat.
-    if (game && game->current_stage == 3u) return State::Countdown;
-    if (!freshIdentity(basicState_.robotStatic, robotId_, now)) {
-        const auto &identity = basicState_.robotStatic.value;
-        return identity && identity->robot_id == static_cast<std::uint32_t>(robotId_)
-            ? State::ExpiredIdentity : State::MissingIdentity;
+    if (!domain::isHeavySeat(seat_, robotId_)) {
+        return State::SeatDenied;
     }
-    if (!game) return basicState_.game.value ? State::ExpiredGame : State::MissingGame;
-    if (!game->current_stage) return State::MissingStage;
+    if (!active_) {
+        return State::Stopped;
+    }
+    if (connectionState_ != domain::ConnectionState::Connected) {
+        return State::WaitingForConnection;
+    }
+
+    // 规则 §6.5 五秒倒计时全场禁控，刚连接尚无身份时也要优先提示。不能等下次过期定时器。
+    const auto nowMs = receiveClock_.elapsed();
+    const auto *game = freshGame(basicState_, nowMs);
+    if (game && game->current_stage == domain::countdownStage) {
+        return State::Countdown;
+    }
+    if (!freshIdentity(basicState_.robotStatic, robotId_, nowMs)) {
+        const auto &identity = basicState_.robotStatic.value;
+        const bool matches = identity && identity->robot_id == static_cast<std::uint32_t>(robotId_);
+        return matches ? State::ExpiredIdentity : State::MissingIdentity;
+    }
+    if (!game) {
+        return basicState_.game.value ? State::ExpiredGame : State::MissingGame;
+    }
+    if (!game->current_stage) {
+        return State::MissingStage;
+    }
     switch (*game->current_stage) {
     case 0: return State::BeforeMatch;
     case 1: return State::Preparation;
     case 2: return State::SelfCheck;
-    case 4: break;
-    case 5: return State::Settlement;
+    case domain::competitionStage: break;
+    case domain::finalStage: return State::Settlement;
     default: return State::UnknownStage;
     }
 
-    // Only positive round numbers and an explicit unpaused flag substantiate
-    // a running match. Do not borrow fields from the previous GameStatus.
-    if (!game->current_round.value_or(0)) return State::MissingRound;
-    if (!game->is_paused) return State::MissingPause;
+    // 正局号和明确未暂停必须来自这一包，缺失时不能沿用上一包。
+    if (!game->current_round.value_or(0)) {
+        return State::MissingRound;
+    }
+    if (!game->is_paused) {
+        return State::MissingPause;
+    }
     return *game->is_paused ? State::Paused : State::MatchInProgress;
 }
 

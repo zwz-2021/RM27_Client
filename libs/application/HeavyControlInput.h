@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+
 #include <functional>
 #include <memory>
 #include <optional>
@@ -11,8 +12,7 @@ class ClientSession;
 class HeavyControlScheduler;
 class HeavyControlWriteClock;
 
-// Access on the session thread. A source must obtain a ticket at capture time,
-// before any asynchronous delivery, and return that same ticket with the data.
+// 仅会话线程访问。异步采集先在该线程取凭据，完成时带原凭据回到该线程提交。
 class HeavyControlInput final {
 public:
     ~HeavyControlInput();
@@ -20,24 +20,27 @@ public:
     class Ticket {
         friend class HeavyControlInput;
         Ticket() = default;
-        // The handle is unique across sources and session lifetimes, including
-        // a new session constructed at a previous object's address.
+
+        // 独立对象标识每次采集。即使新会话复用了旧地址，也不能接收旧凭据。
         struct Marker {};
         std::shared_ptr<const Marker> marker_ = std::make_shared<Marker>();
     };
 
-    // The window binding also provides a synchronous check for slots that run
-    // before the Qt focus-change notification reaches us.
+    // 焦点通知到达前可能已有槽函数运行。各入口用实时查询再确认，失焦、禁用或源离线立即清空。
     void setFocusProbe(std::function<bool()> hasFocus);
     void setFocused(bool focused);
     void setEnabled(bool enabled);
     void setSourceAvailable(bool available);
+
+    // 前提不足返回空。只接受最近一次采集的首次交付，超长则拒绝并清空旧值。
     std::optional<Ticket> beginSample();
     bool submit(const Ticket &ticket, const QByteArray &bytes);
-    // Binding or replacing a synchronous receiver invalidates older captures.
-    // With a receiver, only the scheduler can consume a submitted sample.
+
+    // 更换接收端使旧凭据与待发数据失效。有接收端时仅调度器取样，同步交给接收端。
     void setReceiver(std::function<void(QByteArray)> receiver,
                      std::shared_ptr<const HeavyControlWriteClock> writes = {});
+
+    // 未绑定接收端时取走一份自有字节。没有样本返回空可选值，显式空字节仍是一份样本。
     std::optional<QByteArray> take();
 
 private:
@@ -47,6 +50,7 @@ private:
     HeavyControlInput &operator=(const HeavyControlInput &) = delete;
 
     void clear();
+    void updateCondition(bool &condition, bool satisfied);
     bool revalidate();
     std::optional<QByteArray> takePending();
 

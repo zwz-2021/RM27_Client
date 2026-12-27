@@ -1,13 +1,17 @@
 #include "HeavyControlInput.h"
-#include "HeavyControlScheduler.h"
+
 #include "ClientSession.h"
+#include "HeavyControlScheduler.h"
 #include "domain/CustomControl.h"
 
 #include <utility>
 
 namespace rm27::application {
 
-HeavyControlInput::HeavyControlInput(const ClientSession &session) : session_(session) {}
+HeavyControlInput::HeavyControlInput(const ClientSession &session)
+    : session_(session)
+{
+}
 
 HeavyControlInput::~HeavyControlInput() = default;
 
@@ -15,16 +19,21 @@ void HeavyControlInput::setReceiver(std::function<void(QByteArray)> receiver,
                                     std::shared_ptr<const HeavyControlWriteClock> writes)
 {
     clear();
-    // Keep the last delivery time across detach, reconnect and session restart.
-    if (!scheduler_ && receiver)
+    // 解绑、重连或重启会话时保留调度器记录的上次交付时间。
+    if (!scheduler_ && receiver) {
         scheduler_ = std::make_unique<HeavyControlScheduler>([this] { return takePending(); });
-    if (scheduler_) scheduler_->setReceiver(std::move(receiver), std::move(writes));
+    }
+    if (scheduler_) {
+        scheduler_->setReceiver(std::move(receiver), std::move(writes));
+    }
 }
 
 void HeavyControlInput::clear()
 {
     ++generation_;
-    if (scheduler_) scheduler_->cancel();
+    if (scheduler_) {
+        scheduler_->cancel();
+    }
     collecting_.reset();
     pending_.reset();
 }
@@ -35,67 +44,84 @@ void HeavyControlInput::setFocusProbe(std::function<bool()> hasFocus)
     focusProbe_ = std::move(hasFocus);
 }
 
+void HeavyControlInput::updateCondition(bool &condition, bool satisfied)
+{
+    condition = satisfied;
+    if (!satisfied) {
+        clear();
+    }
+}
+
 void HeavyControlInput::setFocused(bool focused)
 {
-    focused_ = focused;
-    if (!focused) clear();
+    updateCondition(focused_, focused);
 }
 
 void HeavyControlInput::setEnabled(bool enabled)
 {
-    enabled_ = enabled;
-    if (!enabled) clear();
+    updateCondition(enabled_, enabled);
 }
 
 void HeavyControlInput::setSourceAvailable(bool available)
 {
-    available_ = available;
-    if (!available) clear();
+    updateCondition(available_, available);
 }
 
 bool HeavyControlInput::revalidate()
 {
-    // A focus query can synchronously invalidate input and deliver a newer
-    // sample. The earlier attempt must neither take nor clear that sample.
-    const auto generation = generation_;
+    // 焦点查询可能同步清空旧输入并收到新样本。代次改变后，旧调用不能再取走或清掉新值。
+    const auto beforeProbe = generation_;
     const bool ready = focused_ && enabled_ && available_ && (!focusProbe_ || focusProbe_());
-    if (generation != generation_) return false;
-    if (ready && session_.heavyControlState() == HeavyControlState::MatchInProgress)
-        return true;
-    clear();
-    return false;
+    if (beforeProbe != generation_) {
+        return false;
+    }
+    if (!ready || session_.heavyControlState() != HeavyControlState::MatchInProgress) {
+        clear();
+        return false;
+    }
+    return true;
 }
 
 std::optional<HeavyControlInput::Ticket> HeavyControlInput::beginSample()
 {
-    if (!revalidate()) return std::nullopt;
+    if (!revalidate()) {
+        return std::nullopt;
+    }
     collecting_ = Ticket{};
     return collecting_;
 }
 
 bool HeavyControlInput::submit(const Ticket &ticket, const QByteArray &bytes)
 {
-    if (!revalidate() || !collecting_ || collecting_->marker_ != ticket.marker_) return false;
+    if (!revalidate() || !collecting_ || collecting_->marker_ != ticket.marker_) {
+        return false;
+    }
     collecting_.reset();
     if (bytes.size() > domain::customControlMaxDataBytes) {
         clear();
         return false;
     }
-    // A device can reuse its raw backing storage immediately after delivery.
+    // 设备可能立即复用底层缓冲区。即使传入的是 fromRawData，也在此复制字节。
     pending_.emplace(bytes.constData(), bytes.size());
-    if (scheduler_) scheduler_->request();
+    if (scheduler_) {
+        scheduler_->request();
+    }
     return true;
 }
 
 std::optional<QByteArray> HeavyControlInput::take()
 {
-    if (scheduler_ && scheduler_->hasReceiver()) return std::nullopt;
+    if (scheduler_ && scheduler_->hasReceiver()) {
+        return std::nullopt;
+    }
     return takePending();
 }
 
 std::optional<QByteArray> HeavyControlInput::takePending()
 {
-    if (!revalidate()) return std::nullopt;
+    if (!revalidate()) {
+        return std::nullopt;
+    }
     return std::exchange(pending_, std::nullopt);
 }
 

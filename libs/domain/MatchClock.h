@@ -8,6 +8,7 @@
 
 namespace rm27::domain {
 
+inline constexpr std::uint32_t countdownStage = 3;
 inline constexpr std::uint32_t competitionStage = 4;
 inline constexpr std::uint32_t finalStage = 5;
 inline constexpr std::int32_t secondsPerMinute = 60;

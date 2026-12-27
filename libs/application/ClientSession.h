@@ -18,7 +18,7 @@
 
 namespace rm27::application {
 
-// Match-phase prerequisites only. No state grants permission to transmit.
+// 只判定本机输入的比赛前提，任何阶段都不能单独授予发送权限。
 enum class HeavyControlState {
     SeatDenied, Stopped, WaitingForConnection,
     MissingIdentity, ExpiredIdentity, MissingGame, ExpiredGame,
@@ -80,7 +80,11 @@ public:
     void start();
     void stop();
     HeavyControlState heavyControlState() const;
-    HeavyControlInput &heavyControlInput() { return heavyControlInput_; }
+    // 会话线程借用输入对象，生命周期与本会话相同。
+    HeavyControlInput &heavyControlInput()
+    {
+        return heavyControlInput_;
+    }
     bool requestBusinessAction();
     // 草稿随失焦、换席、换局和身份失效而作废。代次只标记本机输入，不代表发送授权。
     quint64 draftGeneration() const;
