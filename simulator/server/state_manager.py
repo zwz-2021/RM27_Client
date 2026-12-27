@@ -10,7 +10,7 @@ import time
 from datetime import datetime
 from uuid import uuid4
 
-from . import robot_readings, simulation_frame, simulation_tick
+from . import respawn_tool, robot_readings, simulation_frame, simulation_tick
 from ..protocol.sentry_ctrl import checked_sentry_ctrl_command_id, encode_sentry_ctrl_result
 from .commander_samples import CommanderSamples
 from .dart_status_sample import checked_dart_status_sample
@@ -67,14 +67,14 @@ class StateManager:
         "modular_42mm",
     )
 
-    # Fixed 2027 communication protocol §2.2.8, PDF 59 (printed 58).
+    # 通信 §2.2.8 单次存活期间的独立累计量，击杀者编号 0 也需保留。
     INJURY_FIELDS = (
         "total_damage", "collision_damage", "small_projectile_damage",
         "large_projectile_damage", "dart_splash_damage", "module_offline_damage",
         "offline_damage", "penalty_damage", "server_kill_damage", "killer_id",
     )
 
-    # Fixed 2027 communication protocol §2.2.9, PDF 60 (printed 59).
+    # 通信 §2.2.9 的资格标志与进度、费用分开校验。
     RESPAWN_BOOL_FIELDS = {"is_pending_respawn", "can_free_respawn", "can_pay_for_respawn"}
     RESPAWN_UINT_FIELDS = {"total_respawn_progress", "current_respawn_progress", "gold_cost_for_respawn"}
 
@@ -552,37 +552,18 @@ class StateManager:
             return bool(default)
         return bool(value)
 
-    def can_pay_for_respawn(self, robot_id, cost):
-        """
-        检查指定机器人是否有足够的金币支付复活费用。
-        参数 robot_id: 机器人 id（与 self.robot_ids 中的 id 对应）
-        参数 cost: 需要支付的金币数（int）
-        返回: bool - 是否可以支付
-        """
+    def can_pay_for_respawn(self, robot_id, cost) -> bool:
+        """旧工具只按后勤余额预览能否付费，不在这里扣款。"""
         try:
-            if cost is None:
-                return False
-            cost = int(cost)
-        except Exception:
+            required = int(cost)
+        except (TypeError, ValueError, OverflowError):
             return False
-
-        # 根据机器人 id 判断队伍（小于 100 视为红，>=100 视为蓝）
+        key = respawn_tool.economy_key(robot_id)
         try:
-            team = "blue" if int(robot_id) >= 100 else "red"
-        except Exception:
-            team = "red"
-
-        if team == "red":
-            econ = self.global_logistics_status.get("red_economy", 0)
-        else:
-            econ = self.global_logistics_status.get("blue_economy", 0)
-
-        try:
-            econ = int(econ)
-        except Exception:
-            econ = 0
-
-        return econ >= cost
+            balance = int(self.global_logistics_status.get(key, 0))
+        except (TypeError, ValueError, OverflowError):
+            balance = 0
+        return balance >= required
 
     @staticmethod
     def _clamp(value, minimum, maximum):
@@ -699,13 +680,7 @@ class StateManager:
                 index = self.robot_ids.index(robot_id)
             except ValueError:
                 index = None
-            self.event_queue.append({
-                "id": 201,
-                "robot_id": robot_id,
-                "robot_index": index,
-                "type": "robot_respawn_status",
-                "is_pending": True,
-            })
+            self.event_queue.append(respawn_tool.progress_event(robot_id, index, pending=True))
             info["notified_complete"] = True
         # 保留不足一秒的余量。
         self._last_respawn_tick += elapsed_seconds
@@ -1038,16 +1013,36 @@ class StateManager:
         if robot_id is None or robot_id == self.current_robot_id:
             self.life_form_generation += 1
 
-    def set_robot_injury_stat(self, robot_ref, *, expected_generation=None, **fields):
-        robot_id = self._check_basic_uint(robot_ref, "robot_id")
-        unknown = fields.keys() - set(self.INJURY_FIELDS)
-        if unknown:
-            raise ValueError(f"RobotInjuryStat 未定义字段：{', '.join(sorted(unknown))}")
-        stats = {key: self._check_basic_uint(value, key)
-                 for key, value in fields.items() if value is not None}
-        self._save_life_fixture(robot_id, expected_generation, self.robot_injury_stats, "RobotInjuryStat", stats)
+    def set_robot_injury_stat(self, robot_ref, *, expected_generation=None, **fields) -> None:
+        """整份替换一次存活的伤害样本。漏填不补零，服务器总量不从分项求和。"""
+        self._save_life_fixture(
+            robot_ref, expected_generation, self.robot_injury_stats,
+            "RobotInjuryStat", fields, self.INJURY_FIELDS,
+        )
 
-    def _save_life_fixture(self, robot_id, generation, fixtures, topic, sample):
+    def set_robot_respawn_status(self, robot_ref, *, expected_generation=None, **fields) -> None:
+        """只设置复活状态下行样本，不执行复活、不扣款。"""
+        self._save_life_fixture(
+            robot_ref, expected_generation, self.robot_respawn_statuses,
+            "RobotRespawnStatus", fields, self.RESPAWN_UINT_FIELDS, self.RESPAWN_BOOL_FIELDS,
+        )
+
+    def _save_life_fixture(self, robot_ref, generation, fixtures, topic, fields, integers, flags=()) -> None:
+        robot_id = self._check_basic_uint(robot_ref, "robot_id")
+        unknown = fields.keys() - set(integers) - set(flags)
+        if unknown:
+            raise ValueError(f"{topic} 未定义字段：{', '.join(sorted(unknown))}")
+        sample = {}
+        for key, value in fields.items():
+            if value is None:
+                continue
+            if key in flags:
+                if not isinstance(value, bool):
+                    raise ValueError(f"{key} 必须是布尔值")
+                sample[key] = value
+            else:
+                sample[key] = self._check_basic_uint(value, key)
+
         with self.lock:
             if robot_id != self.current_robot_id:
                 raise ValueError("当前机器人已切换，请重新填写")
@@ -1055,24 +1050,6 @@ class StateManager:
                 raise ValueError("机器人、存活状态或局次已变化，请重新填写")
             fixtures[robot_id] = sample
             self.log("Referee", f"Set {topic}: robot_id={robot_id}, fields={sample}")
-
-    def set_robot_respawn_status(self, robot_ref, *, expected_generation=None, **fields):
-        robot_id = self._check_basic_uint(robot_ref, "robot_id")
-        unknown = fields.keys() - self.RESPAWN_BOOL_FIELDS - self.RESPAWN_UINT_FIELDS
-        if unknown:
-            raise ValueError(f"RobotRespawnStatus 未定义字段：{', '.join(sorted(unknown))}")
-        sample = {}
-        for key, value in fields.items():
-            if value is None:
-                continue
-            if key in self.RESPAWN_BOOL_FIELDS:
-                if not isinstance(value, bool):
-                    raise ValueError(f"{key} 必须是布尔值")
-                sample[key] = value
-            else:
-                sample[key] = self._check_basic_uint(value, key)
-        self._save_life_fixture(robot_id, expected_generation, self.robot_respawn_statuses,
-                                "RobotRespawnStatus", sample)
 
     def set_robot_respawn_publishing(self, enabled):
         if not isinstance(enabled, bool):
@@ -3031,80 +3008,41 @@ class StateManager:
                 f"Referee warning issued: level={level_value}, offending_robot_id={offending_robot_id}, count={count}"
             )
 
-    def _start_respawn(self, robot_index):
-        """启动机器人复活计时器并记录 respawn_info"""
-        if not (0 <= robot_index < len(self.robot_ids)):
+    def _start_respawn(self, robot_index) -> None:
+        """旧工具仅在比赛阶段启动读条，时间戳单位为秒。调用方已持有状态锁。"""
+        if not 0 <= robot_index < len(self.robot_ids):
             return
-        rid = self.robot_ids[robot_index]
-        info = self.respawn_info.get(rid)
+        robot_id = self.robot_ids[robot_index]
+        info = self.respawn_info.get(robot_id)
         if info is None:
             return
-        now = time.time()
-        # 仅在比赛阶段（current_stage == 4）触发复活，避免准备或结算阶段发送 pending 状态
-        current_stage = int(self.game_status.get("current_stage", 0))
-        if current_stage != 4:
-            self.log("Referee", f"Ignored respawn trigger for Robot {rid} in non-battle stage {current_stage}")
+        now_seconds = time.time()
+        stage = int(self.game_status.get("current_stage", 0))
+        if stage != 4:
+            self.log("Referee", f"Ignored respawn trigger for Robot {robot_id} in non-battle stage {stage}")
             return
-        remaining_sec = int(self.game_status.get("stage_countdown_sec", 0))
-        imm = int(info.get("immediate_exchange_count", 0))
-        # total_progress 计算公式：round(10 + (420 - remaining_sec)/10 + 20 * immediate_exchange_count)
-        try:
-            total = int(round(10 + (420 - remaining_sec) / 10.0 + 20 * imm))
-        except Exception:
-            total = 10
-        info["is_pending"] = True
-        info["start_ts"] = now
-        info["current_progress"] = 0
-        info["total_progress"] = max(1, total)
-        info["gold_cost"] = info.get("gold_cost", self._default_respawn_gold_cost)
-        info["is_dead"] = True
-        info["can_free"] = False
-        info["can_pay"] = self.can_pay_for_respawn(rid, info.get("gold_cost", self._default_respawn_gold_cost))
-        info["notified_complete"] = False
-        self.log("Referee", f"Robot {rid} entered respawn: total={info['total_progress']} start_ts={now}")
-        # 发布 respawn 状态（pending=true），包含 robot_id 与索引
-        self.event_queue.append({"id": 201, "robot_id": rid, "robot_index": robot_index, "is_pending": True, "type": "robot_respawn_status"})
+        remaining_seconds = int(self.game_status.get("stage_countdown_sec", 0))
+        paid_count = int(info.get("immediate_exchange_count", 0))
+        total = respawn_tool.demo_progress(remaining_seconds, paid_count)
+        cost = info.get("gold_cost", self._default_respawn_gold_cost)
+        info.update(
+            is_pending=True,
+            start_ts=now_seconds,
+            current_progress=0,
+            total_progress=total,
+            gold_cost=cost,
+            is_dead=True,
+            can_free=False,
+            can_pay=self.can_pay_for_respawn(robot_id, cost),
+            notified_complete=False,
+        )
+        self.log("Referee", f"Robot {robot_id} entered respawn: total={total} start_ts={now_seconds}")
+        self.event_queue.append(respawn_tool.progress_event(robot_id, robot_index, pending=True))
 
-    def exchange_immediate_respawn(self, robot_index):
-        """外部调用：用于客户端支付立即复活（cmd_type=4）后调用。
-        返回 True 表示成功，False 表示失败。
-        仅当队伍金币足够且机器人处于待复活状态时生效。
-        """
+    def exchange_immediate_respawn(self, robot_index) -> bool:
+        """兼容旧控制台的立即复活。传入机器人数组下标，返回模拟状态是否已改变。"""
         with self.lock:
-            if not (0 <= robot_index < len(self.robot_ids)):
-                return False
-            rid = self.robot_ids[robot_index]
-            info = self.respawn_info.get(rid)
-            if info is None:
-                return False
-            if not info.get("is_pending") and not info.get("is_dead"):
-                return False
-            gold_cost = int(info.get("gold_cost", self._default_respawn_gold_cost))
-            is_blue = int(rid) >= 100
-            econ_key = "blue_economy" if is_blue else "red_economy"
-            current_econ = int(self.game_status.get(econ_key, 0))
-            if current_econ < gold_cost:
-                self.log("Referee", f"Robot {rid} coin respawn FAILED: need {gold_cost} gold, have {current_econ}")
-                return False
-            # 扣除金币
-            self.game_status[econ_key] = current_econ - gold_cost
-            self.log("Referee", f"Robot {rid} coin respawn: deducted {gold_cost} gold, remaining {self.game_status[econ_key]}")
-            # 增加立即复活计数
-            info["immediate_exchange_count"] = int(info.get("immediate_exchange_count", 0)) + 1
-            info["last_immediate_ts"] = time.time()
-            # 立即复活：恢复满血，取消 pending
-            self.global_unit_status["robot_health"][robot_index] = self.global_unit_status["robot_max_hp"][robot_index]
-            info["is_dead"] = False
-            info["is_pending"] = False
-            info["current_progress"] = info.get("total_progress", 0)
-            info["notified_complete"] = False
-            info["can_free"] = False
-            info["can_pay"] = False
-            # 记录短期无敌窗口时间
-            info.setdefault("invulnerable_until", time.time() + 3.0)
-            # 发布一次 respawn 状态更新（is_pending=false）
-            self.event_queue.append({"id": 201, "robot_id": rid, "robot_index": robot_index, "is_pending": False, "type": "robot_respawn_status", "immediate": True})
-            return True
+            return respawn_tool.exchange_locked(self, robot_index)
 
     def log(self, source, message, type="info"):
         entry = {
