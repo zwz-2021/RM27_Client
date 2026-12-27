@@ -150,18 +150,22 @@ public:
         return domain::receivesRuneStatus(seat_, robotId_);
     }
 
-    // 表 5-11 只给出时间上限，不能作为装配许可。
-    std::optional<unsigned> assemblyDifficultyTimeLimit() const;
-    // 重装身份有效也可能缺少成功记录，其他席位返回空。
-    using AssemblyProgress = domain::AssemblyProgress;
-    using AssemblyPrerequisites = AssemblyProgress::Prerequisites;
-    std::optional<AssemblyProgress> assemblyProgress() const;
-    std::optional<domain::HeavyResources> heavyResources() const;
-    // 会话线程返回热量和上限的副本。缺少任一新鲜值、身份无效或跨存活期返回空。
+    // 在会话线程按查询时刻返回独立副本。断线、身份无效或席位不适用时返回空。
+    // 地面热量需要同一次生命的新鲜动态值和静态上限。基地补给只依赖己方基地血量。
     std::optional<domain::ShotHeat> groundHeat() const;
     std::optional<domain::BaseLogistics> baseLogistics() const;
+    // 重装的金币、复活和动态信息逐项保留未知与过期，不以估价替代服务器报价。
+    std::optional<domain::HeavyResources> heavyResources() const;
+
+    using AssemblyProgress = domain::AssemblyProgress;
+    using AssemblyPrerequisites = AssemblyProgress::Prerequisites;
+    // 表 5-11 只给出当前可选难度上限（1～4），不授予装配权限。
+    std::optional<unsigned> assemblyDifficultyTimeLimit() const;
+    std::optional<AssemblyProgress> assemblyProgress() const;
     std::optional<AssemblyPrerequisites> assemblyPrerequisites() const;
+    // targetDifficulty 为 1～4，超范围或缺少必要的成功记录时前置状态为 Unknown。
     std::optional<domain::AssemblyPrerequisite> assemblyPrerequisite(std::uint32_t targetDifficulty) const;
+
     domain::SentrySelectionWindow sentrySelectionWindow() const;
     std::optional<domain::SentryIntervention> sentryIntervention() const;
     std::optional<unsigned> dartOpportunitiesGenerated() const;
@@ -235,6 +239,7 @@ private:
     void acceptGame(const domain::GameData &game, qint64 receivedAtMs, qint64 nowMs);
     void updateControlCountdown(const domain::GameData &game, bool roundChanged);
     void clearPreviousRound();
+    std::optional<qint64> confirmedReadTimeMs() const;
     const domain::GameData *freshGameForIdentity() const;
     void refreshFreshness();
     void setDiagnostic(const QString &detail);
