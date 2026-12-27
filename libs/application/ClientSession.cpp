@@ -496,6 +496,12 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
     if (!identityReady && (domain::isCommanderSeat(seat_, robotId_) || domain::isHeavySeat(seat_, robotId_)))
         readingsChanged |= refreshAge(basicState_.robotStatic, elapsed, slowSampleMs);
 
+    const Reception reception{generation, elapsed, now, identityReady, readingsChanged};
+    if (const auto *bytes = std::get_if<domain::CustomByteBlock>(&message)) {
+        acceptByteBlock(*bytes, reception);
+        return;
+    }
+
     // These 1 Hz reports carry no owner. Replace the entire reading, even for
     // a zero-byte packet, and keep the original arrival time across queuing.
     const auto acceptSeatSample = [&](auto &reading, const auto &report, bool applicable) {
@@ -503,24 +509,6 @@ void ClientSession::acceptBasicMessage(const domain::BasicMessage &message, qint
         if (accepted) reading = {report, ageMs >= slowSampleMs, now};
         if ((accepted || readingsChanged) && generation == dataGeneration_) emit basicStateChanged();
     };
-    if (const auto *bytes = std::get_if<domain::CustomByteBlock>(&message)) {
-        if (identityReady && domain::isOperatorSeat(seat_, robotId_)
-            && (!bytes->data || bytes->data->size() <= domain::CustomByteBlock::maxDataBytes)) {
-            auto &slot = basicState_.customByteBlock;
-            const bool stale = ageMs >= fastSampleMs;
-            // Keep every replacement, but a 50 Hz stream of equal-length frames
-            // must not force the complete workbench to redraw.
-            const auto length = [](const domain::CustomByteBlock &block) -> std::optional<std::size_t> {
-                if (!block.data) return std::nullopt;
-                return block.data->size();
-            };
-            readingsChanged |= !slot.value || slot.stale != stale
-                || (!stale && length(*slot.value) != length(*bytes));
-            slot = {*bytes, stale, now};
-        }
-        if (readingsChanged && generation == dataGeneration_) emit basicStateChanged();
-        return;
-    }
     if (const auto *buff = std::get_if<domain::Buff>(&message)) {
         const bool accepted = identityReady && domain::isHeavySeat(seat_, robotId_)
             && buff->robot_id == identity.value->robot_id;

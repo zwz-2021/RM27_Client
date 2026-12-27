@@ -11,10 +11,15 @@ inline constexpr qint64 fastSampleMs = 1000;
 inline constexpr qint64 slowSampleMs = 3000;
 
 // 所有时间均为会话单调时钟毫秒。刚好到期即不可用，排队时间也计入样本年龄。
+inline bool sampleExpired(qint64 receivedAtMs, qint64 nowMs, qint64 timeoutMs)
+{
+    return receivedAtMs <= nowMs - timeoutMs;
+}
+
 template<class T>
 bool sampleExpired(const domain::BasicSample<T> &sample, qint64 nowMs, qint64 timeoutMs)
 {
-    return sample.value && sample.receivedAtMs <= nowMs - timeoutMs;
+    return sample.value && sampleExpired(sample.receivedAtMs, nowMs, timeoutMs);
 }
 
 // 只更新标记，返回本轮是否发生变化。触发消息不参与这项定时检查。

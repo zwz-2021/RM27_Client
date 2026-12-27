@@ -2,6 +2,7 @@
 
 #include "HeavyControlInput.h"
 #include "IDataSource.h"
+#include "SampleFreshness.h"
 #include "domain/AssemblyPrerequisite.h"
 #include "domain/BaseLogistics.h"
 #include "domain/DartConditions.h"
@@ -199,6 +200,22 @@ private:
     void acceptEvent(const domain::EventData &event, qint64 receivedAtMs);
     void clearEventDiagnostic();
     void acceptBasicMessage(const domain::BasicMessage &message, qint64 ageMs);
+
+    // 同一次分发只读取一次单调时钟。收到时间已扣除排队延迟，可能早于会话计时起点。
+    struct Reception {
+        quint64 generation;
+        qint64 nowMs;
+        qint64 receivedAtMs;
+        bool identityReady;
+        bool readingsChanged;
+
+        bool expired(qint64 timeoutMs) const
+        {
+            return sampleExpired(receivedAtMs, nowMs, timeoutMs);
+        }
+    };
+
+    void acceptByteBlock(const domain::CustomByteBlock &block, const Reception &reception);
     void acceptIdentity(const domain::RobotStaticData &robot, bool previousReady,
                         qint64 receivedAtMs, qint64 nowMs);
     void rejectIdentity(const domain::RobotStaticData &robot);
