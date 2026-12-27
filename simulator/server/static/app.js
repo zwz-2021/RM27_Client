@@ -83,6 +83,7 @@ function connectConsole() {
     return window.io();
 }
 
+const logTypes = new Set(['info', 'command', 'error', 'video']);
 const socket = connectConsole();
 const consoleOptions = socket && {
     mixins: consoleEditors.map(([, createEditor]) => createEditor(socket)),
@@ -90,8 +91,8 @@ const consoleOptions = socket && {
     data: {
         connected: false,
         baseInputError: '',
-        currentRobotId: 1, // 当前登录机器人 ID
-        statusRobotId: 1,
+        currentRobotId: 1, // 网页选择
+        statusRobotId: 1, // 最近快照确认的席位
         controlValues: {
             red_score: 0,
             blue_score: 0,
@@ -101,12 +102,7 @@ const consoleOptions = socket && {
         isEditingControlValues: false,
         editingRobotPoseIndices: Array(8).fill(false),
         logs: [],
-        logFilters: {
-            info: true,
-            command: true,
-            error: true,
-            video: true
-        },
+        logFilters: Object.fromEntries([...logTypes].map(type => [type, true])),
         minimapLegend: [
             { team: 'red', role: '重装', robotId: 1, icon: 'R' },
             { team: 'red', role: 'Infantry', robotId: 3, icon: 'I' },
@@ -119,23 +115,10 @@ const consoleOptions = socket && {
         ]
     },
     methods: {
-        // 当前机器人改变时触发
-        onCurrentRobotChanged() {
-            if (!this.connected || !socket.connected || this.simulationIsActive) return;
-            this.seatEditors.forEach(editor => editor.reset());
-            this.sentryStatusDirty = false;
-            this.resetSentryResult();
-            this.resetStaticDraft();
-            this.resetDynamicEdits();
-            // 保存到 localStorage
-            localStorage.setItem('currentRobotId', this.currentRobotId.toString());
-            // 发送给服务器
-            this.sendCommand('set_current_robot', { robot_id: this.currentRobotId });
-        },
-        sendCommand(cmd, data = {}) {
+        sendCommand(command, data = {}) {
             this.baseInputError = '';
-            socket.emit('referee_command', { command: cmd, ...data }, (reply) => {
-                if (reply && reply.ok === false) {
+            socket.emit('referee_command', { command, ...data }, reply => {
+                if (reply?.ok === false) {
                     this.baseInputError = reply.error || '基础输入未应用';
                 }
             });
@@ -189,25 +172,16 @@ const consoleOptions = socket && {
         }
     },
     watch: {
-        'robotPathPlanForm.intention': function() {
-            this.markRobotPathPlanDirty();
-        },
-        'robotPathPlanForm.sender_id': function() {
-            this.markRobotPathPlanDirty();
-        },
+        'robotPathPlanForm.intention': 'markRobotPathPlanDirty',
+        'robotPathPlanForm.sender_id': 'markRobotPathPlanDirty'
     },
     computed: {
         seatEditors() {
             return [this.performanceEditor, this.sentryEditor, this.dartEditor, this.techCoreEditor];
         },
         filteredLogs() {
-            return this.logs.filter(log => {
-                if (log.type === 'info' && !this.logFilters.info) return false;
-                if (log.type === 'command' && !this.logFilters.command) return false;
-                if (log.type === 'error' && !this.logFilters.error) return false;
-                if (log.type === 'video' && !this.logFilters.video) return false;
-                return true;
-            });
+            // 其余来源的日志没有开关，始终保留。
+            return this.logs.filter(log => !logTypes.has(log.type) || this.logFilters[log.type]);
         }
     }
 };

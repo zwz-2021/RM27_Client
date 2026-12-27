@@ -4,6 +4,12 @@
 window.consoleSession = function (socket) {
     const listeners = new Map();
 
+    function resetSeatEditors(vm) {
+        vm.seatEditors.forEach(editor => editor.reset());
+        vm.sentryStatusDirty = false;
+        vm.resetSentryResult();
+    }
+
     function clearRobot(vm) {
         vm.robotStaticStatus = {};
         vm.robotDynamicStatus = {};
@@ -37,9 +43,7 @@ window.consoleSession = function (socket) {
     }
 
     function onDisconnect(vm) {
-        vm.seatEditors.forEach(editor => editor.reset());
-        vm.sentryStatusDirty = false;
-        vm.resetSentryResult();
+        resetSeatEditors(vm);
         vm.gameStatusReady = false;
         vm.baseGameEdits = {};
         vm.syncRuneScenario(null);
@@ -53,6 +57,19 @@ window.consoleSession = function (socket) {
     }
 
     return {
+        methods: {
+            onCurrentRobotChanged() {
+                if (!this.connected || !socket.connected || this.simulationIsActive) {
+                    return;
+                }
+                resetSeatEditors(this);
+                this.resetStaticDraft();
+                this.resetDynamicEdits();
+                // 只记住本机选择；实际席位由下一次服务端快照确认。
+                localStorage.setItem('currentRobotId', String(this.currentRobotId));
+                this.sendCommand('set_current_robot', { robot_id: this.currentRobotId });
+            }
+        },
         mounted() {
             // 缓存只作开屏选择，连接建立后等待服务器确认，不能覆盖其他页面的席位。
             const savedRobotId = localStorage.getItem('currentRobotId');
