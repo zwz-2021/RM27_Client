@@ -61,6 +61,12 @@ from .rune_activate_command import encode_rune_activate_command
 from .rune_result import rune_sync_fields, validate_rune_result
 
 
+# 通信协议表 2-1。线程只处理当前快照，错过周期时不集中补发。
+GAME_PERIOD_SECONDS = 1.0 / 5
+DYNAMIC_PERIOD_SECONDS = 1.0 / 10
+STATUS_PERIOD_SECONDS = 1.0
+WORKER_JOIN_SECONDS = 2
+
 RUNE_START_SAMPLE = encode_rune_activate_command()
 TRIGGERED_EVENT_PARAMS = {
     2: ("11", "111"),
@@ -441,8 +447,8 @@ class MQTTPublisher:
             with self._connection_lock:
                 self.connected = False
 
-    def start(self):
-        """启动发布循环"""
+    def start(self) -> bool:
+        """连接成功后启动各频率的发布线程。重复启动沿用现有线程。"""
         if self.running:
             return True
         self._stopping = False
@@ -452,7 +458,6 @@ class MQTTPublisher:
             return False
 
         self.running = True
-        # 启动多个发送线程，不同频率
         self._workers = [
             threading.Thread(target=self._publish_loop_5hz, daemon=True),
             threading.Thread(target=self._publish_loop_1hz, daemon=True),
@@ -466,8 +471,8 @@ class MQTTPublisher:
         )
         return True
 
-    def stop(self):
-        """停止发布"""
+    def stop(self) -> None:
+        """唤醒等待中的线程，断开连接并等待本实例的工作线程退出。"""
         self.running = False
         with self._connection_lock:
             self._stopping = True
@@ -477,99 +482,109 @@ class MQTTPublisher:
         finally:
             for worker in self._workers:
                 if worker is not threading.current_thread():
-                    worker.join(timeout=2)
+                    worker.join(timeout=WORKER_JOIN_SECONDS)
         print("MQTTPublisher: 已停止")
 
-    # =========================================================================
-    # 发布循环
-    # =========================================================================
+    def _wait_for_period(
+        self, period_seconds: float, deadline_seconds: Optional[float] = None
+    ) -> Optional[float]:
+        """按单调时钟安排下次取样。省略截止时间时，从本次处理结束起算。停止返回 None。"""
+        now_seconds = time.monotonic()
+        if deadline_seconds is None or deadline_seconds + period_seconds <= now_seconds:
+            deadline_seconds = now_seconds
+        next_seconds = deadline_seconds + period_seconds
+        if self._stop_event.wait(next_seconds - now_seconds):
+            return None
+        return next_seconds
 
-    def _publish_loop_5hz(self):
-        """5Hz 发布循环 - GameStatus"""
+    def _publish_loop_5hz(self) -> None:
         while self.running:
             try:
                 if self.connected:
                     with self._status_publish_lock, self._periodic_publish_log_scope():
-                        state = self.state_manager.get_state()
-                        self._publish_game_status(state)
-            except Exception as e:
-                print(f"MQTTPublisher: 5Hz 发布错误 - {e}")
-            self._stop_event.wait(0.2)
+                        self._publish_game_status(self.state_manager.get_state())
+            except Exception as error:
+                print(f"MQTTPublisher: 5Hz 发布错误 - {error}")
+            if self._wait_for_period(GAME_PERIOD_SECONDS) is None:
+                break
 
-    def _publish_loop_1hz(self):
-        """1Hz 发布循环 - 低频全局状态"""
+    def _publish_loop_1hz(self) -> None:
         while self.running:
             try:
                 if self.connected:
-                    with self._status_publish_lock, self._periodic_publish_log_scope():
-                        state = self.state_manager.get_state(include_rune_action=True)
-                        self._publish_robot_static_status(state)
-                        same_round = state["gameStatus"]["current_round"] == self._published_round
-                        if same_round:
-                            if state["globalSpecialMechanismPublishing"]:
-                                self._publish_global_special_mechanism(state)
-                            if state["robotInjuryPublishing"]:
-                                self._publish_robot_injury_stat(state)
-                            if state["robotRespawnPublishing"]:
-                                self._publish_robot_respawn_status(state)
-                        if state.get("robotModulePublishing", True):
-                            self._publish_robot_module_status(state)
-                        self._publish_global_unit_status(state)
-                        self._publish_global_logistics_status(
-                            state.get("globalLogisticsStatus", state["gameStatus"])
-                        )
-                        # Preserve the exact prerequisites from this tick across the lock-free wait.
-                        round_receipt = self._round_status_receipt
-                        identity_receipt = self._static_identity_receipt
-                        ready = same_round and self._last_game_status_ok and identity_receipt is not None
-                    if ready:
-                        self._publish_seat_sync(state, round_receipt, identity_receipt)
-            except Exception as e:
-                print(f"MQTTPublisher: 1Hz 发布错误 - {e}")
-            self._stop_event.wait(1.0)
+                    self._publish_status_tick()
+            except Exception as error:
+                print(f"MQTTPublisher: 1Hz 发布错误 - {error}")
+            if self._wait_for_period(STATUS_PERIOD_SECONDS) is None:
+                break
+
+    def _publish_status_tick(self) -> None:
+        with self._status_publish_lock, self._periodic_publish_log_scope():
+            state = self.state_manager.get_state(include_rune_action=True)
+            self._publish_robot_static_status(state)
+            same_round = state["gameStatus"]["current_round"] == self._published_round
+            if same_round:
+                self._publish_round_reports(state)
+            if state.get("robotModulePublishing", True):
+                self._publish_robot_module_status(state)
+            self._publish_global_unit_status(state)
+            self._publish_global_logistics_status(
+                state.get("globalLogisticsStatus", state["gameStatus"])
+            )
+
+            # 锁内固定本次快照对应的回执，锁外再等待，不能换成下一轮的回执。
+            round_receipt = self._round_status_receipt
+            identity_receipt = self._static_identity_receipt
+            ready = same_round and self._last_game_status_ok and identity_receipt is not None
+        if ready:
+            self._publish_seat_sync(state, round_receipt, identity_receipt)
+
+    def _publish_round_reports(self, state: dict) -> None:
+        if state["globalSpecialMechanismPublishing"]:
+            self._publish_global_special_mechanism(state)
+        if state["robotInjuryPublishing"]:
+            self._publish_robot_injury_stat(state)
+        if state["robotRespawnPublishing"]:
+            self._publish_robot_respawn_status(state)
 
     def _publish_dynamic_tick(self) -> Optional[Callable[[float], object]]:
-        """Publish a fresh anonymous sample, or return the prerequisite to wait on outside the lock."""
+        """发布无编号动态数据，或返回需要在锁外等待的回执或换局事件。"""
         with self._status_publish_lock, self._periodic_publish_log_scope():
-            if (not self.connected or self._awaiting_replay or not self._last_game_status_ok
-                    or self._round_status_receipt is None or self._static_identity_receipt is None):
+            if (
+                not self.connected
+                or self._awaiting_replay
+                or not self._last_game_status_ok
+                or self._round_status_receipt is None
+                or self._static_identity_receipt is None
+            ):
                 return None
             for receipt in (self._round_status_receipt, self._static_identity_receipt):
                 if not receipt.is_published():
                     return receipt.wait_for_publish
             state = self.state_manager.get_state()
             if state["gameStatus"]["current_round"] != self._published_round:
-                # The 5 Hz worker submits under this same lock. Its notification
-                # cannot be lost between checking the round and beginning the wait.
+                # 比赛状态也在同一把锁内提交，清除通知与换局检查之间不会漏掉提交。
                 self._round_submitted.clear()
                 return self._round_submitted.wait
             if state["currentRobotId"] == self.current_robot_id:
                 self._publish_robot_dynamic_status(state)
         return None
 
-    def _publish_loop_10hz(self):
-        """10Hz RobotDynamicStatus, table 2-1 of the fixed 2027 protocol."""
-        period = 0.1
-        deadline = time.monotonic()
+    def _publish_loop_10hz(self) -> None:
+        deadline_seconds = time.monotonic()
         while self.running:
             try:
                 if self.connected:
                     wait_for_ready = self._publish_dynamic_tick()
                     if wait_for_ready is not None:
-                        # A new round or PUBACK can arrive just after a tick.
-                        # Recheck with a fresh snapshot and never catch up in a burst.
-                        wait_for_ready(period)
-                        deadline = time.monotonic()
+                        # 换局或身份回执在等待期间到达时，重新取样并重设周期起点。
+                        wait_for_ready(DYNAMIC_PERIOD_SECONDS)
+                        deadline_seconds = time.monotonic()
                         continue
-            except Exception as e:
-                print(f"MQTTPublisher: 10Hz 发布错误 - {e}")
-            # Keep processing time and Windows timer jitter out of the next
-            # period. After an overrun resume with fresh data, never a burst.
-            deadline += period
-            now = time.monotonic()
-            if deadline <= now:
-                deadline = now + period
-            if self._stop_event.wait(deadline - now):
+            except Exception as error:
+                print(f"MQTTPublisher: 10Hz 发布错误 - {error}")
+            deadline_seconds = self._wait_for_period(DYNAMIC_PERIOD_SECONDS, deadline_seconds)
+            if deadline_seconds is None:
                 break
 
     # =========================================================================
