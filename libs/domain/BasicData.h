@@ -2,6 +2,7 @@
 
 #include "EventData.h"
 #include "FieldBounds.h"
+#include "MatchData.h"
 #include "RobotIdentity.h"
 #include "RobotStaticData.h"
 
@@ -13,30 +14,6 @@
 #include <vector>
 
 namespace rm27::domain {
-
-// Missing optional values remain unknown; zero is a valid received value.
-struct GameData {
-    std::optional<std::uint32_t> current_round, total_rounds, red_score, blue_score, current_stage;
-    std::optional<std::int32_t> stage_countdown_sec, stage_elapsed_sec;
-    std::optional<bool> is_paused;
-    std::optional<std::uint32_t> game_result, end_reason;
-};
-
-struct GlobalUnitData {
-    std::optional<std::uint32_t> base_health, base_status, base_shield;
-    std::optional<std::uint32_t> outpost_R_health, outpost_R_status;
-    std::optional<std::uint32_t> enemy_base_health, enemy_base_status, enemy_base_shield;
-    std::optional<std::uint32_t> outpost_B_health, outpost_B_status;
-    std::vector<std::uint32_t> robot_health;
-    std::vector<std::int32_t> robot_bullets;
-    std::optional<std::uint32_t> total_damage_ally, total_damage_enemy, total_CP_ally, total_CP_enemy;
-};
-
-struct LogisticsData {
-    std::optional<std::uint32_t> remaining_economy;
-    std::optional<std::uint64_t> total_economy_obtained;
-    std::optional<std::uint32_t> tech_level, encryption_level;
-};
 
 struct RobotDynamicData {
     std::optional<std::uint32_t> current_health;
@@ -61,15 +38,6 @@ struct RobotInjuryData {
     std::optional<std::uint32_t> small_projectile_damage, large_projectile_damage, dart_splash_damage;
     std::optional<std::uint32_t> module_offline_damage, offline_damage, penalty_damage;
     std::optional<std::uint32_t> server_kill_damage, killer_id;
-};
-
-struct MechanismTimer {
-    std::uint32_t id;
-    std::int32_t seconds;
-};
-
-struct GlobalSpecialMechanismData {
-    std::vector<MechanismTimer> timers;
 };
 
 struct RobotRespawnData {
@@ -162,26 +130,5 @@ using BasicMessage = std::variant<GameData, GlobalUnitData, LogisticsData,
                                   RuneStatusSync, RobotPerformanceSelectionSync,
                                   RobotPosition, Buff, PenaltyInfo, CustomByteBlock, SentryStatusSync, SentryCtrlResult, DartSelectTargetStatusSync,
                                   TechCoreMotionStateSync>;
-
-// Relative slots; blue IDs = red IDs + 100. Health includes both teams.
-inline constexpr std::array<int, 8> healthSlots{1, 3, 4, 7, 101, 103, 104, 107};
-// P-002 uses the allied half of the RM27 health roster.
-inline constexpr std::array<int, 4> bulletSlots{healthSlots[0], healthSlots[1], healthSlots[2], healthSlots[3]};
-
-inline std::array<int, 8> healthRobotIds(bool bluePerspective)
-{
-    return bluePerspective ? std::array<int, 8>{101, 103, 104, 107, 1, 3, 4, 7} : healthSlots;
-}
-
-inline auto bulletRobotIds(bool bluePerspective)
-{
-    auto ids = bulletSlots;
-    if (bluePerspective) {
-        for (auto &id : ids) {
-            id += blueRobotIdOffset;
-        }
-    }
-    return ids;
-}
 
 } // namespace rm27::domain
