@@ -1,0 +1,692 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>UI设计 · RM27 离线评审</title>
+<style>
+* { box-sizing: border-box }
+:root {
+    --paper: #eef1f4; --ink: #182736; --dark: #0b131e; --text: #f2f6fa;
+    --sub: #b1c2d1; --line: #344757; --teal: #65e4d4; --amber: #ffc568;
+    --red: #ff727b; --blue: #69b4ff; --panel: #0d1925f5;
+}
+body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font: 15px/1.5 "Microsoft YaHei UI","Microsoft YaHei","PingFang SC",sans-serif;
+}
+h1,h2,h3,p { margin: 0 }
+button,select,input { font: inherit }
+button,select { color: inherit; border: 1px solid transparent; cursor: pointer; background: none }
+button:disabled { opacity: .55; cursor: default }
+button:focus-visible,select:focus-visible { outline: 3px solid #0bd8ce; outline-offset: 3px }
+button { white-space: nowrap }
+header,nav,.row,.bar,.tabs,.data,.subhead,.actions { display: flex; align-items: center; gap: 12px }
+.spacer { flex: 1 }
+.review { width: 96%; max-width: 1632px; margin: 0 auto; padding: 20px 0 24px }
+header { margin-bottom: 14px; gap: 16px; flex-wrap: wrap }
+h1 { font-size: 23px; letter-spacing: -.5px }
+h1 span { display: inline-block; font: 700 15px Consolas,monospace; margin-right: 12px; color: #526373 }
+.note { font-size: 14px; font-weight: 500; color: #546578 }
+nav { gap: 5px; flex-wrap: wrap }
+header button,header select { min-height: 38px; color: #425466; padding: 6px 12px; border-radius: 5px }
+header button:hover,header select { background: #fff; border-color: #ccd6df }
+header button[aria-pressed=true] { background: #112639; color: white; font-weight: bold }
+header select { min-width: 143px; padding-right: 6px }
+#workspace { overflow-x: auto }
+.sheet { overflow: hidden; width: 100%; aspect-ratio: 16/9; position: relative; background: var(--dark) }
+#workspace:not(.gallery) .sheet { min-width: 900px }
+.screen {
+    width: 1280px; height: 720px; position: absolute; top: 0; left: 0; transform-origin: top left;
+    color: var(--text); background: var(--dark); font-size: 16px; overflow: hidden;
+}
+.gallery { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px }
+.gallery .screen { pointer-events: none }
+#explain { display: flex; align-items: baseline; gap: 14px; font-size: 15px; margin-top: 14px }
+#explain strong { white-space: nowrap }
+#explain p { color: #45586b }
+@media (max-width: 900px) {
+    .gallery { grid-template-columns: 1fr }
+    #explain { display: block }
+    header { gap: 8px }
+}
+.screen b,.num,.mono { font-family: Consolas,"Microsoft YaHei",monospace; font-variant-numeric: tabular-nums }
+.screen b { font-size: 1.12em }
+.screen button,.screen select {
+    font-weight: 600; font-size: 15px; min-height: 40px; border-radius: 4px;
+    padding: 6px 14px; border-color: #486077; color: var(--text); background: #18293a;
+}
+.screen button:not(:disabled):hover { background: #254258; border-color: #a0c5d7 }
+.screen button[aria-pressed=true] { color: var(--teal); background: #12373b; border-color: var(--teal) }
+.screen button.primary { background: var(--teal); color: #0b2730; border-color: var(--teal) }
+.screen button.primary:hover:not(:disabled) { background: #b5fff4; color: #082126 }
+.screen button.plain { border-color: transparent; background: none; padding: 3px 10px }
+.screen .teal { color: var(--teal) }
+.screen .red { color: var(--red) }
+.screen .blue { color: var(--blue) }
+.screen .warn { color: var(--amber) }
+.dim,small,.hint { color: var(--sub) }
+small,.hint { font-size: 14px; line-height: 1.55 }
+.tag { font-weight: 600; color: var(--teal); background: #12383c; padding: 3px 9px; border-radius: 3px; font-size: 14px }
+.kicker { letter-spacing: 2px; font: bold 14px Consolas,monospace; color: var(--teal) }
+.plate { background: var(--panel); border: 1px solid #405363; border-radius: 6px }
+.subhead { font-weight: 600; margin-bottom: 12px; font-size: 17px }
+.subhead small { font-weight: 400; margin-left: auto }
+.rule { border-top: 1px solid var(--line); margin: 14px 0 }
+.data { justify-content: space-between; gap: 8px; line-height: 30px; font-size: 15px }
+.data > :first-child { color: var(--sub) }
+.data > :last-child { text-align: right }
+.wide { width: 100% }
+.statusDot { width: 8px; height: 8px; background: currentColor; display: inline-block; margin-right: 6px; border-radius: 50% }
+/* 选机不叠加比赛数据。 */
+.picker {
+    height: 100%; padding: 64px 118px; position: relative;
+    background: radial-gradient(ellipse at 86% 0, #1c394a88,transparent 55%), #0b131e;
+}
+.picker:before {
+    content: ""; position: absolute; inset: 0; opacity: .16; pointer-events: none;
+    background-image: linear-gradient(#465967 1px,transparent 1px),linear-gradient(90deg,#465967 1px,transparent 1px);
+    background-size: 64px 64px; mask-image: linear-gradient(160deg,black,transparent 80%);
+}
+.picker > * { position: relative }
+.picker h2 { font-size: 36px; margin: 8px 0 26px; font-weight: 600 }
+.pick-group { display: flex; align-items: center; gap: 8px }
+.pick-group > span { margin-right: 10px; color: var(--sub) }
+.pick-group button { min-width: 102px }
+.choices { display: grid; grid-template-columns: repeat(4,1fr); gap: 16px; margin: 24px 0 }
+.choices button {
+    position: relative; text-align: left; height: 182px; border-color: #47596a; background: #12202f;
+    padding: 16px 20px; border-radius: 6px; font-weight: normal;
+}
+.choices button[aria-pressed=true]:after { content: "✓"; position: absolute; top: 15px; right: 18px; font-size: 20px }
+.choices .num { position: absolute; top: 18px; right: 18px; font-size: 16px; color: var(--sub) }
+.choices button[aria-pressed=true] .num { display: none }
+.choices svg { width: 90px; height: 60px; color: #a7c5d4; display: block; margin: 0 0 14px }
+.choices button[aria-pressed=true] svg { color: currentColor }
+.choices strong { display: block; font-size: 23px; margin-bottom: 4px }
+.picker .summary { padding: 15px 22px; height: 102px; display: grid; gap: 4px; align-content: center }
+.summary .row { justify-content: space-between }
+.picker .actions { margin-top: 24px }
+.picker .actions button { min-height: 48px; min-width: 124px; font-size: 16px }
+.picker .actions .primary { min-width: 170px }
+/* 身份与阵营固定，接收状态独立。 */
+.bar {
+    position: absolute; inset: 0 0 auto; height: 44px; padding: 0 16px 0 20px;
+    font-size: 15px; background: #0a131efc; z-index: 5; gap: 14px; border-bottom: 1px solid #2a3b49;
+}
+.bar .divider { border-left: 1px solid #344556; height: 17px }
+.board {
+    position: absolute; left: 0; right: 0; top: 44px; padding: 10px 20px 0; height: 106px;
+    display: grid; grid-template-columns: 1fr 248px 1fr; z-index: 2;
+    background: linear-gradient(#0a131ef7,#0a131edb 65%,transparent);
+}
+.group { grid-row: 1; display: flex; flex-direction: column; gap: 6px }
+.group.right { align-items: flex-end; grid-column: 3 }
+.group .row { width: 100%; font-size: 15px; line-height: 24px; gap: 14px }
+.group .base { display: flex; flex: 1; height: 7px; background: #384955; transform: skewX(28deg) }
+.group .base i { background: currentColor }
+.group.right .base { justify-content: end; transform: skewX(-28deg) }
+.group.right .row { flex-direction: row-reverse }
+.roster { display: flex; gap: 6px }
+.roster span { display: flex; align-items: baseline; gap: 11px; font-size: 15px; padding: 1px 9px; background: #101e2cdc; border-radius: 2px }
+.roster b { color: var(--text) }
+.clock { grid-column: 2; grid-row: 1; text-align: center; line-height: 1.05 }
+.clock .row { justify-content: center; font: bold 25px Consolas,monospace; gap: 20px }
+.clock .num { font-size: 44px; letter-spacing: -1.5px }
+.clock small { font-size: 15px }
+.view { position: absolute; inset: 0; z-index: 0; background: #121d29 }
+.view > svg { display: block; width: 100%; height: 100% }
+.view:after { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg,#030c17a6,transparent 34%,transparent 77%,#08121ad9) }
+.view.old { filter: brightness(.56) }
+.warningFrame { position: absolute; inset: 44px 0 0; border: 4px solid var(--amber); z-index: 1; pointer-events: none }
+.frameNote { position: absolute; left: 20px; top: 148px; font-size: 14px; background: #091623d9; padding: 5px 10px; border-radius: 3px; color: #e1ecf4 }
+.notice { position: absolute; z-index: 3; top: 146px; left: 50%; transform: translateX(-50%); background: #332617fa; color: #ffe4ac; border: 1px solid var(--amber); font-weight: bold; padding: 9px 19px; border-radius: 4px }
+.identityError { position: absolute; inset: 135px 0 0; display: grid; place-content: center; text-align: center; background: #101b28 }
+.identityError h2 { font-size: 32px; margin: 14px 0 }
+.identityError button { margin: 30px auto 0 }
+.vitals {
+    position: absolute; bottom: 20px; left: 20px; width: 424px;
+    background: #0b1622f5; padding: 13px 18px 15px; border-left: 4px solid var(--teal); border-radius: 4px;
+}
+.vitals strong { font-size: 17px }
+.vitals .num { font-size: 37px; line-height: 1.25; font-weight: bold }
+.vitals .meter { margin: 9px 0 10px; height: 8px; background: #364b55 }
+.vitals .meter i { display: block; height: 100%; background: var(--teal) }
+.vitals .row { gap: 10px; min-height: 48px }
+.metrics { display: flex; gap: 24px; font-size: 14px; color: var(--sub) }
+.metrics b { display: block; color: #f4fafc; line-height: 1.25; font-size: 22px }
+.pillMessage { position: absolute; bottom: 194px; left: 20px; background: #0d1925ed; padding: 7px 12px; border-radius: 4px; display: flex; gap: 12px; align-items: center }
+.side { position: absolute; width: 300px; right: 20px; top: 148px; bottom: 20px; padding: 18px; display: flex; flex-direction: column }
+.side h2 { font-size: 22px }
+.tabs { gap: 4px; border-bottom: 1px solid var(--line); margin: 10px 0 14px }
+.tabs button { flex: 1; padding: 0; border: 0; border-bottom: 3px solid transparent; background: none; border-radius: 0 }
+.tabs button[aria-pressed=true] { background: none; border-bottom-color: var(--teal) }
+.levels { display: grid; gap: 8px; grid-template-columns: repeat(4,1fr); margin: 8px 0 }
+.levels button { padding: 6px 0 }
+.check { display: flex; align-items: center; font-size: 15px; gap: 5px; margin: 9px 0; cursor: pointer }
+.check input { accent-color: var(--teal); width: 17px; height: 17px }
+.screen .callout { border-left: 3px solid var(--amber); background: #ffc5680e; padding: 11px 13px; color: #ffe2b0; font-size: 15px; line-height: 1.65 }
+.result { font-size: 18px; font-weight: bold; line-height: 1.8; margin-bottom: 4px }
+.actions { margin-top: auto }
+.actions button { flex: 1 }
+.side .actions { flex-wrap: wrap; gap: 7px }
+.side label:not(.check) { display: flex; align-items: center; font-size: 15px; justify-content: space-between; gap: 8px; margin: 5px 0 }
+.side select { width: 175px; font-size: 14px; font-weight: 500; padding: 5px }
+.leftBlock { position: absolute; left: 20px; top: 205px; width: 240px; padding: 13px 16px }
+.leftBlock .data { line-height: 27px }
+.leftBlock .subhead { margin-bottom: 6px }
+.mapSmall { position: absolute; right: 20px; bottom: 20px; padding: 0 10px 10px }
+.screen .mapSmall button { height: 40px; width: 100%; display: flex; justify-content: space-between; align-items: center; padding: 0 }
+.mapSmall svg { display: block; width: 280px; height: 150px }
+.mapMain { position: absolute; top: 148px; left: 20px; width: 924px; height: 552px; padding: 10px 13px }
+.mapMain h3 { font-size: 16px; line-height: 28px }
+.mapMain .foot { margin-top: 3px; font-size: 14px; color: var(--sub); gap: 16px }
+.mapMain .foot .mono { color: var(--text); margin-left: auto; font-size: 16px }
+.field { width: 896px; height: 480px; display: block; margin-top: 3px; cursor: crosshair; background: #12202c }
+.field text { user-select: none }
+.symbol { display: inline-block; width: 12px; height: 12px; margin: 0 6px 0 0; transform: rotate(45deg); border: 2px solid var(--amber) }
+.symbol.pin { background: var(--amber) }
+.symbol.draft { border-style: dashed; border-color: var(--text) }
+.screen .fieldNav { margin-left: auto; min-height: 26px; padding: 0 9px; font-size: 14px }
+.videoLabel { margin: 12px 0 5px; color: var(--sub); font-size: 14px }
+.miniVideo { width: 262px; height: 147px; position: relative; overflow: hidden; border-radius: 3px }
+.miniVideo .notice { top: 50px; width: 90%; font-size: 14px; padding: 8px; text-align: center }
+.drawer { position: absolute; inset: 44px 0 0; background: #01091499; z-index: 6; display: flex; justify-content: flex-end }
+.detail { height: 100%; width: 440px; background: #0c1825; border-left: 1px solid #486077; padding: 24px }
+.detail h2 { font-size: 23px }
+.detail .data { line-height: 40px }
+.detail p { margin: 16px 0 }
+.detail h3 { margin: 22px 0 7px; color: var(--teal); font-size: 16px }
+@media print {
+    @page { size: A4 landscape; margin: 8mm }
+    body { print-color-adjust: exact; -webkit-print-color-adjust: exact }
+    header button,header select,nav,header .spacer { display: none }
+    .review { padding: 0; width: 100% }
+    #workspace:not(.gallery) .sheet { min-width: 0 }
+}
+</style>
+</head>
+<body>
+<div class="review">
+    <header>
+        <h1><span>RM27</span>UI设计</h1>
+        <div class="note">离线评审 · 全部为示意数据</div>
+        <div class="spacer"></div>
+        <nav aria-label="切换评审图稿" id="pages"></nav>
+        <select id="state" aria-label="查看异常状态">
+            <option value="live">数据正常</option>
+            <option value="stale">图传过期</option>
+            <option value="wrong">身份不符</option>
+        </select>
+    </header>
+    <main id="workspace" aria-label="工作台布局"></main>
+    <aside id="explain" aria-live="polite"></aside>
+</div>
+<script>
+"use strict";
+// 离线图稿只演示选择和反馈，不调用终端接口，不对协议和业务规则作判断。
+const targets = {
+    heavy: { name: "重装", seat: "重装席", id: 1, task: "图传 · 装配与资源" },
+    one: { name: "步兵 1", seat: "步兵席", id: 3, task: "只读辅助屏" },
+    two: { name: "步兵 2", seat: "步兵席", id: 4, task: "只读辅助屏" },
+    command: { name: "指挥手", seat: "指挥席", id: 6, task: "地图 · 哨兵与飞镖" }
+};
+const views = {picker:"选机", heavy:"重装", one:"步兵 1", two:"步兵 2", command:"指挥手", grid:"总览"};
+const descriptions = {
+    picker: ["先核对，再连接", "先选环境、阵营和对象。这里演示首次使用的空白许可配置。页顶可直达带示例许可的重装或指挥图稿。"],
+    heavy: ["重装 · 让出操作视野", "右栏可切换装配、资源和复活。试选二级并查看回执示意，比较本机请求与本局最近结果。"],
+    one: ["步兵 1 · 只读", "左下确认本机状态，右下展开地图。点击大图只读坐标，不创建标记。"],
+    two: ["步兵 2 · 独立会话", "对照步兵 1 的编号与本机读数。这里的允许发弹量为实收零值，和未提供不同。"],
+    command: ["指挥 · 地图优先", "试点场地并切换标记、哨兵和飞镖。接入编号与哨兵位置归属分开显示，实收标记与本地草稿使用不同形状。"],
+    grid: ["四种构图", "从左上起依次为选机、重装、步兵和指挥。选择页顶图稿可进入单屏预览。"]
+};
+const $ = id => document.getElementById(id);
+const workspace = $("workspace");
+const inf = s => s.page === "one" || s.page === "two";
+const team = s => s.blue ? "蓝方" : "红方";
+const env = s => s.sim ? "模拟" : "正式";
+const slot = (s,i) => i + (s.blue ? 100 : 0);
+const label = (s,key) => `${team(s)} · ${targets[key].name} · ${targets[key].seat} · 编号 ${slot(s,targets[key].id)}`;
+const data = (key,value) => `<div class="data"><span>${key}</span><span>${value}</span></div>`;
+const divider = '<div class="rule"></div>';
+const grow = '<div class="spacer"></div>';
+const dot = '<i class="statusDot"></i>';
+function button(action,text,style="",disabled=false,selected=null) {
+    return `<button type="button" data-do="${action}" class="${style}"${disabled?" disabled":""}${selected===null?"":` aria-pressed="${selected}"`}>${text}</button>`;
+}
+function snapshot(page,blue=false,sim=true,granted=true) {
+    return {page,blue,sim,granted,object:"",state:"live",detail:false,tab:0,level:0,checked:false,
+        report:false,expanded:false,point:null,edit:false,scope:"",kind:"",radar:false};
+}
+let s = snapshot("picker",false,false,false);
+function seatIcon(key) {
+    const art = {
+        heavy: `<path d="M6 49h75M11 42l6-16h39l16 16H11zm14-17 6-11 15-3 8 11M38 18l22-13 11 8m-4-4 6-6 9 2m-12 8 3 7 9-1M20 35h34"/>
+            <circle cx="20" cy="45" r="7"/><circle cx="58" cy="45" r="7"/><path d="M20 45h1m37 0h1"/>`,
+        command: `<path d="M7 15l24-9 24 9 24-9v38l-24 9-24-9-24 9zM31 7v18m0 9v10m24-28v9m0 14v13"/>
+            <path d="M16 37l15-9 13 4 16-10" stroke-dasharray="3 5"/><circle cx="62" cy="21" r="5"/><path d="M15 34v6m-3-3h6"/>`,
+        robot: `<path d="M15 30l18-9h27l13 9-6 13H21zM32 20l4-9h19l4 10M46 11V6m10 8 23-4m-1-2 5 1-1 4-4-1M23 30h42"/>
+            <circle cx="26" cy="42" r="9"/><circle cx="62" cy="42" r="9"/><circle cx="26" cy="42" r="3"/><circle cx="62" cy="42" r="3"/>`
+    };
+    return `<svg viewBox="0 0 90 60" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round">${art[key] || art.robot}</svg>`;
+}
+function picker(v) {
+    const selection = targets[v.object];
+    const addr = v.sim ? "127.0.0.1" : "192.168.12.1";
+    const listen = v.sim ? "127.0.0.1" : "192.168.12.2";
+    const readOnly = selection?.seat === "步兵席";
+    const summary = selection ? `<div class="row"><strong>${label(v,v.object)}</strong><span class="${readOnly?"teal":"warn"}">${readOnly?"只读辅助屏":"未登记操作许可 · 仅接收数据"}</span></div>
+        <div class="row dim"><span>MQTT 服务器　<span class="mono">${addr}:3333</span></span>
+        <span>UDP 本机监听　<span class="mono">${listen}:3334</span></span></div>` :
+        `<strong>尚未选择连接对象</strong><span class="dim">选中后核对席位、编号、网络地址和本机许可。</span>`;
+    return `<section class="picker"><div class="row"><span class="kicker">RM27　/　连接准备</span>${grow}<span class="dim">${dot}未连接</span></div>
+        <h2>选择连接对象</h2>
+        <div class="row"><div class="pick-group"><span>环境</span>${button("official","正式","",false,!v.sim)}${button("sim","模拟","",false,v.sim)}</div>
+        ${grow}<div class="pick-group"><span>阵营</span>${button("red","<span class='red'>◆</span> 红方","",false,!v.blue)}${button("blue","<span class='blue'>◆</span> 蓝方","",false,v.blue)}</div></div>
+        <div class="choices">${Object.entries(targets).map(([key,t]) => button("pick-"+key,
+            `${seatIcon(key)}<span class="num">${slot(v,t.id)}</span><strong>${t.name}</strong><small>${t.task}</small>`,"",false,v.object===key)).join("")}</div>
+        <div class="summary plate">${summary}</div>
+        <div class="actions"><small>点击连接前不启动接收。两台步兵全程只读。</small>${grow}
+            <div class="row">${button("detail","高级设置","",!selection)}${button("enter","连接（示意）","primary",!selection)}</div>
+        </div></section>`;
+}
+function score(blue) {
+    const values = blue ? [326,219,163,188] : [368,278,156,174];
+    const base = blue? 7270:8450;
+    return `<div class="group ${blue?"right blue":"red"}"><div class="row">
+        <strong>${blue?"蓝方":"红方"}</strong><span>基地 <b>${base}</b></span>
+        <div class="base"><i style="width:${base/100}%"></i></div><span>前哨 <b>${blue?510:780}</b></span></div>
+        <div class="roster">${[1,3,4,7].map((id,i)=>`<span>${id+(blue?100:0)} <b>${values[i]}</b></span>`).join("")}</div></div>`;
+}
+function header(v) {
+    const wrong = v.state === "wrong";
+    const id = slot(v,targets[v.page].id);
+    const actual = wrong ? (v.blue ? 3:104) : id;
+    const video = wrong ? "身份待核" : v.state==="stale" ? "画面过期" : "图传更新";
+    return `<div class="bar"><span class="tag">${env(v)} · 示意</span><strong>${label(v,v.page)}</strong>
+        ${inf(v)?'<span class="tag">只读</span>':""}<i class="divider"></i>
+        <span class="${wrong?"warn":"dim"}">实收 ${actual} · ${wrong?"错号":"已匹配"}</span>${grow}
+        <span class="teal">${dot}MQTT 在线</span><span>订阅 ${v.page==="heavy"?"15/15":"19/19"}</span>
+        <span class="${video==="图传更新"?"dim":"warn"}">${video}</span><i class="divider"></i>
+        ${button("detail","运行信息","plain")}${button("back","断开并重选","plain")}</div>
+        <div class="board">${wrong?"":score(false)+score(true)}
+        <div class="clock"><div class="row"><span class="red">${wrong?"–":"1"}</span><span class="num">${wrong?"--:--":"03:42"}</span><span class="blue">${wrong?"–":"0"}</span></div>
+        <small>${wrong?"等待身份匹配":"第 2 局　·　比赛中"}</small></div></div>`;
+}
+function arena(v) {
+    // 透视场景仅用来观察图传被覆盖的范围。
+    const id = v.page;
+    const url = name => `url(#${id}-${name})`;
+    const rays = Array.from({length:25},(_,i)=>`M640 333L${(i-12)*162+640} 720`).join("");
+    const lights = Array.from({length:14},(_,i)=>`<rect x="${20+i*96}" y="233" width="60" height="4" fill="#d1ecff"/>
+        <rect x="${20+i*96}" y="239" width="60" height="15" fill="#bfdefc" opacity=".09"/>`).join("");
+    const rib = i => `<g transform="translate(${i*104} 0)"><path d="M0 205v176M7 205v176M0 205l7 15-7 15 7 15-7 15 7 15-7 15 7 15-7 15 7 15-7 15" fill="none" stroke="#263e52" stroke-width="3"/></g>`;
+    const wing = blue => `<g ${blue?'transform="translate(1280 0) scale(-1 1)"':""}>
+        <path fill="#243849" d="M0 110L530 214 590 232 0 186Z"/>
+        <path fill="#52677a" d="M0 121L530 217 590 232 0 151Z"/>
+        <path d="M0 119L530 215M0 134L530 220M0 162L530 225" stroke="#0b2330" stroke-width="3"/>
+        <path d="M0 145L530 224" stroke="#b0daed" stroke-width="3"/>
+        <path fill="#42556a" d="M0 300H192L272 336H462L509 372H0Z"/>
+        <path fill="#1f3245" d="M0 316H186L256 349H437L478 372H0Z"/>
+        <path fill="#647f95" d="M0 318L166 337H331L445 365V389L0 450Z"/>
+        <path fill="#344c5d" d="M0 337H331L445 368V391L0 450Z"/>
+        <path d="M0 343H328L442 369" fill="none" stroke="${blue?"#76b3ff":"#fe8180"}" stroke-width="5"/>
+        <path d="M0 392L385 380V394L268 444H0Z" fill="#1c303e"/>
+        <path d="M0 379H175L366 419 275 461 0 506Z" fill="#778894"/>
+        <path d="M0 392H175L366 419 268 458 0 475Z" fill="#415566"/>
+        <path d="M0 475L268 458 366 419V467L280 530 0 568Z" fill="#25394a"/>
+        <path d="M0 478L266 461 362 422" stroke="#9eb4c2" stroke-width="3" fill="none"/>
+        <path d="M0 497L261 474 366 428V449L274 508 0 534Z" fill="#122433"/>
+        <path d="M0 518L267 491 366 441" fill="none" stroke="${blue?"#69b4ff":"#ff727b"}" stroke-width="6"/>
+        <path d="M0 537L270 506 366 450" fill="none" stroke="#687885" stroke-width="2"/>
+        <path d="M0 568L279 530 365 469 320 534 0 633Z" fill="#0d202d" opacity=".6"/>
+        <path d="M0 700L370 499 459 445 413 490 96 720H0Z" fill="${blue?"#629eda":"#d96467"}" opacity=".4"/>
+        <path d="M144 720L400 513 489 446" fill="none" stroke="#ccd9d9" stroke-width="4" opacity=".65"/>
+    </g>`;
+    return `<div class="view${v.state==="stale"?" old":""}">
+    <svg aria-label="示意图传，由几何图形绘制的室内场地" viewBox="0 0 1280 720" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+            <linearGradient id="${id}-sky" x2="0" y2="1"><stop stop-color="#101e2c"/><stop offset=".34" stop-color="#384c60"/><stop offset="1" stop-color="#96b5c6"/></linearGradient>
+            <linearGradient id="${id}-floor" x2="0" y2="1"><stop stop-color="#8495a1"/><stop offset=".39" stop-color="#4b6172"/><stop offset="1" stop-color="#2d4051"/></linearGradient>
+            <radialGradient id="${id}-light"><stop stop-color="#effbef" stop-opacity=".32"/><stop offset="1" stop-color="#e7f8ff" stop-opacity="0"/></radialGradient>
+            <linearGradient id="${id}-steel"><stop stop-color="#1c3041"/><stop offset=".38" stop-color="#697f8b"/><stop offset="1" stop-color="#243c52"/></linearGradient>
+        </defs>
+        <rect width="1280" height="720" fill="${url("sky")}"/>
+        <path d="M0 116L1280 116V217H0Z" fill="#162b3e"/>
+        <g stroke="#657889" fill="none" stroke-width="3">
+            <path d="M0 168H1280M0 184H1280M0 210H1280M0 220H1280"/>
+            <path d="${Array.from({length:17},(_,i)=>`M${i*80} 184l40 26 40-26`).join("")}"/>
+        </g>
+        <path d="M0 249H1280V321H0Z" fill="#304457"/>
+        <path d="M0 256H1280M0 262H1280M0 290H1280M0 311H1280" stroke="#718293" stroke-width="3"/>
+        <path d="M0 280H1280M0 302H1280M0 325H1280" stroke="#172b3f" stroke-width="12" stroke-dasharray="7 3"/>
+        ${Array.from({length:13},(_,i)=>rib(i)).join("")}${lights}
+        <rect y="340" width="1280" height="40" fill="#263d51"/>
+        <path d="M0 347H1280M0 371H1280" stroke="#637e94" stroke-width="4"/>
+        <rect width="1280" y="376" height="344" fill="${url("floor")}"/>
+        <g stroke="#232f40" stroke-width="2" opacity=".45"><path d="${rays}"/>
+        <path d="M0 392H1280M0 411H1280M0 438H1280M0 474H1280M0 524H1280M0 592H1280M0 678H1280"/></g>
+        ${wing(false)}${wing(true)}
+        <ellipse cx="650" cy="314" rx="515" ry="189" fill="${url("light")}"/>
+        <path d="M428 426L556 384H762L891 426 805 448H522Z" fill="#152736" opacity=".57"/>
+        <path d="M449 408L530 378H758L830 408 801 427H478Z" fill="#273d4e"/>
+        <path d="M449 398L530 371H758L830 398 801 412H478Z" fill="#b0c0c6"/>
+        <path d="M485 395L538 374H746L793 395 774 402H507Z" fill="#526a78"/>
+        <path d="M550 390L578 357H704L736 390Z" fill="#21394c"/>
+        <path d="M573 389L590 237H690L710 389Z" fill="${url("steel")}"/>
+        <path d="M587 239H695L715 255V352L697 371H588L569 352V255Z" fill="#172c3c" stroke="#899dab" stroke-width="4"/>
+        <path d="M597 252H686L702 268V338L686 355H597L582 338V268Z" fill="#344b59" stroke="#6a818c" stroke-width="2"/>
+        <path d="M604 255H677M604 351H677M585 278V328M699 278V328" fill="none" stroke="#efc275" stroke-width="5"/>
+        <path d="M618 269H666L683 288V319L665 339H618L599 319V288Z" fill="#142735" stroke="#8a9da7" stroke-width="4"/>
+        <rect x="620" y="283" width="42" height="42" fill="#25394a" stroke="#8797a0" stroke-width="3"/>
+        <rect x="629" y="292" width="24" height="24" fill="#0d2438"/>
+        <path d="M609 382H677M538 416H742" stroke="#cedce0" stroke-width="4"/>
+        <path d="M457 720L580 462H703L826 720" fill="none" stroke="#e8d8a7" opacity=".42" stroke-width="4" stroke-dasharray="23 15"/>
+    </svg></div>`;
+}
+function field(v,small=false) {
+    const prefix = v.page + (small?"-mini":"-map");
+    const tint = v.blue?"#69b4ff":"#ff727b";
+    const reflect = v.blue?"rotate(180 448 240)":"";
+    const block = points => `<polygon points="${points}" fill="#30485a" stroke="#6f8a9c" stroke-width="2"/>`;
+    const half = color => `<g>
+        <path d="M0 20H246L369 143 318 194 230 140H0Z M0 260H142L220 338H310L418 446V480H0Z" fill="${color}" opacity=".085"/>
+        ${block("0,50 170,50 231,111 197,145 157,105 0,105")}
+        ${block("102,402 140,364 206,430 297,430 297,457 184,457 121,430")}
+        ${block("224,261 281,204 350,273 294,329")}
+        ${block("312,50 350,50 436,136 393,179 349,135 370,116")}
+        <path d="M0 204H92L128 240 92 276H0" fill="#203448" stroke="${color}" stroke-width="3"/>
+        <path d="M36 240l14-22h28l14 22-14 22H50Z" fill="#122334" stroke="${color}" stroke-width="4"/>
+        <path d="M48 240l8-12h15l8 12-8 12H56Z" fill="${color}"/>
+        <path d="M184 218L218 184 257 184 304 137" fill="none" stroke="#8aa3b5" stroke-width="16"/>
+        <circle cx="373" cy="335" r="27" stroke="${color}" stroke-width="3" fill="#172738"/>
+        <path d="M361 335H385M373 323V347" stroke="${color}" stroke-width="4"/>
+        <path d="M0 11H202M0 469H259" stroke="${color}" stroke-width="3"/>
+    </g>`;
+    const locate = (x,y) => [v.blue?896-x:x,v.blue?480-y:y];
+    const [px,py] = v.page==="two"?[239,113]:[209,307];
+    const [mx,my] = locate(507,205);
+    const labelText = inf(v)?`本机 ${slot(v,targets[v.page].id)}`:`哨兵 ${slot(v,7)}`;
+    const mark = (x,y) => `<g transform="translate(${x} ${y})">
+        <path d="M0 -18L18 0 0 18 -18 0Z" fill="#594326" stroke="#ffc568" stroke-width="3"/>
+        <circle r="4" fill="#ffc568"/>
+        ${small?"":'<rect x="23" y="-17" width="106" height="34" rx="3" fill="#2a241c"/><text x="34" y="6" fill="#ffdb9a">实收 · 防御</text>'}</g>`;
+    let picked="";
+    if (v.point && !small) {
+        const [x,y] = locate(v.point[0]*32,480-v.point[1]*32);
+        picked=`<g transform="translate(${x} ${y})"><circle r="18" fill="#0a152166" stroke="#fff" stroke-dasharray="5 4" stroke-width="2.5"/>
+            <path d="M-25 0H-10M10 0H25M0-25V-10M0 10V25" stroke="#fff" stroke-width="2"/></g>`;
+    }
+    return `<svg aria-label="${small?"只读小地图":"场地布局示意，可本地点选坐标"}" ${small?"":'class="field" data-field="yes"'} viewBox="0 0 896 480" xmlns="http://www.w3.org/2000/svg">
+        <defs><pattern id="${prefix}" width="32" height="32" patternUnits="userSpaceOnUse">
+            <path d="M0 32V0H32" fill="none" stroke="#435567" stroke-width="1.2" opacity=".65"/>
+        </pattern></defs>
+        <rect width="896" height="480" fill="#10212e"/>
+        <rect width="896" height="480" fill="url(#${prefix})"/>
+        <g transform="${reflect}">
+            ${half("#ff727b")}<g transform="rotate(180 448 240)">${half("#69b4ff")}</g>
+            <path d="M448 0V480M0 240H896" stroke="#889baa" stroke-width="1.4" stroke-dasharray="6 8" fill="none"/>
+            <g fill="#14293b" stroke="#718794" stroke-width="2"><circle cx="448" cy="240" r="65"/>
+                <rect x="416" y="208" width="64" height="64" transform="rotate(45 448 240)"/></g>
+            <path d="M430 240H466M448 222V258" stroke="#859caa" stroke-width="3"/>
+            ${inf(v)?'<path d="M152 297L195 254 265 254 348 175 407 175" fill="none" stroke="#65e4d4" stroke-width="5" stroke-dasharray="13 9"/>':""}
+            ${v.radar?'<g fill="#07131c" stroke="#e8f4fc" stroke-width="3"><path d="M667 323l10 10-10 10-10-10Z"/><path d="M742 117l10 10-10 10-10-10Z"/></g>':""}
+        </g>
+        ${small?"":`<g font-size="16" fill="#b1c2d1"><text x="18" y="34">${v.blue?"蓝方":"红方"}视角</text>
+            <text x="876" y="34" text-anchor="end">场地示意　28 × 15 m</text>
+            <text x="${v.blue?874:18}" y="${v.blue?65:450}" text-anchor="${v.blue?"end":"start"}">原点 (0, 0)</text>
+            <text x="64" y="302" text-anchor="middle">己方基地</text><text x="832" y="302" text-anchor="middle">对方基地</text></g>`}
+        <circle cx="${v.blue?896:0}" cy="${v.blue?0:480}" r="10" fill="#fff"/>
+        ${mark(mx,my)}
+        <g transform="translate(${px} ${py})">
+            <circle r="24" fill="#071723" stroke="${tint}" stroke-width="3"/>
+            <path transform="rotate(38)" d="M0 -18L13 15 0 9 -13 15Z" fill="${tint}"/>
+            ${small?"":`<rect x="28" y="-17" width="100" height="34" rx="3" fill="#091622"/><text x="40" y="6" font-weight="600" fill="#f2f6fa">${labelText}</text>`}
+        </g>${picked}
+    </svg>`;
+}
+function mainMap(v) {
+    const name = inf(v)?`本机 ${slot(v,targets[v.page].id)}`:`己方哨兵 ${slot(v,7)}`;
+    const toolbar = inf(v)?button("collapse","收回小地图","fieldNav"):button("example","查看示例点","fieldNav");
+    const pos = v.point ? `<span class="mono">${v.edit?"草稿":"查看"}　${v.point[0].toFixed(2)}, ${v.point[1].toFixed(2)} m</span>` :
+        `<span class="mono">点图查看坐标</span>`;
+    return `<div class="mapMain plate"><div class="row"><h3>场地地图</h3><small>最近实收 · ${name}</small>${toolbar}</div>
+        ${field(v)}<div class="row foot">
+        <span style="color:var(--${v.blue?"blue":"red"})">▲ ${name}</span>
+        <span><i class="symbol pin"></i>实收标记</span>${inf(v)?'<span class="teal">┄ 哨兵路径</span>':""}
+        <span><i class="symbol draft"></i>${v.edit?"本地草稿":"本地点选"}</span>${pos}</div></div>`;
+}
+function vitals(v) {
+    const heavy = v.page==="heavy", second=v.page==="two";
+    const [hp,limit] = heavy?[v.blue?326:368,450]:second?[v.blue?163:156,250]:[v.blue?219:278,300];
+    const metric = (key,val) => `<span>${key}<b>${val}</b></span>`;
+    return `<div class="vitals"><div class="row"><strong>${targets[v.page].name}</strong><span class="dim">血量</span>${grow}
+        <span class="num">${hp}</span><span class="dim">/ ${limit}</span></div>
+        <div class="meter"><i style="width:${100*hp/limit}%"></i></div>
+        <div class="metrics">${heavy?metric("重装等级","5")+metric("缓冲能量","42 J")+metric("42 mm 安装","未获准"):
+        metric("允许发弹量",second?"0 发":"63 发")+metric("热量 / 上限",second?"31.2 / 190":"63.5 / 72")+metric("缓冲能量",second?"24 J":"42 J")}</div></div>`;
+}
+function tabs(v,keys) {
+    return `<div class="tabs">${keys.map((name,i)=>button("tab-"+i,name,"",false,i===v.tab)).join("")}</div>`;
+}
+function heavyPanel(v) {
+    const title = `<div class="row"><h2>重装工作区</h2>${grow}<span class="tag">${v.granted?"装配许可示意":"仅接收"}</span></div>
+        ${tabs(v,["装配","资源","复活"])}`;
+    if (v.tab===1) return title+`<div class="subhead">资源核对</div>${data("剩余金币","840")}${data("本机血量",v.blue?"326 / 450":"368 / 450")}
+        ${divider}${data("普通兑换","17 / 42 mm")}${data("远程补弹","17 / 42 mm")}${data("远程回血","费用待核")}
+        ${divider}<p class="hint">本机未登记资源操作许可。可以查看实收值，不能提交申请。</p>${grow}
+        <p class="callout">资源变动以服务器同步为准。</p>`;
+    if (v.tab===2) return title+`<div class="subhead">复活状态</div>${data("当前状态","存活")}${data("复活进度","不适用")}
+        ${divider}${data("免费复活","不可用")}${data("付费复活","不可用")}${grow}<p class="callout">当前机器人存活，无需复活。</p>`;
+    const body = `${data("核心位置","初始位置")}${data("放入 / 平移 / 旋转","尚未开始")}${data("装配上限","2 级")}${divider}`;
+    if (!v.granted) return title+body+`<div class="callout">未登记装配许可。请先核实本机授权，再断开重选。</div>`;
+    if (v.report) return title+body+`<small>本机请求　#24</small><div class="result">开始装配 · ${v.level} 级</div>
+        ${data("传输",'<span class="teal">MQTT 已确认</span>')}${data("业务",'<span class="warn">待同步</span>')}${divider}
+        <small>本局最近装配结果</small><p class="result">成功</p><div class="hint">通知未带请求号，无法关联到本次操作。</div>${grow}
+        ${button("reset","回到核对示例","wide")}`;
+    return title+body+`<strong>选择本次难度</strong><div class="levels">${[1,2,3,4].map(n=>button("level-"+n,n+" 级","",n>2,v.level===n)).join("")}</div>
+        <p class="hint">3、4 级超过本次可选上限。</p>${divider}
+        ${v.level?`<p>核对开始装配 · ${v.level} 级</p><label class="check"><input id="checked" type="checkbox" ${v.checked?"checked":""}>已核实增益点与现场条件</label>`:
+        '<p class="hint">选中难度后核对增益点和现场条件。不会自动选择最高档。</p>'}
+        ${grow}<p class="hint" style="margin-bottom:9px">本图只演示核对与回执，不发送请求。</p>
+        ${button("report",v.level?`开始装配 · ${v.level} 级（示意）`:"请先选择难度","primary wide",!v.level||!v.checked)}`;
+}
+function videoSeat(v) {
+    const readOnly = inf(v);
+    const equipment = `<div class="leftBlock plate"><div class="subhead">控制器</div>${data("端口","未打开")}${data("输入","未收到")}${data("上行","未启用")}</div>`;
+    const info = readOnly?`<div class="pillMessage"><span class="tag">机关</span>正在激活 · 大机关　已激活 2 臂</div>
+        <div class="leftBlock plate"><div class="subhead">性能同步<small>只读</small></div>
+        ${data("底盘","血量优先")}${data("发射机构",v.page==="one"?"冷却优先":"爆发优先")}</div>`:
+        `<div class="pillMessage"><span class="tag">经济</span>剩余 840 金币</div>${equipment}`;
+    const panel = readOnly?`<div class="mapSmall plate">
+        ${button("expand",`<span>本机 ${slot(v,targets[v.page].id)} · 只读地图</span><span class="teal">展开 ↗</span>`,"plain")}${field(v,true)}</div>`:
+        `<div class="side plate">${heavyPanel(v)}</div>`;
+    return `${arena(v)}<span class="frameNote">图传示意</span>${info}${vitals(v)}${panel}
+        ${v.state==="stale"?'<div class="warningFrame"></div><div class="notice">⚠　旧画面 · 图传已过期</div>':""}`;
+}
+function selectRow(id,title,items,chosen) {
+    const value = ["未选",...items].map((x,i)=>`<option value="${i?x:""}" ${x===chosen?"selected":""}>${x}</option>`).join("");
+    return `<label>${title}<select id="${id}">${value}</select></label>`;
+}
+function mapPanel(v) {
+    if (inf(v)) return `<div class="subhead"><h2>只读地图</h2><small>步兵辅助屏</small></div>
+        ${data("视角",team(v))}${data("位置归属",`本机 ${slot(v,targets[v.page].id)}`)}${data("最近标记","防御 · 坐标")}${divider}
+        <p class="hint">点图只查看场地坐标。切回图传时清除本地点选和雷达显示偏好。</p>
+        <div class="actions">${button("example","查看示例点")}${button("radar",v.radar?"隐藏雷达":"显示雷达","",false,v.radar)}</div>`;
+    const top = `<div class="row"><h2>指挥工作区</h2>${grow}<span class="tag">接入 ${slot(v,6)}</span></div>${tabs(v,["标记","哨兵","飞镖"])}`;
+    const monitor = `${grow}<div class="videoLabel">指挥席收到的图传 · 图源待核</div>
+        <div class="miniVideo">${arena(v)}${v.state==="stale"?'<div class="notice">⚠　旧画面 · 图传已过期</div>':""}</div>`;
+    if (v.tab === 1) return top+`${data("己方哨兵",slot(v,7))}${data("实收方式","半自动")}${data("当前姿态","移动")}
+        ${data("强化 / 弱化","否 / 否")}${divider}<p class="hint">已过赛前选择时段。当前未登记赛中干预许可。</p>${monitor}`;
+    if (v.tab === 2) return top+`${data("闸门状态","关闭")}${data("实际目标","前哨站")}${data("实际剩余机会","待核实")}
+        ${divider}<p class="hint">未登记飞镖操作许可。目标、开闸与发射确认分别核对。</p>${monitor}`;
+    if (v.edit) {
+        const point = v.point?`${v.point[0].toFixed(2)}, ${v.point[1].toFixed(2)} m`:"未选";
+        const complete = v.kind && v.scope && v.point;
+        return top+`<div class="subhead">坐标标记草稿<small>仅作预览</small></div>
+            ${selectRow("scope","范围",["广播不含哨兵","广播含哨兵"],v.scope)}
+            ${selectRow("kind","类型",["攻击","防御","警戒"],v.kind)}
+            ${data("目标坐标",point)}
+            ${divider}<div class="hint">本例只展示广播与坐标。点击场地只改变白色虚线点，实收标记保持不变。</div>${grow}
+            <div class="callout">${complete?`${v.scope} · ${v.kind}<br>${point}<br>核对完成，未发送。`:"请选择接收范围、标记类型和地图坐标。"}</div>
+            <div style="height:12px"></div>${button("cancelDraft","放弃草稿","wide")}`;
+    }
+    return top+`${data("最近实收","防御")}${data("接收范围","广播含哨兵")}${data("实收坐标","15.84, 8.59 m")}${divider}
+        <p class="hint">${v.granted?"查看与草稿分开。点图只读坐标，进入草稿后再选目标。":"本机未登记标记许可，仅能查看实收标记。"}</p>
+        <div style="height:12px"></div>${button("draft","新建标记草稿","primary wide",!v.granted)}${monitor}`;
+}
+function detail(v) {
+    const pickerMode = v.page === "picker";
+    const who = pickerMode ? v.object : v.page;
+    const wrong = v.state==="wrong";
+    const setting = `<h3>连接参数</h3>${data("环境",env(v))}${data("MQTT 服务器",v.sim?"127.0.0.1:3333":"192.168.12.1:3333")}
+        ${data("UDP 本机监听",v.sim?"127.0.0.1:3334":"192.168.12.2:3334")}
+        <h3>访问范围</h3><p>${targets[who].seat==="步兵席"?"步兵只读，无赛事操作。":"示例未登记操作许可。实际登记前须先核实本席授权。"}</p>
+        <div class="callout">这是设置摘要示意，不会修改本机配置。</div>`;
+    const info = `<h3>接收自检</h3>${data("消息连接","在线")}${data("订阅",v.page==="heavy"?"15 / 15":"19 / 19")}
+        ${data("静态身份",wrong?'<span class="warn">错号 · 请核对分发</span>':"已匹配")}
+        ${data("图传",wrong?"待核对":v.state==="stale"?"旧帧 · 等待新画面":"控件已有新帧")}
+        ${divider}<p class="hint">正式工作台在此展开主题明细、链路诊断、选屏与全屏。示意稿不连接设备。</p>`;
+    return `<section class="drawer"><div class="detail plate"><div class="row"><h2>${pickerMode?"高级设置":"运行信息"}</h2>${grow}${button("close","关闭")}</div>
+        <p class="dim">${label(v,who)}</p>${divider}${pickerMode?setting:info}</div></section>`;
+}
+function renderFrame(v,overview=false) {
+    const wrong = v.state==="wrong";
+    let body;
+    if (v.page === "picker") body = picker(v);
+    else {
+        const expected = slot(v,targets[v.page].id);
+        const error = `<section class="identityError"><p class="warn">⚠　身份不符</p>
+            <h2>预期 ${expected}，收到 ${v.blue?3:104}</h2>
+            <p class="dim">请核对服务器分发。当前不显示本机画面或地图，赛事操作不可用。</p>
+            ${button("back","断开并重选","primary")}</section>`;
+        const content = wrong?error:v.page === "command" || v.expanded?
+            `${mainMap(v)}<div class="side plate">${mapPanel(v)}</div>`:videoSeat(v);
+        body = header(v)+content;
+    }
+    const name = v.page === "picker"?"选择连接对象":label(v,v.page);
+    return `<div class="sheet" aria-label="${name}"><div class="screen" ${overview?"inert":""}>${body}${v.detail?detail(v):""}</div></div>`;
+}
+function fit() {
+    for (const frame of workspace.querySelectorAll(".screen")) {
+        frame.style.transform = `scale(${frame.parentElement.getBoundingClientRect().width/1280})`;
+    }
+}
+function discard(v) {
+    v.point = null;
+    v.edit = false;
+    v.kind = "";
+    v.scope = "";
+    v.level = 0;
+    v.checked = false;
+}
+function show(focus) {
+    const grid = s.page==="grid";
+    $("pages").innerHTML=Object.entries(views).map(([key,value])=>button("go-"+key,value,"",false,s.page===key)).join("");
+    $("state").disabled = grid || s.page==="picker";
+    $("state").value=s.state;
+    workspace.classList.toggle("gallery",grid);
+    if (grid) {
+        const pick = snapshot("picker",false,false,false);
+        pick.object="one";
+        const heavy = snapshot("heavy");
+        heavy.level=2;
+        const command = snapshot("command",true);
+        workspace.innerHTML=[pick,heavy,snapshot("one"),command].map(v=>renderFrame(v,true)).join("");
+    } else {
+        workspace.innerHTML=renderFrame(s);
+    }
+    const [title,note]=descriptions[s.page];
+    let hint=note;
+    if (!grid && s.page!=="picker" && !s.granted && !inf(s)) {
+        hint="这是初次连接的空白许可示例。要对比已经登记许可的样式，请从页顶图稿导航直达该席位。";
+    }
+    if (s.state==="wrong") hint="消息已连接，实际身份不匹配。旧内容撤掉，保留核对和重选入口。";
+    if (s.state==="stale") hint="消息状态与画面新鲜度独立。保留仍有效的比赛数据，在旧帧本身标出过期。";
+    $("explain").innerHTML=`<strong>${title}</strong><p>${hint}</p>`;
+    fit();
+    if (s.detail) {
+        for (const node of workspace.querySelectorAll(".screen > :not(.drawer)")) node.inert=true;
+        focus="close";
+    }
+    if (focus) {
+        const node = document.querySelector(`[data-do="${focus}"]`) || $(focus);
+        if (node) node.focus({preventScroll:true});
+    }
+}
+function action(key) {
+    const [cmd,arg] = key.split("-");
+    if (cmd==="go" && Object.hasOwn(views,arg)) {
+        s=snapshot(arg,arg==="two",arg!=="picker",arg!=="picker");
+        show(key);
+        return;
+    }
+    switch (cmd) {
+        case "sim": case "official": s.sim=cmd==="sim"; break;
+        case "red": case "blue": s.blue=cmd==="blue"; break;
+        case "pick": s.object=arg; break;
+        case "enter": if (s.object) s=snapshot(s.object,s.blue,s.sim,false); break;
+        case "back": s=snapshot("picker",s.blue,s.sim,false); break;
+        case "detail": if (!s.report) discard(s); s.detail=true; break;
+        case "close": s.detail=false; key="detail"; break;
+        case "level": s.level = s.level===+arg?0:+arg; s.checked=false; break;
+        case "report": if (s.level && s.checked) s.report=true; break;
+        case "reset": discard(s); s.report=false; break;
+        case "tab": discard(s); s.tab=+arg; s.report=false; break;
+        case "expand": s.expanded=true; key="collapse"; break;
+        case "collapse": discard(s); s.expanded=false; s.radar=false; key="expand"; break;
+        case "example": s.point=[7,3]; break;
+        case "radar": s.radar=!s.radar; break;
+        case "draft": discard(s); s.edit=true; key="scope"; break;
+        case "cancelDraft": discard(s); key="draft"; break;
+        default: return;
+    }
+    show(key);
+}
+document.addEventListener("click",event=>{
+    const target=event.target.closest("button[data-do]");
+    if (target && !target.disabled) {
+        action(target.dataset.do);
+        return;
+    }
+    const surface=event.target.closest("svg[data-field]");
+    if (!surface || s.detail || s.page==="grid" || s.state==="wrong") return;
+    const rect=surface.getBoundingClientRect();
+    const a=(event.clientX-rect.left)/rect.width;
+    const b=(event.clientY-rect.top)/rect.height;
+    if (a>=0 && a<=1 && b>=0 && b<=1) {
+        s.point=[(s.blue?1-a:a)*28,(s.blue?b:1-b)*15];
+        show();
+    }
+});
+document.addEventListener("change",event=>{
+    const field=event.target;
+    if (field.id==="state") {
+        discard(s);
+        s.detail=s.report=s.expanded=s.radar=false;
+        s.tab=0;
+        s.state=field.value;
+    } else if (field.id==="checked") s.checked=field.checked;
+    else if (field.id==="scope" || field.id==="kind") s[field.id]=field.value;
+    else return;
+    show(field.id);
+});
+document.addEventListener("keydown",event=>{
+    if (event.key!=="Escape" || event.repeat) return;
+    if (s.detail) action("close");
+    else if (s.edit) action("cancelDraft");
+    else if (s.expanded) action("collapse");
+    else if (s.level && !s.report) { discard(s); show(); }
+});
+window.addEventListener("blur",()=>{
+    if (!s.report && (s.checked || s.level || s.edit)) {
+        discard(s);
+        show();
+    }
+});
+new ResizeObserver(fit).observe(workspace);
+show();
+</script>
+</body>
+</html>
