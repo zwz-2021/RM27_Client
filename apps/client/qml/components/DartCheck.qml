@@ -8,6 +8,11 @@ ColumnLayout {
   required property ClientViewModel viewModel
   property int target: 0
   property string result: ""
+  property string context: ""
+  property string refusal: ""
+  readonly property var targetState: viewModel.commandStates.dartTarget
+  readonly property string accessError: viewModel.draftContext
+                                        ? viewModel.operationAccessError("dartTarget") : "请等待本局身份。"
 
   // 0 表示还未选择。目标编号从 1 开始，界面下标从 0 开始。
   function refresh()
@@ -22,9 +27,21 @@ ColumnLayout {
 
   function selectTarget(targetId)
   {
+    context = targetId ? viewModel.draftContext : ""
+    refusal = ""
     target = targetId
     refresh()
   }
+
+  function submitTarget()
+  {
+    const candidate = target
+    const draft = context
+    selectTarget(0)
+    refusal = viewModel.selectDartTarget(draft, candidate)
+  }
+
+  onVisibleChanged: if (!visible) selectTarget(0)
 
   Connections {
     target: root.viewModel
@@ -61,7 +78,7 @@ ColumnLayout {
     color: "#694510"
   }
   Label {
-    text: "核对飞镖目标 · 仅本地，不发送"
+    text: "试选飞镖目标 · 确认前不发送"
     color: "#526078"
   }
   Flow {
@@ -90,5 +107,33 @@ ColumnLayout {
     wrapMode: Text.Wrap
     visible: text.length > 0
     text: root.result
+  }
+  Button {
+    objectName: "sendDartTarget"
+    Accessible.id: objectName
+    visible: root.target > 0 && !root.accessError
+    enabled: visible && root.targetState?.observation !== "waiting"
+    text: root.target ? "确认选择 · " + root.viewModel.dartTargets[root.target - 1] : ""
+    onClicked: root.submitTarget()
+  }
+  Label {
+    objectName: "dartTargetRefusal"
+    Accessible.id: objectName
+    Accessible.name: text
+    Layout.fillWidth: true
+    wrapMode: Text.Wrap
+    visible: text.length > 0
+    text: root.refusal || root.accessError
+    color: "#8b3b0f"
+  }
+  Label {
+    objectName: "dartTargetProgress"
+    Accessible.id: objectName
+    Accessible.name: text
+    Layout.fillWidth: true
+    wrapMode: Text.Wrap
+    visible: text.length > 0
+    text: root.targetState ? root.viewModel.dartTargets[root.targetState.commandId - 1]
+                              + " · " + root.targetState.text : ""
   }
 }

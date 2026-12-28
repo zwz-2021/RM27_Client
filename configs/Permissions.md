@@ -82,3 +82,9 @@ UI 调 `reviewRemoteAmmo(calibreMm, teamRoundsLeft)`，输入口径整数和额�
 重装获准后登记 `remoteHeal`。在总览查看远程回血的费用和按当前基地、血量上限估算的效果，点“核对远程回血”，确认本次金额。费用会随比赛时间变化，报价改变后须重新核对。操作要求本机存活、脱战、获准远程回血且余额充足。
 
 UI 在同一线程调用 `reviewRemoteHeal()`。有 `error` 就显示原因，操作手核对后按原值调用 `requestRemoteHeal(context, coins)`，空串表示已提交。观察 `commandStates.remoteHeal` 和动态血量。请求传基准 60%，服务器按生效时的后勤和血量条件结算。成功确认后 6 秒内战亡则失效，不退金币。单次血量增加不能证明来自本次兑换。
+
+## 选择飞镖目标
+
+指挥席获准后登记 `dartTarget`。在总览的飞镖状态下试选目标，核对后点击“确认选择”。仅试选不会发布。比赛进行中、未暂停且已确认闭闸时可更换目标，申请不附带开闸或发射。
+
+UI 线程用 `dartTargets` 的下标加一得到目标编号，试选时保存 `draftContext`，用 `checkDartTarget(target)` 读条件。确认时调用 `selectDartTarget(context, target)`，返回空串表示已提交。查看 `commandStates.dartTarget` 的传输状态和后续同步，实际目标仍看 `dartReading.target`。换局、重连或身份失效后重新试选。

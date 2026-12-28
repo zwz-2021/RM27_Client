@@ -103,6 +103,11 @@ QString ClientViewModel::dartNotices() const
     return lines.join(QLatin1Char('\n'));
 }
 
+QString ClientViewModel::selectDartTarget(const QString &context, int target)
+{
+    return session_.selectDartTarget(context.toULongLong(), static_cast<quint32>(target));
+}
+
 QString ClientViewModel::checkDartTarget(int target) const
 {
     using Change = domain::DartTargetChange;

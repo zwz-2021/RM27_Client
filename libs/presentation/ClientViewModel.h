@@ -516,6 +516,8 @@ public:
 
     // target 是协议编号 1～5。返回改选条件或无法判读的原因，不发请求。
     Q_INVOKABLE QString checkDartTarget(int target) const;
+    // QML 线程提交试选时保存的 draftContext 和目标编号。空串表示已提交，否则显示拒绝原因。
+    Q_INVOKABLE QString selectDartTarget(const QString &context, int target);
     // 结果按收到顺序倒排列出，缺失的字段和明确的 0 分开显示。
     QVariantMap sentryResultReading() const
     {
