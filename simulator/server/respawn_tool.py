@@ -9,6 +9,7 @@ import time
 from .heavy_field import SUPPLY
 from .roster import team_for_robot
 from .rune_opportunities import BATTLE_DURATION_SECONDS
+from .team_logistics import economy_key, pay_locked
 from .tech_core_motion_state_sample import HEAVY_IDS
 
 
@@ -22,13 +23,6 @@ _HEAVY_LEVELS = (1, 5, 7, 10)
 _COINS_PER_MINUTE = 80
 _COINS_PER_LEVEL = 20
 _SECONDS_PER_MINUTE = 60
-
-
-def economy_key(robot_id) -> str:
-    """输入为已核对的机器人编号，避免错误编号回退到红方扣款。"""
-    if type(robot_id) is not int or robot_id < 1:
-        raise ValueError("缺少有效机器人编号")
-    return "blue_economy" if robot_id >= 100 else "red_economy"
 
 
 def demo_progress(remaining_seconds: int, paid_count: int) -> int:
@@ -143,10 +137,6 @@ def respawn_locked(state, robot_id: int, *, immediate: bool) -> None:
             raise ValueError("立即复活条件已变化，请等待同步后重新确认")
     report = state.robot_respawn_statuses.get(robot_id, {})
     price = _price(report, immediate)
-    key = economy_key(robot_id)
-    balance = state.global_logistics_status.get(key)
-    if immediate and (type(balance) is not int or balance < price):
-        raise ValueError("当前后勤余额不足或未知")
     limit = state.robot_static_status.get("max_health")
     if type(limit) is not int or not 0 < limit <= state.LEGACY_MAX_HP:
         raise ValueError("当前血量上限缺失或超出模拟器血量表范围")
@@ -158,7 +148,7 @@ def respawn_locked(state, robot_id: int, *, immediate: bool) -> None:
     # 规则 §5.3.2，免费按上限 10% 四舍五入，立即复活为满血，不变更等级和经验。
     health = limit if immediate else (limit + 5) // 10
     if immediate:
-        state.global_logistics_status[key] = balance - price
+        pay_locked(state, robot_id, price)
         info["immediate_exchange_count"] += 1
         info["last_immediate_ts"] = time.time()
     units["robot_health"][index] = health

@@ -19,21 +19,21 @@ def check_heavy_locked(state, robot_id: int) -> None:
         raise ValueError("重装未连接或不在场")
 
 
-def apply_resource_command(state, command: CommonCommand, *, context=None) -> bool | None:
-    """调用前已验证 P-006 线格式。拒绝抛出 ValueError，未接入的请求返回 None。"""
-    ordinary = command.cmd_type in ammo_exchange.ORDINARY_RULES
-    remote_ammo = command.cmd_type == CommandType.REMOTE_AMMO
-    if not ordinary and not remote_ammo and command.cmd_type not in RESPAWN_COMMANDS:
-        return None
+def apply_resource_command(state, command: CommonCommand, *, context=None) -> bool:
+    """接收已验证的 P-006 请求。返回 True 表示已受理，拒绝抛出 ValueError。"""
     with state.lock:
         robot_id = state.current_robot_id
         if context is not None:
             state._check_request_context_locked(robot_id, context)
         check_heavy_locked(state, robot_id)
-        if ordinary:
+        if command.cmd_type in ammo_exchange.ORDINARY_RULES:
             ammo_exchange.exchange_locked(state, robot_id, command)
-        elif remote_ammo:
-            state.remote_supply.order_ammo(state, robot_id, command.param)
-        else:
+        elif command.cmd_type in RESPAWN_COMMANDS:
             respawn_locked(state, robot_id, immediate=command.cmd_type == CommandType.IMMEDIATE_RESPAWN)
+        elif command.cmd_type == CommandType.REMOTE_AMMO:
+            state.remote_supply.order_ammo(state, robot_id, command.param)
+        elif command.cmd_type == CommandType.REMOTE_HEAL:
+            state.remote_supply.order_heal(state, robot_id, command.param)
+        else:
+            raise ValueError("未知资源操作")
     return True

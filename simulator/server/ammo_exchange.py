@@ -7,8 +7,8 @@ from . import heavy_field
 from .common_command import (
     CommandType, CommonCommand, EXCHANGE_STEP_17MM, REMOTE_ROUNDS_17MM, REMOTE_ROUNDS_42MM,
 )
-from .respawn_tool import economy_key
 from .roster import team_for_robot
+from .team_logistics import pay_locked
 
 
 @dataclass(frozen=True)
@@ -49,13 +49,9 @@ class AmmoLedger:
     def charge(self, state, robot_id: int, rule: ExchangeRule, rounds: int, coins: int) -> None:
         if rounds > self.remaining(robot_id, rule):
             raise ValueError("兑换将超过本局全队该口径上限")
-        wallet = economy_key(robot_id)
-        balance = state.global_logistics_status.get(wallet)
-        if type(balance) is not int or balance < coins:
-            raise ValueError("本方后勤余额未知或不足")
+        pay_locked(state, robot_id, coins)
         key = (team_for_robot(robot_id), rule.calibre_mm)
         self.purchased[key] = self.purchased.get(key, 0) + rounds
-        state.global_logistics_status[wallet] = balance - coins
 
 
 def check_delivery(state, robot_id: int, rounds: int) -> None:

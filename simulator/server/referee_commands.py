@@ -76,9 +76,6 @@ def register_console_commands(sio, resources, console, simulation, args) -> None
         except Exception as error:
             state.log("SocketIO", f"common_command 执行失败。{error}")
             applied = False
-        if applied is None:
-            await sio.emit("common_command_response", {"success": False, "error": "not_implemented"}, to=sid)
-            return
         await sio.emit("common_command_response", {"success": applied}, to=sid)
         await sio.emit("update", console.snapshot())
 

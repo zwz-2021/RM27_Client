@@ -369,9 +369,8 @@ class MQTTPublisher:
                 raise ValueError("连接或选席已变化，旧请求已丢弃")
             if reason := self._request_wait(context):
                 raise ValueError(reason)
-            applied = apply_resource_command(self.state_manager, command, context=context)
-        detail = "已更新当前重装状态" if applied else "参数已识别，对应业务尚未接入"
-        print(f"MQTTPublisher: CommonCommand cmd_type={command.cmd_type} param={command.param} {detail}")
+            apply_resource_command(self.state_manager, command, context=context)
+        print(f"MQTTPublisher: CommonCommand cmd_type={command.cmd_type} param={command.param} 已受理")
 
     def connect(self) -> bool:
         """启动网络循环。返回 True 仅表示已发起连接，实际状态以回调为准。"""

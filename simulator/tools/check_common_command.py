@@ -166,10 +166,7 @@ class CommonCommandChecks(unittest.TestCase):
             asyncio.run(handler("test", {"cmd_type": cmd, "param": param}))
             response = sio.emit.call_args.args[1]
             self.assertFalse(response["success"])
-            if cmd in (1, 2, 5):
-                self.assertIn("比赛阶段", response["error"])
-            else:
-                self.assertEqual(response["error"], "not_implemented")
+            self.assertIn("比赛阶段", response["error"])
             self.assertEqual(state.get_state(), before)
 
 

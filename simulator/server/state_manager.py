@@ -1268,6 +1268,7 @@ class StateManager:
 
     def _save_static_readings_locked(self, robot_id: int, readings: dict, source: dict) -> None:
         if readings.get("alive_state") == 2:
+            self.remote_supply.cancel_heal_on_death(self, robot_id)
             self.dead_fixture_robots.add(robot_id)
         elif readings.get("alive_state") == 1 and robot_id in self.dead_fixture_robots:
             self._reset_life_fixtures_locked(robot_id)
@@ -2767,6 +2768,7 @@ class StateManager:
         if not 0 <= robot_index < len(self.robot_ids):
             return
         robot_id = self.robot_ids[robot_index]
+        self.remote_supply.cancel_heal_on_death(self, robot_id)
         info = self.respawn_info.get(robot_id)
         if info is None:
             return
