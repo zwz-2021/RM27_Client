@@ -242,7 +242,7 @@ class StateManager:
             }
             for index, robot_id in enumerate(self.robot_ids)
         ]
-        self.positions = [dict(position) for position in self._initial_positions]
+        self._reset_positions_locked()
         self._next_game_tick_seconds = None
         self._match_simulation_clock_active = False
         self.match_simulation_status = {
@@ -268,6 +268,7 @@ class StateManager:
         self.active_dart_team = "red"
         self.dart_status = dict(self.dart_status_by_team[self.active_dart_team])
         self.last_event_command = self._create_event_command_state()
+        self._reset_console_samples_locked()
 
     @classmethod
     def _create_game_status_state(cls):
@@ -751,6 +752,9 @@ class StateManager:
 
     def _reset_game_state(self, reset_series_score=True) -> None:
         """持有状态锁时调用。换局保留系列比分，整场重置清除比分。"""
+        self.event_context_generation += 1
+        self._reset_positions_locked()
+        self.last_base_attack_by_team.clear()
         if reset_series_score:
             self.game_status.update(red_score=0, blue_score=0)
         self.global_logistics_status = self._create_global_logistics_status_state()
@@ -788,7 +792,6 @@ class StateManager:
                 units[field][index] = default
         units.update(self._create_base_opening_state())
         self._reset_outposts_locked()
-        self.last_base_attack_by_team.clear()
         units.update(base_status=0, base_shield=1)
         for team in self.TEAM_NAMES:
             units[f"{team}_base_status"] = 0
@@ -797,7 +800,6 @@ class StateManager:
     def _reset_round_samples_locked(self) -> None:
         # 重置同一编号的局次也要更换请求与样本代次，避免旧表单继续生效。
         self._reset_rune_states()
-        self.event_context_generation += 1
         self._reset_request_context_locked()
         self._reset_performance_samples_locked()
         self._reset_seat_samples_locked()
@@ -815,6 +817,7 @@ class StateManager:
         self.active_dart_team = "red"
         self.dart_status = dict(self.dart_status_by_team[self.active_dart_team])
         self.last_event_command = self._create_event_command_state()
+        self._reset_console_samples_locked()
 
     def _reset_round_robots_locked(self) -> None:
         self._restore_robot_readings_locked()
@@ -1048,7 +1051,6 @@ class StateManager:
         self.robot_path_plan_info = None
 
     def _reset_seat_samples_locked(self):
-        self._reset_console_samples_locked()
         self._sentry_samples = CommanderSamples("sentryStatus", "哨兵姿态", checked_sentry_status_sample)
         self.dart_clocks = {robot_id: DartClock() for robot_id in COMMANDER_IDS}
         self._dart_samples = CommanderSamples("dartStatus", "飞镖状态", checked_dart_status_sample)
@@ -1769,6 +1771,12 @@ class StateManager:
 
     def _clear_edited_round_locked(self) -> None:
         """手动改局只清本局样本，保留比分和经济。旧装甲开启状态不能抑制下局首条通知。"""
+        self.event_context_generation += 1
+        self._reset_positions_locked()
+        self.robot_path_preview = empty_preview()
+        self._reset_console_samples_locked()
+        self.last_base_attack_by_team.clear()
+        self._reset_penalties_locked()
         self._reset_game_settlement_locked()
         self.global_unit_status.update(self._create_base_opening_state())
         for team in self.TEAM_NAMES:
@@ -1776,12 +1784,9 @@ class StateManager:
             self.global_unit_status[f"{team}_base_status"] = 0
         self.global_unit_status["base_status"] = 0
         self._reset_outposts_locked()
-        self.last_base_attack_by_team.clear()
         self._reset_life_fixtures_locked()
         self._clear_mechanism_samples_locked()
-        self._reset_penalties_locked()
         self._reset_rune_states()
-        self.event_context_generation += 1
         self._reset_request_context_locked()
         self._reset_performance_samples_locked()
         self._reset_seat_samples_locked()
@@ -2507,6 +2512,10 @@ class StateManager:
         mode = legacy_role_state.deploy_mode(status)
         self.log(source, f"Publish DeployModeStatusSync: team={team}, status={mode}")
 
+    def _reset_positions_locked(self) -> None:
+        # 换局和同局重置恢复整场坐标。切席只清回执，场上的机器人不动。
+        self.positions = [dict(position) for position in self._initial_positions]
+
     def get_positions(self):
         with self.lock:
             return [dict(position) for position in self.positions]
@@ -2537,7 +2546,6 @@ class StateManager:
             self.game_status["stage_countdown_sec"] = self._stage_default_countdown(0)
             self.game_status["stage_elapsed_sec"] = 0
             self.game_status["is_paused"] = False
-            self.positions = [dict(position) for position in self._initial_positions]
             self._match_simulation_clock_active = False
             self._restart_game_clock_locked()
 

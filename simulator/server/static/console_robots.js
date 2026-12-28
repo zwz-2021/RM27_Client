@@ -71,11 +71,14 @@ window.consoleRobots = function () {
                     robot_level: Array(roster.length).fill(1),
                     robot_heat: Array(roster.length).fill(0),
                     robot_power: Array(roster.length).fill(0),
-                    base_health: 10000,
-                    base_max_health: 10000,
-                    outpost_max_health: 1000,
-                    outpost_health: 1000,
-                    base_status: 0,
+                    base_max_health: null,
+                    red_base_health: null,
+                    blue_base_health: null,
+                    outpost_max_health: null,
+                    red_outpost_health: null,
+                    blue_outpost_health: null,
+                    red_base_status: null,
+                    blue_base_status: null,
                     base_shield: 1000
                 }
             };

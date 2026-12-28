@@ -10,11 +10,16 @@ window.consoleSnapshot = function () {
         if (incomingRobotId !== vm.statusRobotId) {
             vm.robotModuleStatusDirty = false;
             vm.robotModuleFeedback = '';
+            vm.outpostControlFeedback = '';
             vm.outpostStatusFeedback = '';
+            vm.baseControlFeedback = '';
             vm.baseArmorFeedback = '';
             vm.statusRobotId = incomingRobotId;
         }
         vm.currentRobotId = incomingRobotId;
+    }
+
+    function syncEventGenerations(vm, data) {
         if (data.dartGateEventGeneration != null && data.dartGateEventGeneration !== vm.dartGateEventGeneration) {
             vm.dartGateEventGeneration = data.dartGateEventGeneration;
             vm.dartGateOpenedFeedback = '';
@@ -60,6 +65,7 @@ window.consoleSnapshot = function () {
             vm.manualMatchWinner = null;
         }
         vm.gameStatus = nextGameStatus;
+        syncEventGenerations(vm, data);
         if (data.gameStatus) {
             vm.gameStatusReady = true;
             vm.syncGameStatusEdits();
@@ -188,10 +194,11 @@ window.consoleSnapshot = function () {
     }
 
     function syncChannels(vm, data) {
-        vm.syncRadar(data);
-        vm.syncMapClick(data);
-        vm.syncPathSample(data);
+        // 仅同步服务端已接收的记录，保留本次尚未提交的输入。
         vm.syncCustomByteBlock(data);
+        vm.syncMapClick(data);
+        vm.syncRadar(data);
+        vm.syncPathSample(data);
         vm.syncBuff(data);
     }
 

@@ -4,15 +4,17 @@
 window.consoleSession = function (socket) {
     const listeners = new Map();
 
+    function resetSamples(vm) {
+        vm.resetPathSample();
+        vm.resetMapClick();
+        vm.resetRadar();
+        vm.resetBuffForm();
+        vm.resetCustomByteBlock();
+    }
+
     function resetSeatEditors(vm) {
-        vm.resetPositionEdits();
         vm.seatEditors.forEach(editor => editor.reset());
         vm.sentryStatusDirty = false;
-        vm.resetMapClick();
-        vm.resetPathSample();
-        vm.resetCustomByteBlock();
-        vm.resetBuffForm();
-        vm.resetRadar();
         vm.resetSentryResult();
     }
 
@@ -21,6 +23,7 @@ window.consoleSession = function (socket) {
         vm.robotDynamicStatus = {};
         vm.robotDynamicGeneration = null;
         vm.resetDynamicEdits('与模拟器断开，动态状态暂不可保存');
+        vm.resetPositionEdits();
         vm.robotStaticStatusGeneration = null;
         vm.resetRobotStaticStatusEdits('与模拟器断开，静态状态暂不可保存');
         vm.robotModuleFeedback = '与模拟器断开，模块修改暂不可保存';
@@ -52,9 +55,9 @@ window.consoleSession = function (socket) {
         vm.outpostControlFeedback = '与模拟器断开，暂不能设置前哨阵地';
         vm.outpostStatusFeedback = '与模拟器断开，暂不能设置前哨站状态';
         vm.baseControlFeedback = '与模拟器断开，暂不能设置基地阵地';
+        vm.baseArmorFeedback = '与模拟器断开，暂不能设置基地护甲状态';
         vm.baseAttackFeedback = '与模拟器断开，暂不能提交基地操作';
         vm.baseAttackEventGeneration = null;
-        vm.baseArmorFeedback = '与模拟器断开，暂不能设置基地护甲状态';
         vm.dartGateOpenedFeedback = '与模拟器断开，暂不能提交飞镖闸门开启通知';
         vm.dartGateEventGeneration = null;
         vm.dartHitFeedback = '与模拟器断开，暂不能提交飞镖命中通知';
@@ -62,13 +65,16 @@ window.consoleSession = function (socket) {
     }
 
     function onConnect(vm) {
+        resetSamples(vm);
         vm.connected = true;
+        vm.resetGameStatusEdits();
+        vm.resetLogisticsDrafts();
         vm.controlEventFeedback = '';
-        vm.outpostStatusFeedback = '';
         vm.outpostControlFeedback = '';
+        vm.outpostStatusFeedback = '';
         vm.baseControlFeedback = '';
-        vm.baseAttackFeedback = '';
         vm.baseArmorFeedback = '';
+        vm.baseAttackFeedback = '';
         vm.dartGateOpenedFeedback = '';
         vm.dartHitFeedback = '';
         vm.runeFinishFeedback = '';
@@ -79,12 +85,13 @@ window.consoleSession = function (socket) {
 
     function onDisconnect(vm) {
         resetSeatEditors(vm);
+        vm.syncRuneScenario(null);
+        resetSamples(vm);
+        vm.connected = false;
         vm.gameStatusReady = false;
+        vm.resetGameStatusEdits();
         vm.settlementGeneration = null;
         vm.resetLogisticsDrafts('与模拟器断开，暂不能同步经济');
-        vm.resetGameStatusEdits();
-        vm.syncRuneScenario(null);
-        vm.connected = false;
         clearRobot(vm);
         clearStructuresAndEvents(vm);
         vm.controlEventFeedback = '与模拟器断开，暂不能触发事件';
@@ -100,6 +107,8 @@ window.consoleSession = function (socket) {
                     return;
                 }
                 resetSeatEditors(this);
+                resetSamples(this);
+                this.resetPositionEdits();
                 this.resetRobotStaticStatusEdits();
                 this.resetDynamicEdits();
                 // 只记住本机选择；实际席位由下一次服务端快照确认。
