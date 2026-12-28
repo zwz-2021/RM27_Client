@@ -43,6 +43,12 @@ Frame {
           }
         }
         Label {
+          objectName: row.topicData.topic + "Subscription"
+          Accessible.id: objectName
+          text: row.topicData.subscriptionText || ""
+          color: ["denied", "failed"].includes(row.topicData.subscription) ? "#b45309" : "#526078"
+        }
+        Label {
           objectName: row.topicData.topic + "Status"
           Accessible.id: objectName
           text: row.topicData.state

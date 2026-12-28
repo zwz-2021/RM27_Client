@@ -20,6 +20,12 @@ ClientSession::ClientSession(IDataSource &source, QObject *parent)
     connect(&freshnessTimer_, &QTimer::timeout, this, &ClientSession::refreshFreshness);
     connect(&source_, &IDataSource::uplinkFinished, this, &ClientSession::acceptCommandReceipt);
     connect(&source_, &IDataSource::connectionChanged, this, &ClientSession::acceptConnectionState);
+    connect(&source_, &IDataSource::subscriptionsChanged, this, [this](const SubscriptionReplies &replies) {
+        if (active_ && connectionState_ == domain::ConnectionState::Subscribing) {
+            subscriptionReplies_ = replies;
+            emit subscriptionsChanged();
+        }
+    });
     connect(&source_, &IDataSource::basicMessageReceived, this, &ClientSession::acceptBasicMessage);
     connect(&source_, &IDataSource::snapshotReceived, this, &ClientSession::acceptSnapshot);
     connect(&source_, &IDataSource::diagnosticReceived, this, [this](const QString &detail) {
@@ -49,6 +55,7 @@ void ClientSession::acceptConnectionState(domain::ConnectionState state, const Q
         clearSessionData();
         break;
     case State::Connecting:
+        subscriptionReplies_.clear();
         heavyControlInput_.clear();
         setActionFeedback({});
         break;
@@ -116,6 +123,14 @@ void ClientSession::stop()
 quint64 ClientSession::clearSessionData()
 {
     const auto generation = ++dataGeneration_;
+    if (connectionState_ == domain::ConnectionState::RetryWaiting) {
+        // 失败提示保留到下一次尝试。成功回执绝不跨连接复用。
+        subscriptionReplies_.removeIf([](auto entry) {
+            return entry.value().state == SubscriptionReply::State::Granted;
+        });
+    } else {
+        subscriptionReplies_.clear();
+    }
     clearCommands();
     heavyControlInput_.clear();
     // 先清完所有状态，再通知同步槽，避免观察到新连接与旧读数混在一起。

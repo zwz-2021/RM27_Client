@@ -8,6 +8,43 @@
 #include <utility>
 
 namespace rm27::presentation {
+namespace {
+
+void appendSubscription(QVariantMap &row, const application::ClientSession &session, const QString &topic)
+{
+    const auto reply = session.subscriptionReply(topic);
+    using State = application::SubscriptionReply::State;
+    QString code;
+    QString text;
+    switch (reply.state) {
+    case State::Granted:
+        code = QStringLiteral("granted");
+        text = QStringLiteral("已订阅 · QoS %1").arg(reply.grantedQos);
+        row.insert(QStringLiteral("grantedQos"), reply.grantedQos);
+        break;
+    case State::Denied:
+        code = QStringLiteral("denied");
+        text = QStringLiteral("订阅被拒绝");
+        break;
+    case State::Failed:
+        code = QStringLiteral("failed");
+        text = QStringLiteral("订阅失败");
+        break;
+    case State::Pending:
+        if (session.connectionState() == domain::ConnectionState::Subscribing) {
+            code = QStringLiteral("pending");
+            text = QStringLiteral("等待订阅确认");
+        } else {
+            code = QStringLiteral("unconfirmed");
+            text = QStringLiteral("未确认订阅");
+        }
+        break;
+    }
+    row.insert(QStringLiteral("subscription"), code);
+    row.insert(QStringLiteral("subscriptionText"), text);
+}
+
+} // namespace
 
 QVariantMap ClientViewModel::customByteReading() const
 {
@@ -74,6 +111,9 @@ QVariantList ClientViewModel::buildTopicRows(TopicDetail detail) const
             {QStringLiteral("received"), sample.value.has_value()},
             {QStringLiteral("stale"), sample.stale}
         };
+        if (!preview()) {
+            appendSubscription(row, session_, topic);
+        }
         if (detail == TopicDetail::Diagnostics) {
             row.insert(QStringLiteral("receivedAtMs"), static_cast<qlonglong>(sample.receivedAtMs));
         }

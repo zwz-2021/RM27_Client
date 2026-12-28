@@ -1,5 +1,6 @@
 #pragma once
 
+#include "SubscriptionReply.h"
 #include "domain/ClientSnapshot.h"
 #include "domain/BasicState.h"
 #include "domain/ConnectionState.h"
@@ -46,6 +47,8 @@ public:
 
 signals:
     void connectionChanged(rm27::domain::ConnectionState state, const QString &detail);
+    // 所属线程交付本次连接的订阅快照。回调内借用，跨回调保存时复制。
+    void subscriptionsChanged(const rm27::application::SubscriptionReplies &replies);
     // 仅内置预览使用。模拟服务器与官方设备都通过 basicMessageReceived 交付实收报文。
     void snapshotReceived(const rm27::domain::ClientSnapshot &snapshot);
     // ageMs 从本机收包的单调时刻起算，包含等待 SUBACK 和事件循环的时间。

@@ -1,6 +1,7 @@
 add_library(rm27_application STATIC
     ControllerPort.h
     IDataSource.h
+    SubscriptionReply.h
     ClientSession.cpp
     ClientSession.h
     HeavyControlInput.cpp

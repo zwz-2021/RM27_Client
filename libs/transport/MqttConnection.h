@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MqttTopics.h"
+#include "application/SubscriptionReply.h"
 #include "domain/BasicData.h"
 
 #include <QByteArray>
@@ -40,6 +41,7 @@ struct MqttBatch {
     QString diagnostic;
     bool connected = false;
     bool allAccepted = false;
+    application::SubscriptionReplies subscriptions; // 仅在确认结果发生变化时携带
     Mailbox mailbox;
     std::optional<CommandReceipt> receipt;
 

@@ -64,6 +64,12 @@ public:
     void start();
     void stop();
 
+    // 仅会话线程使用。未确认、未订阅和已断开的主题都没有可用 QoS。
+    SubscriptionReply subscriptionReply(const QString &topic) const
+    {
+        return subscriptionReplies_.value(topic);
+    }
+
     domain::ConnectionState connectionState() const
     {
         return connectionState_;
@@ -287,6 +293,7 @@ signals:
     // 同线程报告本次控制字节的提交结果。空错误仅表示交给传输层，数据引用在回调期间有效。
     void heavyControlSubmitted(const QString &error, const QByteArray &data);
     void stateChanged();
+    void subscriptionsChanged();
     void snapshotChanged();
     void basicStateChanged();
     void operatorDraftsDiscarded();
@@ -385,6 +392,7 @@ private:
     std::optional<CommandClock::time_point> lastPostureRequest_;
     std::optional<std::int32_t> lastDartRetargetSeconds_; // 本局提交改选时的比赛已过秒数
     std::optional<domain::MapClickCmd> lastMapClick_;
+    SubscriptionReplies subscriptionReplies_;
     domain::ConnectionState connectionState_ = domain::ConnectionState::Disconnected;
     QString connectionDetail_ = QStringLiteral("数据源尚未启动。");
     domain::ClientSnapshot snapshot_;

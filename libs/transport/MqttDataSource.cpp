@@ -155,6 +155,12 @@ void MqttDataSource::drain()
     const QPointer<MqttDataSource> alive(this);
     const auto generation = generation_;
     auto batch = connection_->takeBatch();
+    if (!batch.subscriptions.isEmpty()) {
+        emit subscriptionsChanged(batch.subscriptions);
+        if (!alive || !active_ || generation != generation_) {
+            return;
+        }
+    }
     if (!batch.failure.isEmpty()) {
         fail(batch.failure);
         return;

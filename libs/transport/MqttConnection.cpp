@@ -63,7 +63,9 @@ struct MqttConnection::Context {
     bool accepting = true;
     bool connected = false;
     std::vector<std::size_t> topicIndices;
-    std::array<bool, topics.size()> accepted{};
+    using Reply = application::SubscriptionReply;
+    std::array<Reply, topics.size()> replies{};
+    bool repliesChanged = false;
     MqttBatch::Mailbox mailbox;
     quint64 arrival = 0;
     std::size_t pendingControlState = 0;
@@ -96,7 +98,14 @@ struct MqttConnection::Context {
         batch.diagnostic.swap(diagnostic);
         batch.connected = connected;
         batch.allAccepted = std::all_of(topicIndices.begin(), topicIndices.end(),
-            [this](std::size_t index) { return accepted[index]; });
+            [this](std::size_t index) { return replies[index].state == Reply::State::Granted; });
+        // 与失败、就绪在同一把锁内取样。正常收流时不反复复制订阅表。
+        if (repliesChanged) {
+            for (const auto index : topicIndices) {
+                batch.subscriptions.insert(QString::fromLatin1(topics[index].name), replies[index]);
+            }
+            repliesChanged = false;
+        }
         // 先到的数据留在有界队列内，全部 SUBACK 通过后才交给 Qt。
         if (batch.allAccepted) {
             batch.mailbox.swap(mailbox);
@@ -228,21 +237,31 @@ struct MqttConnection::Context {
         self.failOnce(QStringLiteral("MQTT 连接已断开。"));
     }
 
-    static void subscribed(void *data, MQTTAsync_successData *response)
+    void recordSubscription(std::size_t index, Reply reply, const QString &error = {})
     {
-        auto &subscription = *static_cast<Subscription *>(data);
-        auto &self = *subscription.owner;
-        std::lock_guard lock(self.mutex);
-        if (!self.accepting || !self.failure.isEmpty()) {
+        std::lock_guard lock(mutex);
+        if (!accepting || !failure.isEmpty()) {
             return;
         }
-        const int qos = response ? response->alt.qos : rejectedSubscription;
-        if (qos >= 0 && qos <= maxQos) {
-            self.accepted[subscription.index] = true;
-        } else {
-            self.failure = QStringLiteral("订阅被拒绝或 QoS 超过 1：%1（返回 %2）")
-                .arg(QString::fromLatin1(topics[subscription.index].name)).arg(qos);
+        replies[index] = reply;
+        repliesChanged = true;
+        if (!error.isEmpty()) {
+            failure = error;
         }
+    }
+
+    static void subscribed(void *data, MQTTAsync_successData *response)
+    {
+        const auto &subscription = *static_cast<Subscription *>(data);
+        const int qos = response ? response->alt.qos : -1;
+        if (qos >= 0 && qos <= maxQos) {
+            subscription.owner->recordSubscription(subscription.index, {Reply::State::Granted, qos});
+            return;
+        }
+        const auto topic = QString::fromLatin1(topics[subscription.index].name);
+        const auto state = qos == rejectedSubscription ? Reply::State::Denied : Reply::State::Failed;
+        subscription.owner->recordSubscription(subscription.index, {state},
+            QStringLiteral("订阅被拒绝或 QoS 超过 1：%1（返回 %2）").arg(topic).arg(qos));
     }
 
     static void subscribeFailed(void *data, MQTTAsync_failureData *response)
@@ -251,10 +270,12 @@ struct MqttConnection::Context {
         const auto topic = QString::fromLatin1(topics[subscription.index].name);
         const int code = response ? response->code : MQTTASYNC_FAILURE;
         // Paho 1.3.15 将 MQTT 3.1.1 的 0x80 拒订交给失败回调。
-        const auto detail = code == MQTT_BAD_SUBSCRIBE
+        const bool denied = code == MQTT_BAD_SUBSCRIBE;
+        const auto detail = denied
             ? QStringLiteral("Broker 拒绝订阅 %1（SUBACK 0x80）。").arg(topic)
             : QStringLiteral("订阅失败：%1，%2").arg(topic, codeText(code));
-        subscription.owner->failOnce(detail);
+        subscription.owner->recordSubscription(subscription.index,
+            {denied ? Reply::State::Denied : Reply::State::Failed}, detail);
     }
 
     // 以下收包步骤在单次连接的锁内执行。Paho 释放原消息后，只能保留副本或解码结果。

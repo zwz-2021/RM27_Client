@@ -33,6 +33,8 @@ void ClientViewModel::bindSessionSignals()
     connect(this, &ClientViewModel::topicStatesChanged, this, &ClientViewModel::refreshOverviewRows);
     refreshOverviewRows();
     connect(this, &ClientViewModel::identityChanged, this, &ClientViewModel::topicStatesChanged);
+    connect(this, &ClientViewModel::stateChanged, this, &ClientViewModel::topicStatesChanged);
+    connect(&session_, &application::ClientSession::subscriptionsChanged, this, &ClientViewModel::topicStatesChanged);
     connect(this, &ClientViewModel::basicStateChanged, this, &ClientViewModel::topicStatesChanged);
     // 只在触发消息到达或清空时通知。相同内容可在同一毫秒到达，不能用时间戳去重。
     const auto bindNotice = [this](auto counter, auto signal) {
