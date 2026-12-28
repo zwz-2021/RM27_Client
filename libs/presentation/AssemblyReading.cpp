@@ -296,6 +296,7 @@ void ClientViewModel::refreshTechCoreReading()
         addStepRows(next, core);
         addOpponentLimit(next, core);
         addAssemblyProgress(next, session_.assemblyProgress(), state);
+        next.insert(QStringLiteral("protectionReview"), assemblyProtectionReview());
     }
     if (next == techCoreReading_) {
         return;

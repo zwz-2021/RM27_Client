@@ -463,6 +463,14 @@ public:
         return techCoreReading_;
     }
 
+    // QML 线程使用核对开始时的 draftContext，仅本地保存。空串成功，否则返回拒绝原因。
+    // elapsedMs 是比赛已用毫秒，最高已成功难度 0 仅限已核实尚未成功。首条填基准毫秒，续记留空。
+    // techCoreReading.protectionReview.known 为真时才有确认时刻及余额，换局和失去身份后清除。
+    Q_INVOKABLE QString recordAssemblyProtection(const QString &context, const QString &elapsedMs,
+                                                int highestSuccess, bool assembling, bool zoneActive,
+                                                const QString &baselineUsedMs);
+    Q_INVOKABLE QString clearAssemblyProtection(const QString &context);
+
     // 指挥席只看己方哨兵，重装席只看本机。XYZ 为米，朝向为度，不随界面视角旋转。
     QString sentryPositionText() const;
     QString heavyPositionText() const;
@@ -658,6 +666,7 @@ private:
     void refreshPerformanceReading();
     QString seatIdentityIssue() const;
     void refreshTechCoreReading();
+    QVariantMap assemblyProtectionReview() const;
     void refreshSentryReading();
     void refreshSentryQuotes();
     void refreshDartReading();

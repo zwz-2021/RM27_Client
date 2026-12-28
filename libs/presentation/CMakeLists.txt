@@ -18,6 +18,7 @@ add_library(rm27_presentation STATIC
     CommandStates.cpp
     BuffText.cpp
     AssemblyReading.cpp
+    AssemblyReview.cpp
     InfantryReadings.cpp
     ModuleStatusText.cpp
     RobotLifeText.cpp
