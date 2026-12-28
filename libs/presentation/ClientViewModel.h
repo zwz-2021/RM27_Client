@@ -389,6 +389,7 @@ public:
         return session_.robotId();
     }
 
+    // 旧版配置工具的协议编号列表。客户端选机用 ConnectionTarget 中的四个对象。
     QVariantList receiverChoices() const;
     QString personalConfigPath() const
     {
@@ -400,7 +401,7 @@ public:
         return configFeedback_;
     }
 
-    // UI 线程持有保存回调。传入机器人编号，返回空串表示成功，否则返回失败说明。
+    // 仅兼容旧配置工具，工作台不装入此回调。UI 线程传入接收编号，空串表示成功。
     void setPersonalConfigEditor(QString path, std::function<QString(int)> save);
     // UI 线程读取当前席位清单副本。key 是配置名，configured 只表示已列入本机许可。
     // protocolReady 表示发送入口已接通。protocolGap 说明缺少哪项依据，不能由配置覆盖。
@@ -710,7 +711,7 @@ public:
     // 调用方须在 reselectionRequested 后丢弃模型及其关联的输入、画面和草稿。
     Q_INVOKABLE void disconnectAndReselect();
     Q_INVOKABLE void requestBusinessAction();
-    // 只在停止后保存步兵接收配置，结果由 configFeedbackChanged 通知。
+    // 旧工具仅在停止后保存，结果由 configFeedbackChanged 通知。正式和模拟工作台均拒绝原地改号。
     Q_INVOKABLE void saveInfantryConfig(int robotId);
     // 写入中忽略重复点击。用 snapshotSaveChanged 读取进度和最终反馈。
     Q_INVOKABLE void saveDiagnosticSnapshot();

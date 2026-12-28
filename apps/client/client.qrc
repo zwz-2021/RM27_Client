@@ -41,7 +41,6 @@
     <file alias="components/SelfCheckPanel.qml">qml/components/SelfCheckPanel.qml</file>
     <file alias="components/VideoDiagnostics.qml">qml/components/VideoDiagnostics.qml</file>
     <file alias="components/SessionControls.qml">qml/components/SessionControls.qml</file>
-    <file alias="components/ReceiverEditor.qml">qml/components/ReceiverEditor.qml</file>
     <file alias="components/AssemblyProtectionReview.qml">qml/components/AssemblyProtectionReview.qml</file>
     <file alias="components/AssemblyTimingReview.qml">qml/components/AssemblyTimingReview.qml</file>
     <file alias="components/AssemblyLimits.qml">qml/components/AssemblyLimits.qml</file>

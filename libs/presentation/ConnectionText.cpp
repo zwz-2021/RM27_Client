@@ -204,10 +204,12 @@ void ClientViewModel::saveInfantryConfig(int robotId)
         configFeedback_ = QStringLiteral("不能用步兵接收设置覆盖重装席位配置。");
     } else if (commanderSeat()) {
         configFeedback_ = QStringLiteral("不能用步兵接收设置覆盖指挥席位配置。");
+    } else if (!saveConfig_) {
+        configFeedback_ = preview()
+            ? QStringLiteral("预览不支持更换接收编号。")
+            : QStringLiteral("请点「断开并重选」，在选机页选择阵营和连接对象。");
     } else if (active()) {
         configFeedback_ = QStringLiteral("请先停止数据源，再保存接收配置。");
-    } else if (!saveConfig_) {
-        configFeedback_ = QStringLiteral("请通过 --config 打开个人接收配置。");
     } else {
         // 回调负责写个人文件并在成功后更新停机身份，保存失败仍提示当前有效编号。
         const auto error = saveConfig_(robotId);
