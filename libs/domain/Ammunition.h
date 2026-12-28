@@ -11,6 +11,15 @@ struct RemoteAmmo {
     static constexpr unsigned largeRounds = 10;
     static constexpr unsigned price = 150;
     static constexpr unsigned delaySeconds = 6;
+
+    static std::optional<std::uint32_t> roundsFor(int calibreMm)
+    {
+        switch (calibreMm) {
+        case 17: return smallRounds;
+        case 42: return largeRounds;
+        default: return std::nullopt;
+        }
+    }
 };
 
 // 表 5-7、5-8。全队上限包含此前的兑换量，不能用当前余弹或射击计数推算剩余额度。
@@ -50,10 +59,23 @@ inline std::optional<AmmoExchange> ordinaryAmmo(int calibreMm)
 // 操作手本次核对的场地和本局全队剩余额度，只在本地检查，不进入 CommonCommand。
 // 额度单位是对应口径的发数。实收单机剩余量及增益等级都不能替代全队账目。
 struct AmmoOrder {
+    enum class Method { Field, Remote };
+
     int calibreMm = 0;
     std::uint32_t rounds = 0;
     std::optional<std::uint32_t> teamRoundsLeft;
     bool fieldConfirmed = false;
+    Method method = Method::Field;
+
+    // 远程补弹走 P-006 固定发数，不把同一参数当普通兑换计费。
+    std::optional<std::uint32_t> price() const
+    {
+        if (method == Method::Remote && RemoteAmmo::roundsFor(calibreMm) == rounds) {
+            return RemoteAmmo::price;
+        }
+        const auto rule = ordinaryAmmo(calibreMm);
+        return method == Method::Field && rule ? rule->price(rounds) : std::nullopt;
+    }
 
     bool withinQuota() const
     {

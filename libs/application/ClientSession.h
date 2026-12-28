@@ -200,6 +200,7 @@ public:
 
     // 会话线程同步调用，订单只借用到返回。核对不占额度，提交时按最新读数重验。
     // 非空返回拒绝原因，空串表示本次检查通过或已提交，到账仍看实收发弹量。
+    // Method::Remote 只允许 RemoteAmmo::roundsFor 给出的发数，无须填场地，仍须核实全队额度。
     QString checkAmmoExchange(quint64 generation, const domain::AmmoOrder &order) const;
     QString exchangeAmmo(quint64 generation, const domain::AmmoOrder &order);
 

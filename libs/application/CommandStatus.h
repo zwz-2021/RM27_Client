@@ -19,7 +19,7 @@ struct CommandStatus {
     QString topic;
     quint32 commandId = 0; // 哨兵干预等带编号的指令。其他操作按许可项区分。
     std::optional<quint32> resultCode; // 只记录实际下发的原码，缺失与零分开。
-
+    int delayRemainingSeconds = 0; // 从本地提交起估计，归零仍须等服务器同步。
 };
 
 } // namespace rm27::application

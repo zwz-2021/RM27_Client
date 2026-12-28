@@ -7,6 +7,22 @@ namespace {
 
 // 客户端提示期限，不是裁判系统的判定时限。超时后只保留未知结果，不自动重发。
 constexpr qint64 observationTimeoutMs = 3000;
+constexpr qint64 msPerSecond = 1000;
+
+int effectDelaySeconds(domain::Operation action)
+{
+    using Action = domain::Operation;
+    switch (action) {
+    case Action::RemoteAmmo17mm:
+    case Action::RemoteAmmo42mm: return domain::RemoteAmmo::delaySeconds;
+    default: return 0;
+    }
+}
+
+qint64 earliestEffectMs(domain::Operation action, const CommandStatus &command)
+{
+    return command.submittedAtMs + effectDelaySeconds(action) * msPerSecond;
+}
 
 } // namespace
 
@@ -79,7 +95,7 @@ QString ClientSession::submitCommand(domain::Operation action, const protocol::E
     lastSubmission_[packet.topic] = CommandClock::now();
     auto &command = commands_[{action, commandId}];
     command = {requestId, receiveClock_.elapsed(), CommandDelivery::Submitted,
-               CommandObservation::Waiting, {}, packet.topic, commandId, {}};
+               CommandObservation::Waiting, {}, packet.topic, commandId, {}, effectDelaySeconds(action)};
     notifyCommands();
     return {};
 }
@@ -104,6 +120,7 @@ void ClientSession::acceptCommandReceipt(quint64 requestId, const QString &error
             command.delivery = CommandDelivery::Acknowledged;
         } else {
             command.delivery = CommandDelivery::Failed;
+            command.delayRemainingSeconds = 0;
             command.observation = CommandObservation::Unknown;
             command.detail = error;
         }
@@ -120,10 +137,13 @@ void ClientSession::observeCommand(domain::Operation action, qint64 receivedAtMs
         return;
     }
     auto &command = found->second;
-    if (command.observation != CommandObservation::Waiting || receivedAtMs < command.submittedAtMs
-        || sampleExpired(command.submittedAtMs, receivedAtMs, observationTimeoutMs)) {
+    // §5.4.2 远程补弹成功后才计六秒，本地提交仅给出最早可能的生效时刻。
+    const auto earliestMs = earliestEffectMs(action, command);
+    if (command.observation != CommandObservation::Waiting || receivedAtMs < earliestMs
+        || sampleExpired(earliestMs, receivedAtMs, observationTimeoutMs)) {
         return;
     }
+    command.delayRemainingSeconds = 0;
     command.observation = CommandObservation::Observed;
     command.resultCode = resultCode;
     command.detail = detail;
@@ -134,8 +154,17 @@ void ClientSession::expireCommands(qint64 nowMs)
 {
     bool changed = false;
     for (auto &[key, command] : commands_) {
-        if (command.observation == CommandObservation::Waiting
-            && sampleExpired(command.submittedAtMs, nowMs, observationTimeoutMs)) {
+        if (command.observation != CommandObservation::Waiting) {
+            continue;
+        }
+        const auto earliestMs = earliestEffectMs(key.first, command);
+        const auto remaining = qMax<qint64>(0, earliestMs - nowMs);
+        const auto seconds = static_cast<int>((remaining + msPerSecond - 1) / msPerSecond);
+        if (seconds != command.delayRemainingSeconds) {
+            command.delayRemainingSeconds = seconds;
+            changed = true;
+        }
+        if (sampleExpired(earliestMs, nowMs, observationTimeoutMs)) {
             command.observation = CommandObservation::Unknown;
             command.detail = QStringLiteral("等待同步超时，结果未知，请核对实收状态。");
             changed = true;

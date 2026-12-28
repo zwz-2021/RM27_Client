@@ -24,6 +24,8 @@ bool matchesCommand(domain::Operation action, const QString &topic)
 {
     using Action = domain::Operation;
     switch (action) {
+    case Action::RemoteAmmo17mm:
+    case Action::RemoteAmmo42mm:
     case Action::Exchange17mm:
     case Action::Exchange42mm:
     case Action::ConfirmRespawn:
