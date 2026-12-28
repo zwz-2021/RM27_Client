@@ -264,6 +264,8 @@ public:
 
     // 指挥席在会话线程查询。时段和条件独立判读，失去有效身份时返回未知或空，不代表授权。
     domain::SentrySelectionWindow sentrySelectionWindow() const;
+    // 界面按当前草稿代次查询能否开始选择。空串表示可选，提交时仍需复核。
+    QString sentryModeSelectionError(quint64 generation) const;
     // 会话线程。仅空中编号 6/106 的指挥手主动选择后调用。首笔 previousRequestId 为 0，
     // 后续用核对时 commandStatus(SentryMode) 的请求号。空串为通过或已提交，非空为拒绝原因。
     QString checkSentryMode(quint64 generation, quint64 previousRequestId, domain::SentryControlMode mode) const;

@@ -16,7 +16,9 @@ ColumnLayout {
                                                              poweredMs.text, sinceSwitchMs.text)
                                 : ({})
   readonly property bool timingBlocked: !!timing.error || !!timing.blocked
+  readonly property string syncedMode: viewModel.sentryReading.modeReport?.comparableMode ?? ""
   property string verifiedMode: ""
+  onSyncedModeChanged: clearConfirmation()
   property string refusal: ""
 
   // 确认只用于这一次点击，更换参数或折叠面板后须重新核对。
@@ -209,12 +211,14 @@ ColumnLayout {
       objectName: "verifyAutomatic"
       Accessible.id: objectName
       text: root.verifiedMode === "automatic" ? "已核对 · 自动" : "核对为自动且条件满足"
+      enabled: !root.syncedMode || root.syncedMode === "automatic"
       onClicked: root.verifiedMode = "automatic"
     }
     Button {
       objectName: "verifySemiAutomatic"
       Accessible.id: objectName
       text: root.verifiedMode === "semiAutomatic" ? "已核对 · 半自动" : "核对为半自动且条件满足"
+      enabled: !root.syncedMode || root.syncedMode === "semiAutomatic"
       onClicked: root.verifiedMode = "semiAutomatic"
     }
     Button {

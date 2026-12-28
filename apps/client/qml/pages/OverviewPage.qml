@@ -58,6 +58,11 @@ ScrollView {
     }
 
     SeatPanel {
+      active: root.viewModel.commanderSeat
+      sourceComponent: SentryModeControl { viewModel: root.viewModel }
+    }
+
+    SeatPanel {
       active: root.controller !== null && root.viewModel.heavySeat
       sourceComponent: ControllerPanel {
         monitor: root.controller

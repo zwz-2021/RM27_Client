@@ -45,6 +45,7 @@
     <file alias="components/AssemblyLimits.qml">qml/components/AssemblyLimits.qml</file>
     <file alias="components/AssemblyActions.qml">qml/components/AssemblyActions.qml</file>
     <file alias="components/SentryFees.qml">qml/components/SentryFees.qml</file>
+    <file alias="components/SentryModeControl.qml">qml/components/SentryModeControl.qml</file>
     <file alias="components/ReadingHeader.qml">qml/components/ReadingHeader.qml</file>
     <file alias="components/MapDraftField.qml">qml/components/MapDraftField.qml</file>
     <file alias="components/EventHistoryPanel.qml">qml/components/EventHistoryPanel.qml</file>

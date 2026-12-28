@@ -93,6 +93,7 @@ void ClientViewModel::bindSeatReadings()
     bindReading(&ClientViewModel::refreshPerformanceReading);
     bindReading(&ClientViewModel::refreshTechCoreReading);
     bindReading(&ClientViewModel::refreshSentryReading);
+    connect(this, &ClientViewModel::commandsChanged, this, &ClientViewModel::refreshSentryReading);
     bindReading(&ClientViewModel::refreshDartReading);
     bindReading(&ClientViewModel::refreshSentryResultReading);
     bindReading(&ClientViewModel::refreshRuneReading);

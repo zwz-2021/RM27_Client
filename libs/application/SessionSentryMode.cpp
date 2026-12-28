@@ -42,22 +42,30 @@ domain::SentryModeReport ClientSession::sentryModeReport() const
     return report;
 }
 
-QString ClientSession::checkSentryMode(quint64 generation, quint64 previousRequestId,
-                                       domain::SentryControlMode mode) const
+QString ClientSession::sentryModeSelectionError(quint64 generation) const
 {
     constexpr auto action = domain::Operation::SentryMode;
     if (const auto error = commandPrerequisiteError(action, generation); !error.isEmpty()) {
         return error;
     }
+    const auto previous = commandStatus(action);
+    if (previous.delivery == CommandDelivery::Submitted || previous.observation == CommandObservation::Waiting) {
+        return QStringLiteral("上次方式选择还在等待反馈，请勿重复提交。");
+    }
+    return {};
+}
+
+QString ClientSession::checkSentryMode(quint64 generation, quint64 previousRequestId,
+                                       domain::SentryControlMode mode) const
+{
+    if (const auto error = sentryModeSelectionError(generation); !error.isEmpty()) {
+        return error;
+    }
     if (!domain::sentryControlCode(mode)) {
         return QStringLiteral("请主动选择自动或半自动控制方式。");
     }
-    const auto previous = commandStatus(action);
-    if (previous.requestId != previousRequestId) {
+    if (commandStatus(domain::Operation::SentryMode).requestId != previousRequestId) {
         return QStringLiteral("本机已提交其他选择，请重新核对。");
-    }
-    if (previous.delivery == CommandDelivery::Submitted || previous.observation == CommandObservation::Waiting) {
-        return QStringLiteral("上次方式选择还在等待反馈，请勿重复提交。");
     }
     return {};
 }

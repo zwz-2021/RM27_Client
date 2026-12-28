@@ -567,6 +567,12 @@ public:
                                          bool conditionsChecked, const QString &postureMs,
                                          const QString &poweredMs, const QString &sinceSwitchMs);
 
+    // QML 线程，仅响应指挥手主动选择的 automatic 或 semiAutomatic。核对失败只返回 error。
+    // 确认时原样传回 context、previousId 和 mode。失焦、换局或有新请求后重新核对。
+    // 空串表示已提交，非空为拒绝原因。请求见 commandStates.sentryMode，实收独立查看。
+    Q_INVOKABLE QVariantMap reviewSentryMode(const QString &mode) const;
+    Q_INVOKABLE QString selectSentryMode(const QString &context, const QString &previousId, const QString &mode);
+
     // 时段、姿态和 modeReport 分别来自比赛阶段、姿态同步和方式同步，三者独立。
     QVariantMap sentryReading() const
     {

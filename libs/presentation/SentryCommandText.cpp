@@ -90,6 +90,33 @@ QVariantMap sentryResultItem(const domain::SentryCtrlResult &report)
 
 } // namespace
 
+QVariantMap ClientViewModel::reviewSentryMode(const QString &mode) const
+{
+    const auto selection = parseSentryMode(mode);
+    const auto generation = session_.draftGeneration();
+    const auto previous = session_.commandStatus(domain::Operation::SentryMode).requestId;
+    const auto error = session_.checkSentryMode(generation, previous, selection);
+    if (!error.isEmpty()) {
+        return {{QStringLiteral("error"), error}};
+    }
+    return {
+        {QStringLiteral("context"), QString::number(generation)},
+        {QStringLiteral("previousId"), QString::number(previous)},
+        {QStringLiteral("mode"), mode},
+        {QStringLiteral("label"), sentryModeLabel(selection)}
+    };
+}
+
+QString ClientViewModel::selectSentryMode(const QString &context, const QString &previousId, const QString &mode)
+{
+    const auto generation = context.toULongLong();
+    const auto previous = previousId.toULongLong();
+    if (!generation || context != QString::number(generation) || previousId != QString::number(previous)) {
+        return QStringLiteral("请在当前指挥席重新核对控制方式。");
+    }
+    return session_.selectSentryMode(generation, previous, parseSentryMode(mode));
+}
+
 QVariantList ClientViewModel::sentryCommands() const
 {
     QVariantList commands;

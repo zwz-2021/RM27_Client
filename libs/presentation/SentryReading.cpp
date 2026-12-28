@@ -108,6 +108,7 @@ void ClientViewModel::refreshSentryReading()
             {QStringLiteral("attention"), !issue.isEmpty() || sample.stale},
             {QStringLiteral("selectionWindow"), sentrySelectionLabel(session_.sentrySelectionWindow())},
             {QStringLiteral("modeReport"), sentryModeFields(session_.sentryModeReport())},
+            {QStringLiteral("modeSelectionError"), session_.sentryModeSelectionError(session_.draftGeneration())},
             {QStringLiteral("posture"), raw ? postureLabel(*raw) : missing},
             {QStringLiteral("weakened"), raw ? flagLabel(raw->is_weakened) : missing},
             {QStringLiteral("powered"), raw ? flagLabel(raw->is_powered) : missing}
