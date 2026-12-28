@@ -1,6 +1,7 @@
 #include "ClientViewModel.h"
 
 #include "DisplayText.h"
+#include "domain/AssemblySteps.h"
 
 #include <utility>
 
@@ -168,6 +169,49 @@ QString remainingTimeText(std::optional<std::uint32_t> seconds)
     return seconds ? QStringLiteral("%1 秒").arg(*seconds) : QStringLiteral("未提供");
 }
 
+void addStepRows(QVariantMap &reading, const domain::TechCoreMotionStateSync *core)
+{
+    using State = domain::AssemblyStepState;
+    QVariantList rows;
+    for (unsigned level = 1; level <= domain::maxAssemblyDifficulty; ++level) {
+        const auto steps = *domain::assemblySteps(level, core);
+        QVariantMap row{{QStringLiteral("difficulty"), level}, {QStringLiteral("dualCore"), steps.dualCore}};
+        QStringList parts;
+        const auto add = [&](const QString &key, const QString &label, State state) {
+            switch (state) {
+            case State::NotRequired:
+                row.insert(key, QStringLiteral("notRequired"));
+                break;
+            case State::Unknown:
+                row.insert(key, QStringLiteral("unknown"));
+                parts << label + QStringLiteral("待核");
+                break;
+            case State::Pending:
+                row.insert(key, QStringLiteral("pending"));
+                parts << label + QStringLiteral("未完成");
+                break;
+            case State::Reported:
+                row.insert(key, QStringLiteral("reported"));
+                parts << label + QStringLiteral("已报告");
+                break;
+            }
+        };
+        add(QStringLiteral("pose"), QStringLiteral("到位"), steps.pose);
+        add(QStringLiteral("insertion"), QStringLiteral("放入"), steps.insertion);
+        add(QStringLiteral("translation"), QStringLiteral("平移"), steps.translation);
+        add(QStringLiteral("rotation"), QStringLiteral("旋转"), steps.rotation);
+        if (steps.dualCore) {
+            row.insert(QStringLiteral("totalSeconds"), domain::dualCoreWindowSeconds);
+            row.insert(QStringLiteral("pairSeconds"), domain::pairedStepWindowSeconds);
+            parts << QStringLiteral("到位后 %1 秒内完成双核心，步骤 2、3、5、6 分别相隔不超过 %2 秒")
+                         .arg(domain::dualCoreWindowSeconds).arg(domain::pairedStepWindowSeconds);
+        }
+        row.insert(QStringLiteral("text"), QStringLiteral("%1 级 · %2").arg(level).arg(parts.join(QStringLiteral("、"))));
+        rows.append(row);
+    }
+    reading.insert(QStringLiteral("steps"), rows);
+}
+
 void addCoreStatus(QVariantMap &reading, const domain::TechCoreMotionStateSync *core)
 {
     static const QStringList difficulties{QStringLiteral("未知值 0"), QStringLiteral("1 级"), QStringLiteral("2 级"),
@@ -220,7 +264,9 @@ void ClientViewModel::refreshTechCoreReading()
         const auto issue = seatIdentityIssue();
         next.insert(QStringLiteral("freshness"), issue.isEmpty() ? status(sample) : issue);
         next.insert(QStringLiteral("attention"), !issue.isEmpty() || sample.stale);
-        addCoreStatus(next, issue.isEmpty() ? fresh(sample) : nullptr);
+        const auto *core = issue.isEmpty() ? fresh(sample) : nullptr;
+        addCoreStatus(next, core);
+        addStepRows(next, core);
         addAssemblyProgress(next, session_.assemblyProgress(), state);
     }
     if (next == techCoreReading_) {

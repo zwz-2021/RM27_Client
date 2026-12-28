@@ -1,0 +1,51 @@
+#pragma once
+
+#include "AssemblyLevels.h"
+#include "SeatStatusData.h"
+
+namespace rm27::domain {
+
+enum class AssemblyStepState { NotRequired, Unknown, Pending, Reported };
+
+struct AssemblySteps {
+    AssemblyStepState pose;
+    AssemblyStepState insertion;
+    AssemblyStepState translation;
+    AssemblyStepState rotation;
+    bool dualCore;
+};
+
+inline constexpr unsigned dualCoreWindowSeconds = 45;
+inline constexpr unsigned pairedStepWindowSeconds = 5;
+
+// §5.4.3 逐项检查目标难度所需动作。§2.2.22 仅报告一个旋转位，无法分别确认步骤 4、5。
+// 传入本局新鲜报文，空指针表示未知。即使全部已报告，也不能据此确认所选难度或装配成功。
+inline std::optional<AssemblySteps> assemblySteps(unsigned difficulty, const TechCoreMotionStateSync *core)
+{
+    if (!validAssemblyDifficulty(difficulty)) {
+        return std::nullopt;
+    }
+    using State = AssemblyStepState;
+    const auto flag = [core](auto field) {
+        const auto value = core ? core->*field : std::nullopt;
+        if (!value || *value > 1) {
+            return State::Unknown;
+        }
+        return *value == 1 ? State::Reported : State::Pending;
+    };
+
+    State pose = State::Unknown;
+    const auto position = core ? core->basic_state : std::nullopt;
+    if (position && *position >= 1 && *position <= 3) {
+        pose = *position == 3 ? State::Reported : State::Pending;
+    }
+    return AssemblySteps{
+        pose,
+        flag(&TechCoreMotionStateSync::putin_state),
+        difficulty >= 2 ? flag(&TechCoreMotionStateSync::move_state) : State::NotRequired,
+        difficulty >= 3 ? flag(&TechCoreMotionStateSync::rotate_state) : State::NotRequired,
+        difficulty == 4
+    };
+}
+
+} // namespace rm27::domain

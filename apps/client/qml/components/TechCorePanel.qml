@@ -111,6 +111,27 @@ Frame {
       }
     }
 
+    Label {
+      Layout.fillWidth: true
+      text: "按目标难度核对动作 · 各档均需选档和确认。三级、四级请分别核对 P、Q 轴旋转，确认后不得再干预单元。"
+      wrapMode: Text.Wrap
+      font.bold: true
+      color: "#304d70"
+    }
+    Repeater {
+      model: root.reading.steps ?? []
+      Label {
+        required property var modelData
+        Layout.fillWidth: true
+        objectName: "assemblySteps" + modelData.difficulty
+        Accessible.id: objectName
+        Accessible.name: text
+        text: modelData.text
+        wrapMode: Text.Wrap
+        color: "#304d70"
+      }
+    }
+
     AssemblyLimits {
       reading: root.reading
       wide: root.availableWidth >= 1050
