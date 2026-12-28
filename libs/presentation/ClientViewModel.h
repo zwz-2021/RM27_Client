@@ -471,6 +471,12 @@ public:
                                                 const QString &baselineUsedMs);
     Q_INVOKABLE QString clearAssemblyProtection(const QString &context);
 
+    // UI 线程传当前 draftContext 和两个现场核实的本局毫秒时刻。只核对时间，不发送操作。
+    // retry、missingCard、withdrawal、dualCore 按起止时刻，pairedStep 传双方完成时刻和步骤 1～6。
+    // 返回 error 或 state、text、intervalMs、exempt。非豁免步骤还有 limitMs、remainingMs。
+    Q_INVOKABLE QVariantMap reviewAssemblyTiming(const QString &context, const QString &rule,
+                                                const QString &firstMs, const QString &secondMs, int step) const;
+
     // 指挥席只看己方哨兵，重装席只看本机。XYZ 为米，朝向为度，不随界面视角旋转。
     QString sentryPositionText() const;
     QString heavyPositionText() const;
