@@ -138,7 +138,7 @@ QString ClientSession::requestRespawn(quint64 generation, domain::Operation acti
     return submitCommand(action, paid ? protocol::encodeImmediateRespawn() : protocol::encodeConfirmRespawn());
 }
 
-QString ClientSession::requestRemoteHeal(quint64 generation, quint32 confirmedCoins)
+QString ClientSession::checkRemoteHeal(quint64 generation, quint32 confirmedCoins) const
 {
     constexpr auto action = domain::Operation::RemoteHeal;
     if (const auto error = commandPrerequisiteError(action, generation); !error.isEmpty()) {
@@ -154,8 +154,16 @@ QString ClientSession::requestRemoteHeal(quint64 generation, quint32 confirmedCo
     if (resources->heal.price() != confirmedCoins) {
         return QStringLiteral("远程回血费用已变化，请按最新报价重新确认。");
     }
+    return {};
+}
+
+QString ClientSession::requestRemoteHeal(quint64 generation, quint32 confirmedCoins)
+{
+    if (const auto error = checkRemoteHeal(generation, confirmedCoins); !error.isEmpty()) {
+        return error;
+    }
     // P-006 传基准百分比。基地后勤系数由服务器在生效时应用，不能在发包前重复折算。
-    return submitCommand(action, protocol::encodeRemoteHeal());
+    return submitCommand(domain::Operation::RemoteHeal, protocol::encodeRemoteHeal());
 }
 
 std::optional<unsigned> ClientSession::assemblyDifficultyTimeLimit() const

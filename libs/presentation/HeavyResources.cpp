@@ -205,6 +205,30 @@ QString ClientViewModel::requestRemoteAmmo(const QString &context, int calibreMm
     return session_.exchangeAmmo(context.toULongLong(), remoteOrder(calibreMm, teamRoundsLeft));
 }
 
+QVariantMap ClientViewModel::reviewRemoteHeal() const
+{
+    const auto resources = session_.heavyResources();
+    const auto coins = resources ? resources->heal.price() : std::nullopt;
+    if (!coins) {
+        return {{QStringLiteral("error"), QStringLiteral("请等待有效重装身份和本局比赛倒计时。")}};
+    }
+    const auto error = session_.checkRemoteHeal(draftContext_.toULongLong(), *coins);
+    if (!error.isEmpty()) {
+        return {{QStringLiteral("error"), error}};
+    }
+    return {{QStringLiteral("context"), draftContext_}, {QStringLiteral("coins"), QString::number(*coins)}};
+}
+
+QString ClientViewModel::requestRemoteHeal(const QString &context, const QString &coins)
+{
+    bool ok = false;
+    const auto price = coins.toUInt(&ok);
+    if (!ok || QString::number(price) != coins) {
+        return QStringLiteral("请重新核对本次远程回血费用。");
+    }
+    return session_.requestRemoteHeal(context.toULongLong(), price);
+}
+
 QString ClientViewModel::requestRespawn(const QString &context, const QString &key, const QString &coins)
 {
     const auto *spec = domain::operationForKey(key.toStdString());

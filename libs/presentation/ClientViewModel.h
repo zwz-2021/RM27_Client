@@ -331,6 +331,9 @@ public:
         return remoteAmmoText_;
     }
 
+    // UI 线程核对当前金币和许可。返回 error 或 context、coins。须由操作手再次确认再提交。
+    Q_INVOKABLE QVariantMap reviewRemoteHeal() const;
+    Q_INVOKABLE QString requestRemoteHeal(const QString &context, const QString &coins);
     QString remoteHealText() const
     {
         return remoteHealText_;

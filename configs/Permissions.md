@@ -76,3 +76,9 @@ UI 线程先用 `checkAmmoExchange(calibreMm, rounds)` 核价，确认后调用 
 重装按授权口径登记 `remoteAmmo17mm` 或 `remoteAmmo42mm`。在总览确认本机脱战、允许远程补弹、单机余量与本方金币均已同步。填写本局对应口径**全队剩余额度**，选择口径核对，再确认显示的发数和金币。17 mm 一次 100 发、42 mm 一次 10 发，每次 150 金币。全队额度按官方记录核实，模拟联调可查模拟器重装场地卡。
 
 UI 调 `reviewRemoteAmmo(calibreMm, teamRoundsLeft)`，输入口径整数和额度文本。返回 `error` 时不提交。核实 `rounds`、`coins` 后用返回的 `context`、`calibreMm`、`teamRoundsLeft` 原样调用 `requestRemoteAmmo`。空串表示已提交。查 `commandStates.remoteAmmo17mm` 或 `commandStates.remoteAmmo42mm`，`delayRemainingSeconds` 是距最早可能生效的估计秒数。归零仍要等实收，未知结果请先核对官方记录，程序不自动补发。
+
+## 远程回血
+
+重装获准后登记 `remoteHeal`。在总览查看远程回血的费用和按当前基地、血量上限估算的效果，点“核对远程回血”，确认本次金额。费用会随比赛时间变化，报价改变后须重新核对。操作要求本机存活、脱战、获准远程回血且余额充足。
+
+UI 在同一线程调用 `reviewRemoteHeal()`。有 `error` 就显示原因，操作手核对后按原值调用 `requestRemoteHeal(context, coins)`，空串表示已提交。观察 `commandStates.remoteHeal` 和动态血量。请求传基准 60%，服务器按生效时的后勤和血量条件结算。成功确认后 6 秒内战亡则失效，不退金币。单次血量增加不能证明来自本次兑换。

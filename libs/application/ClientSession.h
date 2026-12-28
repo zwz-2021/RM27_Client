@@ -211,6 +211,7 @@ public:
 
     // UI 线程按表 5-7 重算费用并核对本次确认的金币数，空串仅表示已提交。
     // 默认请求 60%，实际回血量受生效时的基地和上限影响，结果查 commandStatus(RemoteHeal)。
+    QString checkRemoteHeal(quint64 generation, quint32 confirmedCoins) const;
     QString requestRemoteHeal(quint64 generation, quint32 confirmedCoins);
 
     using AssemblyProgress = domain::AssemblyProgress;
