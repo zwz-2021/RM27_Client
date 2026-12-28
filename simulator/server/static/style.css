@@ -3149,3 +3149,210 @@ a[href="#performance-sample"], a[href="#sentry-sample"], a[href="#tech-core-samp
         color: #a3bfce;
     }
 }
+
+#buff-samples {
+    font-variant-numeric: tabular-nums;
+}
+#buff-samples h3 {
+    flex-wrap: wrap;
+}
+#buff-context {
+    margin-left: auto;
+    font-size: 0.85rem;
+    color: #a1c6d8;
+    letter-spacing: 0;
+}
+.buff-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1.9fr) minmax(17rem, 1fr);
+    gap: clamp(1rem, 2vw, 2.25rem);
+}
+.buff-layout > * {
+    min-width: 0;
+}
+#buff-samples p, .buff-heading span {
+    color: #a8c0ce;
+    font-size: 0.84rem;
+    line-height: 1.5;
+    margin: 0;
+}
+.buff-fields {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0.5rem 0.7rem;
+    margin: 1rem 0;
+    min-width: 0;
+    padding: 0;
+    border: none;
+}
+.buff-fields > div {
+    display: grid;
+    align-content: start;
+    gap: 0.38rem;
+}
+.buff-fields label, .buff-receipt dt {
+    font-size: 0.83rem;
+    color: #b9d4df;
+}
+.buff-fields input {
+    width: 100%;
+    min-width: 0;
+    padding: 0.55rem 0.5rem;
+    background: #08121c;
+    border: 1px solid #315165;
+    color: var(--text-color);
+    font-size: 0.96rem;
+    font-variant-numeric: tabular-nums;
+}
+.buff-fields input:focus {
+    border-color: var(--accent-color);
+}
+.buff-fields input[aria-invalid="true"] {
+    border-color: var(--warning-color);
+}
+#buff-type-hint {
+    grid-column: 2 / -1;
+    align-self: center;
+    font-size: 0.82rem;
+    color: #92cbdf;
+}
+#buff-samples button {
+    width: auto;
+}
+#buff-current, #buff-clear, #buff-reset, .buff-shortcuts button {
+    background: var(--panel-raised);
+    color: #bfdeec;
+    border-color: #325267;
+    box-shadow: none;
+}
+#buff-current, #buff-clear {
+    font-size: 0.78rem;
+    padding: 0.33rem 0.52rem;
+}
+#buff-samples button:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+#buff-current {
+    justify-self: start;
+}
+.buff-actions, .buff-heading, .buff-shortcuts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+#buff-feedback {
+    display: grid;
+    gap: 0.24rem;
+    color: #7de7be;
+    flex: 1 1 12rem;
+    min-height: 1.5em;
+    font-size: 0.86rem;
+    overflow-wrap: anywhere;
+}
+#buff-feedback .invalid {
+    color: var(--warning-color);
+}
+.buff-heading h4 {
+    margin: 0;
+    font-size: 0.94rem;
+}
+.buff-receipt {
+    border-left: 1px solid var(--panel-line);
+    padding-left: clamp(1rem, 2vw, 2.25rem);
+}
+.buff-receipt .buff-heading {
+    justify-content: space-between;
+}
+#buff-last {
+    margin: 0.65rem 0;
+}
+#buff-last dl {
+    margin: 0;
+    display: grid;
+    gap: 0.32rem;
+}
+#buff-last dl > div {
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.12rem 0.6rem;
+}
+#buff-last dd {
+    margin: 0;
+    color: #ecf8fd;
+    font-size: 0.89rem;
+    text-align: end;
+    overflow-wrap: anywhere;
+}
+.buff-timer, .buff-presets {
+    border-top: 1px solid var(--panel-line);
+    padding-top: 0.85rem;
+    margin-top: 1.05rem;
+}
+#buff-stream-status {
+    font-size: 0.88rem;
+    color: #b9d4df;
+}
+#buff-stream-status.running {
+    color: var(--accent-strong);
+}
+.buff-timer .buff-actions {
+    margin-top: 0.58rem;
+}
+.buff-timer .buff-actions p {
+    flex: 1 1 20rem;
+}
+.buff-shortcuts {
+    margin-top: 0.65rem;
+}
+.buff-shortcuts button span {
+    color: #6dd3f8;
+    margin-right: 0.48em;
+}
+@media (min-width: 1101px) {
+    #buff-samples, #buff-samples input, #buff-samples button {
+        scroll-margin-top: 7.25rem;
+    }
+}
+@media (max-width: 1180px) {
+    .buff-layout {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .buff-receipt {
+        border-left: 0;
+        padding-left: 0;
+        border-top: 1px solid var(--panel-line);
+        padding-top: 0.8rem;
+    }
+    #buff-last dl {
+        grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+    }
+    #buff-last dl > div {
+        flex-direction: column;
+    }
+    #buff-last dd {
+        text-align: start;
+    }
+}
+@media (max-width: 790px) {
+    .buff-fields {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    #buff-current {
+        grid-row: 1;
+        grid-column: 2;
+        align-self: end;
+        min-height: 2.25rem;
+    }
+    #buff-type-hint {
+        grid-column: 1 / -1;
+    }
+    .buff-actions {
+        align-items: start;
+    }
+    #buff-feedback {
+        flex-basis: 100%;
+    }
+}

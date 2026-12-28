@@ -1555,56 +1555,73 @@
                 </div>
             </section>
 
-            <section class="panel score-economy">
-                <h3>增益状态发送</h3>
-                <div class="score-control-card">
-                    <div class="control-line">
-                        <label>机器人 ID</label>
-                        <input type="number" v-model.number="buffCommand.robot_id" min="0" placeholder="0=当前机器人"
-                            @focus="isEditingBuffCommand=true" @blur="isEditingBuffCommand=false">
+            <section id="buff-samples" class="panel score-economy" aria-labelledby="buff-title">
+                <h3 id="buff-title">增益样本
+                    <span id="buff-context" v-if="!buffContextMissing">第 {{ gameStatus.current_round }} 局 · ID {{ statusRobotId }}</span>
+                </h3>
+                <div class="buff-layout">
+                    <div>
+                        <p id="buff-help">留空省略该字段，填 0 发送零值。单次提交不启动倒计时。</p>
+                        <fieldset :disabled="buffBusy || !!buffContextMissing" class="buff-fields" aria-label="增益样本字段">
+                            <div v-for="field in buffFields" :key="field.key">
+                                <label :for="field.id">{{ field.label }}</label>
+                                <input type="text" :id="field.id" :inputmode="field.key === 'buff_level' ? 'text' : 'numeric'"
+                                    v-model="buffCommand[field.key]" placeholder="省略" autocomplete="off"
+                                    :aria-invalid="buffDraft.invalid === field.key" aria-describedby="buff-help buff-feedback"
+                                    @input="buffFeedback = null">
+                            </div>
+                            <button id="buff-current" @click="useCurrentBuffRobot">填入当前 ID</button>
+                            <span id="buff-type-hint">{{ buffTypeHint }}</span>
+                        </fieldset>
+                        <div class="buff-actions">
+                            <button id="buff-send" class="primary" :disabled="!buffCanSend" @click="sendBuff()">提交一次</button>
+                            <button id="buff-reset" :disabled="buffBusy" @click="clearBuffDraft">清空草稿</button>
+                            <div id="buff-feedback" role="status">
+                                <span v-if="buffUnavailable" class="invalid">{{ buffUnavailable }}</span>
+                                <span v-if="buffDraft.error" class="invalid">{{ buffDraft.error }}</span>
+                                <span v-if="buffBusy">等待本机回执…</span>
+                                <span v-else-if="buffFeedback" :class="{invalid: buffFeedback.error}">{{ buffFeedback.text }}</span>
+                            </div>
+                        </div>
                     </div>
-                    <div class="control-line">
-                        <label>增益类型</label>
-                        <select v-model.number="buffCommand.buff_type" @focus="isEditingBuffCommand=true"
-                            @blur="isEditingBuffCommand=false">
-                            <option v-for="option in buffPresetOptions" :key="option.buff_type"
-                                :value="option.buff_type">{{ option.buff_type }}: {{ option.label }}</option>
-                        </select>
+                    <div class="buff-receipt">
+                        <div class="buff-heading">
+                            <h4>本局最近提交</h4>
+                            <button id="buff-clear" :disabled="!buffCanClear"
+                                @click="sendBuff('clear_buff_record')">清除本地记录</button>
+                        </div>
+                        <div id="buff-last">
+                            <dl v-if="lastBuffStatus">
+                                <div v-for="field in buffFields" :key="field.key">
+                                    <dt>{{ field.label }}</dt><dd :id="'buff-last-' + field.key">{{ buffReading(field.key) }}</dd>
+                                </div>
+                            </dl>
+                            <p v-else>暂无提交记录</p>
+                        </div>
+                        <p>只记录本机 MQTT 接受的样本，实际生效情况以裁判同步为准。</p>
                     </div>
-                    <div class="control-line">
-                        <label>增益值</label>
-                        <input type="number" v-model.number="buffCommand.buff_level" placeholder="Buff 等级"
-                            @focus="isEditingBuffCommand=true" @blur="isEditingBuffCommand=false">
+                </div>
+                <div class="buff-timer">
+                    <div class="buff-heading">
+                        <h4>限时测试</h4>
+                        <strong id="buff-stream-status" role="status" :class="{running: buffStream.active}">{{ buffStreamLabel }}</strong>
                     </div>
-                    <div class="control-line">
-                        <label>最大持续时间</label>
-                        <input type="number" v-model.number="buffCommand.buff_max_time" min="0"
-                            placeholder="最大持续时间" @focus="isEditingBuffCommand=true"
-                            @blur="isEditingBuffCommand=false">
+                    <div class="buff-actions">
+                        <button id="buff-start" :disabled="!buffCanStart" @click="sendBuff('start_buff_stream')">启动 1 Hz</button>
+                        <button id="buff-stop" :disabled="!buffCanStop" @click="sendBuff('stop_buff_stream')">停止测试</button>
+                        <p>剩余秒数填正整数。启动后立即提交，随后每秒递减，到期或关闭启动页时停止。修改草稿不影响运行中的样本。</p>
                     </div>
-                    <div class="control-line">
-                        <label>剩余持续时间</label>
-                        <input type="number" v-model.number="buffCommand.buff_left_time" min="0" placeholder="剩余时间"
-                            @focus="isEditingBuffCommand=true" @blur="isEditingBuffCommand=false">
+                </div>
+                <div class="buff-presets">
+                    <div class="buff-heading">
+                        <h4>快捷提交</h4>
+                        <span>点击即发 · 目标 ID {{ buffTargetLabel }} · 增益值 1 · 最大和剩余时间各 30 秒</span>
                     </div>
-                    <div class="control-line">
-                        <label>当前状态</label>
-                        <strong>机器人={{ buffCommand.robot_id }}, 类型={{ getBuffTypeName(buffCommand.buff_type) }}, 等级={{ buffCommand.buff_level }}</strong>
-                    </div>
-                    <div class="control-line">
-                        <label>当前剩余时间</label>
-                        <strong>{{ buffCommand.buff_left_time > 0 ? buffCommand.buff_left_time + 's' : '无' }}</strong>
-                    </div>
-                    <div class="actions">
-                        <button @click="sendBuff()">发送增益</button>
-                        <button @click="sendBuffPreset(1)">攻击增益</button>
-                        <button @click="sendBuffPreset(2)">防御/易伤增益</button>
-                        <button @click="sendBuffPreset(3)">射击热量冷却增益</button>
-                        <button @click="sendBuffPreset(4)">底盘功率增益</button>
-                        <button @click="sendBuffPreset(5)">回血增益</button>
-                        <button @click="sendBuffPreset(6)">可兑换允许发弹量</button>
-                        <button @click="sendBuffPreset(7)">地形跨越增益</button>
-                        <button @click="sendBuff({ buff_level: 0, buff_max_time: 0, buff_left_time: 0 })">清除当前 Buff</button>
+                    <div class="buff-shortcuts">
+                        <button v-for="item in buffPresetOptions" :key="item.buff_type" :id="'buff-preset-' + item.buff_type"
+                            :disabled="!buffCanSend" @click="sendBuff('send_buff', item.buff_type)">
+                            <span>{{ item.buff_type }}</span>{{ item.label }}
+                        </button>
                     </div>
                 </div>
             </section>
