@@ -49,11 +49,8 @@ window.consoleLogistics = function (socket) {
                 return this.logisticsDrafts[team][field] ?? this.globalLogisticsStatus[`${team}_${field}`];
             },
             editLogistics(team, field, value) {
-                // 累计值用十进制原文，空伤害表示省略，不能被 Number 转为零。
-                const keepText = field === 'total_economy_obtained' || field === 'total_damage';
-                const number = keepText ? NaN : Number(value);
-                const draft = Number.isFinite(number) ? number : value;
-                this.$set(this.logisticsDrafts[team], field, draft);
+                // 保留输入原文，uint64 不经过浮点。后端区分缺项、空伤害和非法空等级。
+                this.$set(this.logisticsDrafts[team], field, value);
                 this.logisticsFeedback[team] = '';
             },
             setLogisticsProtocolState(team) {

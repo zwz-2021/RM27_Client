@@ -2965,7 +2965,8 @@ class StateManager:
         for team in self.TEAM_NAMES:
             # JavaScript 无法精确表示所有 uint64，累计金币以十进制串交给网页。
             key = f"{team}_total_economy_obtained"
-            logistics[key] = str(logistics[key])
+            if logistics.get(key) is not None:
+                logistics[key] = str(logistics[key])
 
         game = self.game_status.copy()
         # 旧控制台还从 gameStatus 读取双方经济。

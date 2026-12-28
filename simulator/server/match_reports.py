@@ -117,9 +117,10 @@ def global_units(state: dict, ally: str, health: dict, bullets: dict) -> pb.Glob
 def global_logistics(status: dict, team: str) -> pb.GlobalLogisticsStatus:
     """仅发送当前席位所属一方的经济与科技数据。"""
     report = pb.GlobalLogisticsStatus()
-    report.remaining_economy = int(status.get(f"{team}_economy", 0))
-    total = status.get(f"{team}_total_economy_obtained", report.remaining_economy)
-    report.total_economy_obtained = int(total)
-    report.tech_level = int(status.get(f"{team}_tech_level", 1))
-    report.encryption_level = int(status.get(f"{team}_encryption_level", 1))
+    # §2.2.5 四项均可独立省略。显式零要保留，当前余额不能代替累计金币。
+    for field in ("remaining_economy", "total_economy_obtained", "tech_level", "encryption_level"):
+        key = "economy" if field == "remaining_economy" else field
+        value = status.get(f"{team}_{key}")
+        if value is not None:
+            setattr(report, field, int(value))
     return report
