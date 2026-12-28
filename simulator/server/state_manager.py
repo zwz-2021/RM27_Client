@@ -72,6 +72,7 @@ class StateManager:
     YELLOW_WINDOW_SECONDS = 30
     YELLOW_RED_THRESHOLD = 3
     YELLOW_OFFENDER_RATE = 0.15
+    YELLOW_FULL_DAMAGE_STREAK = 4
     YELLOW_TEAM_RATE = 0.05
 
     OUTPOST_IDS = {"red": "11", "blue": "111"}  # 事件 2 的参数是前哨编号。
@@ -775,7 +776,7 @@ class StateManager:
         self.penalty_counts = {}
         self.warning_queue.clear()
         self.penalty_events.clear()
-        self.last_yellow_ts = dict.fromkeys(self.robot_ids, 0.0)
+        self.last_yellow_ts = {}
         self.yellow_streak = dict.fromkeys(self.robot_ids, 0)
         self.yellow_count = dict.fromkeys(self.robot_ids, 0)
         self.double_yellow_count = 0
@@ -2781,16 +2782,20 @@ class StateManager:
                 return self._position_edit_snapshot_locked(index)
             return dict(self.positions[index])
 
-    def _record_yellow_locked(self, robot_id) -> int:
-        now_seconds = time.time()
-        previous_seconds = float(self.last_yellow_ts.get(robot_id, 0.0))
-        repeated = previous_seconds > 0 and now_seconds - previous_seconds <= self.YELLOW_WINDOW_SECONDS
-        streak = int(self.yellow_streak.get(robot_id, 0)) if repeated else 0
+    def _record_yellow_locked(self, robot_id) -> float:
+        """登记单方黄牌，返回本次应扣的上限血量比例。连续计时和单局累计互相独立。"""
+        now_seconds = time.monotonic()
+        previous_seconds = self.last_yellow_ts.get(robot_id)
+        repeated = previous_seconds is not None and now_seconds - previous_seconds <= self.YELLOW_WINDOW_SECONDS
+        previous_count = self.yellow_streak[robot_id] if repeated else 0
         self.last_yellow_ts[robot_id] = now_seconds
-        self.yellow_streak[robot_id] = streak + 1
-        self.yellow_count[robot_id] = int(self.yellow_count.get(robot_id, 0)) + 1
-        # 沿用旧演示的固定倍数，客户端不从演示推定裁判扣血或复活资格。
-        return 2 if repeated else 1
+        self.yellow_streak[robot_id] = previous_count + 1
+        self.yellow_count[robot_id] += 1
+
+        # 表 7-2 每次按上次比例翻倍。第四次已超过 100%，扣血仍保留至少 1 点。
+        if self.yellow_streak[robot_id] >= self.YELLOW_FULL_DAMAGE_STREAK:
+            return 1.0
+        return self.YELLOW_OFFENDER_RATE * (2 ** previous_count)
 
     def _deduct_yellow_hp_locked(self, index, rate) -> None:
         health = self.global_unit_status.get("robot_health", [])
@@ -2806,11 +2811,11 @@ class StateManager:
             return False
         if robot_id not in self.robot_ids:
             return False
-        multiplier = self._record_yellow_locked(robot_id)
+        offender_rate = self._record_yellow_locked(robot_id)
         for index, target_id in enumerate(self.robot_ids):
             if (target_id < 100) != (robot_id < 100):
                 continue
-            rate = self.YELLOW_OFFENDER_RATE * multiplier if target_id == robot_id else self.YELLOW_TEAM_RATE
+            rate = offender_rate if target_id == robot_id else self.YELLOW_TEAM_RATE
             self._deduct_yellow_hp_locked(index, rate)
         self.log(
             "Referee",
@@ -2857,7 +2862,8 @@ class StateManager:
 
     def _check_red_card_locked(self, robot_id) -> None:
         yellow_total = int(self.yellow_count.get(robot_id, 0))
-        if yellow_total < self.YELLOW_RED_THRESHOLD:
+        # 单局第 3 张单方黄牌同时罚下，追加记录不重复触发升级。
+        if yellow_total != self.YELLOW_RED_THRESHOLD:
             return
         count = self._record_warning_locked(self.RED_CARD, robot_id)
         self.log(
