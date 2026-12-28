@@ -204,6 +204,7 @@ void ClientSession::expireCommands(qint64 nowMs)
 void ClientSession::clearCommands()
 {
     lastAssembly_.reset();
+    lastAssemblyConfirmMs_.reset();
     pendingAmmo_.reset();
     lastDartRetargetSeconds_.reset();
     if (commands_.empty()) {

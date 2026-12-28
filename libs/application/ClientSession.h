@@ -249,6 +249,11 @@ public:
     QString checkAssemblyStart(quint64 generation, quint64 previousRequestId,
                                const domain::AssemblyStart &order) const;
     QString startAssembly(quint64 generation, quint64 previousRequestId, const domain::AssemblyStart &order);
+    // 同上。中途接入须人工核实当次难度。重试只接受已核实的失败时刻，单位为比赛已用毫秒。
+    QString checkAssemblyConfirmation(quint64 generation, quint64 previousRequestId,
+                                      const domain::AssemblyConfirmation &order) const;
+    QString confirmAssembly(quint64 generation, quint64 previousRequestId,
+                            const domain::AssemblyConfirmation &order);
     // 仅返回本席上次提交的副本，不代表已生效。身份失效、换局或断线后不可沿用。
     std::optional<domain::AssemblyRequest> lastAssemblyRequest() const;
 
@@ -319,6 +324,8 @@ private:
                             quint64 requestId = 0);
     QString commandPrerequisiteError(domain::Operation action, quint64 generation) const;
     QString assemblyPrerequisiteError(quint64 generation, quint64 previousRequestId) const;
+    QString assemblyDifficultyError(unsigned difficulty) const;
+    void observeAssemblyCore(const domain::TechCoreMotionStateSync &core, qint64 receivedAtMs);
     QString submitAssembly(domain::AssemblyRequest request);
     QString submitCommand(domain::Operation action, const protocol::EncodeResult &packet,
                           quint32 commandId = 0);
@@ -406,6 +413,7 @@ private:
     std::optional<std::int32_t> lastDartRetargetSeconds_; // 本局提交改选时的比赛已过秒数
     std::optional<domain::MapClickCmd> lastMapClick_;
     std::optional<domain::AssemblyRequest> lastAssembly_;
+    std::optional<quint32> lastAssemblyConfirmMs_; // 提交时比赛已用毫秒，只作失败时间的下界。
     SubscriptionReplies subscriptionReplies_;
     domain::ConnectionState connectionState_ = domain::ConnectionState::Disconnected;
     QString connectionDetail_ = QStringLiteral("数据源尚未启动。");

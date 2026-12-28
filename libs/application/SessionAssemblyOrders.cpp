@@ -28,6 +28,26 @@ QString startError(domain::AssemblyStartBlock block)
     return QStringLiteral("无法核实装配条件。");
 }
 
+QString confirmationError(domain::AssemblyConfirmBlock block)
+{
+    using Block = domain::AssemblyConfirmBlock;
+    switch (block) {
+    case Block::None: return {};
+    case Block::InvalidDifficulty: return QStringLiteral("请核实本次装配难度 1～4 级。");
+    case Block::NotInPosition: return QStringLiteral("尚未同步科技核心到位。");
+    case Block::NoUnit: return QStringLiteral("尚未同步能量单元已放入。");
+    case Block::NoTranslation: return QStringLiteral("尚未同步平移完成。");
+    case Block::NoRotation: return QStringLiteral("尚未同步旋转完成。");
+    case Block::VerifyConditions: return QStringLiteral("请核实本次难度、所需步骤和装配区检卡状态。");
+    case Block::TotalWindow: return QStringLiteral("四级总剩余时间已为零或超出 45 秒，请核实。");
+    case Block::StepWindow: return QStringLiteral("四级步骤间隔读数超出 5 秒，请核实。");
+    case Block::VerifyCooperation: return QStringLiteral("请核实双核心总窗与各步骤的协作时限。");
+    case Block::VerifyFailure: return QStringLiteral("已提交确认，禁止继续干预。仅确认失败后可核实失败时刻重试。");
+    case Block::RetryTooSoon: return QStringLiteral("确认失败后需等待 1 秒。");
+    }
+    return QStringLiteral("无法核实装配确认条件。");
+}
+
 } // namespace
 
 std::optional<domain::AssemblyRequest> ClientSession::lastAssemblyRequest() const
@@ -65,6 +85,9 @@ QString ClientSession::checkAssemblyStart(quint64 generation, quint64 previousRe
         return QStringLiteral("请等待本席装配数据。");
     }
     const auto *core = freshSample(basicState_.techCoreMotionState, receiveClock_.elapsed(), slowSampleMs);
+    if (lastAssemblyConfirmMs_ && (!core || core->basic_state != 1)) {
+        return QStringLiteral("已确认装配，请勿干预，等待核心回到初始位置。");
+    }
     return startError(domain::assemblyStartBlock(order, *progress, core));
 }
 
@@ -76,12 +99,71 @@ QString ClientSession::startAssembly(quint64 generation, quint64 previousRequest
     return submitAssembly({domain::AssemblyAction::Start, order.difficulty});
 }
 
+QString ClientSession::assemblyDifficultyError(unsigned difficulty) const
+{
+    if (!domain::validAssemblyDifficulty(difficulty)) {
+        return QStringLiteral("请核实本次装配难度 1～4 级。");
+    }
+    if (lastAssembly_ && lastAssembly_->difficulty != difficulty) {
+        return QStringLiteral("与本次请求的装配难度不符，请重新核对。");
+    }
+    return {};
+}
+
+QString ClientSession::checkAssemblyConfirmation(quint64 generation, quint64 previousRequestId,
+                                                 const domain::AssemblyConfirmation &order) const
+{
+    if (const auto error = assemblyPrerequisiteError(generation, previousRequestId); !error.isEmpty()) {
+        return error;
+    }
+    if (const auto error = assemblyDifficultyError(order.difficulty); !error.isEmpty()) {
+        return error;
+    }
+    const auto *game = freshGameForIdentity();
+    const auto elapsedSeconds = domain::matchElapsedSeconds(game);
+    const auto &sample = basicState_.techCoreMotionState;
+    const auto *core = freshSample(sample, receiveClock_.elapsed(), slowSampleMs);
+    const auto previous = commandStatus(domain::Operation::Assembly);
+    if (!elapsedSeconds || !core || (previousRequestId && sample.receivedAtMs <= previous.submittedAtMs)) {
+        return QStringLiteral("请等待本次装配的科技核心状态和比赛时间。");
+    }
+    if (order.difficulty > domain::assemblyDifficultyTimeLimit(game).value_or(0)) {
+        return QStringLiteral("本次核实的难度尚未按比赛时间解锁。");
+    }
+    return confirmationError(domain::assemblyConfirmBlock(order, *core, *elapsedSeconds * 1000u,
+                                                         lastAssemblyConfirmMs_));
+}
+
+QString ClientSession::confirmAssembly(quint64 generation, quint64 previousRequestId,
+                                       const domain::AssemblyConfirmation &order)
+{
+    const auto error = checkAssemblyConfirmation(generation, previousRequestId, order);
+    if (!error.isEmpty()) {
+        return error;
+    }
+    return submitAssembly({domain::AssemblyAction::Confirm, order.difficulty});
+}
+
+void ClientSession::observeAssemblyCore(const domain::TechCoreMotionStateSync &core, qint64 receivedAtMs)
+{
+    // 运动或到位允许操作手核实后继续，不能证明本机选档已生效。三项操作共用一个本地请求槽。
+    if (lastAssembly_ && lastAssembly_->action == domain::AssemblyAction::Start
+        && (core.basic_state == 2 || core.basic_state == 3)) {
+        observeCommand(domain::Operation::Assembly, receivedAtMs,
+                       QStringLiteral("已观察到核心运动或到位，请核实当前装配难度。"));
+    }
+}
+
 QString ClientSession::submitAssembly(domain::AssemblyRequest request)
 {
     const domain::AssemblyCommand command{static_cast<quint32>(request.action), request.difficulty};
     const auto error = submitCommand(domain::Operation::Assembly, protocol::encodeAssemblyCommand(command));
     if (error.isEmpty()) {
         lastAssembly_ = request;
+        lastAssemblyConfirmMs_.reset();
+        if (request.action == domain::AssemblyAction::Confirm) {
+            lastAssemblyConfirmMs_ = *basicState_.game.value->stage_elapsed_sec * 1000u;
+        }
     }
     return error;
 }

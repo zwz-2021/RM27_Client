@@ -2,6 +2,7 @@
 
 #include "AssemblyPrerequisite.h"
 #include "AssemblySteps.h"
+#include "AssemblyTiming.h"
 
 namespace rm27::domain {
 
@@ -18,6 +19,60 @@ struct AssemblyStart {
     bool zoneActive = false;       // 操作手核实本次装配区已激活，不能由图上位置代替。
     bool opponentChecked = false;  // 对方状态不适用或缺失时，须现场核实允许选择此档。
 };
+
+struct AssemblyConfirmation {
+    unsigned difficulty = 0; // 操作手核对的本次难度，不能使用可选上限。
+    bool verified = false;   // 核实同次装配、所需动作、未连续缺卡 15 秒且可以确认。
+    bool cooperationVerified = false; // 四级双核心总窗和步骤 2、3、5、6 的协同要求。
+    std::optional<std::uint32_t> failedAtMs; // 仅重试填写上次确认失败的比赛已用毫秒。
+};
+
+enum class AssemblyConfirmBlock {
+    None, InvalidDifficulty, NotInPosition, NoUnit, NoTranslation, NoRotation, VerifyConditions,
+    TotalWindow, StepWindow, VerifyCooperation, VerifyFailure, RetryTooSoon
+};
+
+inline AssemblyConfirmBlock assemblyConfirmBlock(const AssemblyConfirmation &order,
+                                                 const TechCoreMotionStateSync &core,
+                                                 std::uint32_t elapsedMs,
+                                                 std::optional<std::uint32_t> previousConfirmMs)
+{
+    using Block = AssemblyConfirmBlock;
+    using Step = AssemblyStepState;
+    const auto steps = assemblySteps(order.difficulty, &core);
+    if (!steps) return Block::InvalidDifficulty;
+    if (steps->pose != Step::Reported) return Block::NotInPosition;
+    if (steps->insertion != Step::Reported) return Block::NoUnit;
+    if (steps->translation != Step::NotRequired && steps->translation != Step::Reported) {
+        return Block::NoTranslation;
+    }
+    if (steps->rotation != Step::NotRequired && steps->rotation != Step::Reported) {
+        return Block::NoRotation;
+    }
+    if (!order.verified) return Block::VerifyConditions;
+
+    // §5.4.3 仅有选手端核实的失败才可重试。不能把事件到达、PUBACK 或本地超时当作失败时刻。
+    if (previousConfirmMs && (!order.failedAtMs || *order.failedAtMs < *previousConfirmMs)) {
+        return Block::VerifyFailure;
+    }
+    if (order.failedAtMs) {
+        const auto retry = assemblyTiming(AssemblyInterval::Retry, *order.failedAtMs, elapsedMs);
+        if (!retry) return Block::VerifyFailure;
+        if (retry->state == AssemblyTimingState::Waiting) return Block::RetryTooSoon;
+    }
+
+    // §2.2.22 未下发的时间不能按本地秒表倒推。四级总窗与双核心同一步间隔分别核实。
+    if (steps->dualCore) {
+        if (core.remain_time_all && (!*core.remain_time_all || *core.remain_time_all > dualCoreWindowSeconds)) {
+            return Block::TotalWindow;
+        }
+        if (core.remain_time_step && *core.remain_time_step > pairedStepWindowSeconds) {
+            return Block::StepWindow;
+        }
+        if (!order.cooperationVerified) return Block::VerifyCooperation;
+    }
+    return Block::None;
+}
 
 enum class AssemblyStartBlock {
     None, InvalidDifficulty, NoClock, TooEarly, MissingHistory, NeedsPrevious, AlreadyCompleted,

@@ -20,6 +20,9 @@ bool ClientSession::dispatchSeatMessage(const domain::BasicMessage &message, con
     bool changed = false;
     if (const auto *core = std::get_if<domain::TechCoreMotionStateSync>(&message)) {
         changed = replace(basicState_.techCoreMotionState, *core, receivesTechCoreMotionState());
+        if (changed && !basicState_.techCoreMotionState.stale) {
+            observeAssemblyCore(*core, reception.receivedAtMs);
+        }
     } else if (const auto *selection = std::get_if<domain::RobotPerformanceSelectionSync>(&message)) {
         changed = replace(basicState_.performanceSelection, *selection, receivesPerformanceSelection());
     } else if (const auto *posture = std::get_if<domain::SentryStatusSync>(&message)) {
