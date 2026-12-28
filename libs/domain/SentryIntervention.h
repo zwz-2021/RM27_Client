@@ -3,6 +3,7 @@
 #include "Ammunition.h"
 #include "BasicData.h"
 #include "RemoteHeal.h"
+#include "SentryTiming.h"
 
 #include <array>
 #include <cstddef>
@@ -51,18 +52,20 @@ struct SentryOrder {
     bool externalConditionsChecked = false;
     // 1、3 未指定数量，6 缺本机可用的哨兵计价。填现场核对的操作原价，不含干预附加费。
     std::optional<std::uint32_t> verifiedBaseCoins;
+    SentryTiming timing;
 };
 
 enum class SentryBlock {
     None, UnknownCommand, NotVerified, MissingHealth, StillAlive, NoHealth,
-    MissingPosture, AlreadyMatches, MissingCost, MissingBalance, InsufficientCoins
+    MissingPosture, AlreadyMatches, MissingCost, MissingBalance, InsufficientCoins,
+    InvalidTiming, SwitchingTooSoon, PoweredLimitReached
 };
 
 // §5.7.2 干预附加费与操作本身的金币费用分开。实收方式不明时同时报价，不从结果倒推方式。
 struct SentryIntervention {
     static constexpr unsigned automaticFee = 50;
     static constexpr unsigned semiAutomaticFee = 0;
-    static constexpr unsigned postureCooldownSeconds = 5;
+    static constexpr unsigned postureCooldownSeconds = SentryTiming::cooldownSeconds;
     std::optional<std::uint32_t> balance;
     RemoteHeal heal;
 
@@ -149,6 +152,21 @@ struct SentryIntervention {
         return id >= sentryCommand::attack && id <= sentryCommand::poweredMovement;
     }
 
+    // 核实的限制可以阻止请求。缺项仍需指挥手确认，不能从本机上次请求推算官方冷却。
+    static constexpr SentryBlock timingBlock(std::uint32_t id, const SentryTiming &times)
+    {
+        if (!times.valid()) {
+            return SentryBlock::InvalidTiming;
+        }
+        if (times.cooldownRemainingMs().value_or(0) > 0) {
+            return SentryBlock::SwitchingTooSoon;
+        }
+        if (id >= sentryCommand::poweredAttack && times.poweredRemainingMs() == 0u) {
+            return SentryBlock::PoweredLimitReached;
+        }
+        return SentryBlock::None;
+    }
+
     enum class Comparison { Unknown, DifferentPosture, DifferentPower, Matches };
     std::optional<SentryStatusSync> postureReport;
 
@@ -198,6 +216,10 @@ struct SentryIntervention {
             return Block::NoHealth;
         }
         if (switchesPosture(id)) {
+            const auto timing = timingBlock(id, order.timing);
+            if (timing != Block::None) {
+                return timing;
+            }
             if (!postureReport || !postureReport->strength() || !postureReport->posture()) {
                 return Block::MissingPosture;
             }

@@ -16,6 +16,9 @@ QString sentryBlockText(domain::SentryBlock block)
     case Block::MissingHealth: return QStringLiteral("请等待有效的己方哨兵血量。");
     case Block::StillAlive: return QStringLiteral("哨兵仍有血量，不能申请复活。");
     case Block::NoHealth: return QStringLiteral("哨兵血量为零，当前操作不可用。");
+    case Block::InvalidTiming: return QStringLiteral("姿态核对时长超出本局范围。");
+    case Block::SwitchingTooSoon: return QStringLiteral("官方姿态切换冷却尚未结束。");
+    case Block::PoweredLimitReached: return QStringLiteral("该强化姿态的本局累计额度已用完。");
     case Block::MissingPosture: return QStringLiteral("请等待完整且无冲突的姿态同步。");
     case Block::AlreadyMatches: return QStringLiteral("当前姿态和强化标记已相符。");
     case Block::MissingCost: return QStringLiteral("缺少有效计价，请核对实际费用及本局时钟。");

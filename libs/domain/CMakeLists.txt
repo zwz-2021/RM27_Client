@@ -25,6 +25,9 @@ add_library(rm27_domain STATIC
     AssemblyRewards.h
     AssemblySteps.h
     AssemblyTiming.h
+    SentryEffect.h
+    SentryIntervention.h
+    SentryTiming.h
     CustomControl.h
     KeyboardMouseControl.h
     DartCommand.h

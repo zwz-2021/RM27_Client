@@ -488,6 +488,15 @@ public:
     // 按命令编号对照实收姿态，不将相符视为操作回执。
     QVariantMap sentryPostureChecks() const;
 
+    // 指挥席 UI 线程填写目标姿态累计、同姿态强化累计及距上次生效的毫秒数，未知留空。
+    // 返回 error 或已知的各项余量、overThreshold、text 与 blocked。未发现阻断仍须确认实际条件。
+    Q_INVOKABLE QVariantMap reviewSentryTiming(int commandId, const QString &postureMs,
+                                             const QString &poweredMs, const QString &sinceSwitchMs) const;
+    // 使用同一份已核时长和 draftContext，提交语义同 sendSentryControl，不改变线上字段。
+    Q_INVOKABLE QString sendSentryPosture(const QString &context, int commandId, const QString &verifiedMode,
+                                         bool conditionsChecked, const QString &postureMs,
+                                         const QString &poweredMs, const QString &sinceSwitchMs);
+
     // 时段来自比赛阶段，姿态和强化标志来自同步报文。二者独立。
     QVariantMap sentryReading() const
     {

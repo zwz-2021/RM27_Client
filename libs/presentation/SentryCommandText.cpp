@@ -1,5 +1,6 @@
 #include "ClientViewModel.h"
 
+#include "DecimalInput.h"
 #include "DisplayText.h"
 #include "domain/SentryIntervention.h"
 
@@ -12,6 +13,31 @@ namespace {
 
 namespace command = domain::sentryCommand;
 using Policy = domain::SentryIntervention;
+
+domain::SentryOrder sentryOrder(int commandId, const QString &verifiedMode, bool conditionsChecked)
+{
+    domain::SentryOrder order;
+    order.commandId = static_cast<std::uint32_t>(commandId);
+    order.externalConditionsChecked = conditionsChecked;
+    if (verifiedMode == QStringLiteral("automatic")) {
+        order.verifiedMode = domain::SentryOrder::Mode::Automatic;
+    } else if (verifiedMode == QStringLiteral("semiAutomatic")) {
+        order.verifiedMode = domain::SentryOrder::Mode::SemiAutomatic;
+    }
+    return order;
+}
+
+std::optional<domain::SentryTiming> parseTiming(const QString &postureMs, const QString &poweredMs,
+                                                const QString &sinceSwitchMs)
+{
+    domain::SentryTiming result{decimalInput(postureMs), decimalInput(poweredMs), decimalInput(sinceSwitchMs)};
+    if ((!result.postureMs && !postureMs.trimmed().isEmpty())
+        || (!result.poweredMs && !poweredMs.trimmed().isEmpty())
+        || (!result.sinceSwitchMs && !sinceSwitchMs.trimmed().isEmpty()) || !result.valid()) {
+        return std::nullopt;
+    }
+    return result;
+}
 
 QString commandName(std::uint32_t id)
 {
@@ -78,22 +104,59 @@ QVariantList ClientViewModel::sentryCommands() const
             || id == command::paidRespawn;
         commands.append(QVariantMap{{QStringLiteral("label"), sentryCommandLabel(id)},
                                     {QStringLiteral("id"), id}, {QStringLiteral("detail"), detail},
+                                    {QStringLiteral("posture"), Policy::switchesPosture(id)},
                                     {QStringLiteral("needsCost"), needsCost}});
     }
     return commands;
 }
 
+QVariantMap ClientViewModel::reviewSentryTiming(int commandId, const QString &postureMs,
+                                                const QString &poweredMs, const QString &sinceSwitchMs) const
+{
+    if (!commanderSeat() || !session_.draftGeneration() || !Policy::switchesPosture(commandId)) {
+        return {{QStringLiteral("error"), QStringLiteral("请在指挥席选择一项姿态切换指令。")}};
+    }
+    const auto times = parseTiming(postureMs, poweredMs, sinceSwitchMs);
+    if (!times) {
+        return {{QStringLiteral("error"), QStringLiteral("只填本局已核实的非负整数毫秒，未知项留空。")}};
+    }
+
+    QVariantMap reading;
+    QStringList text;
+    if (const auto weakened = times->overWeakeningThreshold()) {
+        reading.insert(QStringLiteral("overThreshold"), *weakened);
+        text.append(*weakened ? QStringLiteral("超过弱化阈值") : QStringLiteral("未超过弱化阈值"));
+    }
+    if (const auto left = times->poweredRemainingMs()) {
+        reading.insert(QStringLiteral("poweredRemainingMs"), *left);
+        text.append(QStringLiteral("该姿态强化余 %1 毫秒").arg(*left));
+    }
+    if (const auto wait = times->cooldownRemainingMs()) {
+        reading.insert(QStringLiteral("cooldownRemainingMs"), *wait);
+        text.append(QStringLiteral("切换冷却余 %1 毫秒").arg(*wait));
+    }
+    reading.insert(QStringLiteral("blocked"), Policy::timingBlock(commandId, *times) != domain::SentryBlock::None);
+    reading.insert(QStringLiteral("text"), text.join(QStringLiteral("，")));
+    return reading;
+}
+
+QString ClientViewModel::sendSentryPosture(const QString &context, int commandId, const QString &verifiedMode,
+                                          bool conditionsChecked, const QString &postureMs,
+                                          const QString &poweredMs, const QString &sinceSwitchMs)
+{
+    const auto timing = parseTiming(postureMs, poweredMs, sinceSwitchMs);
+    if (!timing || !Policy::switchesPosture(commandId)) {
+        return QStringLiteral("请核对目标姿态和已填时长。");
+    }
+    auto order = sentryOrder(commandId, verifiedMode, conditionsChecked);
+    order.timing = *timing;
+    return session_.sendSentryControl(context.toULongLong(), order);
+}
+
 QString ClientViewModel::sendSentryControl(const QString &context, int commandId, const QString &verifiedMode,
                                            const QString &baseCoins, bool conditionsChecked)
 {
-    domain::SentryOrder order;
-    order.commandId = static_cast<std::uint32_t>(commandId);
-    order.externalConditionsChecked = conditionsChecked;
-    if (verifiedMode == QStringLiteral("automatic")) {
-        order.verifiedMode = domain::SentryOrder::Mode::Automatic;
-    } else if (verifiedMode == QStringLiteral("semiAutomatic")) {
-        order.verifiedMode = domain::SentryOrder::Mode::SemiAutomatic;
-    }
+    auto order = sentryOrder(commandId, verifiedMode, conditionsChecked);
     if (!baseCoins.isEmpty()) {
         static const QRegularExpression digits(QStringLiteral("^[0-9]+$"));
         bool ok = false;
