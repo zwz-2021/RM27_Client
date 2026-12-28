@@ -82,6 +82,42 @@ inline DartGateBlock checkDartOpening(const DartGateOrder &order, const DartSele
     return order.verifiedCooldownClear ? Block::None : Block::CooldownUnverified;
 }
 
+inline constexpr unsigned maxDartsPerRound = 4;
+
+struct DartLaunchOrder {
+    std::uint32_t expectedTarget = 0;
+    std::optional<std::int32_t> fullyOpenedAtSeconds; // 官方核实的本次完全开启时刻，按比赛已过秒数
+    std::optional<unsigned> verifiedRemainingDarts;
+    bool confirmed = false;
+};
+
+enum class DartLaunchBlock { None, Unconfirmed, NotOpen, TargetChanged, UnknownWindow, Expired, Stock };
+
+// §5.7.3 门态 2 本身不能证明还在发射窗。移动目标的静止条件约束命中判定，不代替发射窗。
+inline DartLaunchBlock checkDartLaunch(const DartLaunchOrder &order, const DartSelectTargetStatusSync *status,
+                                       std::optional<std::int32_t> elapsedSeconds)
+{
+    using Block = DartLaunchBlock;
+    if (!order.confirmed) {
+        return Block::Unconfirmed;
+    }
+    if (dartGate(status) != DartLimits::Gate::Open) {
+        return Block::NotOpen;
+    }
+    if (!dartTarget(order.expectedTarget) || status->target_id != order.expectedTarget) {
+        return Block::TargetChanged;
+    }
+    const auto opened = order.fullyOpenedAtSeconds;
+    if (!elapsedSeconds || !opened || *opened < firstDartGrantSeconds || *opened > *elapsedSeconds) {
+        return Block::UnknownWindow;
+    }
+    if (*elapsedSeconds - *opened >= static_cast<int>(DartLimits::launchWindow)) {
+        return Block::Expired;
+    }
+    const auto darts = order.verifiedRemainingDarts.value_or(0);
+    return darts && darts <= maxDartsPerRound ? Block::None : Block::Stock;
+}
+
 // 同一次开闸期间只有命中前哨后才可改选一次基地。事件 9 缺开闸序号，不能仅凭最近命中放行。
 inline DartTargetChange dartTargetChange(const DartSelectTargetStatusSync *freshStatus, std::uint32_t target)
 {

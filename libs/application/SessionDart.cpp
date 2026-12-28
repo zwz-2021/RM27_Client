@@ -102,6 +102,36 @@ QString ClientSession::openDartGate(quint64 generation, const domain::DartGateOr
     return submitCommand(action, protocol::encodeDartCommand(request), order.expectedTarget);
 }
 
+QString ClientSession::confirmDartLaunch(quint64 generation, quint64 previousLaunchId,
+                                         const domain::DartLaunchOrder &order)
+{
+    constexpr auto action = domain::Operation::DartLaunch;
+    const auto error = dartPrerequisiteError(action, generation);
+    if (!error.isEmpty()) {
+        return error;
+    }
+    if (commandStatus(action).requestId != previousLaunchId) {
+        return QStringLiteral("发射确认已使用，请核对上次结果后重新操作。");
+    }
+    const auto nowMs = confirmedReadTimeMs();
+    const auto *status = nowMs ? freshSample(basicState_.dartStatus, *nowMs, slowSampleMs) : nullptr;
+    const auto elapsed = domain::matchElapsedSeconds(freshGameForIdentity());
+    using Block = domain::DartLaunchBlock;
+    switch (domain::checkDartLaunch(order, status, elapsed)) {
+    case Block::None: break;
+    case Block::Unconfirmed: return QStringLiteral("需要操作手明确确认本次发射。");
+    case Block::NotOpen: return QStringLiteral("尚未确认闸门完全开启。");
+    case Block::TargetChanged: return QStringLiteral("当前目标与核对值不符或已失效。");
+    case Block::UnknownWindow: return QStringLiteral("请核对比赛时间和本次完全开启时刻。");
+    case Block::Expired: return QStringLiteral("本次发射窗已结束。");
+    case Block::Stock: return QStringLiteral("请核实剩余飞镖数量，本局最多 4 枚。");
+    }
+
+    domain::DartCommand request;
+    request.launch_confirm = true;
+    return submitCommand(action, protocol::encodeDartCommand(request), order.expectedTarget);
+}
+
 void ClientSession::observeDartStatus(const domain::DartSelectTargetStatusSync &report, qint64 receivedAtMs)
 {
     // §2.2.30 没有请求编号，只有后续实收目标相符才记作观察到，不能认定归属。

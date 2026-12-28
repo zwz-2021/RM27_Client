@@ -77,16 +77,17 @@ inline SentrySelectionWindow sentrySelectionWindow(const GameData *freshGame)
     }
 }
 
+inline constexpr int firstDartGrantSeconds = 30;
+
 // §5.7.3 到时产生的机会数包含已消费的机会，不能据此判断当前能否开闸。
 inline std::optional<unsigned> dartOpportunitiesGenerated(const GameData *freshGame)
 {
-    constexpr int firstGrantSeconds = 30;
     constexpr int secondGrantSeconds = 4 * secondsPerMinute;
     const auto elapsed = matchElapsedSeconds(freshGame);
     if (!elapsed) {
         return std::nullopt;
     }
-    if (*elapsed < firstGrantSeconds) {
+    if (*elapsed < firstDartGrantSeconds) {
         return 0u;
     }
     return *elapsed < secondGrantSeconds ? 1u : 2u;

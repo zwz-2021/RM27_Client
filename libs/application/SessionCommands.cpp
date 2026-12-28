@@ -119,6 +119,11 @@ void ClientSession::acceptCommandReceipt(quint64 requestId, const QString &error
         finishCommandTransport(key.first, command);
         if (error.isEmpty()) {
             command.delivery = CommandDelivery::Acknowledged;
+            if (key.first == domain::Operation::DartLaunch) {
+                // §2.2.29 没有发射回执。事件 9 也无法绑定到这次确认，不等待一个不存在的结果包。
+                command.observation = CommandObservation::Unknown;
+                command.detail = QStringLiteral("发射结果未知，请在官方端核实。不会自动重发。");
+            }
         } else {
             command.delivery = CommandDelivery::Failed;
             command.delayRemainingSeconds = 0;

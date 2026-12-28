@@ -31,6 +31,7 @@ bool matchesCommand(domain::Operation action, const QString &topic)
     case Action::Exchange42mm:
     case Action::ConfirmRespawn:
     case Action::ImmediateRespawn: return topic == QLatin1String(protocol::commonCommandContract.name);
+    case Action::DartLaunch:
     case Action::DartGate:
     case Action::DartTarget: return topic == QLatin1String(protocol::dartCommandContract.name);
     case Action::MapClick: return topic == QLatin1String(protocol::mapClickCmdContract.name);
