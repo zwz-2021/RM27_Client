@@ -386,18 +386,26 @@ class StateManager:
             "blue_encryption_level": 1,
         }
 
+    def _create_base_opening_state(self):
+        return {
+            "base_max_health": self.BASE_HP_MAX,
+            # 规则第 97 页，开局双方各自完全控制己方基地阵地。
+            "red_base_control": 1,
+            "blue_base_control": 1,
+            "base_health": self.BASE_HP_MAX,  # 旧控制台单值沿用红方。
+            "red_base_health": self.BASE_HP_MAX,
+            "blue_base_health": self.BASE_HP_MAX,
+        }
+
     def _create_global_unit_status_state(self):
         opening_hp = [self._opening_hp(robot_id) for robot_id in self.robot_ids]
         return {
-            "base_max_health": self.BASE_HP_MAX,
-            "base_health": self.BASE_HP_MAX,
+            **self._create_base_opening_state(),
             "base_status": 0,
             "base_shield": 1,
             "outpost_max_health": self.OUTPOST_HP_MAX,
             "outpost_health": self.OUTPOST_HP_MAX,
             "outpost_status": 1,
-            "red_base_health": self.BASE_HP_MAX,
-            "blue_base_health": self.BASE_HP_MAX,
             "red_base_status": 0,
             "blue_base_status": 0,
             "red_base_shield": 1,
@@ -747,15 +755,14 @@ class StateManager:
             units["robot_health"][index] = int(opening_hp[index])
             for field, default in defaults.items():
                 units[field][index] = default
+        units.update(self._create_base_opening_state())
         units.update(
-            base_health=self.BASE_HP_MAX,
             outpost_health=self.OUTPOST_HP_MAX,
             outpost_status=1,
             total_damage_red=0,
             total_damage_blue=0,
         )
         for team in self.TEAM_NAMES:
-            units[f"{team}_base_health"] = self.BASE_HP_MAX
             units[f"{team}_outpost_health"] = self.OUTPOST_HP_MAX
             units[f"{team}_outpost_status"] = 1
             units[f"{team}_outpost_destroyed"] = False
@@ -1525,6 +1532,20 @@ class StateManager:
         if type(expected_generation) is not int or expected_generation != self.event_context_generation:
             raise ValueError(f"局次或机器人身份已变化，请核对后重新提交{target}操作")
 
+    def clear_base_control(self, team, *, expected_round, expected_robot_id, expected_generation):
+        """只省略该阵地的周期字段。显式零仍属于未知编号。"""
+        with self.lock:
+            self._check_structure_context(team, expected_round, expected_robot_id, expected_generation)
+            self.global_unit_status[f"{team}_base_control"] = None
+
+    def set_base_control(self, team, control, *, expected_round, expected_robot_id, expected_generation):
+        """基地阵地控制是独立周期读数，不产生护甲或受击事件。"""
+        with self.lock:
+            self._check_structure_context(team, expected_round, expected_robot_id, expected_generation)
+            if type(control) is not int or control not in (1, 2):
+                raise ValueError("基地阵地控制状态须为整数 1 或 2")
+            self.global_unit_status[f"{team}_base_control"] = control
+
     def _notify_base_attacked_locked(self, team, notify_attacked) -> str:
         """事件 11 只通知己方，回调成功才开始冷却。"""
         if team != self._current_team_name():
@@ -1914,14 +1935,6 @@ class StateManager:
             # 旧工具的无阵营字段固定镜像红方，不随当前席位切换。
             self.global_unit_status[f"base_{field}"] = value
 
-    def _check_base_armor_locked(self, team, expected_round, expected_robot_id) -> None:
-        if team not in self.TEAM_NAMES:
-            raise ValueError("请选择红方或蓝方基地")
-        if type(expected_round) is not int or expected_round != self.game_status["current_round"]:
-            raise ValueError("请核对当前局次后重新设置基地护甲")
-        if type(expected_robot_id) is not int or expected_robot_id != self.current_robot_id:
-            raise ValueError("请核对当前机器人身份后重新设置基地护甲")
-
     def _base_open_notice_locked(self, team, status, expected_round, notify_opened) -> str:
         if status != self.BASE_ARMOR_OPEN:
             return "updated"
@@ -1934,11 +1947,11 @@ class StateManager:
         return "published"
 
     def set_base_protocol_state(
-        self, team, status, shield, *, expected_round, expected_robot_id, notify_opened,
+        self, team, status, shield, *, expected_round, expected_robot_id, notify_opened, expected_generation,
     ) -> str:
-        """编辑旧工具的护甲与护盾。shield 不代表 RM27 协议中的阵地控制状态。"""
+        """更新基地护甲。旧工具的护盾数值只留在网页，不覆盖阵地控制方。"""
         with self.lock:
-            self._check_base_armor_locked(team, expected_round, expected_robot_id)
+            self._check_structure_context(team, expected_round, expected_robot_id, expected_generation)
             if status is not None and type(status) is not int:
                 raise ValueError("基地模拟状态须为 0、1 或 2 的整数")
             if shield is not None and type(shield) is not int:

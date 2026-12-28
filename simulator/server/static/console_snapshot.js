@@ -27,6 +27,8 @@ window.consoleSnapshot = function () {
         if (data.baseAttackEventGeneration !== vm.baseAttackEventGeneration) {
             vm.baseAttackEventGeneration = data.baseAttackEventGeneration ?? null;
             vm.baseAttackFeedback = '';
+            vm.baseControlFeedback = '';
+            vm.baseArmorFeedback = '';
         }
     }
 

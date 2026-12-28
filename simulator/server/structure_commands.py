@@ -40,6 +40,7 @@ def _edit_armor(services, data):
         data.get("team"), data.get("status"), data.get("shield"),
         expected_round=data.get("expected_round"),
         expected_robot_id=data.get("expected_robot_id"),
+        expected_generation=data.get("expected_generation"),
     )
 
 
@@ -71,6 +72,18 @@ def apply_structure_command(services, cmd, data) -> dict | None:
             return {"outcome": _edit_base(services, cmd, data)}
         case "set_base_protocol_state":
             return {"outcome": _edit_armor(services, data)}
+        case "set_base_control" | "clear_base_control":
+            context = {
+                "team": data.get("team"),
+                "expected_round": data.get("expected_round"),
+                "expected_robot_id": data.get("expected_robot_id"),
+                "expected_generation": data.get("expected_generation"),
+            }
+            if cmd == "clear_base_control":
+                services.state_manager.clear_base_control(**context)
+            else:
+                services.state_manager.set_base_control(**context, control=data.get("control"))
+            return {}
         case "set_outpost_hp" | "adjust_outpost_hp":
             return {"destroyed": _edit_outpost(services, cmd, data)}
         case "set_outpost_status" | "trigger_outpost_stopped":

@@ -15,10 +15,10 @@ window.consoleEvents = function (socket) {
                 return packet.team === vm.outpostTeam && sameRobot;
             case 'outpostHealthFeedback':
                 return packet.team === vm.outpostTeam;
+            case 'baseControlFeedback':
+            case 'baseArmorFeedback':
             case 'baseAttackFeedback':
                 return packet.team === vm.baseTeam && sameRobot && generation === vm.baseAttackEventGeneration;
-            case 'baseArmorFeedback':
-                return packet.team === vm.baseTeam && sameRobot;
             case 'dartGateOpenedFeedback':
                 return packet.team === vm.dartGateTeam && sameRobot && generation === vm.dartGateEventGeneration;
             case 'dartHitFeedback':
@@ -30,6 +30,9 @@ window.consoleEvents = function (socket) {
     }
 
     function failureText(feedback, command, error, reply) {
+        if (feedback === 'baseControlFeedback') {
+            return error ? '回执超时，请核对已保存的阵地状态' : reply?.error || '阵地设置失败';
+        }
         if (feedback === 'runeFinishFeedback' && command !== 'finish_activate_rune') {
             return error ? '回执超时，请核对机关状态' : reply?.error || '机关状态未更新';
         }

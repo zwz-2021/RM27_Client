@@ -43,6 +43,7 @@ window.consoleStructures = function () {
         data() {
             return {
                 baseTeam: 'red',
+                baseControlFeedback: '',
                 baseAttackFeedback: '',
                 baseAttackEventGeneration: null,
                 baseArmorFeedback: '',
@@ -64,7 +65,24 @@ window.consoleStructures = function () {
                 return compatibleValue(this.globalUnitStatus, team, 'base_health');
             },
             getBaseStatus(team) {
-                return Number(compatibleValue(this.globalUnitStatus, team, 'base_status'));
+                const value = teamValue(this.globalUnitStatus, team, 'base_status');
+                if (value == null) {
+                    return '—';
+                }
+                const names = ['有 100% 防御增益', '无 100% 防御增益，护甲未展开', '无 100% 防御增益，护甲展开'];
+                return names[value] == null ? '未知值 ' + value : value + ' · ' + names[value];
+            },
+            baseControlText(team, value = this.globalUnitStatus[team + '_base_control']) {
+                if (value == null) {
+                    return '—';
+                }
+                if (value === 1) {
+                    return team === 'red' ? '红方完全控制' : '蓝方完全控制';
+                }
+                if (value === 2) {
+                    return team === 'red' ? '蓝方临时控制' : '红方临时控制';
+                }
+                return '未知值 ' + value;
             },
             getBaseShield(team) {
                 return Number(compatibleValue(this.globalUnitStatus, team, 'base_shield'));
@@ -85,11 +103,26 @@ window.consoleStructures = function () {
                     expected_generation: this.baseAttackEventGeneration
                 }, 'baseAttackFeedback', reply => attackResult[reply.outcome]);
             },
+            setBaseControl(control) {
+                if (this.baseAttackEventGeneration == null) {
+                    return;
+                }
+                this.submitEvent({
+                    command: control === null ? 'clear_base_control' : 'set_base_control',
+                    team: this.baseTeam, control,
+                    expected_robot_id: this.currentRobotId,
+                    expected_generation: this.baseAttackEventGeneration
+                }, 'baseControlFeedback', control === null ? '已省略阵地状态' : '基地阵地已设置，未触发事件');
+            },
             setBaseProtocolState(team, overrides = {}) {
+                if (this.baseAttackEventGeneration == null) {
+                    return;
+                }
                 this.submitEvent({
                     command: 'set_base_protocol_state',
                     team,
                     expected_robot_id: this.currentRobotId,
+                    expected_generation: this.baseAttackEventGeneration,
                     ...overrides
                 }, 'baseArmorFeedback', reply => armorResult[reply.outcome]);
             },
@@ -114,6 +147,7 @@ window.consoleStructures = function () {
         },
         watch: {
             baseTeam(newTeam) {
+                this.baseControlFeedback = '';
                 this.baseAttackFeedback = '';
                 this.baseArmorFeedback = '';
                 syncShield(this, newTeam);

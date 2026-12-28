@@ -1033,14 +1033,13 @@ class MQTTPublisher:
                 expected_robot_id=expected_robot_id, expected_generation=expected_generation,
                 notify_attacked=self._notify_base_attacked)
 
-    def update_base_protocol_state(self, team, status, shield, *, expected_round, expected_robot_id):
-        def notify_opened(current_round):
-            self._send_receiving_team_notice(13, current_round)
-
+    def update_base_protocol_state(self, team, status, shield, *, expected_round, expected_robot_id,
+                                   expected_generation):
         with self._status_publish_lock:
             return self.state_manager.set_base_protocol_state(
                 team, status, shield, expected_round=expected_round,
-                expected_robot_id=expected_robot_id, notify_opened=notify_opened)
+                expected_robot_id=expected_robot_id, expected_generation=expected_generation,
+                notify_opened=lambda current_round: self._send_receiving_team_notice(13, current_round))
 
     def _send_event(self, event_id: int, param: str):
         # 触发式通知使用 QoS 0，断线后不重放上一次点击。

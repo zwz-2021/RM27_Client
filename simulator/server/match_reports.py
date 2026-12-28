@@ -59,6 +59,18 @@ def robot_values(status: dict, robot_ids, default_hp: int) -> tuple[dict, dict]:
     return health_by_id, bullets_by_id
 
 
+def _base_fields(report, status, ally, enemy):
+    for team, prefix in ((ally, ""), (enemy, "enemy_")):
+        base_status = status.get(f"{team}_base_status")
+        if base_status is not None:
+            setattr(report, prefix + "base_status", base_status)
+        # §2.2.4 的 shield 字段表示基地阵地控制，不取旧版护盾值。
+        control = status.get(f"{team}_base_control")
+        if control is not None:
+            setattr(report, prefix + "base_shield", control)
+
+
+
 def global_units(state: dict, ally: str, health: dict, bullets: dict) -> pb.GlobalUnitStatus:
     """基地按己敌，前哨按红蓝。血量先己后敌，累计发弹量只列己方。"""
     status = state.get("globalUnitStatus", {})
@@ -66,9 +78,10 @@ def global_units(state: dict, ally: str, health: dict, bullets: dict) -> pb.Glob
     report = pb.GlobalUnitStatus()
     report.base_health = int(status[f"{ally}_base_health"])
     report.enemy_base_health = int(status[f"{enemy}_base_health"])
+    _base_fields(report, status, ally, enemy)
     report.outpost_R_health = int(status["red_outpost_health"])
     report.outpost_B_health = int(status["blue_outpost_health"])
-    # 未提供的控制状态、累计伤害和控制度留空。
+    # 未提供的前哨阵地、累计伤害和控制度留空。
     allies = unit_robot_ids(ally)
     report.robot_health.extend(health[robot_id] for robot_id in allies + unit_robot_ids(enemy))
     report.robot_bullets.extend(bullets[robot_id] for robot_id in allies)
