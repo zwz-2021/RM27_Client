@@ -43,6 +43,17 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release"
       }
+    },
+    {
+      "name": "client-release",
+      "displayName": "Windows / Qt MinGW / Client Release",
+      "inherits": "windows-mingw-release",
+      "cacheVariables": {
+        "BUILD_TESTING": "OFF"
+      },
+      "environment": {
+        "PATH": "$env{RM27_QT_ROOT}/bin;$env{RM27_MINGW_ROOT}/bin;$env{RM27_NINJA_ROOT};$penv{PATH}"
+      }
     }
   ],
   "buildPresets": [
@@ -53,6 +64,13 @@
     {
       "name": "windows-mingw-release",
       "configurePreset": "windows-mingw-release"
+    },
+    {
+      "name": "client-release",
+      "configurePreset": "client-release",
+      "targets": [
+        "RM27_Client"
+      ]
     }
   ]
 }
