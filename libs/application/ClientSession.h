@@ -235,6 +235,8 @@ public:
     domain::DartLimits dartLimits() const;
     // 在会话线程按当前输入代次申请选目标。空串仅表示已提交，目标以周期实收为准。
     QString selectDartTarget(quint64 generation, quint32 target);
+    // 仅在本次开启期间核实前哨命中后改选。核实时刻以比赛已过秒数计，拒绝返回原因。
+    QString retargetDartAfterHit(quint64 generation, const domain::DartRetargetOrder &order);
     // 每次提交需重新从官方端核对机会和冷却。返回值与 selectDartTarget 相同，不推定扣次成功。
     QString openDartGate(quint64 generation, const domain::DartGateOrder &order);
     // 上次发射请求号取自开始核对时的 commandStatus，无记录传 0。已用确认不可重放。
@@ -297,6 +299,7 @@ private:
     void observeCommand(domain::Operation action, qint64 receivedAtMs, const QString &detail,
                         quint32 commandId = 0, std::optional<quint32> resultCode = std::nullopt);
     void observeSentryResult(const domain::SentryCtrlResult &result, qint64 receivedAtMs);
+    QString submitDartTarget(quint32 target);
     QString dartPrerequisiteError(domain::Operation action, quint64 generation) const;
     void observeDartStatus(const domain::DartSelectTargetStatusSync &report, qint64 receivedAtMs);
     void finishMapClickInterval();
@@ -369,6 +372,7 @@ private:
     // 按协议主题共享频率预算。重连接续计时，不使用可被系统校时改变的墙钟。
     std::map<QString, CommandClock::time_point> lastSubmission_;
     std::optional<CommandClock::time_point> lastPostureRequest_;
+    std::optional<std::int32_t> lastDartRetargetSeconds_; // 本局提交改选时的比赛已过秒数
     std::optional<domain::MapClickCmd> lastMapClick_;
     domain::ConnectionState connectionState_ = domain::ConnectionState::Disconnected;
     QString connectionDetail_ = QStringLiteral("数据源尚未启动。");

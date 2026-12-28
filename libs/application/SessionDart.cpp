@@ -68,9 +68,42 @@ QString ClientSession::selectDartTarget(quint64 generation, quint32 target)
     case Change::Unknown: return QStringLiteral("请核对目标编号 1～5 并等待有效目标和闸门同步。");
     }
 
+    return submitDartTarget(target);
+}
+
+QString ClientSession::retargetDartAfterHit(quint64 generation, const domain::DartRetargetOrder &order)
+{
+    const auto error = dartPrerequisiteError(domain::Operation::DartTarget, generation);
+    if (!error.isEmpty()) {
+        return error;
+    }
+    if (dartTargetChange(order.target) != domain::DartTargetChange::OutpostHitRequired) {
+        return QStringLiteral("仅可从已开闸的前哨站改选至一个基地目标。");
+    }
+    const auto *game = freshGameForIdentity();
+    const auto elapsed = domain::matchElapsedSeconds(game);
+    if (!domain::plausibleDartOpening(order.fullyOpenedAtSeconds, elapsed)
+        || !order.verifiedOutpostHit || !order.verifiedUnused) {
+        return QStringLiteral("请核实本次完全开闸时刻、前哨命中和未改选记录。");
+    }
+
+    // 事件 9 不含开闸号。结果未知也不重复提交，下一次开启须晚于前一次提交且已产生第二次机会。
+    if (lastDartRetargetSeconds_ && (*order.fullyOpenedAtSeconds <= *lastDartRetargetSeconds_
+                                    || domain::dartOpportunitiesGenerated(game).value_or(0) < 2)) {
+        return QStringLiteral("本次开闸已有改选请求，请核对正式结果。");
+    }
+    const auto submitted = submitDartTarget(order.target);
+    if (submitted.isEmpty()) {
+        lastDartRetargetSeconds_ = elapsed;
+    }
+    return submitted;
+}
+
+QString ClientSession::submitDartTarget(quint32 target)
+{
     domain::DartCommand request;
     request.target_id = target;
-    return submitCommand(action, protocol::encodeDartCommand(request), target);
+    return submitCommand(domain::Operation::DartTarget, protocol::encodeDartCommand(request), target);
 }
 
 QString ClientSession::openDartGate(quint64 generation, const domain::DartGateOrder &order)

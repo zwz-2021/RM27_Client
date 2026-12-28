@@ -93,6 +93,18 @@ struct DartLaunchOrder {
 
 enum class DartLaunchBlock { None, Unconfirmed, NotOpen, TargetChanged, UnknownWindow, Expired, Stock };
 
+inline bool plausibleDartOpening(std::optional<std::int32_t> opened, std::optional<std::int32_t> elapsed)
+{
+    return opened && elapsed && *opened >= firstDartGrantSeconds && *opened <= *elapsed;
+}
+
+struct DartRetargetOrder {
+    std::uint32_t target = 0;
+    std::optional<std::int32_t> fullyOpenedAtSeconds;
+    bool verifiedOutpostHit = false; // 现场核实本次开闸期间己方确已命中前哨站
+    bool verifiedUnused = false;     // 同一次开闸尚未改选
+};
+
 // §5.7.3 门态 2 本身不能证明还在发射窗。移动目标的静止条件约束命中判定，不代替发射窗。
 inline DartLaunchBlock checkDartLaunch(const DartLaunchOrder &order, const DartSelectTargetStatusSync *status,
                                        std::optional<std::int32_t> elapsedSeconds)
@@ -108,7 +120,7 @@ inline DartLaunchBlock checkDartLaunch(const DartLaunchOrder &order, const DartS
         return Block::TargetChanged;
     }
     const auto opened = order.fullyOpenedAtSeconds;
-    if (!elapsedSeconds || !opened || *opened < firstDartGrantSeconds || *opened > *elapsedSeconds) {
+    if (!plausibleDartOpening(opened, elapsedSeconds)) {
         return Block::UnknownWindow;
     }
     if (*elapsedSeconds - *opened >= static_cast<int>(DartLimits::launchWindow)) {
