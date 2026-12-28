@@ -1,12 +1,14 @@
-"""Exercise a personal profile through the normal Windows launcher, its Qt window and an isolated broker."""
+"""由程序内选机页在红 4、蓝 103 间重选，核对两次真实连接及只读边界。"""
 from __future__ import annotations
 
 import argparse
 import asyncio
 from bisect import bisect_left, bisect_right
-from contextlib import AsyncExitStack
+from contextlib import contextmanager
 from datetime import datetime
 import json
+import os
+from pathlib import Path
 import socket
 import subprocess
 import sys
@@ -15,9 +17,8 @@ import traceback
 import uuid
 
 from amqtt.broker import Broker
-from check_heavy_seat import check_connection
-from check_mqtt_receive import INFANTRY_PERIODIC_TOPICS, PERIODIC_TOPICS, ROOT, receive_topics, require
 from live_delivery import DeliveryTrace, check_deliveries
+from mqtt_observation import INFANTRY_PERIODIC_TOPICS, INFANTRY_TOPICS, ROOT, check_subscriptions, require
 
 
 class ProfileTrace(DeliveryTrace):
@@ -36,10 +37,11 @@ class ProfileTrace(DeliveryTrace):
         await broker.internal_message_broadcast(topic, data, qos=1)
 
 
-def check_profile(packets, stops, result):
-    """Four sequential clean sessions, each ending during a distinct window operation."""
-    expected = [("3", 1, "stopButton"), ("3", 2, "stopButton"),
-                ("103", 1, "closeWindow"), ("103", 2, "stopBroker")]
+SWITCH_SESSIONS = (("4", 1, "disconnectAndReselect"), ("103", 1, "closeWindow"))
+
+
+def check_profile(packets, stops, result, expected=SWITCH_SESSIONS):
+    """核对预期的每段连接，只把对应 PUBACK 计入该次接收。"""
     require(len(stops) == len(expected), "Missing profile stop observations")
     times = [r["at"] for r in packets]
     require(times == sorted(times), "Out-of-order profile callbacks")
@@ -49,7 +51,7 @@ def check_profile(packets, stops, result):
             sessions.append([])
         require(sessions, "Packet before CONNECT")
         sessions[-1].append(row)
-    require(len(sessions) == len(expected), "Expected legacy, failed-save restart, saved and reopened CONNECTs")
+    require(len(sessions) == len(expected), "Unexpected number of CONNECTs")
 
     windows = []
     counts = []
@@ -65,20 +67,19 @@ def check_profile(packets, stops, result):
         windows.append(dict(stop, clientId=client, connection=number,
                             action="disconnect" if operation == "stopBroker" else "stop",
                             start=bisect_left(times, begin), end=bisect_right(times, end), stoppedAt=end))
-        robot = int(client)
-        topics = receive_topics(robot, "infantry" if robot == 103 else None)
-        check_connection(rows, client, topics)
-        ids = [r["id"] for r in rows if r["kind"] == "subscribe"]
-        require(len(ids) == len(set(ids)), f"{key}: ambiguous subscription IDs")
-        periodic = INFANTRY_PERIODIC_TOPICS if robot == 103 else PERIODIC_TOPICS
+        subscriptions = check_subscriptions(rows, INFANTRY_TOPICS, key)
+        starts = {r["id"]: r["at"] for r in rows if r["kind"] == "subscribe"}
+        require(len(starts) == sum(r["kind"] == "subscribe" for r in rows), f"{key}: ambiguous subscription IDs")
+        require(all(r["at"] >= starts[r["id"]] for r in rows if r["kind"] == "suback"),
+                f"{key}: acknowledgement before subscription")
         deliveries = [r for r in rows if r["kind"] == "broker-publish"]
-        require({r["topic"] for r in deliveries} == periodic, f"{key}: wrong periodic topics")
+        require({r["topic"] for r in deliveries} == INFANTRY_PERIODIC_TOPICS, f"{key}: wrong periodic topics")
         require(all(r["qos"] == 1 and r["retain"] is False for r in deliveries), f"{key}: invalid QoS or retain")
         require(not any(r["kind"] == "client-publish" for r in rows), f"{key}: business PUBLISH")
         boundary = next(i for i, r in enumerate(rows) if r["kind"] in ("disconnect", "closed"))
         require(all(r["kind"] in ("disconnect", "broker-publish", "closed") for r in rows[boundary:]),
                 f"{key}: unexpected activity after disconnect")
-        counts.append(dict(clientId=client, connection=number, subscriptions=len(topics),
+        counts.append(dict(clientId=client, connection=number, subscriptions=subscriptions,
                            delivered=len(deliveries), clientPublish=0))
 
     check_deliveries(packets, windows, None, result)
@@ -89,37 +90,34 @@ def check_profile(packets, stops, result):
     return counts
 
 
-async def exercise_window(phase, configuration, config, title, broker, services):
+async def exercise_window(configuration, config, title, broker):
     evidence = config.parent
     trace = broker.plugins_manager.get_plugin("ProfileTrace")
-    command = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-               str(ROOT / "tests" / "check_receiver_window.ps1"), "-ConfigFile", str(config),
-               "-WindowTitle", title, "-Phase", phase, "-Configuration", configuration]
-    with (evidence / f"{phase}-driver.log").open("wb") as log:
-        driver = await asyncio.create_subprocess_exec(*command, cwd=ROOT, stdout=log,
-                                                     stderr=subprocess.STDOUT,
-                                                     creationflags=subprocess.CREATE_NO_WINDOW)
+    command = [
+        "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+        str(ROOT / "tests" / "check_receiver_window.ps1"), "-ConfigFile", str(config),
+        "-WindowTitle", title, "-Configuration", configuration,
+    ]
+    with (evidence / "window-driver.log").open("wb") as log:
+        driver = await asyncio.create_subprocess_exec(
+            *command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
         next_selection = 0.0
         while driver.returncode is None:
-            # Independent, unretained Protobuf samples. The test broker feeds the
-            # originally selected ID until the reopened UI observes a mismatch.
-            if (evidence / "stop-test-broker.flag").exists():
-                await services.aclose()
-                subscribers = []
-            else:
-                sessions = {id(session): session for slots in broker.subscriptions.values() for session, _ in slots}
-                subscribers = [s for s in sessions.values() if trace.receiving(s, evidence)]
-            waiting_for_mismatch = phase == "reopen" and not (evidence / "allow-matching-data.flag").exists()
+            sessions = {id(s): s for slots in broker.subscriptions.values() for s, _ in slots}
+            subscribers = [s for s in sessions.values() if trace.receiving(s, evidence)]
             if len(subscribers) > 1:
-                await services.aclose()
-                await driver.wait()  # Let the bounded window check close its own process.
+                await driver.wait()
                 raise AssertionError("Overlapping profile sessions")
             if subscribers:
                 session, = subscribers
-                is_blue = session.client_id == "103" and not waiting_for_mismatch
+                # 换机后先继续给红 4 的静态身份。只有界面已明确拒绝旧数据才切换样本。
+                is_blue = session.client_id == "103" and (evidence / "allow-matching-data.flag").exists()
                 for topic, payload in (
-                    ("RobotStaticStatus", "20 67 28 03" if is_blue else "20 03 28 03"),
+                    ("RobotStaticStatus", "20 67 28 03" if is_blue else "20 04 28 03"),
                     ("RuneStatusSync", "08 02 10 04 1d 00 00 e8 40"),
+                    ("RobotPosition", "0d 00008040 28 67" if is_blue else "0d 00008040 28 04"),
                     ("RobotModuleStatus", "08 01"),
                     ("RobotInjuryStat", "08 07 50 00"),
                     ("RobotRespawnStatus", "20 00 28 2a"),
@@ -127,7 +125,7 @@ async def exercise_window(phase, configuration, config, title, broker, services)
                     ("RobotDynamicStatus", "08 c2 02" if is_blue else "08 c1 02"),
                     ("GameStatus", "30 0a"),
                     ("GlobalLogisticsStatus", "10 2a"),
-                    ("GlobalUnitStatus", "5a 08 01 02 03 04 05 06 07 08 62 06 01 02 03 04 05 06"),
+                    ("GlobalUnitStatus", "5a 08 01 02 03 04 05 06 07 08 62 04 01 03 04 07"),
                 ):
                     await trace.inject(broker, session, topic, bytes.fromhex(payload))
                 now = asyncio.get_running_loop().time()
@@ -141,6 +139,22 @@ async def exercise_window(phase, configuration, config, title, broker, services)
         require(driver.returncode == 0, f"Product window check failed; see {log.name}")
 
 
+@contextmanager
+def temporary_receiver(config):
+    """第二台只用本机设置。独占创建，退出只删除仍属于本次检查的原始字节。"""
+    directory = Path(os.environ["LOCALAPPDATA"]) / "RM27" / "RM27_Client" / "connections" / "simulation"
+    directory.mkdir(parents=True, exist_ok=True)
+    profile = directory / "103.json"
+    data = json.dumps(config, ensure_ascii=False).encode("utf-8")
+    with profile.open("xb") as stream:
+        stream.write(data)
+    try:
+        yield
+    finally:
+        if profile.is_file() and profile.read_bytes() == data:
+            profile.unlink()
+
+
 async def verify(configuration, evidence):
     broker = Broker({
         "listeners": {"default": {"type": "tcp", "bind": "127.0.0.1:0"}},
@@ -149,28 +163,26 @@ async def verify(configuration, evidence):
     })
     await broker.start()
     packets = broker.plugins_manager.get_plugin("ProfileTrace").packets
-    services = AsyncExitStack()
-    services.push_async_callback(broker.shutdown)
     try:
         port = broker._servers["default"].instance.sockets[0].getsockname()[1]
-        # The saved infantry seat also starts a video receiver. Keep it off the default UDP port.
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
             probe.bind(("127.0.0.1", 0))
             video_port = probe.getsockname()[1]
         title = "RM27 profile test " + uuid.uuid4().hex
-        legacy = {"mode": "simulation", "window": {"title": title, "width": 800, "height": 600},
-                  "logging": {"directory": "relative-logs"}, "simulation": {"intervalMs": 735},
-                  "video": {"bindAddress": "127.0.0.1", "port": video_port},
-                  "mqtt": {"host": "127.0.0.1", "port": port, "robotId": 3, "connectTimeoutMs": 1800}}
-        config = evidence / "personal.json"
-        config.write_text(json.dumps(legacy, indent=2), encoding="utf-8")
-        for phase in ("save", "reopen"):
-            await exercise_window(phase, configuration, config, title, broker, services)
-            saved = json.loads(config.read_text(encoding="utf-8"))
-            expected = {**legacy, "seat": "infantry", "mqtt": {**legacy["mqtt"], "robotId": 103}}
-            require(saved == expected, "Saved profile changed fields beyond the seat and robot ID")
+        red = {
+            "mode": "simulation", "seat": "infantry",
+            "window": {"title": title, "width": 1000, "height": 700},
+            "video": {"bindAddress": "127.0.0.1", "port": video_port},
+            "mqtt": {"host": "127.0.0.1", "port": port, "robotId": 4, "connectTimeoutMs": 1800},
+        }
+        config = evidence / "infantry.json"
+        config.write_text(json.dumps(red, indent=2), encoding="utf-8")
+        blue = {**red, "mqtt": {**red["mqtt"], "robotId": 103}}
+        with temporary_receiver(blue):
+            await exercise_window(configuration, config, title, broker)
+        require(json.loads(config.read_bytes()) == red, "Changing target modified the developer sample")
     finally:
-        await services.aclose()
+        await broker.shutdown()
         (evidence / "broker-packets.json").write_text(json.dumps(packets, indent=2), encoding="utf-8")
 
     stops = [json.loads(line) for line in (evidence / "profile-stops.jsonl").read_text(encoding="utf-8").splitlines()]
@@ -182,13 +194,10 @@ async def verify(configuration, evidence):
     with socket.socket() as check:
         check.settimeout(2)
         require(check.connect_ex(("127.0.0.1", port)) != 0, "Test broker still accepts connections")
-    pids = []
-    for phase in ("save", "reopen"):
-        records = (evidence / f"{phase}-window.jsonl").read_text(encoding="utf-8").splitlines()
-        closed = json.loads(records[-1])
-        require(closed["observation"] == "closed", "Missing normal window shutdown")
-        pids.append(closed["productPid"])
-    return {"connections": counts, "closedProductPids": pids, "releasedPort": port}
+    records = (evidence / "window.jsonl").read_text(encoding="utf-8").splitlines()
+    closed = json.loads(records[-1])
+    require(closed["observation"] == "closed", "Missing normal window shutdown")
+    return {"connections": counts, "closedProductPids": [closed["productPid"]], "releasedPort": port}
 
 
 def main():

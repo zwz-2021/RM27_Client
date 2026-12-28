@@ -1,19 +1,26 @@
 """AT-066. Profile broker callbacks around two stops, a close and a broker shutdown."""
 import unittest
 
-from check_mqtt_receive import INFANTRY_PERIODIC_TOPICS, INFANTRY_TOPICS, PERIODIC_TOPICS, TOPICS
-from check_receiver_profile import check_profile
+from check_mqtt_receive import INFANTRY_PERIODIC_TOPICS, INFANTRY_TOPICS
+from check_receiver_profile import check_profile as check_sessions
+
+
+# 专项样本保留同号重连、主动停止、关窗和 Broker 断开的边界，日常切换只需一次重选。
+SESSIONS = (("3", 1, "stopButton"), ("3", 2, "disconnectAndReselect"),
+            ("103", 1, "closeWindow"), ("103", 2, "stopBroker"))
+
+
+def check_profile(packets, stops, result):
+    return check_sessions(packets, stops, result, SESSIONS)
 
 
 def example():
     packets, stops = [], []
-    for index, (client, number, operation) in enumerate((
-            ("3", 1, "stopButton"), ("3", 2, "stopButton"),
-            ("103", 1, "closeWindow"), ("103", 2, "stopBroker"))):
+    for index, (client, number, operation) in enumerate(SESSIONS):
         base = 100 * index
         seat = dict(clientId=client, connection=number)
-        topics = sorted(TOPICS if client == "3" else INFANTRY_TOPICS)
-        periodic = PERIODIC_TOPICS if client == "3" else INFANTRY_PERIODIC_TOPICS
+        topics = sorted(INFANTRY_TOPICS)
+        periodic = INFANTRY_PERIODIC_TOPICS
         packets.extend([dict(seat, kind="connect", at=base, connectedAt=base + 0.1, cleanSession=True),
                         dict(seat, kind="subscribe", at=base + 1, id=1, topics=[[t, 1] for t in topics]),
                         dict(seat, kind="suback", at=base + 2, id=1, codes=[1] * len(topics))])

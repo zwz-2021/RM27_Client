@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 [CmdletBinding(DefaultParameterSetName = 'Client')]
 param(
     [Parameter(Position = 0)]
@@ -47,7 +47,7 @@ function Get-HevcArguments([string]$Root, [bool]$HasLimit) {
 }
 
 function Get-ClientArguments([string]$Root) {
-    # 显式文件优先。正式模式不传默认路径，由客户端读取自己的正式配置。
+    # 默认直接进入选机页。正式和模拟样例只提供匹配的连接参数，仍需在窗口确认。
     if ($ConfigFile) {
         $path = Resolve-Rm27InputPath $Root $ConfigFile
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {

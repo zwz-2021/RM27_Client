@@ -222,7 +222,7 @@ $closed = Invoke-ProductWindow $ConfigFile $WindowTitle $Configuration $director
                 }
                 [Console]::WriteLine((ConvertTo-Json $capture -Depth 4 -Compress))
             }
-            { $_ -in @('overviewTab', 'diagnosticsTab', 'stopButton', 'startButton', 'saveReceiverButton', 'competitionActionButton', 'saveDiagnosticSnapshotButton') } {
+            { $_ -in @('overviewTab', 'diagnosticsTab', 'stopButton', 'startButton', 'competitionActionButton', 'saveDiagnosticSnapshotButton') } {
                 Invoke-Control $action
                 [Console]::WriteLine('{"invoked":true}')
             }

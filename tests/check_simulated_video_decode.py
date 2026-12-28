@@ -18,7 +18,7 @@ import uuid
 
 from amqtt.broker import Broker
 from check_hevc_decode import HEIGHT, WIDTH, compare_frames, json_file
-from check_mqtt_receive import INFANTRY_TOPICS, ROOT, TOPICS, require
+from check_mqtt_receive import INFANTRY_TOPICS, ROOT, require
 from check_udp_receive import exclusive_udp, open_window
 from live_udp import live_udp_port
 from simulator.server import video_streamer
@@ -63,7 +63,7 @@ async def stop_and_check(window, port):
 def check_receiver_port(rows, port):
     events = [row for row in rows if row["event"] in ("video.bound", "video.bind_failed", "video.stopped")]
     require([row["event"] for row in events] == ["video.bound", "video.stopped"] * 2,
-            "Expected two completed UDP sessions on the saved infantry seat")
+            "Expected two completed UDP sessions on the selected infantry seat")
     for bound in events[::2]:
         require(re.match(rf"已绑定 127\.0\.0\.1:{port}\b", bound["detail"]),
                 f"Receiver did not reuse the configured video port {port}: {bound['detail']}")
@@ -94,24 +94,12 @@ async def verify_sessions(configuration, evidence, port):
         mqtt_port = broker._servers["default"].instance.sockets[0].getsockname()[1]
         packets = broker.plugins_manager.get_plugin("RecoveryPacketLog").packets
         config = evidence / "simulation.json"
-        json_file(config, {"mode": "simulation",
+        json_file(config, {"mode": "simulation", "seat": "infantry",
                   "window": {"title": title, "width": 900, "height": 680},
                   "mqtt": {"host": "127.0.0.1", "port": mqtt_port, "robotId": 3, "connectTimeoutMs": 1200},
                   "video": {"bindAddress": target[0], "port": port}})
         async with open_window(config, title, configuration, trace_video=True) as window:
-            await window.observe("legacy profile starts without a selected seat",
-                                 connectionValue="^订阅就绪$", seatLabel=r"未指定（只读）")
-            with exclusive_udp(port):
-                pass
-            await window.action("stopButton")
-            await window.observe("profile is editable", connectionValue="^已停止$")
-            await window.action("saveReceiverButton")
-            await window.observe("saved personal infantry seat without closing the window", seatLabel=r"步兵（只读）")
-            saved = json.loads(config.read_bytes())
-            require(saved["seat"] == "infantry", "Seat was not saved")
-            require(saved["video"]["port"] == port, "Saving the seat changed the reserved video port")
-            await window.action("startButton")
-            await window.observe("first infantry receive session", connectionValue="^订阅就绪$")
+            await window.observe("first infantry receive session", connectionValue="^订阅就绪$", seatLabel=r"步兵（只读）")
             await window.action("diagnosticsTab")
             await window.observe("waiting for first recording", udpBindingLabel=rf"已绑定 127\.0\.0\.1:{port}\b",
                                  videoDecodeLabel=r"已解码 0 帧")
@@ -167,18 +155,17 @@ async def verify_sessions(configuration, evidence, port):
     compare_frames(finite_trace, finite_hashes)
     json_file(evidence / "broker-packets.json", packets)
     starts = [i for i, row in enumerate(packets) if row["kind"] == "connect"]
-    require(len(starts) == 3, "Expected legacy and two saved infantry sessions")
-    for index, expected in enumerate((TOPICS, INFANTRY_TOPICS, INFANTRY_TOPICS)):
-        begin = starts[index]
+    require(len(starts) == 2, "Expected two sessions on the selected infantry seat")
+    for index, begin in enumerate(starts):
         end = starts[index + 1] if index + 1 < len(starts) else len(packets)
         topics = [tuple(pair) for row in packets[begin:end] if row["kind"] == "subscribe" for pair in row["topics"]]
-        require(packets[begin]["clientId"] == "3" and sorted(topics) == sorted((topic, 1) for topic in expected),
+        require(packets[begin]["clientId"] == "3" and sorted(topics) == sorted((topic, 1) for topic in INFANTRY_TOPICS),
                 f"Unexpected subscriptions in session {index + 1}: {topics}")
     require(not any(row["kind"] == "client-publish" for row in packets), "Unexpected client business publish")
     with socket.socket() as probe:
         probe.settimeout(1)
         require(probe.connect_ex(("127.0.0.1", mqtt_port)) != 0, "Test broker still listening")
-    return {"profileSavedFromUnspecified": True, "liveFramesSeenBeforeStop": continued,
+    return {"selectedInfantryId": 3, "liveFramesSeenBeforeStop": continued,
             "otherSenderFramesIgnored": len(levels),
             "liveTraceFrames": len(live_trace),
             "finiteFramesMatchedInOrder": len(finite_trace), "clientBusinessPublishes": 0,

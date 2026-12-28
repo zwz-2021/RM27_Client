@@ -24,22 +24,29 @@ PERIODIC_TOPICS = {
     "RobotInjuryStat",
     "RobotRespawnStatus",
 }
-TOPICS = PERIODIC_TOPICS | {"Event"}
-HEAVY_TOPICS = TOPICS | {"CustomByteBlock", "PenaltyInfo", "RobotPosition", "Buff", "TechCoreMotionStateSync"}
+TOPICS = PERIODIC_TOPICS | {"Event", "Buff", "PenaltyInfo", "CustomByteBlock"}
+HEAVY_TOPICS = TOPICS | {"RobotPosition", "TechCoreMotionStateSync"}
 PERFORMANCE_TOPIC = "RobotPerformanceSelectionSync"
 COMMANDER_TOPICS = TOPICS | {
     PERFORMANCE_TOPIC,
-    "Buff",
     "MapClickInfo",
-    "CustomByteBlock",
-    "PenaltyInfo",
     "RobotPosition",
     "SentryStatusSync",
     "SentryCtrlResult",
     "DartSelectTargetStatusSync",
 }
-INFANTRY_PERIODIC_TOPICS = PERIODIC_TOPICS | {"RuneStatusSync", PERFORMANCE_TOPIC}
-INFANTRY_TOPICS = TOPICS | {"RuneStatusSync", PERFORMANCE_TOPIC}
+INFANTRY_PERIODIC_TOPICS = PERIODIC_TOPICS | {"RobotPosition", "RuneStatusSync", PERFORMANCE_TOPIC}
+PATH_TOPIC = "RobotPathPlanInfo"
+MAP_CLICK_TOPIC = "MapClickInfo"
+RADAR_TOPIC = "RadarInfoToClient"
+INFANTRY_TOPICS = TOPICS | {
+    "RobotPosition",
+    PATH_TOPIC,
+    MAP_CLICK_TOPIC,
+    RADAR_TOPIC,
+    "RuneStatusSync",
+    PERFORMANCE_TOPIC,
+}
 
 
 def receive_topics(robot_id, seat):

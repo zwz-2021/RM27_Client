@@ -1,4 +1,4 @@
-# 本机开发入口共用。独立发行包不读取 CMake 缓存或本机预设。
+﻿# 本机开发入口共用。独立发行包不读取 CMake 缓存或本机预设。
 function Get-Rm27Build([string]$Configuration, [bool]$HevcProbe = $false) {
     $projectRoot = Split-Path -Parent $PSScriptRoot
     $presetName = 'local-' + $Configuration.ToLowerInvariant()
