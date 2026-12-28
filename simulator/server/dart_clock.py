@@ -4,6 +4,7 @@
 from dataclasses import dataclass
 
 
+DARTS_PER_ROUND = 4
 GRANT_SECONDS = (30, 240)
 OPENING_SECONDS = 7  # 原文为约 7 秒，模拟器以整秒推进。
 FIRST_COOLDOWN_SECONDS = 15
@@ -25,6 +26,7 @@ class DartClock:
     opened_at: int | None = None
     cooldown_until: int = 0
     active: bool = False
+    darts_left: int = DARTS_PER_ROUND
 
     def remaining(self, elapsed: int) -> int:
         granted = sum(elapsed >= at for at in GRANT_SECONDS)
@@ -57,15 +59,31 @@ class DartClock:
             if self.used == 1:
                 self.cooldown_until = elapsed + FIRST_COOLDOWN_SECONDS
 
+    def window_left(self, elapsed: int, limit_seconds: int) -> int:
+        if self.opened_at is None or elapsed < self.opened_at:
+            return 0
+        return max(0, limit_seconds - (elapsed - self.opened_at))
+
+    def launch_seconds(self, elapsed: int) -> int:
+        return self.window_left(elapsed, LAUNCH_SECONDS) if self.active else 0
+
+    def confirm_launch(self, gate: int, elapsed: int | None) -> None:
+        # 闭闸或发射窗到期都不能再发射。检测窗可继续，不据此续时。
+        if gate != 2 or elapsed is None or not self.launch_seconds(elapsed):
+            raise ValueError("闸门未完全开启或不在本次发射窗")
+        if not self.darts_left:
+            raise ValueError("本局飞镖已用尽")
+        self.darts_left -= 1
+
     def snapshot(self, elapsed: int | None) -> dict | None:
         if elapsed is None:
             return None
-        age = None if self.opened_at is None else elapsed - self.opened_at
-        timed = age is not None and age >= 0
         return {
+            "openedAtSeconds": self.opened_at if self.active else None,
+            "remainingDarts": self.darts_left,
             "remaining": self.remaining(elapsed),
             "used": self.used,
             "cooldownSeconds": max(0, self.cooldown_until - elapsed),
-            "launchSeconds": max(0, LAUNCH_SECONDS - age) if timed and self.active else 0,
-            "detectionSeconds": max(0, DETECTION_SECONDS - age) if timed else 0,
+            "launchSeconds": self.launch_seconds(elapsed),
+            "detectionSeconds": self.window_left(elapsed, DETECTION_SECONDS),
         }

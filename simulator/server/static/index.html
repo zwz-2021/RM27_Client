@@ -1349,6 +1349,8 @@
                                 <span v-if="editor.id === 'dart' && dartClock" id="dart-clock">
                                     模拟发射站 · 剩余 {{ dartClock.remaining }} 次，冷却 {{ dartClock.cooldownSeconds }} 秒，
                                     发射窗剩余 {{ dartClock.launchSeconds }} 秒，检测窗剩余 {{ dartClock.detectionSeconds }} 秒。
+                                    余镖 {{ dartClock.remainingDarts }} 枚。
+                                    <span v-if="dartClock.openedAtSeconds != null">本次完全开启时比赛已过 {{ dartClock.openedAtSeconds }} 秒。</span>
                                     模拟开闸约 7 秒。关闸时请把闸门设为 0 并保存，首次关闸后冷却 15 秒。
                                 </span>
                                 保存时替换整包。MQTT 连通并确认席位和局次后，每秒下发一次。空包照发，清除停发。
