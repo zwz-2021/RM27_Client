@@ -26,7 +26,7 @@ from ..protocol.assembly_command import decode_assembly_command
 from ..protocol.dart import decode_dart_command
 from ..protocol.performance_command import decode_performance_command
 from ..protocol.sentry_ctrl import decode_sentry_ctrl_command
-from . import match_reports, robot_reports
+from . import heavy_field, match_reports, robot_reports
 from .commander_samples import COMMANDER_IDS
 from .common_command import decode_common_command
 from .custom_byte_block import validate_data as validate_custom_data
@@ -129,6 +129,8 @@ class MQTTPublisher:
         self._seat_generation = 0
         self._connection_lock = threading.RLock()
         self._status_publish_lock = threading.Lock()
+        self._exchange_buff_owner = None
+        self._next_exchange_buff_seconds = 0.0
         self._round_submitted = threading.Event()
         self._published_round = None
         self._round_status_receipt = None
@@ -518,7 +520,27 @@ class MQTTPublisher:
                 return self._round_submitted.wait
             if state["currentRobotId"] == self.current_robot_id:
                 self._publish_robot_dynamic_status(state)
+                self._publish_exchange_buff(state, time.monotonic())
         return None
+
+    def _publish_exchange_buff(self, state: dict, now_seconds: float) -> None:
+        """持状态发布锁，在局次和身份回执生效后检查。失去增益即停，不补发过期读数。"""
+        robot_id = state["currentRobotId"]
+        if not heavy_field.exchange_available(
+            robot_id, state["gameStatus"], state["robotStaticStatus"], state.get("heavyFieldPoint")
+        ):
+            self._exchange_buff_owner = None
+            return
+        owner = (self.connection_generation, state["sentryCtrlGeneration"], robot_id, state["injuryFormGeneration"])
+        if owner == self._exchange_buff_owner and now_seconds < self._next_exchange_buff_seconds:
+            return
+
+        # 通信表 2-1、§2.2.14。获得时触发，随后 1 Hz。持续型增益没有约定的等级和剩余秒数。
+        exchange_type = 6
+        report = base_pb.Buff(robot_id=robot_id, buff_type=exchange_type)
+        self._publish("Buff", report.SerializeToString(), qos=0)
+        self._exchange_buff_owner = owner
+        self._next_exchange_buff_seconds = now_seconds + STATUS_PERIOD_SECONDS
 
     def _publish_loop_10hz(self) -> None:
         deadline_seconds = time.monotonic()
