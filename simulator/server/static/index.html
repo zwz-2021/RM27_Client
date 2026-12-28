@@ -1022,15 +1022,15 @@
                         </div>
                     </div>
 
-                    <div class="air-support-panel">
+                    <div id="dart-gate-control" class="air-support-panel">
                         <div class="rune-panel-header">
                             <div>
                                 <h4>飞镖闸门手动演示</h4>
                                 <p>演示闸门{{ dartGates[getDartStatus(dartGateTeam).open] || '状态未知' }}。演示值与<a href="#dart-sample">飞镖同步样本</a>分开保存。</p>
                             </div>
                             <div class="team-selector">
-                                <label><input type="radio" value="red" v-model="dartGateTeam"> 红方</label>
-                                <label><input type="radio" value="blue" v-model="dartGateTeam"> 蓝方</label>
+                                <label><input id="select-red-dart-gate" type="radio" value="red" v-model="dartGateTeam" @change="dartGateOpenedFeedback = ''"> 红方</label>
+                                <label><input id="select-blue-dart-gate" type="radio" value="blue" v-model="dartGateTeam" @change="dartGateOpenedFeedback = ''"> 蓝方</label>
                             </div>
 
                         </div>
@@ -1048,9 +1048,47 @@
                                 <div class="actions air-support-actions">
                                     <button @click="setDartGateStatus(0, getDartStatus(dartGateTeam).target_id)">关闭</button>
                                     <button @click="setDartGateStatus(1, getDartStatus(dartGateTeam).target_id)">开启中</button>
-                                    <button class="primary"
+                                    <button id="dart-gate-status-open" class="primary"
                                         @click="setDartGateStatus(2, getDartStatus(dartGateTeam).target_id)">已开启</button>
                                 </div>
+                                <div class="actions air-support-actions">
+                                    <button id="trigger-dart-gate-opened" @click="triggerDartGateOpened"
+                                        :disabled="!connected || controlEventBusy || dartGateEventGeneration === null">提交开启通知</button>
+                                </div>
+                                <p class="hint">所选阵营为当前模拟机器人的对方时，才向本席发送开启通知。通知与闸门状态同步独立。</p>
+                                <p id="dart-gate-opened-feedback" role="status" class="hint">{{ dartGateOpenedFeedback }}</p>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="dart-hit-control" class="air-support-panel">
+                        <div class="rune-panel-header">
+                            <h4>飞镖命中通知</h4>
+                        </div>
+                        <div class="air-support-grid single-card-grid">
+                            <div class="air-support-card" :class="dartHitTeam === 'blue' ? 'blue-card' : 'red-card'">
+                                <div class="control-line">
+                                    <span>命中方</span>
+                                    <div class="team-selector">
+                                        <label><input id="select-red-dart-hit" type="radio" value="red" v-model="dartHitTeam" @change="dartHitFeedback = ''"> 红方</label>
+                                        <label><input id="select-blue-dart-hit" type="radio" value="blue" v-model="dartHitTeam" @change="dartHitFeedback = ''"> 蓝方</label>
+                                    </div>
+                                </div>
+                                <div class="control-line">
+                                    <label for="dart-hit-target">命中目标</label>
+                                    <select id="dart-hit-target" v-model.number="dartHitTarget"
+                                        @change="dartHitFeedback = ''">
+                                        <option value="1">前哨站</option>
+                                        <option value="2">基地固定目标</option>
+                                        <option value="3">基地随机固定目标</option>
+                                        <option value="4">基地随机移动目标</option>
+                                        <option value="5">基地末端移动目标</option>
+                                    </select>
+                                </div>
+                                <div class="actions air-support-actions">
+                                    <button id="trigger-dart-hit" @click="triggerDartHit"
+                                        :disabled="!connected || controlEventBusy || dartHitEventGeneration === null">提交通知</button>
+                                </div>
+                                <p id="dart-hit-feedback" role="status" class="hint">{{ dartHitFeedback }}</p>
                             </div>
                         </div>
                     </div>
@@ -1476,9 +1514,11 @@
                     </div>
                     <div class="actions">
                         <button id="legacy-event-send" @click="sendEvent()"
-                            :disabled="[1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 15, 16].includes(Number(eventCommand.event_id))">发送事件</button>
+                            :disabled="[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16].includes(Number(eventCommand.event_id))">发送事件</button>
                     </div>
                     <p v-if="Number(eventCommand.event_id) === 3" class="hint">事件 3 请在<a href="#rune-control">能量机关控制区</a>填写大机关结果并完成激活。</p>
+                    <p v-if="Number(eventCommand.event_id) === 9" class="hint">事件 9 请在<a href="#dart-hit-control">飞镖命中通知区</a>选择命中方和命中目标。</p>
+                    <p v-if="Number(eventCommand.event_id) === 10" class="hint">事件 10 请在<a href="#dart-gate-control">飞镖闸门区</a>选择阵营并提交开启通知。</p>
                     <p v-if="Number(eventCommand.event_id) === 12" class="hint">事件 12 请在<a href="#outpost-health">前哨站状态区</a>选择阵营并设置停转。</p>
                     <p v-if="Number(eventCommand.event_id) === 13" class="hint">事件 13 请在<a href="#base-armor">基地护甲状态区</a>选择阵营并展开护甲。</p>
                     <p v-if="[1, 2, 4, 5, 6, 7, 8, 14, 15, 16].includes(Number(eventCommand.event_id))" class="hint">请在<a href="#outpost-control-event">全局事件通知</a>表单中触发该事件。</p>

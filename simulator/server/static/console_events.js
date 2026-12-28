@@ -17,6 +17,11 @@ window.consoleEvents = function (socket) {
                 return packet.team === vm.outpostTeam;
             case 'baseArmorFeedback':
                 return packet.team === vm.baseTeam && sameRobot;
+            case 'dartGateOpenedFeedback':
+                return packet.team === vm.dartGateTeam && sameRobot && generation === vm.dartGateEventGeneration;
+            case 'dartHitFeedback':
+                return packet.team === vm.dartHitTeam && packet.target_id === vm.dartHitTarget
+                    && sameRobot && generation === vm.dartHitEventGeneration;
             default:
                 return true;
         }
@@ -115,7 +120,7 @@ window.consoleEvents = function (socket) {
             // 有专用入口的事件不能再通过旧通用表单发送。
             sendEvent(eventId = null, param = null) {
                 const resolvedEventId = eventId === null ? this.eventCommand.event_id : eventId;
-                if ([1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 15, 16].includes(Number(resolvedEventId))) {
+                if ([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16].includes(Number(resolvedEventId))) {
                     return;
                 }
                 const resolvedParam = param === null ? this.eventCommand.param : param;

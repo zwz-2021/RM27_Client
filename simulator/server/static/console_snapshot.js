@@ -16,6 +16,14 @@ window.consoleSnapshot = function () {
             vm.statusRobotId = incomingRobotId;
         }
         vm.currentRobotId = incomingRobotId;
+        if (data.dartGateEventGeneration != null && data.dartGateEventGeneration !== vm.dartGateEventGeneration) {
+            vm.dartGateEventGeneration = data.dartGateEventGeneration;
+            vm.dartGateOpenedFeedback = '';
+        }
+        if (data.dartHitEventGeneration != null && data.dartHitEventGeneration !== vm.dartHitEventGeneration) {
+            vm.dartHitEventGeneration = data.dartHitEventGeneration;
+            vm.dartHitFeedback = '';
+        }
     }
 
     function syncMatch(vm, data) {

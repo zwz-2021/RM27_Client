@@ -29,6 +29,10 @@ window.consoleSession = function (socket) {
         vm.outpostHealthFeedback = '与模拟器断开，暂不能修改前哨站血量';
         vm.outpostStatusFeedback = '与模拟器断开，暂不能设置前哨站状态';
         vm.baseArmorFeedback = '与模拟器断开，暂不能设置基地护甲状态';
+        vm.dartGateOpenedFeedback = '与模拟器断开，暂不能提交飞镖闸门开启通知';
+        vm.dartGateEventGeneration = null;
+        vm.dartHitFeedback = '与模拟器断开，暂不能提交飞镖命中通知';
+        vm.dartHitEventGeneration = null;
     }
 
     function onConnect(vm) {
@@ -36,6 +40,8 @@ window.consoleSession = function (socket) {
         vm.controlEventFeedback = '';
         vm.outpostStatusFeedback = '';
         vm.baseArmorFeedback = '';
+        vm.dartGateOpenedFeedback = '';
+        vm.dartHitFeedback = '';
         vm.runeFinishFeedback = '';
         vm.simulationUiMessage = '';
         vm.initCanvas();
