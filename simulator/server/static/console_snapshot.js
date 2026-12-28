@@ -164,6 +164,7 @@ window.consoleSnapshot = function () {
 
     function syncEvents(vm, data) {
         vm.dartStatus = data.dartStatus || vm.dartStatus;
+        vm.dartClock = data.dartClock ?? null;
         vm.dartStatusByTeam = data.dartStatusByTeam || vm.dartStatusByTeam;
         if (!vm.isEditingEventCommand && data.lastEventCommand) {
             vm.eventCommand.event_id = Number(data.lastEventCommand.event_id ?? vm.eventCommand.event_id);

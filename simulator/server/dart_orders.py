@@ -2,6 +2,7 @@
 """§5.7.3 的模拟裁判逻辑。只处理当前指挥席样本，不按网页演示阵营归因。"""
 
 from .commander_samples import COMMANDER_IDS
+from .dart_clock import battle_seconds
 
 
 def current_dart_locked(state, context) -> dict:
@@ -13,6 +14,7 @@ def current_dart_locked(state, context) -> dict:
     game = state.game_status
     if not current_round or game.get("current_stage") != 4 or game.get("is_paused") is not False:
         raise ValueError("飞镖操作需在未暂停的比赛中提交")
+    advance_gate_locked(state)
     snapshot = state._dart_samples.snapshot(robot_id)
     sample = snapshot["dartStatusSample"]
     if not sample or sample.get("target_id") not in range(1, 6) or sample.get("open") not in range(3):
@@ -20,21 +22,48 @@ def current_dart_locked(state, context) -> dict:
     return snapshot
 
 
+def save_status_locked(state, snapshot: dict) -> None:
+    state._replace_commander_sample_locked(
+        state._dart_samples, snapshot["dartStatusSample"], state.current_robot_id,
+        state.game_status["current_round"], snapshot["dartStatusGeneration"],
+    )
+
+
+def advance_gate_locked(state) -> None:
+    robot_id = state.current_robot_id
+    clock = state.dart_clocks.get(robot_id)
+    elapsed = battle_seconds(state.game_status)
+    if clock is None or elapsed is None or clock.opening_until is None:
+        return
+    snapshot = state._dart_samples.snapshot(robot_id)
+    sample = snapshot["dartStatusSample"]
+    if sample and sample.get("open") == 1 and clock.finish_opening(elapsed):
+        sample["open"] = 2
+        save_status_locked(state, snapshot)
+
+
 def apply_dart_request(state, fields: dict, context) -> None:
     """由 MQTT 提交路径调用。按席位和局次更新周期样本，不制造事件或专用回执。"""
-    if fields.keys() != {"target_id"} or fields["target_id"] not in range(1, 6):
-        raise ValueError("本次请求未提供独立有效的目标编号")
     with state.lock:
         snapshot = current_dart_locked(state, context)
         sample = snapshot["dartStatusSample"]
+        robot_id = state.current_robot_id
         if sample["open"] != 0:
-            raise ValueError("当前闸门未关闭，无法按开闸前规则改选")
-        target = fields["target_id"]
-        if sample["target_id"] == target:
-            return
-        sample["target_id"] = target
-        _, robot_id, current_round = context
-        state._replace_commander_sample_locked(
-            state._dart_samples, sample, robot_id, current_round, snapshot["dartStatusGeneration"]
-        )
-        state.log("Referee", f"指挥席 {robot_id} 已选择飞镖目标 {target}")
+            raise ValueError("当前闸门未关闭，不能开闸或按开闸前规则改选")
+        if fields.keys() == {"target_id"} and fields["target_id"] in range(1, 6):
+            target = fields["target_id"]
+            if sample["target_id"] == target:
+                return
+            sample["target_id"] = target
+            action = f"已选择飞镖目标 {target}"
+        elif fields == {"open": True}:
+            elapsed = battle_seconds(state.game_status)
+            if elapsed is None:
+                raise ValueError("比赛时间无效，不能开闸")
+            state.dart_clocks[robot_id].start_opening(elapsed)
+            sample["open"] = 1
+            action = "已开始开闸"
+        else:
+            raise ValueError("需要独立的有效选目标或开闸请求")
+        save_status_locked(state, snapshot)
+        state.log("Referee", f"指挥席 {robot_id} {action}")

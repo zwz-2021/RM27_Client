@@ -24,6 +24,7 @@ window.consoleDart = function () {
                 dartHitTarget: 1,
                 dartHitFeedback: '',
                 dartHitEventGeneration: null,
+                dartClock: null,
                 dartStatus: initialStatus(),
                 dartStatusByTeam: { red: initialStatus(), blue: initialStatus() }
             };

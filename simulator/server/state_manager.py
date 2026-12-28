@@ -15,7 +15,9 @@ from . import simulation_frame, simulation_tick
 from .ammo_exchange import AmmoLedger
 from .remote_supply import RemoteSupply
 from ..protocol.sentry_ctrl import checked_sentry_ctrl_command_id, encode_sentry_ctrl_result
-from .commander_samples import CommanderSamples
+from .commander_samples import COMMANDER_IDS, CommanderSamples
+from .dart_clock import DartClock, battle_seconds
+from .dart_orders import advance_gate_locked
 from .dart_status_sample import checked_dart_status_sample
 from .performance_sync import INFANTRY_IDS, checked_performance_sample
 from .rune_result import LARGE_RUNE, rune_metrics
@@ -1059,6 +1061,7 @@ class StateManager:
 
     def _reset_seat_samples_locked(self):
         self._sentry_samples = CommanderSamples("sentryStatus", "哨兵姿态", checked_sentry_status_sample)
+        self.dart_clocks = {robot_id: DartClock() for robot_id in COMMANDER_IDS}
         self._dart_samples = CommanderSamples("dartStatus", "飞镖状态", checked_dart_status_sample)
         self._tech_core_samples = SeatSamples(
             "techCoreMotionState", "科技核心运动状态", checked_tech_core_motion_state_sample,
@@ -1116,9 +1119,12 @@ class StateManager:
     def set_dart_status_sample(self, sample, *, expected_robot_id, expected_round, expected_generation) -> str:
         """替换指挥席的飞镖下行样本并返回新版本，None 表示停发。"""
         with self.lock:
-            return self._replace_commander_sample_locked(
+            generation = self._replace_commander_sample_locked(
                 self._dart_samples, sample, expected_robot_id, expected_round, expected_generation,
             )
+            clock = self.dart_clocks[self.current_robot_id]
+            clock.observe_edit(sample.get("open") if sample else None, battle_seconds(self.game_status))
+            return generation
 
     def submit_dart_status_sample(self, snapshot, enqueue):
         with self.lock:
@@ -2958,13 +2964,16 @@ class StateManager:
         }
 
     def _seat_snapshot_locked(self) -> dict:
+        advance_gate_locked(self)
         robot_id = self.current_robot_id
+        clock = self.dart_clocks.get(robot_id)
         performance = self._performance_samples.get(robot_id)
         return {
             "performanceSample": None if performance is None else performance.copy(),
             "performanceGeneration": self._performance_generation,
             **self._sentry_samples.snapshot(robot_id),
             **self._dart_samples.snapshot(robot_id),
+            "dartClock": clock.snapshot(battle_seconds(self.game_status)) if clock else None,
             **self._tech_core_samples.snapshot(robot_id),
             "robotPerformanceSelectionSync": dict(self.robot_performance_selection_sync),
             "robotStaticStatus": dict(self.robot_static_status),
