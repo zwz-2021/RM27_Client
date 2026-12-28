@@ -1,0 +1,80 @@
+# 接入 UI 数据与视频
+
+从 `apps/client/qml/Main.qml` 接手。`ClientApplication.cpp` 的 `loadWindow` 创建并注入对象，保留根窗口、标题和尺寸绑定即可替换内部页面。新组件要列入 `apps/client/client.qrc`。订阅与操作按席位生效，按页面显示或隐藏按钮不会改变权限。
+
+## 先接一个数据面板
+
+将下例保存为同一 QML 模块下的组件，由父页面传入 `viewModel: root.viewModel`。以下用 `vm` 指代同一个 `ClientViewModel`。
+
+```qml
+import QtQuick
+import QtQuick.Controls
+import RM27.Client 1.0
+
+Column {
+  id: panel
+  required property ClientViewModel viewModel
+  readonly property ClientViewModel vm: viewModel
+  readonly property var robot: vm.dynamicReading
+  Label { text: panel.vm.seatText + " · " + panel.vm.connectionText }
+  Label {
+    text: {
+      const r = panel.robot
+      if (!r.available || !r.currentLife) {
+        return r.stale ? "血量已过期" : "等待本次存活数据"
+      }
+      return r.currentHealth === undefined ? "未提供血量" : "血量 " + r.currentHealth
+    }
+  }
+  Repeater {
+    model: panel.vm.sessionNotices
+    Label {
+      required property var modelData
+      text: modelData.text
+      color: modelData.warning ? "#b42318" : "#344054"
+      textFormat: Text.PlainText
+    }
+  }
+}
+```
+
+- 在 Qt 界面线程使用。应用持有会话、展示模型、视频播放对象和控制器。QML 只借用这些对象，创建、销毁和线程调度交给 C++。读数、列表和操作结果均按值读取，更新由 `libs/presentation/ClientViewModel.h` 的 `Q_PROPERTY` 与 `NOTIFY` 驱动。用属性绑定跟随更新，勿把旧对象当成可写业务状态。
+- 数值 0、布尔 false、缺字段和过期分别处理。`ReadingFields.h` 产生的读数包含 `received`、`stale`、`available` 和 `receivedAtMs`。未收到时间为 -1，单位为会话单调时钟毫秒。字段只在样本有效且实际提供时出现。64 位无符号整数按十进制串交付，避免在 JavaScript 中转为浮点后丢精度。
+- 会话从有效配置自动启动。`vm.stop()` 停止，`vm.canStart` 为真时可调用 `vm.start()`。重连、换局、身份切换时清空页面私有草稿，重新读取模型。`vm.startupError` 是启动错误，`vm.logWriteError` 是运行中停写原因，`vm.diagnosticText` 是最近诊断。
+
+## 查数据
+
+[三席接收清单](Subscriptions.md)可从 Topic 找到属性和本地时效。先看 `vm.sessionReading`，再针对页面读所需数据。以下属性均在展示模型上，相关源码在 `libs/presentation`。
+
+| 需要的内容 | 读取方式 | 解释和修改位置 |
+| --- | --- | --- |
+| 连接和身份 | `vm.sessionReading`、`vm.topicStates` | `mode`、`seat`、`active`、`connection` 和 `subscriptionsReady` 分开判断。MQTT 另有 `configuredRobotId`、可选 `reportedRobotId`、`identity`、`typeMismatch`、`game`。身份状态有 `missing`、`missing_id`、`mismatch`、`stale`、`matched`。见 `ConnectionText.cpp`。 |
+| 比赛时钟 | `vm.gameReading`、`vm.mechanismReading` | `currentRound`、`currentStage`、`isPaused` 和有符号 `stageElapsedSec`、`stageCountdownSec`。机制 `timers` 中的 `id` 可重复，`seconds` 保留正负。见 `MatchReadings.cpp`。 |
+| 双方状态与经济 | `vm.unitsReading`、`vm.logisticsReading` | 基地分己方和敌方，前哨按固定红蓝。`robotHealth` 和 `robotBullets` 是带 `robotId`、`value` 的表，弹量有符号。`remainingEconomy` 与 `totalEconomyObtained` 分开，不能从按钮点击本地扣款。 |
+| 机器人 | `vm.staticReading`、`vm.dynamicReading`、`vm.injuryReading`、`vm.respawnReading` | `maxPowerWatts` 为瓦，`currentBufferEnergyJoules` 为焦耳。伤害按类别读取。检查 `currentLife` 后使用当前存活的动态数据。复活进度、`canFreeRespawn` 和 `canPayForRespawn` 各自可缺。见 `RobotReadings.cpp`。 |
+| 模块与自检 | `vm.moduleRows`、`vm.selfCheckRows` | 模块有 `field`、`applicable`、`state` 等。自检行用 `id`、`label`、`state`、`reason`、`text`。缺数据、不适用与设备异常含义不同。见 `ModuleStatusText.cpp`、`ReceiveSelfCheck.cpp`。 |
+| 事件和判罚 | `vm.eventReading`、`vm.penaltyReading` | `history` 最近 5 条按接收顺序排列，`byId["5"]` 取该类别最近一条，`count` 为累计数。`sequence` 仅用于本地到达排序，跨会话去重仍需官方依据。见 `EventText.cpp`。 |
+| 增益和透传 | `vm.buffReadings`、`vm.customByteReading` | 按类型字符串取增益，如 `["2"]`。`reportedSeconds` 为实收秒数，`estimatedSeconds` 是本地估计。字节块用 `hasData`、`dataBytes`、`data` 区分缺失和零长度。`data` 是二进制 QByteArray，未定义队内结构。 |
+| 三席位置 | `vm.positionReading` | `robotId` 是实际归属，`xMetres`、`yMetres`、`zMetres` 为米，`yawDegrees` 正北为 0 度。画点需同时有 X、Y 且 `outsideField` 为假。`rejection` 和 `rejectedRobotId` 描述后到的拒收包，不能覆盖上一条有效值。见 `PositionText.cpp`。 |
+| 地图 | `vm.fieldView`、`vm.fieldRadar`、`vm.fieldMapClick`、`vm.fieldPath`、`vm.fieldPathPoints` | 仅在 `ClientViewModel.FieldRed` 或 `ClientViewModel.FieldBlue` 下绘制。沿用 `FieldProjection.cpp` 和 `qml/pages/FieldPage.qml`，勿再次翻转坐标。 |
+| 分席状态 | `vm.performanceReading`、`vm.runeReading`、`vm.techCoreReading`、`vm.sentryReading`、`vm.sentryResultReading`、`vm.dartReading` | 按席位读取，先检查对应读数的时效、可选字段与提示。形状参见 `InfantryReadings.cpp`、`AssemblyReading.cpp`、`SentryReading.cpp`、`DartReading.cpp`。 |
+
+## 接入图传
+
+根窗口沿用 `simulationVideo` 这个属性名，两种连接配置共用 `VideoPlayback`。在 `Main.qml` 中导入 `"components"` 后可以直接复用下例。父布局给加载器分配非零宽高。
+
+```qml
+Loader {
+  anchors.fill: parent
+  active: root.simulationVideo !== null && root.viewModel.videoReception
+  sourceComponent: SimulationVideoPreview {
+    simulationVideo: root.simulationVideo
+    sourceLabel: root.simulationVideo.sourceLabel
+  }
+}
+```
+
+- 自绘时参考 `SimulationVideoPreview.qml`。用一个 `VideoOutput`，等比显示，将 `output.videoSink` 绑定给播放对象的 `videoSink`。控件拥有接收端，播放对象持弱引用。切页保留控件可以维持交付统计。控件销毁后解绑，重挂同一帧不会算作新帧。
+- 解码在后台进行，交付在 UI 线程。通过播放对象的 `statusText` 和 `stale` 显示无帧或过期。切勿用画面仍存在来判定机器人在线。
+- 需要诊断时主动调用 `vm.videoReading()`，方法返回当前副本，调用本身不写文件。`available` 表明可以采样。依次看 `udp`、`assembly`、`decode`、`delivery`。后者为 `detached`、`waiting`、`fresh` 或 `stale`。`lastFrameAgeMs` 是距完成组帧的毫秒数，可缺。交付计数表示新帧到达控件，无法据此量出屏幕刷新率或端到端时延。
+- `vm.saveDiagnosticSnapshot()` 异步保存到 `vm.logPath` 同目录的 `link-snapshot.json`。写入中忽略重复请求，观察 `vm.snapshotSaving` 和 `vm.snapshotSaveFeedback`。保存将替换上一次快照，需保留多份时先复制旧文件。快照字段由 `apps/client/LinkDiagnostics.cpp` 的白名单决定。
