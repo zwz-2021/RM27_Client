@@ -8,6 +8,7 @@ ApplicationWindow {
   id: root
   required property ClientViewModel viewModel
   property QtObject simulationVideo: null
+  property QtObject controller: null
   readonly property bool hasStartupError: viewModel.startupError.length > 0
 
   width: 1280
@@ -116,6 +117,7 @@ ApplicationWindow {
       OverviewPage {
         viewModel: root.viewModel
         simulationVideo: root.simulationVideo
+        controller: root.controller
       }
       DiagnosticsPage { viewModel: root.viewModel }
       Loader {

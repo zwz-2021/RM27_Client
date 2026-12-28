@@ -7,6 +7,8 @@
 #include "config/AppConfig.h"
 #include "diagnostics/JsonlLogger.h"
 #include "presentation/ClientViewModel.h"
+#include "presentation/ControllerMonitor.h"
+#include "transport/ControllerSerial.h"
 #include "transport/MockDataSource.h"
 #include "transport/MqttDataSource.h"
 #include "transport/UdpVideoReceiver.h"
@@ -257,7 +259,7 @@ void bindPersonalConfig(ClientSession &session, ClientViewModel &viewModel, appl
 }
 
 bool loadWindow(QQmlApplicationEngine &engine, ClientViewModel &viewModel,
-                VideoPlayback *decoder, const config::WindowConfig &window)
+                VideoPlayback *decoder, QObject *controller, const config::WindowConfig &window)
 {
     qmlRegisterUncreatableType<ClientViewModel>(
         "RM27.Client", 1, 0, "ClientViewModel", QStringLiteral("由应用组合根创建"));
@@ -265,7 +267,11 @@ bool loadWindow(QQmlApplicationEngine &engine, ClientViewModel &viewModel,
     if (decoder) {
         QQmlEngine::setObjectOwnership(decoder, QQmlEngine::CppOwnership);
     }
+    if (controller) {
+        QQmlEngine::setObjectOwnership(controller, QQmlEngine::CppOwnership);
+    }
     engine.setInitialProperties({
+        {QStringLiteral("controller"), QVariant::fromValue(controller)},
         {QStringLiteral("viewModel"), QVariant::fromValue(&viewModel)},
         // 沿用既有 QML 属性名，指向当前会话共用的播放对象。
         {QStringLiteral("simulationVideo"), QVariant::fromValue(static_cast<QObject *>(decoder))},
@@ -350,8 +356,17 @@ int ClientApplication::run(QGuiApplication &app)
         }));
     });
 
+    transport::ControllerSerial serial;
+    presentation::ControllerMonitor monitor(serial);
+    QObject::connect(&session, &ClientSession::stateChanged, &monitor, [&] {
+        if (!session.active() || session.connectionState() == domain::ConnectionState::RetryWaiting) {
+            monitor.close();
+        }
+    });
+
     QQmlApplicationEngine engine;
-    if (!loadWindow(engine, viewModel, decoder.get(), settings.window)) {
+    auto *controller = viewModel.heavySeat() ? &monitor : nullptr;
+    if (!loadWindow(engine, viewModel, decoder.get(), controller, settings.window)) {
         log.write(QStringLiteral("error"), QStringLiteral("client.qml_failed"));
         return 1;
     }

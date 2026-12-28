@@ -10,6 +10,7 @@ ScrollView {
   required property ClientViewModel viewModel
   readonly property bool showBusinessAction: viewModel.infantrySeat || viewModel.heavySeat || viewModel.commanderSeat
   required property QtObject simulationVideo
+  property QtObject controller: null
   contentWidth: availableWidth
   clip: true
 
@@ -49,6 +50,14 @@ ScrollView {
       editingMark: markEditor.editing
       onToggleMark: markEditor.editing = !markEditor.editing
       onShowBuffs: buffs.showReadings()
+    }
+
+    SeatPanel {
+      active: root.controller !== null && root.viewModel.heavySeat
+      sourceComponent: ControllerPanel {
+        monitor: root.controller
+        sessionActive: root.viewModel.active
+      }
     }
 
     Notice {

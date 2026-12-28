@@ -230,7 +230,7 @@ QVariantList ClientViewModel::buildSelfCheckRows() const
     if (commanderSeat()) {
         controller = QStringLiteral("指挥席只读，未验证实际控制源、哨兵干预和飞镖操作。");
     } else if (heavySeat()) {
-        controller = QStringLiteral("重装席尚未接入外部控制器，未验证上行与机器人响应。");
+        controller = QStringLiteral("串口收数不能证明控制帧有效，控制器输出与机器人响应需实机核验。");
     } else {
         controller = QStringLiteral("步兵由官方端控制，本机只读；未检测真实控制器或机器人动作。");
     }

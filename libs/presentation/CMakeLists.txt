@@ -1,4 +1,6 @@
 add_library(rm27_presentation STATIC
+    ControllerMonitor.h
+    ControllerMonitor.cpp
     ClientViewModel.cpp
     ClientViewModel.h
     FieldView.cpp

@@ -1,4 +1,6 @@
 add_library(rm27_transport STATIC
+    ControllerSerial.h
+    ControllerSerial.cpp
     MockDataSource.cpp
     MockDataSource.h
     UnavailableDataSource.cpp
