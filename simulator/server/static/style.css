@@ -2785,6 +2785,19 @@ a[href="#performance-sample"], a[href="#sentry-sample"], a[href="#tech-core-samp
 .sample-layout :is(input, textarea, select)[aria-invalid="true"] {
     border-color: var(--warning-color);
 }
+#path-column-help {
+    grid-column: 1 / -1;
+}
+.path-column {
+    grid-column: span 2;
+    min-width: 0;
+}
+.path-column label span {
+    color: #a1c6d8;
+}
+.path-column label .complete {
+    color: #7de7be;
+}
 .sample-actions {
     display: flex;
     flex-wrap: wrap;
@@ -2805,7 +2818,7 @@ a[href="#performance-sample"], a[href="#sentry-sample"], a[href="#tech-core-samp
     color: #7de7be;
     font-size: 0.87rem;
 }
-.sample-notice .invalid {
+.sample-notice .invalid, .path-column label .invalid {
     color: var(--warning-color);
 }
 .sample-receipt {
@@ -2843,11 +2856,11 @@ a[href="#performance-sample"], a[href="#sentry-sample"], a[href="#tech-core-samp
     font-family: Consolas, monospace;
     overflow-wrap: anywhere;
 }
-.sample-receipt summary, .sample-editor a {
+.sample-receipt summary, .sample-editor a, a[href="#path-sample-editor"] {
     color: #76d7f8;
     cursor: pointer;
 }
-.sample-editor, .sample-editor :is(button, input, textarea, select) {
+.sample-editor, #path-preview-title, .sample-editor :is(button, input, textarea, select) {
     scroll-margin-top: 7.25rem;
 }
 @media (max-width: 980px) {

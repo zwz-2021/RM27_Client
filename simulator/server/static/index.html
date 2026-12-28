@@ -8,13 +8,14 @@
     <link rel="stylesheet" href="style.css?v=20261222_tech_core">
     <script src="/vendor/socket.io.min.js" defer></script>
     <script src="/vendor/vue.min.js" defer></script>
-    <script src="/map_geometry.js?v=20260809_01" defer></script>
+    <script src="/map_geometry.js?v=20261206_map" defer></script>
     <script src="/rune_scenario.js?v=20261220_rune" defer></script>
     <script src="/seat_sample.js?v=20261222_tech_core" defer></script>
     <script src="/performance_sample.js?v=20261221_sentry" defer></script>
     <script src="/sentry_status_sample.js?v=20261221_sentry" defer></script>
     <script src="/dart_status_sample.js?v=20261221_dart" defer></script>
     <script src="/tech_core_motion_state_sample.js?v=20261222_tech_core" defer></script>
+    <script src="/path_sample.js?v=20261216_path" defer></script>
     <script src="/map_click_sample.js?v=20261216_marker" defer></script>
     <script src="/console_session.js?v=20261228_console" defer></script>
     <script src="/console_snapshot.js?v=20261228_console" defer></script>
@@ -1453,7 +1454,7 @@
                                     @blur="isEditingRobotPathPlanForm=false">
                             </div>
                             <div class="path-plan-canvas-wrap">
-                                <div class="path-plan-hint">拖拽 4 个点，自动生成起点和 3 组偏移量</div>
+                                <div class="path-plan-hint">拖动起点和 3 个路径点。每轴偏移限于 −128 至 127 分米。只保存本机预览，不发送 MQTT 报文。</div>
                                 <canvas
                                     id="pathPlanCanvas"
                                     class="path-plan-canvas"
@@ -1466,7 +1467,7 @@
                             </div>
                         </div>
                         <div class="control-line path-plan-summary">
-                            <label>当前同步值</label>
+                            <label>预览值（分米）</label>
                             <strong>
                                 意图={{ robotPathPlanForm.intention }},
                                 发送者={{ robotPathPlanForm.sender_id }},
@@ -1476,7 +1477,9 @@
                             </strong>
                         </div>
                         <div class="actions">
-                            <button @click="saveRobotPathPreview()" :disabled="!connected">保存四点预览（仅本机）</button>
+                            <button @click="saveRobotPathPreview()" :disabled="!connected || !!pathPreviewError">保存四点预览</button>
+                            <a href="#path-sample-editor">编辑完整样本</a>
+                            <span v-if="pathPreviewError" class="base-input-error" role="alert">{{ pathPreviewError }}</span>
                         </div>
                     </div>
 
@@ -1590,6 +1593,72 @@
                         <button @click="sendBuffPreset(6)">可兑换允许发弹量</button>
                         <button @click="sendBuffPreset(7)">地形跨越增益</button>
                         <button @click="sendBuff({ buff_level: 0, buff_max_time: 0, buff_left_time: 0 })">清除当前 Buff</button>
+                    </div>
+                </div>
+            </section>
+
+            <section id="path-sample-editor" class="panel score-economy sample-editor" aria-labelledby="path-sample-title">
+                <h3 id="path-sample-title">完整路径样本
+                    <span id="path-sample-context" class="sample-context" v-if="!pathContextMissing">第 {{ gameStatus.current_round }} 局 · ID {{ statusRobotId }}</span>
+                </h3>
+                <div class="sample-layout">
+                    <div>
+                        <p id="path-sample-help">以下四项可选。留空省略，填 0 发送零值。所有坐标以分米计。</p>
+                        <fieldset :key="pathDraftRevision" :disabled="pathBusy || !!pathUnavailable" aria-label="完整路径样本字段">
+                            <div v-for="field in pathScalars" :key="field.key">
+                                <label :for="'path-sample-' + field.key">{{ field.label }}</label>
+                                <input type="text" inputmode="numeric" :id="'path-sample-' + field.key"
+                                    v-model="pathCommand[field.key]" placeholder="省略" autocomplete="off"
+                                    :aria-invalid="pathDraft.invalid === field.key"
+                                    aria-describedby="path-sample-help path-sample-error" @input="pathFeedback = null">
+                            </div>
+                            <p id="path-column-help">每列填 49 个整数，用逗号分隔，范围为 −128 至 127。同一序号的 X、Y 增量都相对同一起点。</p>
+                            <div v-for="field in pathColumns" :key="field.key" class="path-column">
+                                <label :for="'path-sample-' + field.key">{{ field.label }}
+                                    <span :class="{complete: !!pathDraft.sample, invalid: !!pathInputError && pathDraft.invalid === field.key}">
+                                        {{ pathColumnSizes[field.key] }} / 49
+                                    </span>
+                                </label>
+                                <textarea :id="'path-sample-' + field.key" rows="5" spellcheck="false" autocomplete="off"
+                                    v-model="pathCommand[field.key]" placeholder="粘贴 49 项，用逗号分隔"
+                                    :aria-invalid="!!pathInputError && pathDraft.invalid === field.key"
+                                    aria-describedby="path-column-help path-sample-error" @input="pathFeedback = null"></textarea>
+                            </div>
+                        </fieldset>
+                        <div class="sample-actions">
+                            <button id="path-sample-submit" class="primary" :disabled="!pathCanSend"
+                                @click="sendPathSample">提交一次</button>
+                            <button id="path-sample-example" :disabled="pathBusy || !!pathUnavailable"
+                                @click="setPathDraft(true)">填入 49 对示例</button>
+                            <button id="path-sample-reset" :disabled="pathBusy" @click="setPathDraft()">清空草稿</button>
+                        </div>
+                        <div class="sample-notice" role="status">
+                            <span id="path-sample-error" class="invalid">{{ pathInputError }}</span>
+                            <span id="path-sample-feedback"
+                                :class="{invalid: !!pathUnavailable || !!(pathFeedback && pathFeedback.error)}">
+                                {{ pathUnavailable || (pathBusy ? '等待本机 MQTT 确认…' : pathFeedback && pathFeedback.text) }}
+                            </span>
+                        </div>
+                    </div>
+                    <div id="path-sample-receipt" class="sample-receipt">
+                        <h4>本局最近确认</h4>
+                        <template v-if="pathReceipt">
+                            <dl>
+                                <div v-for="field in pathScalars" :key="field.key">
+                                    <dt>{{ field.label }}</dt>
+                                    <dd :id="'path-sample-receipt-' + field.key">{{ pathReceipt[field.key] == null ? '省略' : pathReceipt[field.key] }}</dd>
+                                </div>
+                            </dl>
+                            <details>
+                                <summary>查看 49 对增量</summary>
+                                <div v-for="field in pathColumns" :key="field.key">
+                                    <strong>{{ field.label }}</strong>
+                                    <p :id="'path-sample-receipt-' + field.key">{{ pathReceipt[field.key].join(', ') }}</p>
+                                </div>
+                            </details>
+                        </template>
+                        <p v-else>暂无已确认的样本</p>
+                        <p>确认仅表示本机 MQTT 服务器已收到。<a href="#path-preview-title">四点预览</a>单独保存，不会填入这里。</p>
                     </div>
                 </div>
             </section>

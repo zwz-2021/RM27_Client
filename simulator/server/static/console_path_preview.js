@@ -42,23 +42,10 @@ window.consolePathPreview = function () {
         };
     }
 
-    function previewSignature(vm, form) {
-        const column = values => listOrEmpty(values).slice(0, previewOffsets)
-            .map(value => vm.clampPathPlanOffset(value)).join(',');
-        return [
-            vm.clampPathPlanIntention(form.intention),
-            vm.clampPathPlanSenderId(form.sender_id),
-            vm.clampPathPlanDmX(form.start_pos_x),
-            vm.clampPathPlanDmY(form.start_pos_y),
-            column(form.offset_x),
-            column(form.offset_y)
-        ];
-    }
-
     return {
         data() {
             return {
-                robotPathPlanInfo: {
+                robotPathPreview: {
                     intention: 1,
                     start_pos_x: 0,
                     start_pos_y: 0,
@@ -70,23 +57,33 @@ window.consolePathPreview = function () {
                     intention: 1,
                     start_pos_x: 0,
                     start_pos_y: 0,
-                    offset_x: [48, 92, 136],
-                    offset_y: [0, 24, 58],
+                    offset_x: [40, 90, 127],
+                    offset_y: [0, 25, 70],
                     sender_id: 7
                 },
-                robotPathPlanPoints: [
-                    { x: 56, y: 88 },
-                    { x: 104, y: 88 },
-                    { x: 148, y: 112 },
-                    { x: 192, y: 146 }
-                ],
                 isEditingRobotPathPlanForm: false,
                 robotPathPlanDirty: false,
                 isSyncingRobotPathPlanForm: false,
+                robotPathPlanPointsDm: [],
                 pathPlanWidth: 280,
                 pathPlanHeight: 150,
                 pathPlanPadding: 10
             };
+        },
+        computed: {
+            pathPreviewError() {
+                const { intention, sender_id } = this.robotPathPlanForm;
+                if (![1, 2, 3].includes(intention)) {
+                    return '预览意图只能填 1、2 或 3';
+                }
+                if (!Number.isInteger(sender_id) || sender_id < 1 || sender_id > 4294967295) {
+                    return '预览发送者 ID 需要填写 1 到 4294967295 的整数';
+                }
+                return '';
+            },
+            robotPathPlanPoints() {
+                return this.robotPathPlanPointsDm.map(point => this.pathPlanDmToCanvas(point.x, point.y));
+            }
         },
         methods: {
             clampPathPlanIntention(value) {
@@ -100,42 +97,24 @@ window.consolePathPreview = function () {
             clampPathPlanOffset(value) {
                 return boundedInteger(value, minOffsetDm, maxOffsetDm);
             },
-            getPathPlanBoundsDm() {
-                return {
-                    width: Math.max(1, Math.round(Number(this.mapWidth || 28) * dmPerMeter)),
-                    height: Math.max(1, Math.round(Number(this.mapHeight || 15) * dmPerMeter))
-                };
-            },
-            normalizeCanvasCoordinate(value, maxValue) {
-                const normalized = Math.trunc(Number(value) || 0);
-                return Math.max(this.pathPlanPadding, Math.min(maxValue - this.pathPlanPadding, normalized));
-            },
             clampPathPlanDmX(value) {
-                const bounds = this.getPathPlanBoundsDm();
-                return boundedInteger(value, 0, bounds.width);
+                return boundedInteger(value, 0, mapGeometry.fieldWidth * dmPerMeter);
             },
             clampPathPlanDmY(value) {
-                const bounds = this.getPathPlanBoundsDm();
-                return boundedInteger(value, 0, bounds.height);
+                return boundedInteger(value, 0, mapGeometry.fieldHeight * dmPerMeter);
+            },
+            pathPlanFieldRect() {
+                return mapGeometry.fieldRect(this.pathPlanWidth, this.pathPlanHeight, this.pathPlanPadding);
             },
             pathPlanDmToCanvas(dmX, dmY) {
-                const bounds = this.getPathPlanBoundsDm();
-                const drawableWidth = this.pathPlanWidth - this.pathPlanPadding * 2;
-                const drawableHeight = this.pathPlanHeight - this.pathPlanPadding * 2;
-                return {
-                    x: this.pathPlanPadding + (this.clampPathPlanDmX(dmX) / bounds.width) * drawableWidth,
-                    y: this.pathPlanPadding + (1 - this.clampPathPlanDmY(dmY) / bounds.height) * drawableHeight
-                };
+                return mapGeometry.fieldToCanvas(this.clampPathPlanDmX(dmX) / dmPerMeter, this.clampPathPlanDmY(dmY) / dmPerMeter,
+                    this.pathPlanFieldRect(), this.blueMapView);
             },
             pathPlanCanvasToDm(canvasX, canvasY) {
-                const bounds = this.getPathPlanBoundsDm();
-                const drawableWidth = this.pathPlanWidth - this.pathPlanPadding * 2;
-                const drawableHeight = this.pathPlanHeight - this.pathPlanPadding * 2;
-                const normalizedX = (this.normalizeCanvasCoordinate(canvasX, this.pathPlanWidth) - this.pathPlanPadding) / drawableWidth;
-                const normalizedY = (this.normalizeCanvasCoordinate(canvasY, this.pathPlanHeight) - this.pathPlanPadding) / drawableHeight;
+                const field = mapGeometry.canvasToField(canvasX, canvasY, this.pathPlanFieldRect(), this.blueMapView);
                 return {
-                    x: this.clampPathPlanDmX(Math.round(normalizedX * bounds.width)),
-                    y: this.clampPathPlanDmY(Math.round((1 - normalizedY) * bounds.height))
+                    x: this.clampPathPlanDmX(Math.round(field.x * dmPerMeter)),
+                    y: this.clampPathPlanDmY(Math.round(field.y * dmPerMeter))
                 };
             },
             hasRobotPathPlanGeometry(info = {}) {
@@ -145,46 +124,33 @@ window.consolePathPreview = function () {
                 const offsetY = listOrEmpty(info.offset_y);
                 return startX !== 0
                     || startY !== 0
-                    || offsetX.some(value => Number(value || 0) !== 0)
-                    || offsetY.some(value => Number(value || 0) !== 0);
+                    || offsetX.length !== 0
+                    || offsetY.length !== 0;
             },
-            getDefaultRobotPathPlanPoints() {
-                const defaultPointsDm = [
+            buildRobotPathPlanPointsDm(info = {}) {
+                if (this.hasRobotPathPlanGeometry(info)) {
+                    return previewPoints(this, info);
+                }
+                return [
                     { x: 20, y: 20 },
                     { x: 60, y: 20 },
                     { x: 110, y: 45 },
-                    { x: 160, y: 90 }
+                    { x: 147, y: 90 }
                 ];
-                return defaultPointsDm.map(point => this.pathPlanDmToCanvas(point.x, point.y));
-            },
-            buildRobotPathPlanPoints(info = {}) {
-                if (!this.hasRobotPathPlanGeometry(info)) {
-                    return this.getDefaultRobotPathPlanPoints();
-                }
-                return previewPoints(this, info).map(point => this.pathPlanDmToCanvas(point.x, point.y));
             },
             syncRobotPathPlanFormFromPoints() {
-                const points = listOrEmpty(this.robotPathPlanPoints).slice(0, previewOffsets + 1)
-                    .map(point => ({
-                        x: this.normalizeCanvasCoordinate(point.x, this.pathPlanWidth),
-                        y: this.normalizeCanvasCoordinate(point.y, this.pathPlanHeight)
-                    }));
-                if (points.length < previewOffsets + 1) {
-                    points.push(...this.getDefaultRobotPathPlanPoints().slice(points.length));
-                }
-                this.robotPathPlanPoints = points;
-                const pointsDm = points.map(point => this.pathPlanCanvasToDm(point.x, point.y));
-                const form = this.robotPathPlanForm;
                 this.robotPathPlanForm = {
-                    ...form,
-                    intention: this.clampPathPlanIntention(form.intention),
-                    sender_id: this.clampPathPlanSenderId(form.sender_id),
-                    ...geometryFromPoints(this, pointsDm)
+                    ...this.robotPathPlanForm,
+                    ...geometryFromPoints(this, this.robotPathPlanPointsDm)
                 };
             },
             isRobotPathPlanStateEqual(info = {}) {
-                const current = previewSignature(this, this.robotPathPlanForm);
-                return previewSignature(this, info).every((value, index) => value === current[index]);
+                const form = this.robotPathPlanForm;
+                const scalarKeys = ['intention', 'sender_id', 'start_pos_x', 'start_pos_y'];
+                return scalarKeys.every(key => info[key] === form[key])
+                    && ['offset_x', 'offset_y'].every(key => Array.isArray(info[key])
+                        && info[key].length === previewOffsets
+                        && info[key].every((value, index) => value === form[key][index]));
             },
             syncRobotPathPlanEditorFromInfo(info = {}) {
                 this.isSyncingRobotPathPlanForm = true;
@@ -192,7 +158,7 @@ window.consolePathPreview = function () {
                     intention: this.clampPathPlanIntention(info.intention ?? 1),
                     sender_id: this.clampPathPlanSenderId(info.sender_id ?? 7)
                 });
-                this.robotPathPlanPoints = this.buildRobotPathPlanPoints(info);
+                this.robotPathPlanPointsDm = this.buildRobotPathPlanPointsDm(info);
                 this.syncRobotPathPlanFormFromPoints();
                 this.isSyncingRobotPathPlanForm = false;
                 this.$nextTick(() => this.drawRobotPathPlanCanvas());

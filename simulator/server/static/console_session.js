@@ -8,6 +8,7 @@ window.consoleSession = function (socket) {
         vm.seatEditors.forEach(editor => editor.reset());
         vm.sentryStatusDirty = false;
         vm.resetMapClick();
+        vm.resetPathSample();
         vm.resetSentryResult();
     }
 
@@ -84,7 +85,7 @@ window.consoleSession = function (socket) {
             if (savedSeat !== undefined) {
                 this.currentRobotId = savedSeat;
             }
-            this.syncRobotPathPlanEditorFromInfo(this.robotPathPlanInfo);
+            this.syncRobotPathPlanEditorFromInfo(this.robotPathPreview);
             this.$nextTick(() => {
                 this.initCanvas();
                 this.initPathPlanCanvas();

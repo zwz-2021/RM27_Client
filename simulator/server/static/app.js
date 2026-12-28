@@ -1,20 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2025-2026 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
-// 旧网页允许单独加载。未提供地图脚本时只保留指针缩放换算。
-const mapGeometry = window.MapGeometry || {
-    clientPointToCanvas(clientX, clientY, rect, canvasWidth, canvasHeight) {
-        const cssWidth = Number(rect && rect.width) || 0;
-        const cssHeight = Number(rect && rect.height) || 0;
-        if (cssWidth <= 0 || cssHeight <= 0) {
-            return { x: 0, y: 0 };
-        }
-        return {
-            x: (clientX - rect.left) * canvasWidth / cssWidth,
-            y: (clientY - rect.top) * canvasHeight / cssHeight
-        };
-    }
-};
-
+const mapGeometry = window.MapGeometry;
+const pathSample = window.PathSample;
 const mapClickSample = window.MapClickSample;
 
 // 顺序与 index.html 一致。编辑器共用一个网页连接，切换面板不重新连接。
@@ -25,6 +12,7 @@ const consoleEditors = [
     ['/dart_status_sample.js', window.dartStatusSampleEditor],
     ['/tech_core_motion_state_sample.js', window.techCoreMotionStateSampleEditor],
     ['/map_click_sample.js', mapClickSample && mapClickSample.editor],
+    ['/path_sample.js', pathSample && pathSample.editor],
     ['/console_session.js', window.consoleSession],
     ['/console_snapshot.js', window.consoleSnapshot],
     ['/console_simulation.js', window.consoleSimulation],
@@ -74,6 +62,7 @@ function connectConsole() {
     const dependencies = [
         ['/vendor/socket.io.min.js', typeof window.io === 'function'],
         ['/vendor/vue.min.js', typeof window.Vue === 'function'],
+        ['/map_geometry.js', mapGeometry],
         ['/seat_sample.js', window.seatSampleEditor],
         ['/console_drawing.js', window.consoleDrawing],
         ...consoleEditors
@@ -175,12 +164,21 @@ const consoleOptions = socket && {
         }
     },
     watch: {
+        blueMapView() {
+            this.stopDrag();
+            this.stopPathPlanDrag();
+            this.drawMinimap();
+            this.drawRobotPathPlanCanvas();
+        },
         'robotPathPlanForm.intention': 'markRobotPathPlanDirty',
         'robotPathPlanForm.sender_id': 'markRobotPathPlanDirty'
     },
     computed: {
         seatEditors() {
             return [this.performanceEditor, this.sentryEditor, this.dartEditor, this.techCoreEditor];
+        },
+        blueMapView() {
+            return Number(this.currentRobotId) >= 100;
         },
         filteredLogs() {
             // 其余来源的日志没有开关，始终保留。

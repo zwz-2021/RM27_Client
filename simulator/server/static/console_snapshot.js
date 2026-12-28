@@ -153,12 +153,12 @@ window.consoleSnapshot = function () {
     }
 
     function syncPath(vm, data) {
-        vm.robotPathPlanInfo = data.robotPathPreview || vm.robotPathPlanInfo;
-        if (vm.robotPathPlanDirty && vm.isRobotPathPlanStateEqual(vm.robotPathPlanInfo)) {
+        vm.robotPathPreview = data.robotPathPreview || vm.robotPathPreview;
+        if (vm.robotPathPlanDirty && vm.isRobotPathPlanStateEqual(vm.robotPathPreview)) {
             vm.robotPathPlanDirty = false;
         }
         if (!vm.robotPathPlanDirty && !vm.isEditingRobotPathPlanForm) {
-            vm.syncRobotPathPlanEditorFromInfo(vm.robotPathPlanInfo);
+            vm.syncRobotPathPlanEditorFromInfo(vm.robotPathPreview);
         }
     }
 
@@ -174,6 +174,7 @@ window.consoleSnapshot = function () {
 
     function syncChannels(vm, data) {
         vm.syncMapClick(data);
+        vm.syncPathSample(data);
         if (!vm.isEditingCustomByteBlockForm && data.customByteBlockForm) {
             vm.customByteBlockForm = { ...vm.customByteBlockForm, ...data.customByteBlockForm };
         }

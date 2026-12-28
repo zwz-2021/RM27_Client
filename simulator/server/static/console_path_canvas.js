@@ -90,16 +90,12 @@ window.consolePathCanvas = function () {
                 }
             },
             saveRobotPathPreview() {
+                if (!this.connected || this.pathPreviewError) {
+                    return;
+                }
                 this.syncRobotPathPlanFormFromPoints();
                 this.robotPathPlanDirty = true;
-                this.sendCommand('set_robot_path_preview', {
-                    intention: this.clampPathPlanIntention(this.robotPathPlanForm.intention),
-                    start_pos_x: Number(this.robotPathPlanForm.start_pos_x),
-                    start_pos_y: Number(this.robotPathPlanForm.start_pos_y),
-                    offset_x: [...this.robotPathPlanForm.offset_x],
-                    offset_y: [...this.robotPathPlanForm.offset_y],
-                    sender_id: this.clampPathPlanSenderId(this.robotPathPlanForm.sender_id)
-                });
+                this.sendCommand('set_robot_path_preview', { ...this.robotPathPlanForm });
             },
             usePathPlanSender(robotId) {
                 this.markRobotPathPlanDirty();
@@ -113,20 +109,15 @@ window.consolePathCanvas = function () {
                 this.pathPlanCtx = this.pathPlanCanvas.getContext('2d');
                 this.drawRobotPathPlanCanvas();
             },
-            getPathPlanMousePos(evt) {
-                const rect = this.pathPlanCanvas.getBoundingClientRect();
-                const scaleX = this.pathPlanCanvas.width / rect.width;
-                const scaleY = this.pathPlanCanvas.height / rect.height;
-                return {
-                    x: (evt.clientX - rect.left) * scaleX,
-                    y: (evt.clientY - rect.top) * scaleY
-                };
+            getCanvasMousePos(canvas, evt) {
+                return mapGeometry.clientPointToCanvas(evt.clientX, evt.clientY,
+                    canvas.getBoundingClientRect(), canvas.width, canvas.height);
             },
             startPathPlanDrag(evt) {
                 if (!this.pathPlanCanvas) {
                     return;
                 }
-                const mouse = this.getPathPlanMousePos(evt);
+                const mouse = this.getCanvasMousePos(this.pathPlanCanvas, evt);
                 const hitIndex = nearestPoint(this.robotPathPlanPoints, mouse);
                 this.draggingPathPlanPoint = hitIndex;
                 if (hitIndex !== -1) {
@@ -138,12 +129,22 @@ window.consolePathCanvas = function () {
                 if (this.draggingPathPlanPoint === -1 || !this.pathPlanCanvas) {
                     return;
                 }
-                const mouse = this.getPathPlanMousePos(evt);
-                const nextPoint = {
-                    x: this.normalizeCanvasCoordinate(mouse.x, this.pathPlanWidth),
-                    y: this.normalizeCanvasCoordinate(mouse.y, this.pathPlanHeight)
-                };
-                this.$set(this.robotPathPlanPoints, this.draggingPathPlanPoint, nextPoint);
+                const mouse = this.getCanvasMousePos(this.pathPlanCanvas, evt);
+                const points = this.robotPathPlanPointsDm;
+                const position = this.pathPlanCanvasToDm(mouse.x, mouse.y);
+                // 移起点时反推三段的共同可用范围，预览点与可保存的偏移保持一致。
+                for (const axis of ['x', 'y']) {
+                    if (this.draggingPathPlanPoint === 0) {
+                        for (const point of points.slice(1)) {
+                            const offsetDm = this.clampPathPlanOffset(point[axis] - position[axis]);
+                            position[axis] = point[axis] - offsetDm;
+                        }
+                    } else {
+                        const start = points[0][axis];
+                        position[axis] = start + this.clampPathPlanOffset(position[axis] - start);
+                    }
+                }
+                this.$set(points, this.draggingPathPlanPoint, position);
                 this.syncRobotPathPlanFormFromPoints();
                 this.drawRobotPathPlanCanvas();
             },
@@ -162,12 +163,8 @@ window.consolePathCanvas = function () {
                     return;
                 }
                 ctx.clearRect(0, 0, canvas.width, canvas.height);
-                const padding = this.pathPlanPadding;
-                const field = {
-                    x: padding, y: padding,
-                    width: canvas.width - padding * 2,
-                    height: canvas.height - padding * 2
-                };
+                const field = this.pathPlanFieldRect();
+                this.drawFieldBackground(ctx, field);
                 const points = this.robotPathPlanPoints;
                 ctx.save();
                 drawGrid(ctx, canvas, field);
