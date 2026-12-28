@@ -48,7 +48,7 @@ inline constexpr std::array<ReceiveTopic, 23> topics{{
     {"TechCoreMotionStateSync", Storage::OrderedValid, 8, "科技核心运动状态", domain::receivesTechCoreMotionState},
     {"SentryStatusSync", Storage::OrderedValid, 8, "哨兵姿态", domain::receivesSentryStatus, false, true},
     {"SentryCtrlResult", Storage::OrderedValid, 32, "哨兵干预结果", domain::receivesSentryCtrlResult, false, true},
-    {"DartSelectTargetStatusSync", Storage::OrderedValid, 8, "飞镖状态", domain::receivesDartStatus},
+    {"DartSelectTargetStatusSync", Storage::OrderedValid, 8, "飞镖状态", domain::receivesDartStatus, false, true},
     {"Buff", Storage::OrderedValid, 32, "增益", nullptr, false, true},
     {"PenaltyInfo", Storage::OrderedValid, 32, "判罚"},
     {"CustomByteBlock", Storage::RecentBlocks, 16, "自定义下行"},

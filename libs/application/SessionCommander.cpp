@@ -112,34 +112,4 @@ void ClientSession::observeSentryResult(const domain::SentryCtrlResult &result, 
                    *result.command_id, *result.result_code);
 }
 
-std::optional<unsigned> ClientSession::dartOpportunitiesGenerated() const
-{
-    if (!receivesDartStatus()) {
-        return std::nullopt;
-    }
-    return domain::dartOpportunitiesGenerated(freshGameForIdentity());
-}
-
-domain::DartLimits ClientSession::dartLimits() const
-{
-    const auto nowMs = confirmedReadTimeMs();
-    if (!nowMs || !receivesDartStatus()) {
-        return {};
-    }
-    // §5.7.3 产生机会的时点取比赛时钟，闸门和目标只取同步报文，两者可能分别缺失。
-    const auto *game = freshGame(basicState_, *nowMs);
-    const auto *status = freshSample(basicState_.dartStatus, *nowMs, slowSampleMs);
-    return domain::dartLimits(game, status);
-}
-
-domain::DartTargetChange ClientSession::dartTargetChange(std::uint32_t target) const
-{
-    const auto nowMs = confirmedReadTimeMs();
-    if (!nowMs || !receivesDartStatus()) {
-        return domain::DartTargetChange::Unknown;
-    }
-    const auto *status = freshSample(basicState_.dartStatus, *nowMs, slowSampleMs);
-    return domain::dartTargetChange(status, target);
-}
-
 } // namespace rm27::application

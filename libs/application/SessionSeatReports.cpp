@@ -26,6 +26,9 @@ bool ClientSession::dispatchSeatMessage(const domain::BasicMessage &message, con
         changed = replace(basicState_.sentryStatus, *posture, receivesSentryStatus());
     } else if (const auto *dart = std::get_if<domain::DartSelectTargetStatusSync>(&message)) {
         changed = replace(basicState_.dartStatus, *dart, receivesDartStatus());
+        if (changed && !basicState_.dartStatus.stale) {
+            observeDartStatus(*dart, reception.receivedAtMs);
+        }
     } else if (const auto *rune = std::get_if<domain::RuneStatusSync>(&message)) {
         changed = acceptRune(*rune, reception);
     } else if (const auto *result = std::get_if<domain::SentryCtrlResult>(&message)) {

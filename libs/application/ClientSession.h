@@ -233,6 +233,8 @@ public:
     // target 为协议目标编号 1～5。非法编号或缺少当前同步时返回 Unknown。
     domain::DartTargetChange dartTargetChange(std::uint32_t target) const;
     domain::DartLimits dartLimits() const;
+    // 在会话线程按当前输入代次申请选目标。空串仅表示已提交，目标以周期实收为准。
+    QString selectDartTarget(quint64 generation, quint32 target);
 
     // 只读当前控制前提，不缓存授权。正式发送前还要复核焦点、输入和连接。
     HeavyControlState heavyControlState() const;
@@ -290,6 +292,8 @@ private:
     void observeCommand(domain::Operation action, qint64 receivedAtMs, const QString &detail,
                         quint32 commandId = 0, std::optional<quint32> resultCode = std::nullopt);
     void observeSentryResult(const domain::SentryCtrlResult &result, qint64 receivedAtMs);
+    QString dartPrerequisiteError(domain::Operation action, quint64 generation) const;
+    void observeDartStatus(const domain::DartSelectTargetStatusSync &report, qint64 receivedAtMs);
     void finishMapClickInterval();
     void observeMapClick(const domain::MapClickInfo &report, qint64 receivedAtMs);
     void submitHeavyControl(const QByteArray &data);
