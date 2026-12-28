@@ -43,6 +43,7 @@
     <file alias="components/AssemblyProtectionReview.qml">qml/components/AssemblyProtectionReview.qml</file>
     <file alias="components/AssemblyTimingReview.qml">qml/components/AssemblyTimingReview.qml</file>
     <file alias="components/AssemblyLimits.qml">qml/components/AssemblyLimits.qml</file>
+    <file alias="components/AssemblyActions.qml">qml/components/AssemblyActions.qml</file>
     <file alias="components/SentryFees.qml">qml/components/SentryFees.qml</file>
     <file alias="components/ReadingHeader.qml">qml/components/ReadingHeader.qml</file>
     <file alias="components/MapDraftField.qml">qml/components/MapDraftField.qml</file>

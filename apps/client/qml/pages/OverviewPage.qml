@@ -53,6 +53,11 @@ ScrollView {
     }
 
     SeatPanel {
+      active: root.viewModel.heavySeat && root.viewModel.draftContext.length > 0
+      sourceComponent: AssemblyActions { viewModel: root.viewModel }
+    }
+
+    SeatPanel {
       active: root.controller !== null && root.viewModel.heavySeat
       sourceComponent: ControllerPanel {
         monitor: root.controller

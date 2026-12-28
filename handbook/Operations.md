@@ -76,8 +76,11 @@ Column {
 | `dartTarget` 改选 | `vm.retargetDartAfterHit(ctx, target, openedAt, hit, unused)` | `retarget` 时核实同次完全开启的比赛已过秒数、命中前哨和未使用改选机会。 |
 | `dartGate` | `vm.openDartGate(ctx, target, remaining, cooldownClear)` | 目标用实收编号。剩余机会是整数，冷却解除须另行核实。 |
 | `dartLaunch` | `vm.confirmDartLaunch(ctx, previousId, target, openedAt, remainingDarts, checked)` | 保存上一笔请求号，首次传字符串 `"0"`。完全开启的比赛已过秒数与实际余镖都用十进制文本。 |
-| `assembly` | `vm.reviewAssemblyTiming(ctx, rule, firstMs, secondMs, step)` | 本地核对时序。正常会话已接入 `ClientSession::startAssembly`，操作 0 随附所选难度。`confirmAssembly` 按本次难度提交操作 1，核实到位、动作和时限。`cancelAssembly` 按当次难度提交操作 2，战亡后按比赛已用毫秒核实 15 秒撤离窗。UI 入口待接入。 |
+| `assembly` | `vm.checkAssemblyOrder(ctx, previousId, action, level, checked, paired, timeMs)` → `vm.submitAssemblyOrder(…)` | 保存核对时的全部参数，提交时原样传入。`previousId` 取上笔装配请求号字符串，首笔用 `"0"`。`start`、`confirm`、`cancel` 分别发操作 0、1、2，均带实际等级 1～4。 |
+| `assembly` 时限 | `vm.reviewAssemblyTiming(ctx, rule, firstMs, secondMs, step)` | 只读核对。同次动作的时间取比赛已用毫秒。 |
 | `sentryMode` | 暂不发送 | 方式选择的发令席、字段组合和同步确认待依据。现场核实的方式只用于干预核对。 |
+
+[装配操作](../configs/Permissions.md#重装装配)的 `checked` 代表本次现场条件已核实，`paired` 仅在核实了四级双核心协作时为真。`timeMs` 为十进制字符串，重试填确认失败时刻，战亡取消填战亡时刻，其他情况传空串。确认和取消用当次难度，不能按可选上限或后勤等级代填。查看[本机请求与无编号结果](UiData.md#重装装配的请求与实收)。
 
 重装根窗口还注入 `controller`。可调 `controller.open(name, baud, dataBits, parity, stopBits)` 和 `controller.close()`，用 `controller.busy`、`controller.online`、`controller.status` 了解收数。波特率用十进制文本，校验用 N、O、E。串口按原始分段只读。队内的帧长、校验、静默判据和机端保护待定，程序不会将串口分段直接发送给机器人。
 
