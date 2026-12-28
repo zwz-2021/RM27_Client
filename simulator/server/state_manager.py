@@ -18,6 +18,7 @@ from ..protocol.sentry_ctrl import checked_sentry_ctrl_command_id, encode_sentry
 from .commander_samples import COMMANDER_IDS, CommanderSamples
 from .dart_clock import DartClock, battle_seconds
 from .dart_orders import advance_gate_locked
+from .robot_path_plan import copy_path, empty_preview, path_fields
 from .map_click_info import copy_map_click
 from .dart_status_sample import checked_dart_status_sample
 from .performance_sync import INFANTRY_IDS, checked_performance_sample
@@ -161,14 +162,7 @@ class StateManager:
             "is_weakened": False,
             "is_powered": False,
         }
-        self.robot_path_plan_info = {
-            "intention": 1,
-            "start_pos_x": 0,
-            "start_pos_y": 0,
-            "offset_x": [],
-            "offset_y": [],
-            "sender_id": 7,
-        }
+        self.robot_path_preview = empty_preview()
         self.last_game_result = {
             "winner": 0,
             "winner_label": "未结算",
@@ -813,9 +807,7 @@ class StateManager:
         self._clear_mechanism_samples_locked()
         self.robot_performance_selection_sync.update(shooter=1, chassis=1, sentry_control=0)
         self.sentry_status_sync.update(posture_id=0, is_weakened=False)
-        self.robot_path_plan_info.update(
-            intention=1, start_pos_x=0, start_pos_y=0, offset_x=[], offset_y=[], sender_id=7
-        )
+        self.robot_path_preview = empty_preview()
         self._reset_life_fixtures_locked()
         self.dart_status_by_team = {
             team_name: self._create_dart_status() for team_name in self.TEAM_NAMES
@@ -1037,49 +1029,36 @@ class StateManager:
         with self.lock:
             self.robot_injury_publishing = enabled
 
-    def set_robot_path_plan(
-        self, intention=1, start_pos_x=0, start_pos_y=0, offset_x=None, offset_y=None, sender_id=7,
-    ) -> None:
-        """旧工具预览使用分米起点与有符号增量。这里不构造或补齐线上 49 对增量。"""
+    def set_robot_path_preview(self, form) -> None:
+        """预览使用分米起点和增量，仅保存在本机，不写入已确认的路径样本。"""
+        preview = path_fields(form, preview=True)
         with self.lock:
-            path = {
-                "intention": max(1, min(3, int(intention or 1))),
-                "start_pos_x": max(0, int(start_pos_x or 0)),
-                "start_pos_y": max(0, int(start_pos_y or 0)),
-                "offset_x": [int(value) for value in (offset_x or [])],
-                "offset_y": [int(value) for value in (offset_y or [])],
-                "sender_id": max(1, int(sender_id or 7)),
-            }
-            self.robot_path_plan_info = path
-            pair_count = min(len(path["offset_x"]), len(path["offset_y"]))
-            self.log(
-                "Referee",
-                f"Set RobotPathPlanInfo: intention={path['intention']}, "
-                f"sender_id={path['sender_id']}, points={pair_count}",
-            )
+            self.robot_path_preview = preview
+            self.log("Referee", "已保存本机四点预览，未发布 MQTT 路径")
 
-    def _path_snapshot_locked(self) -> dict:
-        path = self.robot_path_plan_info
-        return {
-            "intention": int(path["intention"]),
-            "start_pos_x": int(path["start_pos_x"]),
-            "start_pos_y": int(path["start_pos_y"]),
-            "offset_x": list(path["offset_x"]),
-            "offset_y": list(path["offset_y"]),
-            "sender_id": int(path["sender_id"]),
-        }
-
-    def get_robot_path_plan_info(self) -> dict:
-        """返回路径副本，修改增量列不会回写状态。"""
+    def record_path_plan(self, form, sample) -> dict:
+        """收到服务器确认后才保存，返回值和存储各自持有独立增量列。"""
         with self.lock:
-            return self._path_snapshot_locked()
+            self._check_sample_context_locked(form, "路径样本")
+            self.robot_path_plan_info = copy_path(sample)
+            self.log("Referee", "MQTT 服务器已确认接收路径样本，共 49 对增量")
+            return {"sample": copy_path(sample)}
+
+    def get_robot_path_plan_info(self):
+        with self.lock:
+            return copy_path(self.robot_path_plan_info)
 
     def _reset_request_context_locked(self):
         self._request_epoch = uuid4().hex
         self.last_sentry_ctrl_result = {}
 
-    def _reset_seat_samples_locked(self):
+    def _reset_console_samples_locked(self):
+        # 回执属于当时的局次和机器人，切席后不能继续标作当前确认。
         self.map_click_info = None
+        self.robot_path_plan_info = None
+
+    def _reset_seat_samples_locked(self):
+        self._reset_console_samples_locked()
         self._sentry_samples = CommanderSamples("sentryStatus", "哨兵姿态", checked_sentry_status_sample)
         self.dart_clocks = {robot_id: DartClock() for robot_id in COMMANDER_IDS}
         self._dart_samples = CommanderSamples("dartStatus", "飞镖状态", checked_dart_status_sample)
@@ -1275,6 +1254,7 @@ class StateManager:
                 self._dart_samples.invalidate()
                 self._tech_core_samples.invalidate()
                 self.event_context_generation += 1
+                self._reset_console_samples_locked()
                 self._reset_request_context_locked()
                 self.life_form_generation += 1
                 self.pending_outpost_stops.clear()
@@ -3046,7 +3026,9 @@ class StateManager:
         return {
             "mapClickGeneration": self.event_context_generation,
             "mapClickInfo": copy_map_click(self.map_click_info),
-            "robotPathPlanInfo": self._path_snapshot_locked(),
+            "robotPathPreview": copy_path(self.robot_path_preview),
+            "robotPathPlanGeneration": self.event_context_generation,
+            "robotPathPlanInfo": copy_path(self.robot_path_plan_info),
             "positions": [dict(position) for position in self.positions],
         }
 

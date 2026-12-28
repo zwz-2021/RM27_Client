@@ -153,7 +153,7 @@ window.consoleSnapshot = function () {
     }
 
     function syncPath(vm, data) {
-        vm.robotPathPlanInfo = data.robotPathPlanInfo || vm.robotPathPlanInfo;
+        vm.robotPathPlanInfo = data.robotPathPreview || vm.robotPathPlanInfo;
         if (vm.robotPathPlanDirty && vm.isRobotPathPlanStateEqual(vm.robotPathPlanInfo)) {
             vm.robotPathPlanDirty = false;
         }

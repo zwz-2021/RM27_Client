@@ -42,6 +42,7 @@ from .event_reports import (
     validate_manual_event,
 )
 from .legacy_role_reports import air_support_report, deploy_report, log_air_support
+from .robot_path_plan import path_fields
 from .map_click_info import MIN_INTERVAL_SECONDS as MAP_CLICK_INTERVAL, map_click_fields
 from .map_click_cmd import decode_map_click_cmd
 from .performance_sync import INFANTRY_IDS, encode_performance_sample
@@ -134,6 +135,7 @@ class MQTTPublisher:
         # 本地代次只用于阻止跨连接或跨选席写入，绝不进入线上载荷。
         self.connection_generation = 0
         self._seat_generation = 0
+        self._path_submit_lock = threading.Lock()
         self._map_submit_lock = threading.Lock()
         self._next_map_sample_at = None
         self._connection_lock = threading.RLock()
@@ -446,7 +448,7 @@ class MQTTPublisher:
             self.disconnect()
         finally:
             # 等待正在提交的一次性连接退出，避免关闭模拟器时仍有样本在发送。
-            with self._map_submit_lock:
+            with self._path_submit_lock, self._map_submit_lock:
                 pass
             for worker in self._workers:
                 if worker is not threading.current_thread():
@@ -709,6 +711,12 @@ class MQTTPublisher:
             return None
         return robot_id
 
+    def submit_robot_path_plan(self, form):
+        form = dict(form)
+        message = base_pb.RobotPathPlanInfo(**path_fields(form))
+        return self._submit_sample(form, message, "path", "路径样本", self._path_submit_lock,
+                                   self.state_manager.record_path_plan)
+
     def submit_map_click_info(self, form):
         form = dict(form)
         message = base_pb.MapClickInfo(**map_click_fields(form))
@@ -815,22 +823,6 @@ class MQTTPublisher:
             raise ConnectionError
         self._wait_for_sample_io(client, client.is_connected, deadline_seconds)
         return deadline_seconds
-
-    def _publish_robot_path_plan_info(self, state: dict) -> None:
-        """保留旧控制台的路径入口，坐标和有符号偏移按分米传递。"""
-        if pb is None:
-            return
-        info = state.get("robotPathPlanInfo", {})
-        sender_id = int(info.get("sender_id", 7))
-        message = pb.RobotPathPlanInfo(
-            intention=max(1, min(3, int(info.get("intention", 1)))),
-            start_pos_x=max(0, int(info.get("start_pos_x", 0))),
-            start_pos_y=max(0, int(info.get("start_pos_y", 0))),
-            sender_id=sender_id if sender_id > 0 else 7,
-        )
-        for field in ("offset_x", "offset_y"):
-            getattr(message, field).extend(int(value) for value in info.get(field, []))
-        self._publish("RobotPathPlanInfo", message.SerializeToString())
 
     def _radar_robot_order(self):
         # 仅供旧版雷达工具使用。RM27 的八项名单由 P-001 另行规定。

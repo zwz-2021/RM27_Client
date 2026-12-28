@@ -1438,7 +1438,7 @@
                     </div>
 
                     <div class="score-control-card">
-                        <h4>哨兵路径规划信息</h4>
+                        <h4 id="path-preview-title">路径四点预览</h4>
                         <div class="path-plan-panel">
                             <div class="control-line">
                                 <label>哨兵意图</label>
@@ -1476,7 +1476,7 @@
                             </strong>
                         </div>
                         <div class="actions">
-                            <button @click="sendRobotPathPlan()">发送路径规划</button>
+                            <button @click="saveRobotPathPreview()" :disabled="!connected">保存四点预览（仅本机）</button>
                         </div>
                     </div>
 

@@ -89,10 +89,10 @@ window.consolePathCanvas = function () {
                     this.robotPathPlanDirty = true;
                 }
             },
-            sendRobotPathPlan() {
+            saveRobotPathPreview() {
                 this.syncRobotPathPlanFormFromPoints();
                 this.robotPathPlanDirty = true;
-                this.sendCommand('set_robot_path_plan', {
+                this.sendCommand('set_robot_path_preview', {
                     intention: this.clampPathPlanIntention(this.robotPathPlanForm.intention),
                     start_pos_x: Number(this.robotPathPlanForm.start_pos_x),
                     start_pos_y: Number(this.robotPathPlanForm.start_pos_y),

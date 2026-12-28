@@ -48,21 +48,8 @@ class MapCommands:
         if was_running:
             await self._notify_pause(status)
 
-    def _edit_path(self, data) -> None:
-        self._state.set_robot_path_plan(
-            intention=data.get("intention", 0),
-            start_pos_x=data.get("start_pos_x", 0),
-            start_pos_y=data.get("start_pos_y", 0),
-            offset_x=data.get("offset_x", []),
-            offset_y=data.get("offset_y", []),
-            sender_id=data.get("sender_id", 0),
-        )
-        publisher = self._services.mqtt_publisher
-        if publisher:
-            publisher._publish_robot_path_plan_info(self._state.get_state())
-
     async def apply(self, cmd, data) -> dict | None:
-        """由地图入口处理的命令返回应答字段，其余命令返回 None。"""
+        """返回网页结果，非地图命令返回 None。四点预览只写本机。"""
         publisher = self._services.mqtt_publisher
         match cmd:
             case "set_position":
@@ -71,8 +58,12 @@ class MapCommands:
                 if not publisher:
                     raise ValueError("MQTT 未启动，无法提交地图标记样本")
                 return await asyncio.to_thread(publisher.submit_map_click_info, data)
+            case "set_robot_path_preview":
+                self._state.set_robot_path_preview(data)
             case "set_robot_path_plan":
-                self._edit_path(data)
+                if not publisher:
+                    raise ValueError("MQTT 未启动，无法提交路径样本")
+                return await asyncio.to_thread(publisher.submit_robot_path_plan, data)
             case _:
                 return None
         return {}
