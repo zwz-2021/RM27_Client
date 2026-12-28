@@ -14,8 +14,8 @@ TRIGGERED_EVENT_PARAMS = {
     8: ("1", "2"),
     15: tuple("012345678"),
 }
-PARAMETERLESS_EVENT_IDS = (11, 12, 13, 14, 16)
-TRIGGERED_EVENT_IDS = tuple(sorted((*TRIGGERED_EVENT_PARAMS, *PARAMETERLESS_EVENT_IDS, 1, 3)))
+PARAMETERLESS_EVENT_IDS = (10, 11, 12, 13, 14, 16)
+TRIGGERED_EVENT_IDS = tuple(sorted((*TRIGGERED_EVENT_PARAMS, *PARAMETERLESS_EVENT_IDS, 1, 3, 9)))
 # 附录二保留 2 和 102，不能作为淘汰事件的机器人编号。
 ELIMINATION_ROBOT_IDS = tuple(
     str(offset + role)
@@ -23,7 +23,7 @@ ELIMINATION_ROBOT_IDS = tuple(
     for role in (1, 3, 4, 5, 6, 7, 8, 9, 10, 11)
 )
 # 已在专用提交路径处理过的事件不能从演示队列再发一遍。
-DIRECT_EVENT_IDS = (1, 2, 12)
+DIRECT_EVENT_IDS = (1, 2, 9, 10, 12)
 
 
 def validate_manual_event(event_id: int, param: str) -> None:
@@ -36,6 +36,10 @@ def validate_manual_event(event_id: int, param: str) -> None:
     if event_id == 3:
         validate_rune_result(param)
         return
+    if event_id == 9:
+        raise ValueError("事件 9 请通过飞镖命中通知提交命中方和命中目标")
+    if event_id == 10:
+        raise ValueError("事件 10 请通过对应阵营的飞镖闸门开启通知触发")
     if event_id == 11:
         if param != "":
             raise ValueError("事件 11 无参数")

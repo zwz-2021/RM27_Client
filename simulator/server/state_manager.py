@@ -119,6 +119,7 @@ class StateManager:
         self.global_logistics_status = self._create_global_logistics_status_state()
         self.global_unit_status = self._create_global_unit_status_state()
         self.stopped_outposts = set()
+        self.event_context_generation = 0  # 仅供控制台防止旧请求跨席、跨局。
         self._base_notice_due = {}
         self.pending_outpost_stops = {}
 
@@ -794,6 +795,7 @@ class StateManager:
     def _reset_round_samples_locked(self) -> None:
         # 重置同一编号的局次也要更换请求与样本代次，避免旧表单继续生效。
         self._reset_rune_states()
+        self.event_context_generation += 1
         self._reset_request_context_locked()
         self._reset_performance_samples_locked()
         self._reset_seat_samples_locked()
@@ -848,6 +850,38 @@ class StateManager:
             self.kicked_all = False
             self.event_queue.append({"id": 3002, "type": "reset_all"})
             self.log("Referee", "全局重置，阶段回到未开始")
+
+    def _check_dart_notice_locked(self, team, expected_round, expected_robot_id, expected_generation):
+        if type(team) is not str or team not in self.TEAM_NAMES:
+            raise ValueError("请明确飞镖阵营 red 或 blue")
+        for supplied, current in (
+            (expected_round, self.game_status["current_round"]),
+            (expected_robot_id, self.current_robot_id),
+            (expected_generation, self.event_context_generation),
+        ):
+            if type(supplied) is not int or supplied != current:
+                raise ValueError("飞镖通知的局次或席位已变化，请重新核对")
+
+    def notify_dart_hit(self, team, target_id, *, expected_round, expected_robot_id, expected_generation, notify_hit):
+        """§2.2.7 事件 9 的阵营是命中方。提交期间保持局次和接收席位不变。"""
+        if type(target_id) is not int or target_id not in range(1, 6):
+            raise ValueError("命中目标应为 1～5 的整数")
+        with self.lock:
+            self._check_dart_notice_locked(team, expected_round, expected_robot_id, expected_generation)
+            team_id = 1 if team == "red" else 2
+            notify_hit(expected_round, f"{team_id},{target_id}")
+            return "published"
+
+    def notify_dart_gate_opened(
+        self, team, *, expected_round, expected_robot_id, expected_generation, notify_opened,
+    ):
+        """事件 10 不带参数，只给开闸一方的对手发送。"""
+        with self.lock:
+            self._check_dart_notice_locked(team, expected_round, expected_robot_id, expected_generation)
+            if team == self._current_team_name():
+                return "own_team"
+            notify_opened(expected_round)
+            return "published"
 
     def get_dart_status(self, team=None) -> dict:
         """返回旧面板中指定阵营的独立副本。省略阵营时使用当前演示方。"""
@@ -1214,6 +1248,7 @@ class StateManager:
                 self._sentry_samples.invalidate()
                 self._dart_samples.invalidate()
                 self._tech_core_samples.invalidate()
+                self.event_context_generation += 1
                 self._reset_request_context_locked()
                 self.life_form_generation += 1
                 self.pending_outpost_stops.clear()
@@ -1734,6 +1769,7 @@ class StateManager:
         self._reset_life_fixtures_locked()
         self._clear_mechanism_samples_locked()
         self._reset_rune_states()
+        self.event_context_generation += 1
         self._reset_request_context_locked()
         self._reset_performance_samples_locked()
         self._reset_seat_samples_locked()
@@ -2954,6 +2990,8 @@ class StateManager:
             "dartStatusByTeam": {
                 team: self._dart_snapshot(info) for team, info in self.dart_status_by_team.items()
             },
+            "dartGateEventGeneration": self.event_context_generation,
+            "dartHitEventGeneration": self.event_context_generation,
             "selectedDartTeam": str(self.active_dart_team),
             "lastBuffStatus": dict(self.last_buff_status),
             "lastEventCommand": dict(self.last_event_command),

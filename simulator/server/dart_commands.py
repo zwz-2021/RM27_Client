@@ -2,7 +2,7 @@
 # Copyright (c) 2025 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
 """网页飞镖控制。旧面板按阵营编辑，席位周期下行样本由 seat_commands 处理。"""
 
-from .roster import legacy_panel_team, team_for_robot
+from .roster import legacy_panel_team
 from .simulator_services import SimulatorServices
 
 
@@ -11,7 +11,7 @@ _DEFAULT_TARGET = 2
 _OPEN_GATE = 2
 
 
-def _edit_panel(state, cmd, data) -> tuple[str, int, int]:
+def _edit_panel(state, cmd, data) -> None:
     team = legacy_panel_team(data.get("team", "red"))
     target_id = int(data.get("target_id", _DEFAULT_TARGET))
     if cmd == "set_dart_target":
@@ -22,18 +22,29 @@ def _edit_panel(state, cmd, data) -> tuple[str, int, int]:
     state.set_dart_status_sync(target_id, open_state, team)
     if cmd in _GATE_COMMANDS:
         state.log("Referee", f"{team.upper()} dart gate status sync: target_id={target_id}, open={open_state}")
-    return team, target_id, open_state
 
 
 def apply_dart_command(services: SimulatorServices, cmd, data: dict) -> dict | None:
-    """编辑目标只改面板，不能用它生成飞镖命中通知。"""
-    if cmd != "set_dart_target" and cmd not in _GATE_COMMANDS:
-        return None
-    state = services.state_manager
-    team, target_id, open_state = _edit_panel(state, cmd, data)
-    publisher = services.mqtt_publisher
-    if not publisher:
+    """编辑只改旧面板。事件 9、10 另行触发，结果返回给提交方。"""
+    if cmd == "set_dart_target" or cmd in _GATE_COMMANDS:
+        _edit_panel(services.state_manager, cmd, data)
         return {}
-    if cmd in _GATE_COMMANDS and open_state == _OPEN_GATE and team != team_for_robot(int(state.current_robot_id or 1)):
-        publisher.publish_event(10, "")
-    return {}
+    if cmd not in ("trigger_dart_hit", "trigger_dart_gate_opened"):
+        return None
+    publisher = services.mqtt_publisher
+    if publisher is None:
+        raise ValueError("MQTT 未启动，无法发送事件")
+    context = {
+        "expected_round": data.get("expected_round"),
+        "expected_robot_id": data.get("expected_robot_id"),
+        "expected_generation": data.get("expected_generation"),
+    }
+    if cmd == "trigger_dart_hit":
+        if "param" in data:
+            raise ValueError("请分别提交命中方和命中目标")
+        outcome = publisher.notify_dart_hit(data.get("team"), data.get("target_id"), **context)
+    else:
+        if data.get("param", "") != "":
+            raise ValueError("飞镖闸门开启事件无参数")
+        outcome = publisher.notify_dart_gate_opened(data.get("team"), **context)
+    return {"outcome": outcome}

@@ -845,12 +845,25 @@ class MQTTPublisher:
                 team, value, relative=relative, expected_round=expected_round,
                 notify_destroyed=notify_destroyed)
 
-    def _send_receiving_team_notice(self, event_id: int, current_round: int):
+    def notify_dart_hit(self, team, target_id, *, expected_round, expected_robot_id, expected_generation):
+        with self._status_publish_lock:
+            return self.state_manager.notify_dart_hit(
+                team, target_id, expected_round=expected_round, expected_robot_id=expected_robot_id,
+                expected_generation=expected_generation,
+                notify_hit=lambda current_round, param: self._send_receiving_team_notice(9, current_round, param))
+
+    def notify_dart_gate_opened(self, team, *, expected_round, expected_robot_id, expected_generation):
+        with self._status_publish_lock:
+            return self.state_manager.notify_dart_gate_opened(
+                team, expected_round=expected_round, expected_robot_id=expected_robot_id,
+                expected_generation=expected_generation,
+                notify_opened=lambda current_round: self._send_receiving_team_notice(10, current_round))
+
+    def _send_receiving_team_notice(self, event_id: int, current_round: int, param: str = ""):
         self._require_published_round(current_round)
         if self._static_identity_receipt is None or not self._static_identity_receipt.is_published():
-            action = "再提交受击" if event_id == 11 else "重新触发"
-            raise ValueError(f"正在同步当前机器人身份，请稍后{action}")
-        return self._send_event(event_id, "")
+            raise ValueError("正在同步当前机器人身份，请稍后重新触发")
+        return self._send_event(event_id, param)
 
     def _notify_outpost_stopped(self, current_round):
         self._send_receiving_team_notice(12, current_round)
