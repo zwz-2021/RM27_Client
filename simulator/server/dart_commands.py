@@ -26,7 +26,7 @@ def _edit_panel(state, cmd, data) -> tuple[str, int, int]:
 
 
 def apply_dart_command(services: SimulatorServices, cmd, data: dict) -> dict | None:
-    """处理旧网页演示。其联动事件不能作为真实设备的命中或开闸判据。"""
+    """编辑目标只改面板，不能用它生成飞镖命中通知。"""
     if cmd != "set_dart_target" and cmd not in _GATE_COMMANDS:
         return None
     state = services.state_manager
@@ -34,9 +34,6 @@ def apply_dart_command(services: SimulatorServices, cmd, data: dict) -> dict | N
     publisher = services.mqtt_publisher
     if not publisher:
         return {}
-    if cmd == "set_dart_target":
-        hit_team = 1 if team == "red" else 2
-        publisher.publish_event(9, f"{hit_team},{target_id}")
-    elif open_state == _OPEN_GATE and team != team_for_robot(int(state.current_robot_id or 1)):
+    if cmd in _GATE_COMMANDS and open_state == _OPEN_GATE and team != team_for_robot(int(state.current_robot_id or 1)):
         publisher.publish_event(10, "")
     return {}

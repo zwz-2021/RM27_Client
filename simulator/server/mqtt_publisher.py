@@ -46,6 +46,7 @@ from .performance_sync import INFANTRY_IDS, encode_performance_sample
 from .publish_log import format_payload
 from .request_routes import REQUEST_ROUTES, dispatch_request
 from .resource_commands import apply_resource_command
+from .dart_orders import apply_dart_request
 from .robot_position import position_fields
 from .rune_activate_command import encode_rune_activate_command
 from .rune_result import rune_sync_fields
@@ -268,7 +269,7 @@ class MQTTPublisher:
         }
 
     def _receive_observed_request(self, client, msg):
-        """装配、飞镖与性能选择只核对字段，不在此处更新比赛结果。"""
+        """保留原始字段记录。可执行请求另核对当前连接与已确认的席位。"""
         generation = self._request_generation()
         context = self.state_manager.request_context()
         topic = msg.topic
@@ -288,6 +289,10 @@ class MQTTPublisher:
                 self.state_manager.record_observed_request(
                     topic, detail, robot_id=self.current_robot_id, expected_context=context
                 )
+                if topic == "DartCommand":
+                    if reason := self._request_wait(context):
+                        raise ValueError(reason)
+                    apply_dart_request(self.state_manager, fields, context)
                 return
             self.state_manager.record_performance_request(
                 fields, robot_id=self.current_robot_id, expected_context=context
