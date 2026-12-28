@@ -37,19 +37,13 @@ def _send_event(services, data) -> dict:
     return {}
 
 
-def _send_block(services, data) -> None:
-    encoding = str(data.get("encoding", "hex")).strip().lower()
-    text = data.get("text_data", "")
-    hex_input = data.get("hex_data", "")
-    if encoding == "utf8":
-        payload = str(text).encode("utf-8")
-    else:
-        digits = "".join(str(hex_input).replace(",", " ").split())
-        payload = bytes.fromhex(digits)
-
-    services.state_manager.set_custom_byte_block(payload, encoding=encoding, hex_data=hex_input, text_data=text)
-    if services.mqtt_publisher:
-        services.mqtt_publisher.publish_custom_byte_block(payload)
+def _send_block(services, cmd, data, sio, sid) -> dict:
+    publisher = services.mqtt_publisher
+    if not publisher:
+        raise ValueError("MQTT 不可用，未提交自定义字节块")
+    if services.industrial_camera_streamer and services.industrial_camera_streamer.is_streaming:
+        raise ValueError("工业相机正在使用字节通道，请先停止推流")
+    return publisher.submit_custom_byte_block(data)
 
 
 def _send_buff(publisher, cmd, data, sio, sid) -> dict:
@@ -71,6 +65,5 @@ def apply_downlink_command(services: SimulatorServices, cmd, data: dict, *, sio,
     if cmd in ("send_buff", "clear_buff_record", "start_buff_stream", "stop_buff_stream"):
         return _send_buff(services.mqtt_publisher, cmd, data, sio, sid)
     if cmd == "send_custom_byte_block":
-        _send_block(services, data)
-        return {}
+        return _send_block(services, cmd, data, sio, sid)
     return None

@@ -21,6 +21,7 @@ from .dart_orders import advance_gate_locked
 from .robot_path_plan import copy_path, empty_preview, path_fields
 from .radar_info import copy_radar, radar_order
 from .robot_position import check_position_value
+from .custom_byte_block import parse_console_block
 from .map_click_info import copy_map_click
 from .dart_status_sample import checked_dart_status_sample
 from .performance_sync import INFANTRY_IDS, checked_performance_sample
@@ -255,8 +256,6 @@ class StateManager:
         self.active_dart_team = "red"
         self.dart_status = dict(self.dart_status_by_team[self.active_dart_team])
         self.last_event_command = self._create_event_command_state()
-        self.custom_byte_block_form = self._create_custom_byte_block_form_state()
-        self.custom_byte_block_hex = ""
 
     @classmethod
     def _create_game_status_state(cls):
@@ -793,8 +792,6 @@ class StateManager:
         self.active_dart_team = "red"
         self.dart_status = dict(self.dart_status_by_team[self.active_dart_team])
         self.last_event_command = self._create_event_command_state()
-        self.custom_byte_block_form = self._create_custom_byte_block_form_state()
-        self.custom_byte_block_hex = ""
         self.last_game_result = {
             "winner": 0,
             "winner_label": "未结算",
@@ -1032,6 +1029,8 @@ class StateManager:
     def _reset_console_samples_locked(self):
         # 回执属于当时的局次和机器人，切席后不能继续标作当前确认。
         self.map_click_info = None
+        self.custom_byte_block_form = self._create_custom_byte_block_form_state()
+        self.custom_byte_block_last = None
         self.last_buff_status = None
         self.radar_info = None
         self.robot_path_plan_info = None
@@ -1433,19 +1432,19 @@ class StateManager:
             self.last_event_command = {"event_id": number, "param": text}
             self.log("Referee", f"Set Event command draft: event_id={number}, param={text!r}")
 
-    def set_custom_byte_block(self, payload_bytes, *, encoding="hex", hex_data=None, text_data=None) -> bytes:
-        """保存字节副本和独立的编辑内容。界面编码选择不改变返回的原始字节。"""
-        payload = bytes(payload_bytes or b"")
-        selected = str(encoding or "hex").strip().lower()
+    def submit_custom_byte_block(self, form, publish):
+        """仅在发布成功后保存编辑内容。返回原始字节，None 表示省略字段，空字节表示显式空值。"""
+        payload, saved = parse_console_block(form)
         with self.lock:
-            self.custom_byte_block_hex = payload.hex(" ")
-            self.custom_byte_block_form = {
-                "encoding": selected if selected in {"hex", "utf8"} else "hex",
-                "hex_data": self.custom_byte_block_hex if hex_data is None else str(hex_data),
-                "text_data": "" if text_data is None else str(text_data),
-            }
-            self.log("Referee", f"Set CustomByteBlock: {len(payload)} bytes")
-        return payload
+            self._check_sample_context_locked(form, "自定义数据")
+            if not publish(payload):
+                raise ValueError("MQTT 未连接或发布失败，未提交自定义字节块")
+            size = len(payload) if payload is not None else None
+            self.custom_byte_block_form = saved
+            self.custom_byte_block_last = {"size": size, "hex": payload.hex(" ") if payload else ""}
+            detail = "省略数据字段" if size is None else f"{size} 字节"
+            self.log("Referee", f"CustomByteBlock 已提交给本机 MQTT，{detail}")
+            return payload
 
     def pause_match(self) -> None:
         self._set_paused(True)
@@ -3099,7 +3098,9 @@ class StateManager:
             "lastBuffStatus": dict(self.last_buff_status) if self.last_buff_status is not None else None,
             "lastEventCommand": dict(self.last_event_command),
             "customByteBlockForm": dict(self.custom_byte_block_form),
-            "customByteBlockHex": str(self.custom_byte_block_hex),
+            "customByteBlockGeneration": self.event_context_generation,
+            "customByteBlockLast": dict(self.custom_byte_block_last) if self.custom_byte_block_last else None,
+            "customByteBlockHex": self.custom_byte_block_last["hex"] if self.custom_byte_block_last else "",
             "currentRobotId": int(self.current_robot_id),
         }
 

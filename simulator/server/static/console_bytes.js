@@ -9,6 +9,7 @@ window.consoleBytes = function () {
                     hex_data: '01 02 03 04',
                     text_data: 'SIM'
                 },
+                customByteContext: null,
                 customByteBlockHex: '',
                 isEditingCustomByteBlockForm: false
             };
@@ -16,7 +17,9 @@ window.consoleBytes = function () {
         methods: {
             sendCustomByteBlock() {
                 // 字节内容交给服务端按指定编码解析，保留原文中的前导零。
-                this.sendCommand('send_custom_byte_block', { ...this.customByteBlockForm });
+                if (this.customByteContext) {
+                    this.sendCommand('send_custom_byte_block', { ...this.customByteBlockForm, ...this.customByteContext });
+                }
             }
         }
     };

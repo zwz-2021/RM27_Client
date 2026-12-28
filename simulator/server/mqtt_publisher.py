@@ -30,7 +30,7 @@ from ..protocol.sentry_ctrl import decode_sentry_ctrl_command
 from . import heavy_field, match_reports, robot_reports
 from .commander_samples import COMMANDER_IDS
 from .common_command import decode_common_command
-from .custom_byte_block import validate_data as validate_custom_data
+from .custom_byte_block import CustomByteStream, validate_data as validate_custom_data
 from .dart_status_sample import encode_dart_status_sample
 from .event_reports import (
     DIRECT_EVENT_IDS,
@@ -145,6 +145,8 @@ class MQTTPublisher:
         self._seat_generation = 0
         self._path_submit_lock = threading.Lock()
         self._radar_submit_lock = threading.Lock()
+        self._custom_stream = CustomByteStream()
+        self._custom_receipt = None
         self._buff_stream = BuffStream()
         self._buff_receipt = None
         self._map_submit_lock = threading.Lock()
@@ -199,6 +201,8 @@ class MQTTPublisher:
     def _clear_streams_locked(self, reason: str) -> None:
         self._buff_stream.stop(reason)
         self._buff_receipt = None
+        self._custom_stream.stop(reason)
+        self._custom_receipt = None
 
     def _on_connect(self, client, userdata, flags, rc):
         if self._stopping:
@@ -640,6 +644,9 @@ class MQTTPublisher:
         return bool(getattr(self._publish_log_context, "periodic", False))
 
     def _should_log_publish(self, topic: str) -> bool:
+        # 队内私有字节不写入日志。
+        if topic == "CustomByteBlock":
+            return False
         return not (self._is_periodic_publish() and topic in self.PERIODIC_LOG_TOPICS)
 
     @classmethod
@@ -1191,10 +1198,29 @@ class MQTTPublisher:
             timeout_seconds = None if next_seconds is None else max(0, next_seconds - time.monotonic())
             self._sample_wake.wait(timeout_seconds)
 
+    def _check_custom_stream_locked(self) -> None:
+        self._check_stream_context_locked(self._custom_stream)
+
+    def _submit_custom_block_locked(self, form):
+        self._check_custom_stream_locked()
+        if self._custom_stream.active:
+            raise ValueError("请先停止正在运行的 50 Hz 测试")
+        generation = form.get("expected_mqtt_generation")
+        if type(generation) is not int or generation != self.connection_generation:
+            raise ValueError("MQTT 连接已变化，请重新输入自定义数据")
+        return self.state_manager.submit_custom_byte_block(form, self.publish_custom_byte_block)
+
+    def submit_custom_byte_block(self, form: dict):
+        with self._connection_lock:
+            payload = self._submit_custom_block_locked(form)
+            return {"size": len(payload) if payload is not None else None}
+
     def publish_custom_byte_block(self, data: Optional[bytes]) -> bool:
-        """保留缺项、空字节串和零字节的差异。"""
+        """单次发送不能穿插到连续样本中。保留缺项、空字节串和零字节的差异。"""
         validate_custom_data(data)
         with self._connection_lock:
+            if self._custom_stream.active:
+                return False
             return self._send_custom_bytes(data)
 
     def _send_custom_bytes(self, data: Optional[bytes]) -> bool:
@@ -1206,7 +1232,10 @@ class MQTTPublisher:
             if data is not None:
                 message.data = data
             result = self._publish("CustomByteBlock", message.SerializeToString(), qos=0)
-            return self._publish_accepted(result)
+            if not self._publish_accepted(result):
+                return False
+            self._custom_receipt = result
+            return True
         except Exception as error:
             print(f"MQTTPublisher: 自定义字节块提交失败 ({type(error).__name__})")
             return False

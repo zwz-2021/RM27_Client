@@ -89,7 +89,11 @@ def register_referee_commands(sio, state, console, dispatch) -> None:
             if extra or not isinstance(data, dict):
                 raise ValueError("控制台请求格式有误，请刷新页面后重试")
             cmd = data.get("command")
-            print(f"收到指令: {cmd}, 数据: {data}")
+            if cmd not in (
+                "send_custom_byte_block", "start_custom_byte_stream", "set_robot_path_plan",
+                "set_robot_path_preview", "set_map_click_info", "set_radar_info",
+            ):
+                print(f"收到指令: {cmd}, 数据: {data}")
             state.log("WebConsole", f"Command: {cmd}", type="command")
             details = await dispatch(sid, cmd, data)
             await sio.emit("update", console.snapshot())

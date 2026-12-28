@@ -176,6 +176,12 @@ window.consoleSnapshot = function () {
         vm.syncRadar(data);
         vm.syncMapClick(data);
         vm.syncPathSample(data);
+        vm.customByteContext = {
+            expected_robot_id: data.currentRobotId,
+            expected_round: data.gameStatus?.current_round,
+            expected_generation: data.customByteBlockGeneration,
+            expected_mqtt_generation: data.mqttGeneration
+        };
         if (!vm.isEditingCustomByteBlockForm && data.customByteBlockForm) {
             vm.customByteBlockForm = { ...vm.customByteBlockForm, ...data.customByteBlockForm };
         }
