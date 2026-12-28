@@ -299,17 +299,19 @@ class MatchSimulationEngine:
         if pending_stop:
             self._submit_outpost_stop(*pending_stop)
         publisher = self.mqtt_publisher
-        for event_id, param in notifications:
+        for event_id, payload in notifications:
             if event_id == 2:
-                team = "red" if param == StateManager.OUTPOST_IDS["red"] else "blue"
-                self._record_outpost(team, "outpost_destroyed", 2, param, f"{team_label(team)}前哨站被摧毁")
+                team = "red" if payload == StateManager.OUTPOST_IDS["red"] else "blue"
+                self._record_outpost(team, "outpost_destroyed", 2, payload, f"{team_label(team)}前哨站被摧毁")
             if publisher is None:
                 continue
             try:
-                if event_id == 11:
+                if event_id == 9:
+                    publisher.notify_dart_hit(**payload)
+                elif event_id == 11:
                     publisher.apply_base_change(self._operator_team, expected_round=frame_round)
                 else:
-                    publisher.publish_event(event_id, param, expected_round=frame_round)
+                    publisher.publish_event(event_id, payload, expected_round=frame_round)
             except ValueError as error:
                 self.state_manager.log("MatchSimulation", f"事件 {event_id} 未发送：{error}", "error")
 

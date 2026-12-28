@@ -2613,6 +2613,12 @@ class StateManager:
             key = str(event.get("key", ""))
             if event_id == 1 or key == "rune_activated":
                 notifications.append((event_id, param))
+            if key == "dart_hit":
+                # 时间轴的通知按帧携带接收上下文。命中不会关闸，也不走通用事件队列。
+                notice = self._frame_notice_locked(event_team)
+                notice["target_id"] = event["target_id"]
+                notifications.append((event_id, notice))
+                continue
             if key != "outpost_stopped":
                 self.event_queue.append({
                     "id": event_id, "param": param, "type": "match_simulation",
@@ -2620,13 +2626,17 @@ class StateManager:
                 })
             if key == "rune_activated":
                 self._apply_frame_rune_locked(event_team, param)
-            elif key == "dart_hit":
-                self.active_dart_team = event_team
-                self.dart_status_by_team[event_team].update(target_id=1, open=0)
-                self.dart_status = dict(self.dart_status_by_team[event_team])
             elif key == "outpost_stopped":
                 self._stop_frame_outpost_locked(target or event_team)
         return notifications
+
+    def _frame_notice_locked(self, team: str) -> dict:
+        return {
+            "team": team,
+            "expected_round": self.game_status["current_round"],
+            "expected_robot_id": self.current_robot_id,
+            "expected_generation": self.event_context_generation,
+        }
 
     def _apply_frame_rune_locked(self, team: str, param: str) -> None:
         self.active_rune_team = team
