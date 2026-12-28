@@ -26,21 +26,6 @@ DYNAMIC_FLAGS = {
     "can_remote_heal": "远程回血许可",
     "can_remote_ammo": "远程补弹许可",
 }
-STATIC_DEFAULTS = {
-    "connection_state": 1,
-    "field_state": 0,
-    "alive_state": 1,
-    "performance_system_shooter": 1,
-    "performance_system_chassis": 1,
-    "level": 1,
-}
-STATIC_LIMITS = {
-    "max_health": "血量上限",
-    "max_heat": "热量上限",
-    "max_power": "最大功率（W）",
-    "max_buffer_energy": "最大缓冲能量（J）",
-    "max_chassis_energy": "最大底盘能量",
-}
 
 
 def checked_uint(value, name, maximum=UINT32_MAX) -> int:

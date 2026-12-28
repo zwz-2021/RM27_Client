@@ -132,43 +132,29 @@
                     <div class="score-control-card robot-status-card">
                         <h4>RobotStaticStatus</h4>
                         <p class="hint">静态性能与<a href="#performance-sample">步兵性能同步样本</a>分开保存。指挥席可编辑<a href="#sentry-sample">哨兵姿态同步样本</a>和<a href="#dart-sample">飞镖目标与闸门同步样本</a>。重装可编辑<a href="#tech-core-sample">科技核心运动状态样本</a>。</p>
-                        <div class="control-line">
-                            <label>连接状态</label><input type="number" v-model.number="robotStaticStatusForm.connection_state" min="0">
-                        </div>
-                        <div class="control-line">
-                            <label>上场状态</label><input type="number" v-model.number="robotStaticStatusForm.field_state" min="0">
-                        </div>
-                        <div class="control-line">
-                            <label>存活状态</label><input type="number" v-model.number="robotStaticStatusForm.alive_state" min="0">
-                        </div>
-                        <div class="control-line">
-                            <label>机器人编号</label><strong>{{ getRobotLabel(currentRobotId) }}（在顶部选择）</strong>
-                        </div>
-                        <div class="control-line">
-                            <label>类型编号 / 名称</label><strong>{{ robotStaticStatusForm.robot_type }} / {{ getRobotRole(robotStaticStatusForm.robot_id) }}（随机器人编号确定）</strong>
-                        </div>
-                        <p class="hint">P-003 按用户指定的旧代码约定，结合 2027 编号解释；红蓝同类使用相同类型编号。</p>
-                        <div class="control-line">
-                            <label>发射机构</label><input type="number" v-model.number="robotStaticStatusForm.performance_system_shooter" min="0">
-                        </div>
-                        <div class="control-line">
-                            <label>底盘</label><input type="number" v-model.number="robotStaticStatusForm.performance_system_chassis" min="0">
-                        </div>
-                        <div class="control-line">
-                            <label>当前等级</label><input type="number" v-model.number="robotStaticStatusForm.level" min="0">
-                        </div>
-                        <div class="control-line" v-for="field in robotStaticLimits" :key="field.key">
+                        <p class="hint">以下各项可单独修改，留空表示省略。两项性能体系适用于步兵。底盘功率上限填整数瓦，最大缓冲能量填整数焦耳。最大底盘能量只填原始整数，单位待确认。</p>
+                        <div class="control-line robot-static-state-line" v-for="field in robotStaticStateFields"
+                            :key="field.key">
                             <label :for="field.id">{{ field.label }}</label>
                             <input :id="field.id" type="text" :inputmode="field.float ? 'decimal' : 'numeric'" placeholder="省略字段"
-                                :disabled="!staticFormReady" :value="robotLimitDrafts[field.key] ?? robotStaticValue(field.key) ?? ''"
-                                @input="editRobotStaticStatusField(field.key, $event.target.value)">
-                            <strong :id="field.id + '-value'">{{ robotStaticValue(field.key) ?? '—' }}</strong>
+                                :value="robotStaticStatusInput(field.key)" @input="editRobotStaticStatusField(field.key, $event.target.value)">
+                            <strong :id="field.id + '-value'">{{ robotStaticStateDisplay(field) }}</strong>
                         </div>
-                        <p class="hint">每秒冷却可填小数。底盘功率上限填整数瓦，最大缓冲能量填整数焦耳。最大底盘能量只填原始整数，单位待确认。修改上限或冷却速率不会改变当前血量、热量或缓冲能量。留空省略字段。血量上限填 0、留空或超过 65535 点时，模拟血条沿用上次有效上限。</p>
+                        <p class="hint">每秒冷却可填小数。修改上限或冷却速率不会改变当前血量、热量或缓冲能量。血量上限填 0、留空或超过 65535 点时，模拟血条沿用上次有效上限。</p>
+                        <div class="control-line">
+                            <label>选择的机器人</label><strong>{{ getRobotLabel(currentRobotId) }}（在顶部选择）</strong>
+                        </div>
+                        <div class="control-line">
+                            <label>静态身份</label><strong id="robot-static-identity">ID {{ staticIdentity.robotId }} / 类型 {{ staticIdentity.robotType }}</strong>
+                        </div>
+                        <div class="control-line">
+                            <label>角色</label><span><strong id="robot-static-role">{{ staticIdentity.role }}</strong><span v-if="staticIdentity.fromType">（按类型解释）</span></span>
+                        </div>
+                        <p v-if="staticIdentity.typeMismatch" id="robot-static-type-warning" class="hint" role="status">编号与类型不一致，角色按编号显示。</p>
                         <div class="actions">
-                            <button :disabled="!staticFormReady" @click="sendRobotStaticStatus">发送静态状态</button>
+                            <button :disabled="!canSendRobotStaticStatus" @click="sendRobotStaticStatus">发送静态状态</button>
                         </div>
-                        <p id="robot-static-feedback" class="hint" role="status">{{ robotStaticFeedback }}</p>
+                        <p id="robot-static-feedback" class="hint" role="status">{{ robotStaticStatusFeedback }}</p>
                     </div>
                     <div class="score-control-card robot-status-card">
                         <h4>RobotDynamicStatus</h4>

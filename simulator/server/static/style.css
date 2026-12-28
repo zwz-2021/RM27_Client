@@ -3485,3 +3485,8 @@ a[href="#performance-sample"], a[href="#sentry-sample"], a[href="#tech-core-samp
     line-height: 1.45;
     margin: 0.45rem 0 0.65rem;
 }
+
+.robot-static-state-line > strong {
+    flex-basis: 100%;
+    overflow-wrap: anywhere;
+}

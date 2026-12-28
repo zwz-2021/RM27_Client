@@ -8,7 +8,6 @@ window.consoleSnapshot = function () {
         }
         const incomingRobotId = Number(data.currentRobotId);
         if (incomingRobotId !== vm.statusRobotId) {
-            vm.robotStaticStatusDirty = false;
             vm.robotModuleStatusDirty = false;
             vm.robotModuleFeedback = '';
             vm.outpostStatusFeedback = '';
@@ -139,8 +138,6 @@ window.consoleSnapshot = function () {
 
     function syncInjuryAndRespawn(vm, data) {
         if (data.injuryFormGeneration !== vm.injuryFormGeneration) {
-            // 即使切回原席位或局次，旧表单的版本也会失效。
-            vm.resetStaticDraft();
             vm.injuryFormGeneration = data.injuryFormGeneration;
             vm.robotInjuryDirty = false;
             vm.robotInjuryFeedback = '';
@@ -151,12 +148,11 @@ window.consoleSnapshot = function () {
 
     function syncRobot(vm, data) {
         vm.seatEditors.forEach(editor => editor.sync(data));
-        vm.robotStaticStatus = data.robotStaticStatus || vm.robotStaticStatus;
-        if (!vm.robotStaticStatusDirty) {
-            vm.syncRobotStaticStatusFormFromState(vm.robotStaticStatus);
-        } else if (vm.isRobotStaticStatusFormEqual(vm.robotStaticStatus)) {
-            vm.robotStaticStatusDirty = false;
+        if (data.robotStaticStatusGeneration !== vm.robotStaticStatusGeneration) {
+            vm.resetRobotStaticStatusEdits();
+            vm.robotStaticStatusGeneration = data.robotStaticStatusGeneration;
         }
+        vm.robotStaticStatus = data.robotStaticStatus || {};
         if (vm.robotDynamicGeneration !== data.robotDynamicStatusGeneration) {
             vm.resetDynamicEdits();
             vm.robotDynamicGeneration = data.robotDynamicStatusGeneration;

@@ -96,6 +96,20 @@ class StateManager:
     LEGACY_MAX_HP = 65535  # 旧 UDP 工具按 uint16 保存血量上限。
     _default_robot_max_hp = 600  # 仅旧面板占位，不作为空中机器人协议上限。
     TEAM_NAMES = ("red", "blue")
+    ROBOT_STATIC_STATE_FIELDS = {
+        "connection_state": "机器人连接状态",
+        "field_state": "上场状态",
+        "alive_state": "存活状态",
+        "performance_system_shooter": "发射性能",
+        "performance_system_chassis": "底盘性能",
+        "level": "当前等级",
+        "max_health": "血量上限",
+        "max_heat": "热量上限",
+        "max_power": "最大功率（W）",
+        "max_buffer_energy": "最大缓冲能量（J）",
+        "max_chassis_energy": "最大底盘能量",
+    }
+    LEGACY_ROBOT_LEVEL_MAX = 255  # 旧 UDP 工具按无符号单字节保存等级。
     # 通信 §2.2.12 只有一个可选装甲状态，不区分每块装甲。
     MODULE_STATUS_FIELDS = (
         "power_manager", "rfid", "light_strip", "small_shooter", "big_shooter",
@@ -346,11 +360,11 @@ class StateManager:
             "alive_state": 1,
             "robot_id": selected,
             "robot_type": role,
-            "performance_system_shooter": 1,
-            "performance_system_chassis": 1,
             "level": 1,
         }
         state.update(robot_opening.static_limits(role))
+        if selected in INFANTRY_IDS:
+            state.update(performance_system_shooter=1, performance_system_chassis=1)
         return state
 
     def _create_robot_dynamic_status_state(self, robot_id=None) -> dict:
@@ -1224,7 +1238,6 @@ class StateManager:
         self.robot_static_status = self.robot_static_by_id[robot_id]
         self.robot_dynamic_status = self.robot_dynamic_by_id[robot_id]
         self.robot_static_status.update(robot_id=robot_id, robot_type=robot_id % 100)
-        self.robot_static_status["level"] = self.global_unit_status["robot_level"][index]
         self.robot_dynamic_status["current_heat"] = self.global_unit_status["robot_heat"][index]
         for field, column in robot_readings.DYNAMIC_COLUMNS.items():
             if field in self.robot_dynamic_status:
@@ -1260,17 +1273,15 @@ class StateManager:
     def set_robot_static_status(self, payload=None) -> dict:
         """保存当前编号的静态读数并返回副本。身份过期或输入无效时抛出 ValueError。"""
         source = dict(payload or {})
-        for key in (*robot_readings.STATIC_DEFAULTS, "robot_id", "robot_type"):
+        updates = robot_readings.optional_integers(source, self.ROBOT_STATIC_STATE_FIELDS)
+        for key in ("robot_id", "robot_type"):
             if key in source:
                 self._check_basic_uint(source[key], key)
+        self._update_cooling_rate(source, updates)
         with self.lock:
             robot_id = self._check_static_context_locked(source)
             self._sync_basic_robot_locked()
             readings = dict(self.robot_static_status)
-            for key, default in robot_readings.STATIC_DEFAULTS.items():
-                readings[key] = self._normalize_robot_status_uint(source.get(key, readings[key]), default)
-            updates = robot_readings.optional_integers(source, robot_readings.STATIC_LIMITS)
-            self._update_cooling_rate(source, updates)
             robot_readings.apply_updates(readings, updates)
             readings.update(robot_id=robot_id, robot_type=robot_id % 100)
             self._save_static_readings_locked(robot_id, readings, source)
@@ -1283,14 +1294,14 @@ class StateManager:
             updates["heat_cooldown_rate"] = None if rate is None else self._check_status_float32(rate, "每秒冷却")
 
     def _check_static_context_locked(self, source: dict) -> int:
-        robot_id = int(self.current_robot_id or 1)
-        current_round = self.game_status["current_round"]
-        if (
-            source.get("expected_round", current_round) != current_round
-            or source.get("expected_generation", self.life_form_generation) != self.life_form_generation
-            or source.get("robot_id", robot_id) != robot_id
-        ):
-            raise ValueError("局次或机器人已变化，请重新编辑静态状态")
+        self._check_game_status_round_locked(source.get("expected_round"))
+        if "expected_generation" in source:
+            generation = source["expected_generation"]
+            if type(generation) is not int or generation != self.event_context_generation:
+                raise ValueError("当前局次或机器人已变化，请重新编辑静态状态")
+        robot_id = self.current_robot_id
+        if "robot_id" in source and int(source["robot_id"]) != robot_id:
+            raise ValueError(f"机器人编号与当前选择不匹配：当前编号为 {robot_id}")
         expected_type = robot_id % 100
         if "robot_type" in source and int(source["robot_type"]) != expected_type:
             raise ValueError(f"机器人类型与当前编号不匹配：{robot_id} 的类型应为 {expected_type}")
@@ -1306,7 +1317,9 @@ class StateManager:
         self.robot_static_by_id[robot_id] = readings
         index = self.robot_ids.index(robot_id)
         # 旧 UDP 只接收能表示的值。编辑上限不改当前血量。
-        self.global_unit_status["robot_level"][index] = readings["level"]
+        level = readings.get("level")
+        if "level" in source and level is not None and level <= self.LEGACY_ROBOT_LEVEL_MAX:
+            self.global_unit_status["robot_level"][index] = level
         maximum = readings.get("max_health")
         if "max_health" in source and maximum is not None and 0 < maximum <= self.LEGACY_MAX_HP:
             self.global_unit_status["robot_max_hp"][index] = maximum
@@ -2402,18 +2415,13 @@ class StateManager:
             self.game_result_queue.clear()
             return results
 
-    def _sync_console_level_locked(self, index, level) -> None:
-        if index >= len(self.robot_ids):
+    def _write_detail_level_locked(self, index, level) -> None:
+        levels = self.global_unit_status["robot_level"]
+        if level == levels[index]:
             return
-        robot_id = int(self.robot_ids[index] or 0)
-        if robot_id != int(self.current_robot_id or 1):
-            return
-        self.robot_static_status["level"] = max(0, int(level))
-        self.log(
-            "Referee",
-            f"Sync RobotStaticStatus level from robot detail: robot_id={robot_id}, "
-            f"level={self.robot_static_status['level']}",
-        )
+        levels[index] = level
+        if index < len(self.robot_ids):
+            self.robot_static_by_id[self.robot_ids[index]]["level"] = level
 
     def set_robot_detail(
         self, robot_index, level, heat, power, fire_rate=_NOT_PROVIDED, bullets=0, hold_heat=False,
@@ -2429,7 +2437,8 @@ class StateManager:
                 fire_rate = self._check_status_float32(fire_rate, "上一次弹丸射速")
             power = int(power)
             bullets = self._clamp(int(bullets), -(1 << 31), (1 << 31) - 1)
-            units["robot_level"][robot_index] = int(level)
+            level = self._check_basic_uint(level, "当前等级", self.LEGACY_ROBOT_LEVEL_MAX)
+            self._write_detail_level_locked(robot_index, level)
             units["robot_heat"][robot_index] = self._normalize_robot_status_float(heat, 0.0, 0.0)
             if robot_index < len(units["robot_heat_manual_hold"]):
                 units["robot_heat_manual_hold"][robot_index] = bool(hold_heat)
@@ -2441,7 +2450,6 @@ class StateManager:
                 f"Set Robot {robot_index} Detail: Lvl{level} Heat{heat} HoldHeat{bool(hold_heat)} "
                 f"Pwr{power} FireRate{fire_rate} Bullets{units['robot_bullets'][robot_index]}",
             )
-            self._sync_console_level_locked(robot_index, level)
 
     def set_tech_core_motion_state(
         self,
@@ -3050,6 +3058,7 @@ class StateManager:
             "dartClock": clock.snapshot(battle_seconds(self.game_status)) if clock else None,
             **self._tech_core_samples.snapshot(robot_id),
             "robotPerformanceSelectionSync": dict(self.robot_performance_selection_sync),
+            "robotStaticStatusGeneration": self.event_context_generation,
             "robotStaticStatus": dict(self.robot_static_status),
             "robotDynamicStatus": dict(self.robot_dynamic_status),
             "robotDynamicStatusGeneration": self.life_form_generation,

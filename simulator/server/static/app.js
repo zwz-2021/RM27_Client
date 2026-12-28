@@ -129,15 +129,15 @@ const consoleOptions = socket && {
         },
         getRobotLabel(robotId) {
             const normalized = Number(robotId);
-            if (normalized >= 100) {
-                return `蓝${normalized - 100} ${this.getRobotRole(normalized)}`;
+            const robotType = window.robotIdentity.typeForId(normalized);
+            if (robotType === null) {
+                return '未知';
             }
-            return `红${normalized} ${this.getRobotRole(normalized)}`;
-        },
-        getRobotRole(robotId) {
-            const roles = { 1: '重装', 2: '保留', 3: '步兵', 4: '步兵', 5: '步兵', 6: '空中', 7: '哨兵',
-                8: '飞镖', 9: '雷达', 10: '基地', 11: '前哨' };
-            return roles[Number(robotId) % 100] || '未迁移角色';
+            const role = window.robotIdentity.names[robotType];
+            if (normalized >= 100) {
+                return `蓝${normalized - 100} ${role}`;
+            }
+            return `红${normalized} ${role}`;
         },
         formatTime(isoStr) {
             const date = new Date(isoStr);

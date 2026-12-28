@@ -2,7 +2,7 @@
 """模拟器机器人快照转 RM27 静态、动态与模块状态。"""
 
 from ..protocol import rm27_base_pb2 as pb
-from .robot_readings import DYNAMIC_FLAGS, DYNAMIC_INTEGERS, STATIC_DEFAULTS, STATIC_LIMITS
+from .robot_readings import DYNAMIC_FLAGS, DYNAMIC_INTEGERS
 
 
 def _copy_present_fields(report, source: dict, names) -> None:
@@ -12,15 +12,11 @@ def _copy_present_fields(report, source: dict, names) -> None:
             setattr(report, name, source[name])
 
 
-def static_status(source: dict, current_robot_id: int) -> pb.RobotStaticStatus:
-    """功率单位为 W，缓冲能量为 J，冷却速度按每秒计。未提供的上限不填零。"""
+def static_status(source: dict, state_fields) -> pb.RobotStaticStatus:
+    """字段表与控制台共用。功率单位为 W，缓冲能量为 J，冷却速度按每秒计。"""
     report = pb.RobotStaticStatus()
-    for key, default in STATIC_DEFAULTS.items():
-        setattr(report, key, max(0, int(source.get(key, default))))
-    report.robot_id = max(1, int(source.get("robot_id", current_robot_id or 1)))
-    # P-003 沿用 RM26 静态类型约定，去掉蓝方的百位偏移。
-    report.robot_type = int(source.get("robot_type", report.robot_id % 100))
-    _copy_present_fields(report, source, (*STATIC_LIMITS, "heat_cooldown_rate"))
+    names = (*state_fields, "robot_id", "robot_type", "heat_cooldown_rate")
+    _copy_present_fields(report, source, names)
     return report
 
 

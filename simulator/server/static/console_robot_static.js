@@ -1,92 +1,90 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2025-2026 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
-window.consoleRobotStatic = function (socket) {
-    const saveTimeoutMs = 5000;
+window.robotIdentity = (() => {
+    // P-003 与附录二按同一套角色号解释红蓝两方。
+    const names = [null, '重装', '保留位', '步兵', '步兵', '步兵', '空中', '哨兵', '飞镖', '雷达', '基地', '前哨'];
 
-    function formState(state, selectedId) {
-        const robotId = Number(state.robot_id ?? selectedId ?? 1);
-        return {
-            connection_state: Number(state.connection_state ?? 1),
-            field_state: Number(state.field_state ?? 0),
-            alive_state: Number(state.alive_state ?? 1),
-            robot_id: robotId,
-            robot_type: Number(state.robot_type ?? (robotId % 100)),
-            performance_system_shooter: Number(state.performance_system_shooter ?? 1),
-            performance_system_chassis: Number(state.performance_system_chassis ?? 1),
-            level: Number(state.level ?? 1)
-        };
+    function typeForId(id) {
+        if (!Number.isInteger(id)) {
+            return null;
+        }
+        if (id >= 1 && id <= 11) {
+            return id;
+        }
+        if (id >= 101 && id <= 111) {
+            return id - 100;
+        }
+        return null;
     }
+
+    return { typeForId, names };
+})();
+
+window.consoleRobotStatic = function (socket) {
+    const { typeForId: robotTypeForId, names: robotRoles } = window.robotIdentity;
+    const saveTimeoutMs = 5000;
 
     return {
         data() {
             return {
-                robotStaticStatus: formState({}, 1),
-                robotStaticStatusForm: formState({}, 1),
-                robotStaticStatusDirty: false,
-                robotStaticLimits: [
-                    { key: 'max_health', label: '血量上限（点）', id: 'robot-static-max-health' },
-                    { key: 'max_heat', label: '热量上限', id: 'robot-static-max-heat' },
-                    { key: 'heat_cooldown_rate', label: '每秒冷却', id: 'robot-static-heat-cooldown-rate', float: true },
-                    { key: 'max_power', label: '最大功率（W）', id: 'robot-static-max-power' },
-                    { key: 'max_buffer_energy', label: '最大缓冲能量（J）', id: 'robot-static-max-buffer-energy' },
-                    { key: 'max_chassis_energy', label: '最大底盘能量', id: 'robot-static-max-chassis-energy' }
+                robotStaticStateFields: [
+                    { key: 'connection_state', id: 'robot-static-connection-state', label: '机器人连接状态', values: ['未连接', '已连接'] },
+                    { key: 'field_state', id: 'robot-static-field-state', label: '上场状态', values: ['已上场', '未上场'] },
+                    { key: 'alive_state', id: 'robot-static-alive-state', label: '存活状态', values: ['未知', '存活', '战亡'] },
+                    { key: 'performance_system_shooter', id: 'robot-static-performance-system-shooter', label: '发射性能', values: { 1: '冷却优先', 2: '爆发优先' } },
+                    { key: 'performance_system_chassis', id: 'robot-static-performance-system-chassis', label: '底盘性能', values: { 1: '血量优先', 2: '功率优先' } },
+                    { key: 'level', id: 'robot-static-level', label: '当前等级' },
+                    { key: 'max_health', id: 'robot-static-max-health', label: '血量上限（点）' },
+                    { key: 'max_heat', id: 'robot-static-max-heat', label: '热量上限' },
+                    { key: 'heat_cooldown_rate', id: 'robot-static-heat-cooldown-rate', label: '每秒冷却', float: true },
+                    { key: 'max_power', id: 'robot-static-max-power', label: '最大功率（W）' },
+                    { key: 'max_buffer_energy', id: 'robot-static-max-buffer-energy', label: '最大缓冲能量（J）' },
+                    { key: 'max_chassis_energy', id: 'robot-static-max-chassis-energy', label: '最大底盘能量' }
                 ],
-                robotLimitDrafts: {},
-                robotStaticFeedback: '',
-                robotStaticBusy: false,
-                isSyncingRobotStaticStatusForm: false
+                robotStaticStatus: {},
+                robotStaticStatusEdits: {},
+                robotStaticStatusGeneration: null,
+                robotStaticStatusBusy: false,
+                robotStaticStatusFeedback: ''
             };
         },
         methods: {
-            syncRobotStaticStatusFormFromState(state = {}) {
-                this.isSyncingRobotStaticStatusForm = true;
-                this.robotStaticStatusForm = { ...this.robotStaticStatusForm, ...formState(state, this.currentRobotId) };
-                // 等深度监听处理完本轮赋值后再放开用户编辑标记。
-                this.$nextTick(() => {
-                    this.isSyncingRobotStaticStatusForm = false;
-                });
-            },
-            isRobotStaticStatusFormEqual(state = {}) {
-                return Object.entries(formState(state, this.currentRobotId))
-                    .every(([key, value]) => value === Number(this.robotStaticStatusForm[key]));
-            },
-            resetStaticDraft(feedback = '') {
-                this.robotStaticStatusDirty = false;
-                this.robotLimitDrafts = {};
-                this.robotStaticBusy = false;
-                this.robotStaticFeedback = feedback;
+            resetRobotStaticStatusEdits(feedback = '') {
+                this.robotStaticStatusEdits = {};
+                this.robotStaticStatusBusy = false;
+                this.robotStaticStatusFeedback = feedback;
             },
             robotStaticValue(key) {
                 const value = this.robotStaticStatus[key];
                 return key === 'heat_cooldown_rate' ? this.float32Value(value) : value;
             },
+            robotStaticStatusInput(key) {
+                return this.robotStaticStatusEdits[key] ?? this.robotStaticValue(key) ?? '';
+            },
             // 先保留输入原文，提交时才决定省略或发送零。
             editRobotStaticStatusField(key, value) {
-                this.$set(this.robotLimitDrafts, key, value);
-                this.robotStaticFeedback = '';
+                this.$set(this.robotStaticStatusEdits, key, value);
+                this.robotStaticStatusFeedback = '';
+            },
+            robotStaticStateDisplay(field) {
+                const value = this.robotStaticValue(field.key);
+                if (value == null) {
+                    return '—';
+                }
+                return field.values ? `${field.values[value] ?? '未知'}（${value}）` : String(value);
             },
             sendRobotStaticStatus() {
-                if (!this.staticFormReady) {
+                if (!this.canSendRobotStaticStatus) {
                     return;
                 }
-                const edits = { ...this.robotLimitDrafts };
-                const { error, fields } = this.parseStatusFields(this.robotStaticLimits, edits, true);
+                const edits = { ...this.robotStaticStatusEdits };
+                const { error, fields } = this.parseStatusFields(this.robotStaticStateFields, edits, true);
                 if (error) {
-                    this.robotStaticFeedback = error;
-                    return;
-                }
-                if (this.robotStaticStatusDirty) {
-                    for (const [key, value] of Object.entries(this.robotStaticStatusForm)) {
-                        if (value !== this.robotStaticStatus[key]) {
-                            fields[key] = this.toNonNegativeInt(value);
-                        }
-                    }
-                }
-                if (!Object.keys(fields).length) {
+                    this.robotStaticStatusFeedback = error;
                     return;
                 }
                 const connection = socket.id;
-                const generation = this.injuryFormGeneration;
+                const generation = this.robotStaticStatusGeneration;
                 const { robot_id, robot_type } = this.robotStaticStatus;
                 const request = {
                     command: 'send_robot_static_status',
@@ -96,36 +94,44 @@ window.consoleRobotStatic = function (socket) {
                     expected_round: this.gameStatus.current_round,
                     expected_generation: generation
                 };
-                this.robotStaticBusy = true;
-                this.robotStaticFeedback = '正在保存…';
+                this.robotStaticStatusBusy = true;
+                this.robotStaticStatusFeedback = '正在保存…';
                 socket.volatile.timeout(saveTimeoutMs).emit('referee_command', request, (timeout, reply) => {
-                    if (connection !== socket.id || robot_id !== this.currentRobotId || generation !== this.injuryFormGeneration) {
+                    if (connection !== socket.id || robot_id !== this.currentRobotId || generation !== this.robotStaticStatusGeneration) {
                         return;
                     }
-                    this.robotStaticBusy = false;
+                    this.robotStaticStatusBusy = false;
                     if (timeout || !reply?.ok) {
-                        this.robotStaticFeedback = timeout ? '保存超时，请检查连接后重试' : reply?.error || '静态状态未保存';
+                        this.robotStaticStatusFeedback = timeout ? '保存超时，请检查连接后重试' : reply?.error || '静态状态未保存';
                         return;
                     }
-                    this.robotLimitDrafts = {};
-                    this.robotStaticFeedback = '已保存，按 1 Hz 发布';
+                    for (const [key, value] of Object.entries(edits)) {
+                        if (this.robotStaticStatusEdits[key] === value) {
+                            this.$delete(this.robotStaticStatusEdits, key);
+                        }
+                    }
+                    this.robotStaticStatusFeedback = '已保存，按 1 Hz 发布';
                 });
             }
         },
         computed: {
-            staticFormReady() {
-                return this.connected && !this.robotStaticBusy && this.injuryFormGeneration != null
-                    && this.robotStaticStatus.robot_id === this.currentRobotId;
-            }
-        },
-        watch: {
-            robotStaticStatusForm: {
-                handler() {
-                    if (!this.isSyncingRobotStaticStatusForm) {
-                        this.robotStaticStatusDirty = true;
-                    }
-                },
-                deep: true
+            staticIdentity() {
+                const { robot_id: robotId, robot_type: robotType } = this.robotStaticStatus;
+                const typeFromId = robotTypeForId(robotId);
+                const role = robotRoles[typeFromId ?? robotType];
+                return {
+                    robotId: robotId ?? '—',
+                    robotType: robotType ?? '—',
+                    role: role ?? '未知',
+                    fromType: typeFromId === null && Boolean(role),
+                    typeMismatch: typeFromId !== null && robotType != null && robotType !== typeFromId
+                };
+            },
+            canSendRobotStaticStatus() {
+                const { robot_id: robotId, robot_type: robotType } = this.robotStaticStatus;
+                return this.connected && this.gameStatusReady && !this.robotStaticStatusBusy
+                    && this.robotStaticStatusGeneration != null && Object.keys(this.robotStaticStatusEdits).length > 0
+                    && robotId === this.currentRobotId && robotType === robotTypeForId(robotId);
             }
         }
     };

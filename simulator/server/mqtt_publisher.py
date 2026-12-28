@@ -888,7 +888,7 @@ class MQTTPublisher:
         if pb is None or self._awaiting_replay:
             return
         source = dict(state.get("robotStaticStatus", {}))
-        report = robot_reports.static_status(source, self.current_robot_id)
+        report = robot_reports.static_status(source, self.state_manager.ROBOT_STATIC_STATE_FIELDS)
         receipt = None
         try:
             receipt = self._publish("RobotStaticStatus", report.SerializeToString())

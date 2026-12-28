@@ -21,7 +21,8 @@ window.consoleSession = function (socket) {
         vm.robotDynamicStatus = {};
         vm.robotDynamicGeneration = null;
         vm.resetDynamicEdits('与模拟器断开，动态状态暂不可保存');
-        vm.resetStaticDraft('与模拟器断开，静态状态暂不可保存');
+        vm.robotStaticStatusGeneration = null;
+        vm.resetRobotStaticStatusEdits('与模拟器断开，静态状态暂不可保存');
         vm.robotModuleFeedback = '与模拟器断开，模块修改暂不可保存';
         vm.robotInjuryDirty = false;
         vm.injuryFormGeneration = null;
@@ -99,7 +100,7 @@ window.consoleSession = function (socket) {
                     return;
                 }
                 resetSeatEditors(this);
-                this.resetStaticDraft();
+                this.resetRobotStaticStatusEdits();
                 this.resetDynamicEdits();
                 // 只记住本机选择；实际席位由下一次服务端快照确认。
                 localStorage.setItem('currentRobotId', String(this.currentRobotId));
