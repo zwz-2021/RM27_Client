@@ -1,6 +1,7 @@
 #include "ClientViewModel.h"
 
 #include "DisplayText.h"
+#include "ReadingFields.h"
 #include "domain/PositionAccess.h"
 
 namespace rm27::presentation {
@@ -28,6 +29,28 @@ QString rejectionNotice(const domain::PositionReading &reading, PositionContext 
     Q_UNREACHABLE();
 }
 
+void addCoordinates(QVariantMap &fields, const domain::RobotPosition &position)
+{
+    // §2.2.13 世界坐标为米，正北为 0 度。视角变换只在绘图时应用。
+    addField(fields, QStringLiteral("xMetres"), position.x);
+    addField(fields, QStringLiteral("yMetres"), position.y);
+    addField(fields, QStringLiteral("zMetres"), position.z);
+    addField(fields, QStringLiteral("yawDegrees"), position.yaw);
+}
+
+QString rejectionCode(domain::PositionReading::Rejection reason)
+{
+    using Reason = domain::PositionReading::Rejection;
+    switch (reason) {
+    case Reason::None: return {};
+    case Reason::MissingOwner: return QStringLiteral("missing_owner");
+    case Reason::UnknownOwner: return QStringLiteral("unknown_owner");
+    case Reason::OtherRobot: return QStringLiteral("other_robot");
+    case Reason::NonFinite: return QStringLiteral("non_finite");
+    }
+    Q_UNREACHABLE();
+}
+
 QString positionSummary(const QString &title, const domain::PositionReading &reading)
 {
     auto text = title + status(reading.sample);
@@ -48,6 +71,26 @@ QString positionSummary(const QString &title, const domain::PositionReading &rea
 }
 
 } // namespace
+
+QVariantMap ClientViewModel::positionReading() const
+{
+    const bool sentry = session_.receivesSentryPosition();
+    if (!sentry && !session_.receivesOwnPosition()) {
+        return {};
+    }
+    const auto &state = session_.basicState();
+    const auto &reading = sentry ? state.sentryPosition : state.robotPosition;
+    auto fields = readingFields(reading.sample, [](QVariantMap &row, const auto &position) {
+        addField(row, QStringLiteral("robotId"), position.robot_id);
+        addCoordinates(row, position);
+        row.insert(QStringLiteral("outsideField"), position.outsideField());
+    });
+    if (reading.rejection != domain::PositionReading::Rejection::None) {
+        fields.insert(QStringLiteral("rejection"), rejectionCode(reading.rejection));
+        addField(fields, QStringLiteral("rejectedRobotId"), reading.rejectedOwner);
+    }
+    return fields;
+}
 
 QString ClientViewModel::sentryPositionText() const
 {
@@ -104,15 +147,7 @@ QVariantMap ClientViewModel::fieldPositionReadout(const domain::PositionReading 
     };
     // 自绘图层可直接使用原始米值与角度。场外点也保留原值，投影时再拒绝。
     if (data) {
-        const auto put = [&row](const QString &key, const std::optional<float> &value) {
-            if (value) {
-                row.insert(key, *value);
-            }
-        };
-        put(QStringLiteral("xMetres"), data->x);
-        put(QStringLiteral("yMetres"), data->y);
-        put(QStringLiteral("zMetres"), data->z);
-        put(QStringLiteral("yawDegrees"), data->yaw);
+        addCoordinates(row, *data);
     }
     return row;
 }

@@ -19,7 +19,7 @@
 | `Buff` | 收 | 收 | 收 | 3 秒 | 按类型独立更新 `buffReadings` |
 | `PenaltyInfo` | 收 | 收 | 收 | 触发 | 判罚通知 `penaltyReading` |
 | `CustomByteBlock` | 收 | 收 | 收 | 1 秒 | 队内原始字节 `customByteReading` |
-| `RobotPosition` | 收 | 收 | 收 | 3 秒 | 步兵 `fieldPosition`、重装 `heavyPositionText` 为本机，指挥 `sentryPositionText` 为己方哨兵 |
+| `RobotPosition` | 收 | 收 | 收 | 3 秒 | `positionReading`，步兵和重装为本机，指挥为己方哨兵 |
 | `RobotPathPlanInfo` | 收 | — | — | 触发 | 路径与坐标点 `fieldPath`、`fieldPathPoints` |
 | `MapClickInfo` | 收 | — | 收 | 触发 | 实收标记 `fieldMapClick`，单独保留本地草稿 |
 | `RadarInfoToClient` | 收 | — | — | 触发 | 雷达目标 `fieldRadar` |

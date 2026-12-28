@@ -138,6 +138,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString baseEventSummary READ baseEventSummary NOTIFY basicStateChanged)
     Q_PROPERTY(QVariantMap performanceReading READ performanceReading NOTIFY performanceReadingChanged)
     Q_PROPERTY(QVariantMap techCoreReading READ techCoreReading NOTIFY techCoreReadingChanged)
+    Q_PROPERTY(QVariantMap positionReading READ positionReading NOTIFY basicStateChanged)
     Q_PROPERTY(QString sentryPositionText READ sentryPositionText NOTIFY basicStateChanged)
     Q_PROPERTY(QString groundHeatText READ groundHeatText NOTIFY basicStateChanged)
     Q_PROPERTY(QString operatorPenaltyNotice READ operatorPenaltyNotice NOTIFY basicStateChanged)
@@ -529,6 +530,10 @@ public:
     // 返回 error 或 state、text、intervalMs、exempt。非豁免步骤还有 limitMs、remainingMs。
     Q_INVOKABLE QVariantMap reviewAssemblyTiming(const QString &context, const QString &rule,
                                                 const QString &firstMs, const QString &secondMs, int step) const;
+
+    // UI 线程读取位置副本。步兵与重装取本机，指挥取己方哨兵。过期时不返回坐标。
+    // 仅对最新拒收报文提供 rejection 和可选 rejectedRobotId，不改变有效值和时间。
+    QVariantMap positionReading() const;
 
     // 指挥席只看己方哨兵，重装席只看本机。XYZ 为米，朝向为度，不随界面视角旋转。
     QString sentryPositionText() const;
