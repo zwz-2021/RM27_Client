@@ -70,10 +70,16 @@ std::optional<domain::SentryIntervention> ClientSession::sentryIntervention() co
     return intervention;
 }
 
+QString ClientSession::sentryInterventionError(quint64 generation) const
+{
+    // 赛中干预独立于准备阶段的方式选择。即使已收到方式同步，也要核对本席干预许可。
+    return commandPrerequisiteError(domain::Operation::SentryControl, generation);
+}
+
 QString ClientSession::sendSentryControl(quint64 generation, const domain::SentryOrder &order)
 {
     constexpr auto action = domain::Operation::SentryControl;
-    if (const auto error = commandPrerequisiteError(action, generation); !error.isEmpty()) {
+    if (const auto error = sentryInterventionError(generation); !error.isEmpty()) {
         return error;
     }
     const auto pending = commandStatus(action, order.commandId);

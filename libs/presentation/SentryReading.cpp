@@ -101,6 +101,7 @@ void ClientViewModel::refreshSentryReading()
     if (commanderSeat() && session_.receivesSentryStatus()) {
         const auto &sample = session_.basicState().sentryStatus;
         const auto issue = seatIdentityIssue();
+        const auto generation = session_.draftGeneration();
         // 过期样本仅供诊断。收到新包但未填某个标志时，单独提示该项未提供。
         const auto *raw = fresh(sample);
         next = {
@@ -108,7 +109,8 @@ void ClientViewModel::refreshSentryReading()
             {QStringLiteral("attention"), !issue.isEmpty() || sample.stale},
             {QStringLiteral("selectionWindow"), sentrySelectionLabel(session_.sentrySelectionWindow())},
             {QStringLiteral("modeReport"), sentryModeFields(session_.sentryModeReport())},
-            {QStringLiteral("modeSelectionError"), session_.sentryModeSelectionError(session_.draftGeneration())},
+            {QStringLiteral("modeSelectionError"), session_.sentryModeSelectionError(generation)},
+            {QStringLiteral("interventionError"), session_.sentryInterventionError(generation)},
             {QStringLiteral("posture"), raw ? postureLabel(*raw) : missing},
             {QStringLiteral("weakened"), raw ? flagLabel(raw->is_weakened) : missing},
             {QStringLiteral("powered"), raw ? flagLabel(raw->is_powered) : missing}

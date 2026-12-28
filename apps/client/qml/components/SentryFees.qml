@@ -7,10 +7,12 @@ ColumnLayout {
   id: root
   required property ClientViewModel viewModel
 
-  readonly property string accessError: viewModel.operationAccessError("sentryControl")
-  readonly property bool needsCost: command.currentIndex >= 0 && command.model[command.currentIndex].needsCost
-  readonly property var selectedState: viewModel.sentryCommandStates[command.currentValue]
-  readonly property bool posture: command.currentIndex >= 0 && command.model[command.currentIndex].posture
+  readonly property string accessError: viewModel.sentryReading.interventionError ?? "等待指挥席身份"
+  readonly property bool selected: command.currentIndex >= 0
+  readonly property bool canVerify: compare.checked && selected && !accessError
+  readonly property bool needsCost: selected && command.model[command.currentIndex].needsCost
+  readonly property var selectedState: selected ? viewModel.sentryCommandStates[command.currentValue] : null
+  readonly property bool posture: selected && command.model[command.currentIndex].posture
   readonly property var timing: posture && compare.checked && viewModel.draftContext
                                 ? viewModel.reviewSentryTiming(command.currentValue, postureMs.text,
                                                              poweredMs.text, sinceSwitchMs.text)
@@ -19,12 +21,13 @@ ColumnLayout {
   readonly property string syncedMode: viewModel.sentryReading.modeReport?.comparableMode ?? ""
   property string verifiedMode: ""
   onSyncedModeChanged: clearConfirmation()
+  onAccessErrorChanged: clearConfirmation()
   property string refusal: ""
 
   // 确认只用于这一次点击，更换参数或折叠面板后须重新核对。
   function costDetail()
   {
-    if (command.currentIndex < 0) {
+    if (!selected) {
       return ""
     }
     const commandId = command.currentValue
@@ -56,6 +59,7 @@ ColumnLayout {
 
   function submit()
   {
+    if (!canVerify || !verifiedMode) return
     const mode = verifiedMode
     const amount = needsCost ? cost.text : ""
     clearConfirmation()
@@ -73,13 +77,18 @@ ColumnLayout {
     }
   }
 
-  function resetDraft()
+  function clearOrder()
   {
     clearConfirmation()
     cost.clear()
     clearTiming()
+    command.currentIndex = -1
+  }
+
+  function resetDraft()
+  {
     compare.checked = false
-    command.currentIndex = command.indexOfValue(ClientViewModel.SentryAttack)
+    clearOrder()
   }
 
   Connections {
@@ -109,13 +118,7 @@ ColumnLayout {
       Accessible.id: objectName
       checkable: true
       text: checked ? "收起干预费用" : "核对干预费用"
-      onCheckedChanged: {
-        if (!checked) {
-          cost.clear()
-          root.clearTiming()
-          root.clearConfirmation()
-        }
-      }
+      onCheckedChanged: if (!checked) root.clearOrder()
     }
     ComboBox {
       id: command
@@ -124,6 +127,8 @@ ColumnLayout {
       Accessible.id: objectName
       Accessible.name: "待核对的哨兵操作"
       model: root.viewModel.sentryCommands
+      currentIndex: -1
+      displayText: root.selected ? currentText : "请选择干预指令"
       textRole: "label"
       valueRole: "id"
       implicitContentWidthPolicy: ComboBox.WidestText
@@ -141,14 +146,17 @@ ColumnLayout {
   }
   FeeLabel {
     objectName: "sentryCostDetail"
-    visible: compare.checked
+    visible: compare.checked && root.selected
     color: "#526078"
     text: root.costDetail()
   }
 
   FeeLabel {
+    objectName: "sentryInterventionHint"
+    Accessible.name: text
     visible: compare.checked
-    text: root.accessError || "请在官方端核对实际方式、增益点、脱战、复活资格或姿态冷却等适用条件。以下确认不改变哨兵方式。"
+    text: root.accessError || (!root.selected ? "请选择本次干预指令，选择后再核对条件。"
+          : "请在官方端核对实际方式、增益点、脱战、复活资格或姿态冷却等适用条件。以下确认不改变哨兵方式。")
   }
   component TimingInput: TextField {
     width: 216
@@ -195,7 +203,7 @@ ColumnLayout {
   TextField {
     id: cost
     Layout.fillWidth: true
-    visible: compare.checked && !root.accessError && root.needsCost
+    visible: root.canVerify && root.needsCost
     objectName: "sentryBaseCoins"
     Accessible.id: objectName
     Accessible.name: "现场核对的操作原价"
@@ -204,7 +212,7 @@ ColumnLayout {
   }
   Flow {
     Layout.fillWidth: true
-    visible: compare.checked && !root.accessError
+    visible: root.canVerify
     enabled: !root.timingBlocked
     spacing: 8
     Button {
@@ -238,15 +246,10 @@ ColumnLayout {
   FeeLabel {
     objectName: "sentryControlProgress"
     Accessible.name: text
-    visible: compare.checked
+    visible: compare.checked && root.selected
     text: root.selectedState ? command.currentText + " · " + root.selectedState.text : "此指令尚未提交"
   }
 
-  onVisibleChanged: {
-    if (!visible) {
-      clearConfirmation()
-      clearTiming()
-    }
-  }
+  onVisibleChanged: if (!visible) resetDraft()
   Component.onCompleted: resetDraft()
 }

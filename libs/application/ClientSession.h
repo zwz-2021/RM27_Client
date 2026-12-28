@@ -280,6 +280,8 @@ public:
     // 会话线程按值读取指挥席字段 3。三秒到期或身份失效后不返回旧码，实收不证明本机生效。
     domain::SentryModeReport sentryModeReport() const;
     std::optional<domain::SentryIntervention> sentryIntervention() const;
+    // 会话线程。空串只表示当局允许核对干预，具体费用、姿态与冷却在提交时再查。
+    QString sentryInterventionError(quint64 generation) const;
     // 当次核对的方式不得与本局有效同步冲突。返回空串表示已提交，同号反馈仍需核对来源。
     QString sendSentryControl(quint64 generation, const domain::SentryOrder &order);
     // 返回按比赛时间已产生的开闸次数（0～2），无法由此得出剩余次数。
