@@ -3041,6 +3041,13 @@ class StateManager:
                 self.last_buff_status = sample
             return True
 
+    def repeat_custom_byte_block(self, generation, publish):
+        """与重置、切席及换局共用状态锁，旧版本不再发送并返回 None。"""
+        with self.lock:
+            if generation != self.event_context_generation:
+                return None
+            return publish()
+
     def record_radar_info(self, form, sample):
         with self.lock:
             self._check_sample_context_locked(form, "雷达样本")

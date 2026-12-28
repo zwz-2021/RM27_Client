@@ -240,13 +240,14 @@ class MQTTPublisher:
         print(f"MQTTPublisher: 连接断开, rc={rc}")
 
     def console_state(self):
-        """Read the demo context and MQTT connection in one console snapshot."""
+        """在同一快照内读取最近一次样本和提交计数。"""
         with self._connection_lock:
             state = self.state_manager.get_state()
             state["sentryCtrlWait"] = self._request_wait(
                 (state["sentryCtrlGeneration"], state["currentRobotId"], state["gameStatus"]["current_round"]))
-            state["buffStream"] = self.buff_stream_status()
-            state.update(mqttConnected=self.connected, mqttGeneration=self.connection_generation)
+            state.update(buffStream=self.buff_stream_status(), customByteStream=self.custom_byte_stream_status(),
+                         mqttGeneration=self.connection_generation, customByteMqttGeneration=self.connection_generation,
+                         mqttConnected=self.connected)
             return state
 
     def _can_publish_now(self) -> bool:
@@ -1184,17 +1185,82 @@ class MQTTPublisher:
             except (ValueError, RuntimeError, ConnectionError) as error:
                 stream.stop(str(error))
 
+    def _custom_written_locked(self):
+        if self._custom_receipt is None:
+            return True
+        try:
+            return self._custom_receipt.is_published()
+        except (AttributeError, RuntimeError, ValueError, OSError):
+            self._custom_receipt = None
+            raise ValueError("MQTT 写出失败") from None
+
+    def start_custom_byte_stream(self, form: dict, *, owner: str):
+        if not isinstance(owner, str) or not owner:
+            raise ValueError("持续测试需要有效的网页连接")
+        with self._connection_lock:
+            if not self._custom_written_locked():
+                raise ValueError("上次字节块仍在等待本机写出，请稍后再启动")
+            payload = self._submit_custom_block_locked(form)
+            self._custom_stream.begin(owner, payload, form["expected_generation"],
+                                      self.connection_generation, time.monotonic())
+            self._sample_wake.set()
+            return self._custom_stream.status()
+
+    def stop_custom_byte_stream(self, *, stream_id=None, owner=None):
+        with self._connection_lock:
+            self._check_custom_stream_locked()
+            return self._custom_stream.request_stop(stream_id, owner, "自定义字节测试")
+
+    def close_custom_byte_stream(self):
+        with self._connection_lock:
+            self._custom_stream.stop("服务关闭")
+
+    def custom_byte_stream_status(self):
+        with self._connection_lock:
+            self._check_custom_stream_locked()
+            return self._custom_stream.status()
+
+    def publish_custom_byte_tick(self):
+        with self._connection_lock:
+            self._check_custom_stream_locked()
+            stream = self._custom_stream
+            if not stream.active:
+                return
+            # QoS 0 入队后还需等本机写出。锁内只查询状态，最多保留一条在途数据。
+            try:
+                written = self._custom_written_locked()
+            except ValueError:
+                stream.stop("MQTT 写出失败")
+                return
+            if not written:
+                stream.waiting = True
+                stream.deadline = time.monotonic() + stream.PERIOD_SECONDS
+                return
+            accepted = self.state_manager.repeat_custom_byte_block(
+                stream.generation, lambda: self._send_custom_bytes(stream.payload))
+            if accepted:
+                stream.advance(time.monotonic())
+            else:
+                stream.stop("局次或机器人已变化" if accepted is None else "MQTT 发布失败")
+
     def _publish_loop_samples(self) -> None:
-        """无样本时休眠。连接锁内检查到期时刻，锁外等待新任务或退出。"""
+        """无任务时阻塞，唤醒后重新检查任务和最近截止时间。"""
         while True:
             with self._connection_lock:
                 self._sample_wake.clear()
                 if not self.running or self._stop_event.is_set():
                     return
-                next_seconds = self._buff_stream.deadline
-                if next_seconds is not None and next_seconds <= time.monotonic():
+                now_seconds = time.monotonic()
+                buff_due = self._buff_stream.deadline
+                block_due = self._custom_stream.deadline
+                if buff_due is not None and buff_due <= now_seconds:
                     self.publish_buff_tick()
                     continue
+                if block_due is not None and block_due <= now_seconds:
+                    self.publish_custom_byte_tick()
+                    continue
+                deadlines = (time_point for time_point in (block_due, buff_due) if time_point is not None)
+                next_seconds = min(deadlines, default=None)
             timeout_seconds = None if next_seconds is None else max(0, next_seconds - time.monotonic())
             self._sample_wake.wait(timeout_seconds)
 

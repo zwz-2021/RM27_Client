@@ -76,6 +76,9 @@ def apply_video_command(services: SimulatorServices, cmd, data: dict) -> dict | 
         _control(services.video_streamer, data.get("action"))
     elif cmd == "industrial_camera_control":
         action = data.get("action")
+        publisher = services.mqtt_publisher
+        if action == "start" and publisher and publisher.custom_byte_stream_status()["active"]:
+            raise ValueError("50 Hz 测试正在使用字节通道，请先停止测试")
         _control(services.industrial_camera_streamer, action)
     else:
         return None

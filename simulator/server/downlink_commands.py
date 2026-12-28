@@ -43,6 +43,10 @@ def _send_block(services, cmd, data, sio, sid) -> dict:
         raise ValueError("MQTT 不可用，未提交自定义字节块")
     if services.industrial_camera_streamer and services.industrial_camera_streamer.is_streaming:
         raise ValueError("工业相机正在使用字节通道，请先停止推流")
+    if cmd == "start_custom_byte_stream":
+        if not sio.manager.is_connected(sid, "/"):
+            raise ValueError("网页连接已断开，未启动测试")
+        return publisher.start_custom_byte_stream(data, owner=sid)
     return publisher.submit_custom_byte_block(data)
 
 
@@ -64,6 +68,8 @@ def apply_downlink_command(services: SimulatorServices, cmd, data: dict, *, sio,
         return _send_event(services, data)
     if cmd in ("send_buff", "clear_buff_record", "start_buff_stream", "stop_buff_stream"):
         return _send_buff(services.mqtt_publisher, cmd, data, sio, sid)
-    if cmd == "send_custom_byte_block":
+    if cmd in ("send_custom_byte_block", "start_custom_byte_stream"):
         return _send_block(services, cmd, data, sio, sid)
+    if cmd == "stop_custom_byte_stream":
+        return services.mqtt_publisher.stop_custom_byte_stream(stream_id=data.get("stream_id"))
     return None

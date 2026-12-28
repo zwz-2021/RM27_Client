@@ -63,7 +63,12 @@ def create_app(args):
             tasks.append(asyncio.create_task(simulation.broadcast()))
             yield
         finally:
-            await resources.stop(sio, tasks)
+            try:
+                if resources.mqtt_publisher:
+                    resources.mqtt_publisher.close_buff_stream()
+                    resources.mqtt_publisher.close_custom_byte_stream()
+            finally:
+                await resources.stop(sio, tasks)
 
     sio = socketio.AsyncServer(async_mode="asgi", cors_allowed_origins="*")
     app = FastAPI(title="RM27 basic data simulator (legacy tools retained)", lifespan=lifespan)
