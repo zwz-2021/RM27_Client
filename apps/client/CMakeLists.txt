@@ -2,6 +2,8 @@ qt_add_executable(RM27_Client WIN32
     main.cpp
     ClientApplication.cpp
     ClientApplication.h
+    DisplayMetrics.cpp
+    DisplayMetrics.h
     HeavyControlFocus.cpp
     HeavyControlFocus.h
     VideoPlayback.cpp

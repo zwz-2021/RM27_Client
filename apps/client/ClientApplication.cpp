@@ -1,4 +1,5 @@
 #include "ClientApplication.h"
+#include "DisplayMetrics.h"
 #include "HeavyControlFocus.h"
 #include "LinkDiagnostics.h"
 #include "VideoPlayback.h"
@@ -278,7 +279,9 @@ bool loadWindow(QQmlApplicationEngine &engine, ClientViewModel &viewModel,
     if (controller) {
         QQmlEngine::setObjectOwnership(controller, QQmlEngine::CppOwnership);
     }
+    auto *displays = new DisplayMetrics(&engine);
     engine.setInitialProperties({
+        {QStringLiteral("displayMetrics"), QVariant::fromValue(static_cast<QObject *>(displays))},
         {QStringLiteral("controller"), QVariant::fromValue(controller)},
         {QStringLiteral("viewModel"), QVariant::fromValue(&viewModel)},
         // 沿用既有 QML 属性名，指向当前会话共用的播放对象。

@@ -3,12 +3,14 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import RM27.Client 1.0
 import "pages"
+import "components"
 
 ApplicationWindow {
   id: root
   required property ClientViewModel viewModel
   property QtObject simulationVideo: null
   property QtObject controller: null
+  property QtObject displayMetrics: null
   readonly property bool hasStartupError: viewModel.startupError.length > 0
 
   width: 1280
@@ -58,6 +60,10 @@ ApplicationWindow {
         HoverHandler { id: errorHover }
       }
       Item { Layout.fillWidth: true }
+      DisplayControls {
+        targetWindow: root
+        displayMetrics: root.displayMetrics
+      }
       Label {
         objectName: "seatLabel"
         text: root.viewModel.seatText
