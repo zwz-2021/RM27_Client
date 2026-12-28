@@ -112,7 +112,12 @@ class PerformanceConsoleTest(unittest.TestCase):
         self.http = self.enterContext(requests.Session())
         self.http.trust_env = False
         with self.connect() as (self.client, self.updates):
-            for robot in (1, 6, 7, 101, 106, 107):
+            for robot in (6, 106):
+                view = self.select(robot)
+                self.reject(edit(view, {"chassis": 1}), view)
+                self.save({"sentry_control": 1})
+                self.save(None)
+            for robot in (1, 7, 101, 107):
                 view = self.select(robot)
                 self.assertIsNone(view["sample"])
                 self.reject(edit(view, {}), view)

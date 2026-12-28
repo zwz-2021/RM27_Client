@@ -10,8 +10,8 @@
     <script src="/vendor/vue.min.js" defer></script>
     <script src="/map_geometry.js?v=20261206_map" defer></script>
     <script src="/rune_scenario.js?v=20261220_rune" defer></script>
-    <script src="/seat_sample.js?v=20261222_tech_core" defer></script>
-    <script src="/performance_sample.js?v=20261221_sentry" defer></script>
+    <script src="/seat_sample.js?v=20261228_modes" defer></script>
+    <script src="/performance_sample.js?v=20261228_modes" defer></script>
     <script src="/sentry_status_sample.js?v=20261221_sentry" defer></script>
     <script src="/dart_status_sample.js?v=20261221_dart" defer></script>
     <script src="/tech_core_motion_state_sample.js?v=20261222_tech_core" defer></script>
@@ -138,7 +138,7 @@
                 <div class="score-control-grid robot-status-grid">
                     <div class="score-control-card robot-status-card">
                         <h4>RobotStaticStatus</h4>
-                        <p class="hint">静态性能与<a href="#performance-sample">步兵性能同步样本</a>分开保存。指挥席可编辑<a href="#sentry-sample">哨兵姿态同步样本</a>和<a href="#dart-sample">飞镖目标与闸门同步样本</a>。重装可编辑<a href="#tech-core-sample">科技核心运动状态样本</a>。</p>
+                        <p class="hint">静态性能与<a href="#performance-sample">步兵性能同步样本</a>分开保存。指挥席可编辑<a href="#performance-sample">哨兵控制方式同步样本</a>、<a href="#sentry-sample">哨兵姿态同步样本</a>和<a href="#dart-sample">飞镖目标与闸门同步样本</a>。重装可编辑<a href="#tech-core-sample">科技核心运动状态样本</a>。</p>
                         <p class="hint">以下各项可单独修改，留空表示省略。两项性能体系适用于步兵。底盘功率上限填整数瓦，最大缓冲能量填整数焦耳。最大底盘能量只填原始整数，单位待确认。</p>
                         <div class="control-line robot-static-state-line" v-for="field in robotStaticStateFields"
                             :key="field.key">

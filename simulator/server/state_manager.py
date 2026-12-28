@@ -1153,8 +1153,8 @@ class StateManager:
         self._performance_generation = uuid4().hex
 
     def _check_performance_target_locked(self, robot_id, current_round, generation) -> None:
-        if type(robot_id) is not int or robot_id not in INFANTRY_IDS:
-            raise ValueError("性能同步仅支持步兵编号 3、4、5、103、104、105")
+        if type(robot_id) is not int or robot_id not in INFANTRY_IDS + COMMANDER_IDS:
+            raise ValueError("性能与方式同步只支持步兵和指挥席编号")
         if (
             robot_id != self.current_robot_id
             or type(current_round) is not int or current_round != self.game_status["current_round"]
@@ -1163,10 +1163,13 @@ class StateManager:
             raise ValueError("席位、局次或性能样本已变更，请核对后重试")
 
     def set_performance_sample(self, sample, *, expected_robot_id, expected_round, expected_generation) -> str:
-        """步兵性能由上游同步。None 停发，空字典发送空报文，返回本次编辑后的版本。"""
+        """独立设置步兵性能或指挥席方式。None 停发，空字典下发空包，返回新版本。"""
         fields = None if sample is None else checked_performance_sample(sample)
         with self.lock:
             self._check_performance_target_locked(expected_robot_id, expected_round, expected_generation)
+            # P-007 使用空中编号。方式样本不从上行请求推导，也不替地面席填写性能。
+            if expected_robot_id in COMMANDER_IDS and fields and fields.keys() - {"sentry_control"}:
+                raise ValueError("指挥席方式同步只允许填写 sentry_control")
             if fields is None:
                 self._performance_samples.pop(expected_robot_id, None)
             else:

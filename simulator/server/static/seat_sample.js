@@ -116,8 +116,13 @@ window.seatSampleEditor = function (vm, socket, spec) {
 
     return Object.freeze({
         id: spec.id,
-        title: spec.title,
-        fields,
+        get title() {
+            return typeof spec.title === 'function' ? spec.title(state.context?.robot) : spec.title;
+        },
+        get fields() {
+            // 共用一个下行主题的席位可以有不同字段，显示和组包都按当前席位筛选。
+            return fields.filter(field => !field.seats || field.seats.includes(state.context?.robot));
+        },
         reset,
         sync,
         get context() {
@@ -168,14 +173,17 @@ window.seatSampleEditor = function (vm, socket, spec) {
                 return ['未配置，暂停下发'];
             }
             if (!Object.keys(sample).length) {
-                const count = ({ 2: '两', 3: '三', 8: '八' })[fields.length] || fields.length;
+                if (this.fields.length === 1) {
+                    return ['已保存空包，' + this.fields[0].label + '省略'];
+                }
+                const count = ({ 2: '两', 3: '三', 8: '八' })[this.fields.length] || this.fields.length;
                 return ['已保存空包，' + count + '项均省略'];
             }
-            return ['已保存', ...fields.map(field => savedField(field, sample))];
+            return ['已保存', ...this.fields.map(field => savedField(field, sample))];
         },
         get values() {
             const values = {};
-            for (const field of fields) {
+            for (const field of this.fields) {
                 const raw = state.draft[field.key];
                 if (raw === '') {
                     continue;
@@ -223,7 +231,7 @@ window.seatSampleEditor = function (vm, socket, spec) {
             return value === null ? '输入无效' : meaning(field, value);
         },
         edit(key, raw) {
-            if (!this.editable) {
+            if (!this.editable || !this.fields.some(field => field.key === key)) {
                 return;
             }
             state.feedback = '';

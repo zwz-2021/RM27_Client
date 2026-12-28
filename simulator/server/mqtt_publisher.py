@@ -1410,7 +1410,8 @@ class MQTTPublisher:
             return
 
         if robot_id in COMMANDER_IDS:
-            # 哨兵样本有自己的提交代次，沿用状态管理器的独立检查。
+            self._publish_performance_sync(state)
+            # 姿态和方式分别保存，停发一项不影响另一项。
             self._publish_seat_sample(
                 state, "sentryStatusSample", "SentryStatusSync",
                 encode_sentry_status_sample, self.state_manager.submit_sentry_status_sample,
@@ -1466,7 +1467,7 @@ class MQTTPublisher:
             return False
 
     def _publish_performance_sync(self, state: dict) -> bool:
-        """调用方已锁定连接和席位。提交前由状态管理器再次核对步兵性能样本代次。"""
+        """调用方已锁定连接和席位。提交前由状态管理器再次核对性能或方式样本代次。"""
         return self._publish_seat_sample(
             state,
             "performanceSample",

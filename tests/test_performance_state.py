@@ -1,4 +1,4 @@
-"""AT-029/062/063. Per-infantry §2.2.24 samples, without a broker or a game clock."""
+"""AT-029/062/063. Per-seat §2.2.24 samples, without a broker or a game clock."""
 
 import unittest
 from collections import UserString
@@ -93,7 +93,7 @@ class PerformanceStateTest(unittest.TestCase):
                 with self.subTest(field=field, value=value):
                     self.reject(dict(shooter=1, chassis=2, sentry_control=0) | {field: value})
 
-    def test_only_current_infantry_with_exact_context_can_edit_or_clear(self):
+    def test_only_current_seat_with_exact_context_can_edit_or_clear(self):
         self.save({"shooter": 1})
         for field, invalid in (
             ("expected_round", [0, 2, True, 1.0, "1", None]),
@@ -105,7 +105,12 @@ class PerformanceStateTest(unittest.TestCase):
                     self.reject({}, **{field: value})
                     self.reject(None, **{field: value})
         old = self.context()
-        for robot in (1, 6, 7, 101, 106, 107):
+        for robot in (6, 106):
+            self.state.select_robot(robot)
+            self.reject({"shooter": 1, "sentry_control": 0})
+            self.save({"sentry_control": 0})
+            self.save(None)
+        for robot in (1, 7, 101, 107):
             self.state.select_robot(robot)
             self.assertIsNone(self.state.get_state()["performanceSample"])
             self.reject({"sentry_control": 1})
