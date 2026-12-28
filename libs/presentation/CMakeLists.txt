@@ -24,6 +24,7 @@ add_library(rm27_presentation STATIC
     ModuleStatusText.cpp
     RobotLifeText.cpp
     EventText.cpp
+    MatchReadings.cpp
     MatchStatusText.cpp
     RobotStatusText.cpp
     DisplayText.cpp

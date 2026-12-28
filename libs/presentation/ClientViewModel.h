@@ -87,6 +87,10 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString dynamicSummary READ dynamicSummary NOTIFY basicStateChanged)
     Q_PROPERTY(QString robotIdentityText READ robotIdentityText NOTIFY basicStateChanged)
     Q_PROPERTY(QString staticSummary READ staticSummary NOTIFY basicStateChanged)
+    Q_PROPERTY(QVariantMap gameReading READ gameReading NOTIFY basicStateChanged)
+    Q_PROPERTY(QVariantMap unitsReading READ unitsReading NOTIFY basicStateChanged)
+    Q_PROPERTY(QVariantMap logisticsReading READ logisticsReading NOTIFY basicStateChanged)
+    Q_PROPERTY(QVariantMap mechanismReading READ mechanismReading NOTIFY basicStateChanged)
     Q_PROPERTY(QString gameText READ gameText NOTIFY basicStateChanged)
     Q_PROPERTY(QString gameSummary READ gameSummary NOTIFY basicStateChanged)
     Q_PROPERTY(QString economyText READ economyText NOTIFY basicStateChanged)
@@ -411,6 +415,13 @@ public:
     QString staticSummary() const;
 
     // 仅按当前实收阶段展示。时间单位为秒，比分和结算字段不从其他报文推断。
+    // UI 线程读取各主题副本。只对 available 为真的样本返回已填字段，秒数带符号。
+    // totalEconomyObtained 为十进制字符串。机器人列表按 robotId、value 配对。
+    QVariantMap gameReading() const;
+    QVariantMap unitsReading() const;
+    QVariantMap logisticsReading() const;
+    QVariantMap mechanismReading() const;
+
     QString gameText() const;
     QString gameSummary() const;
     QString economyText() const;
