@@ -25,6 +25,7 @@ bool matchesCommand(domain::Operation action, const QString &topic)
 {
     using Action = domain::Operation;
     switch (action) {
+    case Action::Assembly: return topic == QLatin1String(protocol::assemblyCommandContract.name);
     case Action::RemoteHeal:
     case Action::RemoteAmmo17mm:
     case Action::RemoteAmmo42mm:

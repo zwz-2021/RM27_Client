@@ -5,7 +5,7 @@
 #include "MapClickInterval.h"
 #include "IDataSource.h"
 #include "SampleFreshness.h"
-#include "domain/AssemblyPrerequisite.h"
+#include "domain/AssemblyOrders.h"
 #include "domain/BaseLogistics.h"
 #include "domain/DartConditions.h"
 #include "domain/HeavyResources.h"
@@ -244,6 +244,14 @@ public:
     // targetDifficulty 为 1～4，超范围或缺少必要的成功记录时前置状态为 Unknown。
     std::optional<domain::AssemblyPrerequisite> assemblyPrerequisite(std::uint32_t targetDifficulty) const;
 
+    // 会话线程同步核对。previousRequestId 取自核对开始时的 commandStatus(Assembly)，首笔传 0。
+    // 仅在操作手确认 1～4 级和现场条件后提交。空串为通过或已提交，非空为拒绝原因。
+    QString checkAssemblyStart(quint64 generation, quint64 previousRequestId,
+                               const domain::AssemblyStart &order) const;
+    QString startAssembly(quint64 generation, quint64 previousRequestId, const domain::AssemblyStart &order);
+    // 仅返回本席上次提交的副本，不代表已生效。身份失效、换局或断线后不可沿用。
+    std::optional<domain::AssemblyRequest> lastAssemblyRequest() const;
+
     // 指挥席在会话线程查询。时段和条件独立判读，失去有效身份时返回未知或空，不代表授权。
     domain::SentrySelectionWindow sentrySelectionWindow() const;
     std::optional<domain::SentryIntervention> sentryIntervention() const;
@@ -310,6 +318,8 @@ private:
     QString submitOperation(domain::Operation action, const protocol::EncodeResult &packet,
                             quint64 requestId = 0);
     QString commandPrerequisiteError(domain::Operation action, quint64 generation) const;
+    QString assemblyPrerequisiteError(quint64 generation, quint64 previousRequestId) const;
+    QString submitAssembly(domain::AssemblyRequest request);
     QString submitCommand(domain::Operation action, const protocol::EncodeResult &packet,
                           quint32 commandId = 0);
     void finishCommandTransport(domain::Operation action, const CommandStatus &command);
@@ -395,6 +405,7 @@ private:
     std::optional<CommandClock::time_point> lastPostureRequest_;
     std::optional<std::int32_t> lastDartRetargetSeconds_; // 本局提交改选时的比赛已过秒数
     std::optional<domain::MapClickCmd> lastMapClick_;
+    std::optional<domain::AssemblyRequest> lastAssembly_;
     SubscriptionReplies subscriptionReplies_;
     domain::ConnectionState connectionState_ = domain::ConnectionState::Disconnected;
     QString connectionDetail_ = QStringLiteral("数据源尚未启动。");

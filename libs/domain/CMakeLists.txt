@@ -19,6 +19,7 @@ add_library(rm27_domain STATIC
     ModuleApplicability.h
     SeatStatusData.h
     AssemblyCommand.h
+    AssemblyOrders.h
     AssemblyLevels.h
     AssemblyPrerequisite.h
     AssemblyProtection.h

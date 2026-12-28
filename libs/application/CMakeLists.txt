@@ -23,6 +23,7 @@ add_library(rm27_application STATIC
     SessionDart.cpp
     SessionResources.cpp
     SessionAssembly.cpp
+    SessionAssemblyOrders.cpp
     SessionAmmo.cpp
     SessionMessages.cpp
     SessionSeatReports.cpp

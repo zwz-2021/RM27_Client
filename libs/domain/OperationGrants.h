@@ -28,8 +28,7 @@ struct OperationSpec {
 inline constexpr std::size_t operationCount = static_cast<std::size_t>(Operation::Count);
 inline constexpr std::array<OperationSpec, operationCount> operationSpecs{{
     {Operation::CustomControl, OperatorSeat::Heavy, "customControl", "重装控制器"},
-    {Operation::Assembly, OperatorSeat::Heavy, "assembly", "装配",
-        "待确认操作 0 的含义、难度编号和确认或取消时的填法"},
+    {Operation::Assembly, OperatorSeat::Heavy, "assembly", "装配"},
     {Operation::Exchange17mm, OperatorSeat::Heavy, "exchange17mm", "17 mm 普通兑换"},
     {Operation::Exchange42mm, OperatorSeat::Heavy, "exchange42mm", "42 mm 普通兑换"},
     {Operation::ConfirmRespawn, OperatorSeat::Heavy, "confirmRespawn", "确认免费复活"},
