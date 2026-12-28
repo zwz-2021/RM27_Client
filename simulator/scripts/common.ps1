@@ -1,4 +1,4 @@
-# Simulator-only helpers. Compatible with Windows PowerShell 5.1 and PowerShell 7.
+﻿# Simulator-only helpers. Compatible with Windows PowerShell 5.1 and PowerShell 7.
 $ErrorActionPreference = 'Stop'
 $script:SimulatorRoot = Split-Path -Parent $PSScriptRoot
 $script:RepositoryRoot = Split-Path -Parent $script:SimulatorRoot
@@ -43,14 +43,20 @@ function Write-SimulatorState($State) {
     Move-Item -LiteralPath $temporary -Destination $script:StatePath -Force
 }
 
+function Assert-SimulatorEnvironment {
+    if (-not (Test-Path -LiteralPath $script:VenvPython -PathType Leaf)) {
+        throw 'Simulator environment missing. Run simulator/scripts/start.ps1 -Install first.'
+    }
+    & $script:VenvPython -m simulator.server.main --check
+    if ($LASTEXITCODE -ne 0) { throw 'Simulator dependency/asset check failed.' }
+}
+
 function Assert-TcpPortFree([int]$Port, [string]$Purpose) {
     $listener = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, $Port)
     try { $listener.Start() }
     catch { throw "$Purpose port $Port is occupied. Choose another port or stop its owner yourself." }
     finally { $listener.Stop() }
 }
-
-function Assert-WebPortFree([int]$Port) { Assert-TcpPortFree $Port 'Web' }
 
 function Get-SimulatorHealth([int]$Port) {
     try { return Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/health" -TimeoutSec 2 }

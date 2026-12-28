@@ -1,10 +1,8 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [switch]$Install,
     [switch]$BrokerOnly,
     [switch]$ExternalBroker,
-    [string]$VideoFile,
-    [switch]$VideoOnly,
     [ValidateRange(1,65535)][int]$WebPort = 8000,
     [ValidateRange(1,65535)][int]$MqttPort = 3333,
     [string]$MqttHost = '127.0.0.1',
@@ -27,49 +25,15 @@ function Install-SimulatorEnvironment([string]$Interpreter) {
     Write-Host 'Installed simulator/.venv. Run check.ps1, then start.ps1 without -Install to start services.'
 }
 
-function Resolve-SimulatorVideo([string]$File) {
-    if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
-        throw 'FFmpeg is required for -VideoFile. Add ffmpeg to PATH before starting.'
-    }
-    if (-not [IO.Path]::IsPathRooted($File)) {
-        $File = Join-Path $script:SimulatorRoot $File
-    }
-    if (-not (Test-Path -LiteralPath $File -PathType Leaf)) {
-        throw "Video input does not exist: $File"
-    }
-    return (Resolve-Path -LiteralPath $File).Path
-}
-
-function Assert-SimulatorOptions {
-    if ($BrokerOnly -and ($VideoOnly -or $VideoFile)) {
-        throw '-BrokerOnly cannot be combined with simulator/video options.'
-    }
-    if ($VideoOnly -and -not $VideoFile) { throw '-VideoOnly requires -VideoFile.' }
-    if ($BrokerOnly) { return }
-    if (-not (Test-Path -LiteralPath $script:VenvPython -PathType Leaf)) {
-        throw 'Simulator environment missing. Run simulator/scripts/start.ps1 -Install first.'
-    }
-    & $script:VenvPython -m simulator.server.main --check
-    if ($LASTEXITCODE -ne 0) { throw 'Simulator dependency/asset check failed.' }
-    if (-not $VideoOnly) { Assert-WebPortFree $WebPort }
-}
-
-function Start-SimulatorWeb {
+function Start-SimulatorWeb([bool]$UseSeatBroker) {
     $arguments = @(
-        'simulator.server.main', '--web-host', '127.0.0.1',
+        '--web-host', '127.0.0.1',
         '--web-port', [string]$WebPort, '--mqtt-host', $MqttHost,
         '--mqtt-port', [string]$MqttPort, '--target-ip', $TargetIP,
         '--current-robot-id', [string]$CurrentRobotId
     )
-    if ($script:UseSeatBroker) { $arguments += '--local-broker' }
-    $settings = @{
-        Role = 'server'
-        Arguments = $arguments
-        InstanceId = [guid]::NewGuid().ToString('N')
-        ShutdownToken = [guid]::NewGuid().ToString('N')
-        WebPort = $WebPort
-    }
-    return Start-OwnedPython @settings
+    if ($UseSeatBroker) { $arguments += '--local-broker' }
+    return Start-OwnedServer -Arguments $arguments -WebPort $WebPort
 }
 
 function Wait-SimulatorWeb($Record) {
@@ -87,48 +51,19 @@ function Wait-SimulatorWeb($Record) {
     throw "Simulator did not become healthy. Inspect $($Record.stderr) and $($Record.stdout)."
 }
 
-function Start-SimulatorVideo {
-    $settings = @{
-        Role = 'video'
-        Arguments = @('simulator.tools.video_sender', $VideoFile, $TargetIP, '3334')
-        InstanceId = [guid]::NewGuid().ToString('N')
-        ShutdownToken = ''
-        WebPort = 0
-    }
-    return Start-OwnedPython @settings
-}
-
-function Wait-SimulatorVideo($Record) {
-    $startupDelayMs = 1200
-    Start-Sleep -Milliseconds $startupDelayMs
-    if ($null -eq (Get-OwnedProcess $Record)) {
-        throw "Video sender exited during startup. Inspect $($Record.stderr) and $($Record.stdout)."
-    }
-    Write-Host "HEVC UDP video sender ready: ${TargetIP}:3334 (PID $($Record.pid))"
-}
-
-function Add-SimulatorProcess($State, $Started, $Record) {
-    # 先留本轮回收清单，再持久化。即使写盘或等待就绪失败，也能定位刚启动的进程。
-    $Started.Add($Record)
-    $State.processes = @($State.processes) + @($Record)
-    Write-SimulatorState $State
-}
-
-function Undo-SimulatorStartup($State, $Started, $StartedBroker) {
-    $stoppedIds = @()
-    foreach ($record in @($Started | Sort-Object -Property role -Descending)) {
+function Undo-SimulatorStartup($State, $Server, $StartedBroker) {
+    if ($null -ne $Server) {
         try {
-            Stop-OwnedProcess $record
-            if ($null -eq (Get-OwnedProcess $record)) {
-                $stoppedIds += $record.pid
+            Stop-OwnedProcess $Server
+            if ($null -eq (Get-OwnedProcess $Server)) {
+                $State.processes = @($State.processes | Where-Object { $_.instanceId -ne $Server.instanceId })
             } else {
-                Write-Warning "Owned $($record.role) is still running; its record was retained."
+                Write-Warning 'Owned server is still running; its record was retained.'
             }
         } catch {
             Write-Warning $_
         }
     }
-    $State.processes = @($State.processes | Where-Object { $_.pid -notin $stoppedIds })
     if ($null -ne $StartedBroker) {
         try {
             Stop-OwnedBroker $StartedBroker | Out-Null
@@ -149,33 +84,27 @@ function Start-SimulatorSession {
         throw 'This workspace already has owned simulator processes. Run stop.ps1 before starting another session.'
     }
 
-    $started = [Collections.Generic.List[object]]::new()
+    $server = $null
     $startedBroker = $null
     try {
-        $script:UseSeatBroker = -not ($ExternalBroker -or $BrokerOnly -or $VideoOnly) -and
-            $MqttHost -in @('127.0.0.1', 'localhost')
-        if ($script:UseSeatBroker) {
-            if (Test-MqttBroker $MqttHost $MqttPort) {
-                throw "MQTT port $MqttPort is already occupied. Stop the existing service, change -MqttPort, or use -ExternalBroker for a dedicated single-seat Broker."
-            }
+        # 日常联调由网页服务内置分席 MQTT，视频只在网页选源后开启。
+        $useSeatBroker = -not ($ExternalBroker -or $BrokerOnly) -and $MqttHost -in @('127.0.0.1', 'localhost')
+        if ($useSeatBroker) {
+            Assert-TcpPortFree $MqttPort 'MQTT'
         } else {
             Start-SimulatorBroker $MqttHost $MqttPort $state ([ref]$startedBroker)
         }
-        if (-not $BrokerOnly -and -not $VideoOnly) {
-            $record = Start-SimulatorWeb
-            Add-SimulatorProcess $state $started $record
-            Wait-SimulatorWeb $record
+        if (-not $BrokerOnly) {
+            $server = Start-SimulatorWeb $useSeatBroker
+            # 就绪前先落盘，启动中断时仍能按归属记录停止本次服务。
+            $state.processes = @($server)
+            Write-SimulatorState $state
+            Wait-SimulatorWeb $server
         }
-        if ($VideoFile) {
-            $record = Start-SimulatorVideo
-            Add-SimulatorProcess $state $started $record
-            Wait-SimulatorVideo $record
-        }
-        Write-SimulatorState $state
         Write-Host "MQTT ready: ${MqttHost}:$MqttPort. Stop only this session with simulator/scripts/stop.ps1."
     } catch {
         $failure = $_
-        Undo-SimulatorStartup $state $started $startedBroker
+        Undo-SimulatorStartup $state $server $startedBroker
         throw $failure
     }
 }
@@ -186,8 +115,10 @@ try {
         Install-SimulatorEnvironment $Python
         exit 0
     }
-    Assert-SimulatorOptions
-    if ($VideoFile) { $VideoFile = Resolve-SimulatorVideo $VideoFile }
+    if (-not $BrokerOnly) {
+        Assert-SimulatorEnvironment
+        Assert-TcpPortFree $WebPort 'Web'
+    }
     $lock = Open-SimulatorLock
     try {
         Start-SimulatorSession

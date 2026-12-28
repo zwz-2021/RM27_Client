@@ -37,10 +37,12 @@ if ($LASTEXITCODE) { throw 'Client build failed' }
 
 ## 开发入口与样例
 
-- 日常使用无参数选机。见[快速开始](Start.md)。模拟器单独运行，步骤见[模拟器说明](../simulator/README.md)。只有模拟开发需要 Python。
-- 可选的 `local-debug`、`local-release` 预设另读 `CMakeUserPresets.json`。需要时从 `CMakeUserPresets.json.example` 复制并填写个人路径，安装 Qt Test，执行 `.\scripts\build.ps1 -Configuration Release`，再执行 `.\scripts\run.ps1 -Configuration Release -SkipBuild`。这套脚本使用 `build/local-release`，不查找公共预设的输出。
+- 在 VS Code 中打开仓库根目录。先从 `CMakeUserPresets.json.example` 复制出 `CMakeUserPresets.json`，填写本机工具路径并安装 Qt Test。本机预设使用 `build/local-debug` 和 `build/local-release`，与公共发行预设分开。
+- 有 VS Code Task Buttons 时用状态栏的「构建」「运行」和「裁判模拟器」。也可以从「终端 → 运行任务」选择对应的 `RM27` 任务。「构建」只编译所选版本的客户端及其依赖，默认快捷键 Ctrl+Shift+B 构建 Debug。「运行」会先增量构建，直接选 Debug 或 Release 即可，日志放在仓库的 `logs/`。
+- 正式和模拟共用[选机页](Start.md)。默认预选正式，确认前不联网。模拟联调时另选「裁判模拟器 → 启动模拟器」，在[控制台](http://127.0.0.1:8000/)选数据和视频。只有模拟器需要 Python，见[模拟器说明](../simulator/README.md)。
+- 命令行运行用 `.\scripts\run.ps1 -Configuration Release`，已有构建可加 `-SkipBuild`。只构建客户端用 `.\scripts\build.ps1 -Configuration Release -ClientOnly`，省略 `-ClientOnly` 可同时构建检查工具。
 - 仅在开发排查时使用 `--config` 或启动脚本的 `-ConfigFile`。正式和模拟样例都要经过选机页。只有环境、席位、编号全部匹配且本机尚未保存设置时，样例才提供连接、视频与窗口参数，不能导入许可。登记许可要用「高级设置」。无效样例会阻止确认，请核对文件或无参数启动。
-- `.\scripts\run.ps1 -Configuration Release -SkipBuild -Mode preview` 使用离线心跳预览。它不连接设备或模拟器，不作为实际数据的验收依据。
+- `.\scripts\run.ps1 -Configuration Release -SkipBuild -ConfigFile configs/preview.example.json` 使用离线心跳预览。它不连接设备或模拟器，不作为实际数据的验收依据。
 
 ## 从提交制作独立发行包
 

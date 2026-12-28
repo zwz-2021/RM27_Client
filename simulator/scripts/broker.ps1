@@ -1,4 +1,4 @@
-function Test-MqttBroker([string]$Address, [int]$Port) {
+﻿function Test-MqttBroker([string]$Address, [int]$Port) {
     $timeoutMs = 1500
     $connection = New-Object Net.Sockets.TcpClient
     try {

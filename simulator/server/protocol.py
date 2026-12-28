@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
-"""RM26 旧 UDP 调试格式，仅在模拟器显式开启时使用。主图传分片见 video_datagrams。"""
+"""RM26 旧 UDP 样本的编解码，仅供兼容检查。RM27 主图传分片见 video_datagrams。"""
 
 import struct
 from enum import IntEnum

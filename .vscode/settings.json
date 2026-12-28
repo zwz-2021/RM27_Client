@@ -3,7 +3,7 @@
   "VsCodeTaskButtons.tasks": [
     {
       "label": "$(tools) 构建",
-      "tooltip": "运行 build.ps1：配置并编译所选版本",
+      "tooltip": "构建所选版本的 RM27 客户端及其依赖",
       "tasks": [
         { "label": "构建 Debug", "task": "RM27: Build Debug" },
         { "label": "构建 Release", "task": "RM27: Build Release" }
@@ -11,56 +11,22 @@
     },
     {
       "label": "$(play) 运行",
-      "tooltip": "运行 run.ps1：先增量构建，再启动客户端；不附加调试器",
+      "tooltip": "增量构建并打开选机页，在客户端选择正式或模拟",
       "tasks": [
-        { "label": "Debug / 正式模式", "task": "RM27: Run Debug Official" },
-        { "label": "Debug / 模拟模式", "task": "RM27: Run Debug Simulation" },
-        { "label": "Release / 正式模式", "task": "RM27: Run Release Official" },
-        { "label": "Release / 模拟模式", "task": "RM27: Run Release Simulation" }
+        { "label": "运行 Debug", "task": "RM27: Run Debug" },
+        { "label": "运行 Release", "task": "RM27: Run Release" }
       ]
     },
     {
       "label": "$(beaker) 裁判模拟器",
-      "tooltip": "独立 Python 裁判模拟器：安装、Broker、启动、检查与停止",
+      "tooltip": "启动网页和内置 MQTT，在网页选择发送内容和视频",
       "tasks": [
-        {
-          "label": "安装 Python 依赖",
-          "task": "RM27 Simulator: Install"
-        },
-        {
-          "label": "只启动 Broker",
-          "task": "RM27 Simulator: Broker Only"
-        },
-        {
-          "label": "启动裁判模拟器",
-          "task": "RM27 Simulator: Start"
-        },
-        {
-          "label": "启动模拟器 + UDP 状态",
-          "task": "RM27 Simulator: Start UDP"
-        },
-        {
-          "label": "启动模拟器 + 视频",
-          "task": "RM27 Simulator: Start Video"
-        },
-        {
-          "label": "检查环境",
-          "task": "RM27 Simulator: Check"
-        },
-        {
-          "label": "检查运行状态",
-          "task": "RM27 Simulator: Check Runtime"
-        },
-        {
-          "label": "停止模拟器与自建 Broker",
-          "task": "RM27 Simulator: Stop"
-        },
-        {
-          "label": "停止模拟器，保留 Broker",
-          "task": "RM27 Simulator: Stop Keep Broker"
-        }
+        { "label": "启动模拟器", "task": "RM27 Simulator: Start" },
+        { "label": "停止模拟器", "task": "RM27 Simulator: Stop" },
+        { "label": "检查运行状态", "task": "RM27 Simulator: Check Runtime" },
+        { "label": "检查环境", "task": "RM27 Simulator: Check" },
+        { "label": "安装 Python 依赖", "task": "RM27 Simulator: Install" }
       ]
     }
-  ],
-  "cmake.cmakePath": "D:/Qt6/Tools/CMake_64/bin/cmake.exe"
+  ]
 }

@@ -1,11 +1,11 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param([switch]$KeepBroker)
 
 . (Join-Path $PSScriptRoot 'common.ps1')
 $lock = Open-SimulatorLock
 try {
     $state = Read-SimulatorState
-    # 先停推流再停网页，失败的记录交给下次停止操作。
+    # 兼容旧版本已登记的独立推流进程，仍先停推流再停网页。
     $remaining = @()
     foreach ($record in @($state.processes | Sort-Object -Property role -Descending)) {
         try {

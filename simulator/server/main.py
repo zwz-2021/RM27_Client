@@ -30,7 +30,6 @@ CHECK_MODULES = (
 )
 CHECK_ASSETS = (
     "server/config.json",
-    "tools/video_sender.py",
     "server/static/index.html",
     "server/static/app.js",
     "server/static/rune_scenario.js",
@@ -193,7 +192,6 @@ def main(argv=None) -> int:
         if args.check:
             print("Simulator dependency and asset check passed; no listeners or workers started.")
             print(f"FFmpeg: {shutil.which('ffmpeg') or 'not found (required for video)'}")
-            print(f"Docker: {shutil.which('docker') or 'not found (required for Compose Broker deployment)'}")
             return 0
         _serve(args)
         return 0

@@ -6,12 +6,8 @@ param(
     [string]$Configuration = 'Debug',
 
     [Parameter(Position = 1, ParameterSetName = 'Client')]
-    [ValidateSet('official', 'simulation', 'preview')]
-    [string]$Mode = 'official',
-
-    [Parameter(Position = 2, ParameterSetName = 'Client')]
     [string]$ConfigFile,
-    [Parameter(Position = 3, ParameterSetName = 'Client')]
+    [Parameter(Position = 2, ParameterSetName = 'Client')]
     [string]$LogDirectory,
     [Parameter(ParameterSetName = 'Client')]
     [switch]$TraceSimulatedVideo,
@@ -47,7 +43,7 @@ function Get-HevcArguments([string]$Root, [bool]$HasLimit) {
 }
 
 function Get-ClientArguments([string]$Root) {
-    # 默认直接进入选机页。正式和模拟样例只提供匹配的连接参数，仍需在窗口确认。
+    # 环境由选机页决定。仅在开发者明确指定时传入样例或离线预览配置。
     if ($ConfigFile) {
         $path = Resolve-Rm27InputPath $Root $ConfigFile
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
@@ -55,9 +51,6 @@ function Get-ClientArguments([string]$Root) {
         }
         '--config'
         $path
-    } elseif ($Mode -ne 'official') {
-        '--config'
-        Join-Path $Root "configs/$Mode.example.json"
     }
     if ($LogDirectory) {
         '--log-dir'
@@ -109,12 +102,14 @@ try {
     $build = Get-Rm27Build $Configuration $isHevc
     if ($isHevc) {
         $programArguments = @(Get-HevcArguments $build.ProjectRoot ($PSBoundParameters.ContainsKey('StopAfter')))
+        $buildTarget = @{ HevcProbe = $true }
     } else {
         $programArguments = @(Get-ClientArguments $build.ProjectRoot)
+        $buildTarget = @{ ClientOnly = $true }
     }
 
     if (-not $SkipBuild) {
-        & (Join-Path $PSScriptRoot 'build.ps1') -Configuration $Configuration -HevcProbe:$isHevc
+        & (Join-Path $PSScriptRoot 'build.ps1') -Configuration $Configuration @buildTarget
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
     Invoke-Rm27Program $build $programArguments $isHevc

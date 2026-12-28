@@ -1,11 +1,14 @@
 ﻿#requires -Version 5.1
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName = 'Client')]
 param(
     [ValidateSet('Debug', 'Release')]
     [string]$Configuration = 'Debug',
 
     [ValidateRange(1, 256)]
     [int]$Jobs = [Math]::Min(8, [Environment]::ProcessorCount),
+    [Parameter(ParameterSetName = 'Client')]
+    [switch]$ClientOnly,
+    [Parameter(ParameterSetName = 'Hevc')]
     [switch]$HevcProbe
 )
 
@@ -21,9 +24,9 @@ try {
         throw "Close the running $($build.Preset) $($build.Program) before building; Windows locks its executable."
     }
 
-    # 客户端沿用预设的默认目标，离线解码只构建所需工具。
+    # 日常运行只编译要启动的程序及其依赖。检查脚本不指定目标，仍构建整套工具。
     $targets = @()
-    if ($HevcProbe) { $targets = @('--target', $build.Program) }
+    if ($ClientOnly -or $HevcProbe) { $targets = @('--target', $build.Program) }
     Push-Location -LiteralPath $build.ProjectRoot
     try {
         Write-Host "Configuring $($build.Preset) ..."

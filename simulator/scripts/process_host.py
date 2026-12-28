@@ -5,7 +5,6 @@ from ctypes import wintypes
 import json
 import os
 from pathlib import Path
-import runpy
 import subprocess
 import sys
 
@@ -114,7 +113,7 @@ def _report_host() -> None:
 
 def main() -> None:
     if len(sys.argv) < 2:
-        raise SystemExit("Usage: python -m simulator.scripts.process_host MODULE [arguments]")
+        raise SystemExit("Start the simulator with simulator/scripts/start.ps1")
     if sys.argv[1] == "--spawn":
         if len(sys.argv) != 3:
             raise SystemExit("--spawn requires a JSON request path")
@@ -123,8 +122,10 @@ def main() -> None:
 
     _own_windows_children()
     _report_host()
-    module = sys.argv.pop(1)
-    runpy.run_module(module, run_name="__main__", alter_sys=True)
+    # 先报告真实宿主，再加载服务依赖。网页负责选择和管理视频源。
+    from simulator.server.main import main as run_server
+
+    raise SystemExit(run_server())
 
 
 if __name__ == "__main__":

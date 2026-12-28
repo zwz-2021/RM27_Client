@@ -1,4 +1,4 @@
-# 只管理由当前模拟器记录的进程。相同 PID、启动时间和程序路径缺一不可。
+﻿# 只管理由当前模拟器记录的进程。相同 PID、启动时间和程序路径缺一不可。
 function New-SimulatorProcessRecord($Process) {
     return [pscustomobject]@{
         pid = $Process.Id
@@ -67,37 +67,32 @@ function Wait-SimulatorHost($Process, $Launcher, [string]$Path, [string]$Instanc
     return Get-Process -Id ([int]$identity.pid) -ErrorAction Stop
 }
 
-function Start-OwnedPython(
-    [string]$Role,
-    [string[]]$Arguments,
-    [string]$InstanceId,
-    [string]$ShutdownToken,
-    [int]$WebPort
-) {
-    $identity = [guid]::NewGuid().ToString('N')
-    $requestPath = Join-Path $script:RuntimeRoot "spawn-$identity.json"
-    $hostRecord = Join-Path $script:RuntimeRoot "host-$identity.json"
+function Start-OwnedServer([string[]]$Arguments, [int]$WebPort) {
+    $instanceId = [guid]::NewGuid().ToString('N')
+    $shutdownToken = [guid]::NewGuid().ToString('N')
+    $requestPath = Join-Path $script:RuntimeRoot "spawn-$instanceId.json"
+    $hostRecord = Join-Path $script:RuntimeRoot "host-$instanceId.json"
     $request = @{
         arguments = $Arguments
         cwd = $script:RepositoryRoot
-        stdout = Join-Path $script:RuntimeRoot "$Role-$identity.log"
-        stderr = Join-Path $script:RuntimeRoot "$Role-$identity.error.log"
+        stdout = Join-Path $script:RuntimeRoot "server-$instanceId.log"
+        stderr = Join-Path $script:RuntimeRoot "server-$instanceId.error.log"
     }
     [IO.File]::WriteAllText($requestPath, ($request | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
 
-    $process = Invoke-SimulatorLauncher $requestPath $hostRecord $InstanceId $ShutdownToken
+    $process = Invoke-SimulatorLauncher $requestPath $hostRecord $instanceId $shutdownToken
     $launcher = New-SimulatorProcessRecord $process
-    $hostProcess = Wait-SimulatorHost $process $launcher $hostRecord $InstanceId $request
+    $hostProcess = Wait-SimulatorHost $process $launcher $hostRecord $instanceId $request
     if ($hostProcess.Id -eq $process.Id) { $launcher = $null }
     $owner = New-SimulatorProcessRecord $hostProcess
     return [pscustomobject]@{
-        role = $Role
+        role = 'server'
         pid = $owner.pid
         startTicks = $owner.startTicks
         executable = $owner.executable
-        instanceId = $InstanceId
+        instanceId = $instanceId
         launcher = $launcher
-        shutdownToken = $ShutdownToken
+        shutdownToken = $shutdownToken
         webPort = $WebPort
         stdout = $request.stdout
         stderr = $request.stderr

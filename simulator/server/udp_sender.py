@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
-"""可选的旧 UDP 3333 状态输出。与 RM27 MQTT、主图传分别启用。"""
+"""兼容检查使用的 RM26 状态包发送器。RM27 模拟器只通过 MQTT 发送赛事状态。"""
 
 import socket
 import struct
