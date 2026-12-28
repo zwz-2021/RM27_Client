@@ -134,10 +134,14 @@ ApplicationWindow {
     }
     Label {
       Layout.fillWidth: true
-      visible: tabs.currentIndex !== root.fieldPageIndex
-      text: root.viewModel.preview ? "开发预览 · 无外部比赛数据" : "比赛状态与事件接收"
-      color: "#748096"
-      font.pixelSize: 12
+      objectName: "sessionNotices"
+      Accessible.id: objectName
+      readonly property var notices: root.viewModel.sessionNotices
+      text: notices.map(row => row.text).join("   ·   ")
+      color: notices.some(row => row.warning) ? "#9a3412" : "#526078"
+      font.bold: notices.some(row => row.warning)
+      wrapMode: Text.Wrap
+      font.pixelSize: 13
     }
   }
 }
