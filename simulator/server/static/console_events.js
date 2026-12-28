@@ -62,12 +62,7 @@ window.consoleEvents = function (socket) {
                 controlEventFeedback: '',
                 eliminationKiller: '',
                 eliminationVictim: '',
-                eliminationRobotIds: [],
-                eventCommand: {
-                    event_id: 14,
-                    param: ''
-                },
-                isEditingEventCommand: false
+                eliminationRobotIds: []
             };
         },
         methods: {
@@ -122,20 +117,6 @@ window.consoleEvents = function (socket) {
                         return;
                     }
                     this[feedback] = typeof success === 'function' ? success(reply) : success;
-                });
-            },
-            // 有专用入口的事件不能再通过旧通用表单发送。
-            sendEvent(eventId = null, param = null) {
-                const resolvedEventId = Number(eventId ?? this.eventCommand.event_id);
-                if (Number.isInteger(resolvedEventId) && resolvedEventId >= 1 && resolvedEventId <= 16) {
-                    return;
-                }
-                const resolvedParam = param === null ? this.eventCommand.param : param;
-                this.eventCommand.event_id = resolvedEventId;
-                this.eventCommand.param = String(resolvedParam ?? '');
-                this.sendCommand('send_event', {
-                    event_id: this.eventCommand.event_id,
-                    param: this.eventCommand.param
                 });
             }
         },

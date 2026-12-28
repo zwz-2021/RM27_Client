@@ -1,4 +1,4 @@
-"""本机 HTTP、WebSocket、MQTT 联通检查。旧协议 UDP 也可单独运行。
+"""本机 HTTP、WebSocket、MQTT 联通检查。可单独检查 RM27 主图传 UDP 分片。
 
 默认启动临时 AMQTT 服务，传入 --mqtt-port 则复用指定服务。
 安装可选依赖用 python -m pip install -e "simulator[test]"。
@@ -37,45 +37,24 @@ def check_stopped(component):
 
 
 def exercise_udp():
-    """独立检查 RM26 的简化状态帧和带 CRC 的控制帧。"""
-    from simulator.server import crc, protocol
-    from simulator.server.state_manager import StateManager
-    from simulator.server.udp_receiver import UDPReceiver
-    from simulator.server.udp_sender import UDPSender
+    """仅核对标准图传的八字节分片头与字节序，码流解码由客户端检查。"""
+    from simulator.server.video_datagrams import SLICE_DATA_BYTES, send_video_frame
 
-    state = StateManager()
-    sender = receiver = None
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as capture:
+    frame = bytes(index % 256 for index in range(SLICE_DATA_BYTES + 17))
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as capture, socket.socket(
+        socket.AF_INET, socket.SOCK_DGRAM
+    ) as sender:
         capture.bind(("127.0.0.1", 0))
-        capture.settimeout(3)
-        try:
-            sender = UDPSender(state, host="127.0.0.1", port=capture.getsockname()[1])
-            sender.start()
-            frame, _ = capture.recvfrom(65535)
-            cmd_id, length = struct.unpack("<HH", frame[:4])
-            require(cmd_id == protocol.CmdID.GAME_STATUS, "Unexpected UDP status command")
-            require(length == len(frame) - 4 and length > 0, "UDP status length mismatch")
-
-            receiver = UDPReceiver(state, host="127.0.0.1", port=0)
-            receiver.start()
-            payload = struct.pack(protocol.ROBOT_CONTROL_FMT, 1, 3)
-            header = bytearray(protocol.pack_header(len(payload), 0, protocol.CmdID.ROBOT_CONTROL))
-            header[4] = crc.get_crc8_check_sum(header, 4, 0xff)
-            command = header + payload
-            crc.append_crc16_check_sum(command)
-            capture.sendto(command, receiver.sock.getsockname())
-            deadline = time.monotonic() + 3
-            while not any(entry["source"] == "UDP" and "Type=1, ID=3" in entry["message"]
-                          for entry in state.logs):
-                require(time.monotonic() < deadline, "CRC-protected UDP command was not received")
-                time.sleep(0.02)
-        finally:
-            for component in (receiver, sender):
-                if component is not None:
-                    component.stop()
-    for component in (receiver, sender):
-        check_stopped(component)
-        require(component.sock.fileno() == -1, "UDP socket was not released")
+        capture.settimeout(2)
+        count, size = send_video_frame(sender, capture.getsockname(), 27, frame)
+        require(count == 2 and size == len(frame) + 16, "Wrong RM27 video fragment size")
+        chunks = {}
+        for _ in range(count):
+            packet = capture.recv(1500)
+            number, index, total = struct.unpack("!HHI", packet[:8])
+            require(number == 27 and total == len(frame), "Incorrect video header")
+            chunks[index] = packet[8:]
+        require(chunks[0] + chunks[1] == frame, "Wrong RM27 video payload")
 
 
 _REPLY_TIMEOUT_SEC = 5
@@ -185,6 +164,7 @@ class _SmokeClients:
         paths = (
             "/",
             "/app.js",
+            "/console_bench.js",
             "/seat_sample.js",
             "/performance_sample.js",
             "/sentry_status_sample.js",
@@ -280,18 +260,18 @@ class _SmokeClients:
         )
 
     def check_performance(self):
-        from simulator.protocol import robomaster_pb2 as pb
+        from simulator.protocol import rm27_base_pb2 as pb
 
-        selection = pb.RobotPerformanceSelectionCommand(shooter=2, chassis=3, sentry_control=1)
-        delivery = self.peer.publish("RobotPerformanceSelectionCommand", selection.SerializeToString(), qos=1)
+        # 重装发控制字节，步兵只接收裁判下发的性能，不能将客户端请求当作同步。
+        command = pb.CustomControl(data=b"RM27")
+        delivery = self.peer.publish("CustomControl", command.SerializeToString(), qos=1)
         delivery.wait_for_publish(timeout=_REPLY_TIMEOUT_SEC)
-        require(delivery.is_published(), "MQTT upstream command was not acknowledged")
-        expected_selection = {"shooter": 2, "chassis": 3, "sentry_control": 1}
+        require(delivery.is_published(), "Control byte block not acknowledged")
         self.wait_state(
-            lambda state: state["robotPerformanceSelectionSync"] == expected_selection,
-            "MQTT upstream performance selection",
+            lambda state: any(entry["topic"] == "CustomControl" and entry["fields"].get("data") == "52 4d 32 37"
+                              for entry in state["traffic"]["recent"]),
+            "Heavy-seat control bytes",
         )
-        # 同一连接先走旧版请求，再切换身份，排除把请求直接当状态回显。
         reply = self.referee({"command": "set_current_robot", "robot_id": 3})
         require(reply.get("ok"), f"Infantry selection rejected: {reply}")
         self.inbox.wait_message("RobotStaticStatus", lambda message: message.robot_id == 3)
@@ -307,13 +287,13 @@ class _SmokeClients:
                 "expected_robot_id": 3,
                 "expected_round": state["gameStatus"]["current_round"],
                 "expected_generation": state["performanceGeneration"],
-                "sample": {"shooter": 0, "chassis": 2, "sentry_control": 0},
+                "sample": {"shooter": 0, "chassis": 2},
             }
         )
         require(reply.get("ok"), f"Performance sample rejected: {reply}")
         self.inbox.wait_message(
             "RobotPerformanceSelectionSync",
-            lambda message: message.SerializeToString() == bytes.fromhex("080010021800"),
+            lambda message: message.SerializeToString() == bytes.fromhex("08001002"),
         )
         reply = self.referee({"command": "set_current_robot", "robot_id": 1})
         require(reply.get("ok"), f"Original robot not restored: {reply}")
@@ -428,9 +408,8 @@ async def run_smoke(mqtt_host="127.0.0.1", mqtt_port=None, *, exercise=exercise_
             require(asyncio.get_running_loop().time() < deadline, "Web startup timed out")
             await asyncio.sleep(0.05)
         runtime = application.fastapi_app.state.simulator
-        for component in (runtime.video_streamer, runtime.industrial_camera_streamer):
-            component.video_resource_path = videos.name
-            component.video_dir = videos.name
+        runtime.video_streamer.video_resource_path = videos.name
+        runtime.video_streamer.video_dir = videos.name
         await asyncio.to_thread(exercise, f"http://127.0.0.1:{web_port}",
                                 mqtt_host, mqtt_port, videos.name)
     finally:
@@ -447,7 +426,7 @@ async def run_smoke(mqtt_host="127.0.0.1", mqtt_port=None, *, exercise=exercise_
                 videos.cleanup()
     runtime = application.fastapi_app.state.simulator
     for component in (runtime.state_manager, runtime.mqtt_publisher,
-                      runtime.video_streamer, runtime.industrial_camera_streamer):
+                      runtime.video_streamer):
         check_stopped(component)
     require(runtime.video_streamer.sock.fileno() == -1, "Video socket was not closed")
 
@@ -456,7 +435,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mqtt-host", default="127.0.0.1")
     parser.add_argument("--mqtt-port", type=int, help="reuse an explicit external broker (e.g. 3333)")
-    parser.add_argument("--udp-only", action="store_true", help="run standard-library UDP checks only")
+    parser.add_argument("--udp-only", action="store_true", help="check the RM27 HEVC UDP header and fragmentation only")
     args = parser.parse_args(argv)
     if not args.udp_only:
         try:

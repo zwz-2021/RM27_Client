@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor, wait
 
 from .hevc_annexb import HevcAnnexBFrameExtractor
 from .stream_worker import StreamWorker
-from .video_datagrams import FRAME_ID_MODULUS, send_video_frame
+from .video_datagrams import FRAME_ID_MODULUS, SLICE_DATA_BYTES, send_video_frame
 from .video_queue import VideoQueue
 
 
@@ -23,6 +23,10 @@ _PAUSE_WAIT_SEC = 0.05
 _LOG_INTERVAL_FRAMES = 60
 
 
+FAULT_LABELS = {"loss": "缺片", "swap": "乱序", "repeat": "重复片", "conflict": "总长冲突"}
+TEST_PATTERN = "RM27 · 1080p 动态测试图"
+
+
 def hevc_stream_command(filename) -> list[str]:
     """循环读取本地录像，输出带参数集的无音频 HEVC Annex B 码流。"""
     # 禁用前瞻和 B 帧，保留两帧并行。多核机器为客户端解码和状态下发留出余量。
@@ -30,9 +34,12 @@ def hevc_stream_command(filename) -> list[str]:
     options = "keyint=15:min-keyint=15:scenecut=0:rc-lookahead=0:bframes=0:cutree=0:frame-threads=2"
     if processors and processors > 8:
         options += ":pools=8"
+    source = (
+        ["-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=60"]
+        if filename == TEST_PATTERN else ["-stream_loop", "-1", "-threads", "2", "-i", filename]
+    )
     return [
-        "ffmpeg", "-re", "-stream_loop", "-1",
-        "-threads", "2", "-i", filename,
+        "ffmpeg", "-re", *source,
         "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", options,
         "-bsf:v", "hevc_mp4toannexb", "-an", "-flush_packets", "1", "-f", "hevc", "-",
     ]
@@ -50,21 +57,28 @@ class VideoStreamer(StreamWorker):
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, _SOCKET_BUFFER_BYTES)
 
         self.frame_id = 0
+        self.packet_fault = ""
+        self.last_fault = ""
         self.frame_extractor = HevcAnnexBFrameExtractor()
 
     def _close_output(self) -> None:
         if self.sock:
             self.sock.close()
 
+    def start_pattern(self):
+        self.current_video = TEST_PATTERN
+        return self.start_streaming()
+
     def start_streaming(self) -> bool:
         """仅请求后台转码。文件不可读时返回 False，实际转码失败另见 get_status 的 error。"""
         with self._process_lock:
             if self.is_streaming:
                 return True
-            if not self.current_video or not os.path.isfile(self.current_video):
+            if self.current_video != TEST_PATTERN and (not self.current_video or not os.path.isfile(self.current_video)):
                 self.error = "请先选择可读取的视频文件。"
                 return False
             self.error = ""
+            self.last_fault = ""
             self.is_streaming = True
             self.paused = False
         self._log(f"开始推流: {self.current_video}")
@@ -74,6 +88,7 @@ class VideoStreamer(StreamWorker):
         """停止推流"""
         with self._process_lock:
             self.is_streaming = False
+            self.packet_fault = ""
             self.paused = False
         self._stop_ffmpeg()
         self._log("推流已停止")
@@ -91,6 +106,17 @@ class VideoStreamer(StreamWorker):
     def resume(self) -> None:
         self._set_paused(False)
 
+    def request_fault(self, fault):
+        """仅对下一帧多片视频生效，等待期间不叠加第二个故障。"""
+        if fault not in FAULT_LABELS:
+            raise ValueError("请选择缺片、乱序、重复片或总长冲突")
+        with self._process_lock:
+            if not self.is_streaming or self.paused:
+                raise ValueError("请先开始图传")
+            if self.packet_fault:
+                raise ValueError("请等待上一帧发出")
+            self.packet_fault = fault
+
     def get_status(self) -> dict:
         """网页读数。frame_id 为下一帧的 16 位编号，停止播放时保留错误说明。"""
         with self._process_lock:
@@ -99,6 +125,9 @@ class VideoStreamer(StreamWorker):
                 "paused": self.paused,
                 "current_video": os.path.basename(self.current_video) if self.current_video else "",
                 "frame_id": self.frame_id,
+                "fault": self.packet_fault,
+                "lastFault": "正在等待多片帧" if self.packet_fault else self.last_fault,
+                "destination": f"{self.target_ip}:{self.port}",
                 "error": self.error,
             }
 
@@ -133,6 +162,7 @@ class VideoStreamer(StreamWorker):
             if not self.is_streaming or self.ffmpeg_process is not process:
                 return
             self.is_streaming = False
+            self.packet_fault = ""
             self.paused = False
             self.error = detail
         self._log(detail)
@@ -235,8 +265,15 @@ class VideoStreamer(StreamWorker):
 
     def _send_frame(self, data: bytes) -> None:
         # 一个访问单元共用一个帧号，分片序号由协议发送器逐帧从 0 编起。
-        frame_id = self.frame_id
-        self.frame_id = (frame_id + 1) % FRAME_ID_MODULUS
-        count, _ = send_video_frame(self.sock, (self.target_ip, self.port), frame_id, data)
+        with self._process_lock:
+            frame_id = self.frame_id
+            self.frame_id = (frame_id + 1) % FRAME_ID_MODULUS
+            fault = self.packet_fault if len(data) > SLICE_DATA_BYTES else ""
+            if fault:
+                self.packet_fault = ""
+        count, _ = send_video_frame(self.sock, (self.target_ip, self.port), frame_id, data, fault=fault)
+        if fault:
+            with self._process_lock:
+                self.last_fault = f"已在第 {frame_id} 帧注入{FAULT_LABELS[fault]}，后续帧恢复正常。"
         if frame_id % _LOG_INTERVAL_FRAMES == 0:
             self._log(f"已发送帧 {frame_id}, 大小 {len(data)}B, 分片 {count}")

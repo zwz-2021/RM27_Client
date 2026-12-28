@@ -4,7 +4,7 @@
 
 **代码已实现，实机待验证。** 包内的工作台、运行信息和场地页供基础联调使用。实机授权、正式分发、长时稳定性等边界见[交接与已知限制](handbook/Handoff.md)。
 
-**下一版计划。** [统一选机入口](docs/04_Development_Plan.md#单入口选机与席位权限)尚未实现。目标是启动后选择环境、阵营和连接对象，自动匹配席位，确认后才连接。步兵 1、步兵 2 全程只读，只有重装和指挥可执行本席获准的操作。
+当前源码已支持[程序内选机](docs/04_Development_Plan.md#单入口选机与席位权限)。启动后选择环境、阵营和连接对象，确认后才连接。步兵 1 和步兵 2 全程只读，重装和指挥按本席许可操作。本机联调请按[模拟器说明](simulator/README.md)连接。
 
 | 任务 | 入口 |
 | --- | --- |
@@ -22,28 +22,17 @@
 
 ### 可选的开发联调
 
-在独立的开发网络使用本机模拟器。以下命令从源码根目录运行，假定已按[构建说明](handbook/Build.md)在当前 PowerShell 终端设置工具链并生成客户端。使用发行包时把客户端路径替换成解压后的 EXE 即可。
-
-开发机使用 Python 3.11 或更高版本。启动脚本会复用本机 `127.0.0.1:3333` 的 MQTT Broker，在该地址没有可用 Broker 时需要已启动的 Docker 和 Compose。首次安装时执行第一条，后续从第二条开始。
+当前源码配套的[RM27 模拟器](simulator/README.md)在本机启动一个网页和内置 MQTT。首次安装或更新依赖时执行第一行。第三行启动已构建的 Release 客户端。
 
 ```powershell
 .\simulator\scripts\start.ps1 -Install
-.\simulator\scripts\start.ps1 -CurrentRobotId 3
-.\build\client-release\bin\RM27_Client.exe --config .\configs\infantry.example.json
+.\simulator\scripts\start.ps1
+.\scripts\run.ps1 -Configuration Release -SkipBuild
 ```
 
-打开[本机控制台](http://127.0.0.1:8000/)，核对当前机器人编号和发布状态。在客户端查看工作台的订阅、实收身份、比赛状态和数据时效。未启用视频源时无画面属于预期。开发机已有 FFmpeg 和可用视频时，可以在启动模拟器时附加 `-VideoFile 'D:\samples\field.mp4'`。视频文件由开发者另备。
+打开[联测总览](http://127.0.0.1:8000/)。在当前源码构建的客户端选择「模拟」、阵营和对象，按需在「高级设置」中为重装或指挥[登记许可](configs/Permissions.md)，再连接。网页按接入编号显示可测项目。点「断开并重选」即可换机。
 
-换席位先退出客户端并运行 `.\simulator\scripts\stop.ps1` 停止本次模拟服务。重装改用 `-CurrentRobotId 1` 和 `configs/heavy.example.json`，指挥用 `-CurrentRobotId 6` 和 `configs/commander.example.json`。需要图传时改选对应的 `*.video.example.json`。模拟器只在开发时替代服务器，输入和发布与正式设备隔离。
-
-### 本地复现两项操作
-
-在隔离的开发环境使用对应的模拟配置副本。保持 `mqtt.robotId` 与模拟器选席一致。在副本根对象添加下表的 `permissions`，通过 `--config` 打开该文件。模拟器的“MQTT 下行补充控制”独立编辑下行，发送请求不会代填结果。切回正式设备时务必重新核对实际授权。
-
-| 任务 | 模拟配置副本中的许可示例 | 最短复现路径 |
-| --- | --- | --- |
-| 重装红 1 | `"permissions": {"robotId": 1, "actions": ["assembly"]}` | 本局比赛中，未暂停，本机在线、在场且存活。保存最高可选难度 1、核心初始位置、能量单元未放入。核实现场条件后开始一级。随后按[装配说明](configs/Permissions.md#重装装配)设置运动、到位及放入状态，核对确认或取消。 |
-| 指挥红 6 | `"permissions": {"robotId": 6, "actions": ["sentryMode"]}` | 本局准备阶段且未暂停，主动选择半自动并确认。网页另存哨兵控制方式 1，查看“本机选择”和“实收”。实际来源、锁定与扣费仍须现场核实。 |
+[测试清单](simulator/README.md#按席位核对)列出各席订阅、操作和实际反馈方法。图传可直接在网页启动动态测试图，需要带 `libx265` 的 FFmpeg。开发联调结束后运行 `.\simulator\scripts\stop.ps1`。
 
 ## 维护入口
 

@@ -11,12 +11,6 @@ window.consoleStructures = function () {
         return teamValue(status, team, field) ?? status[field] ?? 0;
     }
 
-    function syncShield(vm, team) {
-        if (!vm.isEditingBaseShieldForm) {
-            vm.baseShieldForm.shield = vm.getBaseShield(team);
-        }
-    }
-
     const attackResult = {
         published: '已提交己方基地遭到攻击通知（事件 11）',
         enemy_team: '对方基地，本席无受击通知',
@@ -62,10 +56,6 @@ window.consoleStructures = function () {
                     status: 1
                 },
                 isEditingOutpostStatusForm: false,
-                baseShieldForm: {
-                    shield: 0
-                },
-                isEditingBaseShieldForm: false
             };
         },
         methods: {
@@ -91,9 +81,6 @@ window.consoleStructures = function () {
                     return team === 'red' ? '蓝方临时控制' : '红方临时控制';
                 }
                 return '未知值 ' + value;
-            },
-            getBaseShield(team) {
-                return Number(compatibleValue(this.globalUnitStatus, team, 'base_shield'));
             },
             getOutpostHp(team) {
                 return teamValue(this.globalUnitStatus, team, 'outpost_health') ?? null;
@@ -182,17 +169,10 @@ window.consoleStructures = function () {
             }
         },
         watch: {
-            baseTeam(newTeam) {
+            baseTeam() {
                 this.baseControlFeedback = '';
                 this.baseArmorFeedback = '';
                 this.baseAttackFeedback = '';
-                syncShield(this, newTeam);
-            },
-            'globalUnitStatus': {
-                handler() {
-                    syncShield(this, this.baseTeam);
-                },
-                deep: true
             }
         }
     };

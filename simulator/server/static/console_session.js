@@ -14,7 +14,6 @@ window.consoleSession = function (socket) {
 
     function resetSeatEditors(vm) {
         vm.seatEditors.forEach(editor => editor.reset());
-        vm.sentryStatusDirty = false;
         vm.resetSentryResult();
     }
 
@@ -80,7 +79,6 @@ window.consoleSession = function (socket) {
         vm.runeFinishFeedback = '';
         vm.simulationUiMessage = '';
         vm.initCanvas();
-        vm.initPathPlanCanvas();
     }
 
     function onDisconnect(vm) {
@@ -88,6 +86,7 @@ window.consoleSession = function (socket) {
         vm.syncRuneScenario(null);
         resetSamples(vm);
         vm.connected = false;
+        vm.clearBench();
         vm.gameStatusReady = false;
         vm.resetGameStatusEdits();
         vm.settlementGeneration = null;
@@ -111,28 +110,17 @@ window.consoleSession = function (socket) {
                 this.resetPositionEdits();
                 this.resetRobotStaticStatusEdits();
                 this.resetDynamicEdits();
-                // 只记住本机选择；实际席位由下一次服务端快照确认。
-                localStorage.setItem('currentRobotId', String(this.currentRobotId));
                 this.sendCommand('set_current_robot', { robot_id: this.currentRobotId });
             }
         },
         mounted() {
-            // 缓存只作开屏选择，连接建立后等待服务器确认，不能覆盖其他页面的席位。
-            const savedRobotId = localStorage.getItem('currentRobotId');
-            const savedSeat = this.robotIds.find(id => String(id) === savedRobotId);
-            if (savedSeat !== undefined) {
-                this.currentRobotId = savedSeat;
-            }
-            this.syncRobotPathPlanEditorFromInfo(this.robotPathPreview);
             this.mapBackground = new Image();
             this.mapBackground.onload = () => {
                 this.drawMinimap();
-                this.drawRobotPathPlanCanvas();
             };
             this.mapBackground.src = '/minimap_bg.png';
             this.$nextTick(() => {
                 this.initCanvas();
-                this.initPathPlanCanvas();
             });
 
             this.windowResizeHandler = () => this.resizeMinimapCanvas();

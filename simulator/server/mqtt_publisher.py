@@ -22,14 +22,16 @@ if TYPE_CHECKING:
     from paho.mqtt.client import Client as MQTTClient
 
 from ..protocol import rm27_base_pb2 as base_pb
-from ..protocol import robomaster_pb2 as pb
 from ..protocol.assembly_command import decode_assembly_command
 from ..protocol.dart import decode_dart_command
 from ..protocol.performance_command import decode_performance_command
 from ..protocol.sentry_ctrl import decode_sentry_ctrl_command
 from . import heavy_field, match_reports, robot_reports
+from .buff_stream import BuffStream
 from .commander_samples import COMMANDER_IDS
 from .common_command import decode_common_command
+from .console_traffic import ConsoleTraffic
+from .client_topics import client_reports
 from .custom_byte_block import CustomByteStream, validate_data as validate_custom_data
 from .dart_status_sample import encode_dart_status_sample
 from .event_reports import (
@@ -41,17 +43,15 @@ from .event_reports import (
     event_payload,
     validate_manual_event,
 )
-from .legacy_role_reports import air_support_report, deploy_report, log_air_support
-from .robot_path_plan import path_fields
-from .radar_info import RADAR_SUBMIT_SECONDS, radar_message, radar_receipt, radar_sample
-from .buff_stream import BuffStream
-from .map_click_info import MIN_INTERVAL_SECONDS as MAP_CLICK_INTERVAL, map_click_fields
 from .map_click_cmd import decode_map_click_cmd
+from .map_click_info import MIN_INTERVAL_SECONDS as MAP_CLICK_INTERVAL, map_click_fields
 from .performance_sync import INFANTRY_IDS, encode_performance_sample
 from .publish_log import format_payload, sample_fields
+from .radar_info import RADAR_SUBMIT_SECONDS, radar_message, radar_receipt, radar_sample
 from .request_routes import REQUEST_ROUTES, dispatch_request
 from .resource_commands import apply_resource_command
 from .dart_orders import apply_dart_request
+from .robot_path_plan import path_fields
 from .robot_position import position_fields
 from .rune_activate_command import encode_rune_activate_command
 from .rune_result import rune_sync_fields
@@ -60,12 +60,19 @@ from .sentry_status_sample import encode_sentry_status_sample
 from .tech_core_motion_state_sample import HEAVY_IDS, encode_tech_core_motion_state_sample
 
 
+# 单次样本的连接与确认等待上限，单位为秒。
+SAMPLE_CONNECT_SECONDS = 1.5
+SAMPLE_PUBLISH_SECONDS = 3
+SAMPLE_IO_POLL_SECONDS = 0.05
+RADAR_SYNC_SECONDS = 2
+RADAR_POLL_SECONDS = 0.02
+
 # 通信协议表 2-1。线程只处理当前快照，错过周期时不集中补发。
-GAME_TICKS_PER_UNIT_STATUS = 5
 GAME_PERIOD_SECONDS = 1.0 / 5
 DYNAMIC_PERIOD_SECONDS = 1.0 / 10
 STATUS_PERIOD_SECONDS = 1.0
 WORKER_JOIN_SECONDS = 2
+GAME_TICKS_PER_UNIT_STATUS = 5
 
 RUNE_START_SAMPLE = encode_rune_activate_command()
 
@@ -73,27 +80,20 @@ RUNE_START_SAMPLE = encode_rune_activate_command()
 _SEAT_IDS = INFANTRY_IDS + COMMANDER_IDS + HEAVY_IDS
 
 
-RADAR_SYNC_SECONDS = 2
-RADAR_POLL_SECONDS = 0.02
-SAMPLE_CONNECT_SECONDS = 1.5
-SAMPLE_PUBLISH_SECONDS = 3
-SAMPLE_IO_POLL_SECONDS = 0.05
-
-
 class MQTTPublisher:
-    """负责连接、发布调度和回执。状态由 StateManager 持有，旧工具不参与 RM27 客户端授权。"""
+    """负责连接、发布调度和回执。状态由 StateManager 持有。"""
 
     PRESENT_ONLY_LOG_TOPICS = {
-        "Buff",
-        "RobotPathPlanInfo",
-        "MapClickInfo",
-        "PenaltyInfo",
         "RobotPosition",
         "RuneStatusSync",
         "SentryCtrlResult",
         "RobotPerformanceSelectionSync",
         "SentryStatusSync",
         "TechCoreMotionStateSync",
+        "PenaltyInfo",
+        "Buff",
+        "RobotPathPlanInfo",
+        "MapClickInfo",
     }
     PERIODIC_LOG_TOPICS = {
         "GameStatus",
@@ -110,11 +110,8 @@ class MQTTPublisher:
         "RuneStatusSync",
         "SentryStatusSync",
         "DartSelectTargetStatusSync",
-        "AirSupportStatusSync",
         "TechCoreMotionStateSync",
-        "DeployModeStatusSync",
         "RobotRespawnStatus",
-        "RadarInfoToClient",
     }
 
     def __init__(
@@ -130,12 +127,13 @@ class MQTTPublisher:
         self.broker_host = broker_host
         self.broker_port = broker_port
         self.client_id = client_id
+        self.traffic = ConsoleTraffic()
+        self.client_epoch = 0
 
         self.client: Optional["MQTTClient"] = None
         self.connected = False
         self.running = False
         self._workers = []
-        self._sample_wake = threading.Event()
         self._stop_event = threading.Event()
         self._stopping = False
         # 当前机器人 ID 决定下行视角与“我的机器人”数据来源
@@ -143,15 +141,16 @@ class MQTTPublisher:
         # 本地代次只用于阻止跨连接或跨选席写入，绝不进入线上载荷。
         self.connection_generation = 0
         self._seat_generation = 0
-        self._path_submit_lock = threading.Lock()
-        self._radar_submit_lock = threading.Lock()
-        self._custom_stream = CustomByteStream()
-        self._custom_receipt = None
         self._buff_stream = BuffStream()
         self._buff_receipt = None
+        self._custom_stream = CustomByteStream()
+        self._connection_lock = threading.RLock()
+        self._custom_receipt = None
+        self._sample_wake = threading.Event()
         self._map_submit_lock = threading.Lock()
         self._next_map_sample_at = None
-        self._connection_lock = threading.RLock()
+        self._path_submit_lock = threading.Lock()
+        self._radar_submit_lock = threading.Lock()
         self._status_publish_lock = threading.Lock()
         self._exchange_buff_owner = None
         self._next_exchange_buff_seconds = 0.0
@@ -166,6 +165,16 @@ class MQTTPublisher:
         self._publish_log_context = threading.local()
 
         self._init_client()
+
+    def traffic_scope(self):
+        # 同编号重连、切席、换局各有独立代次，不沿用旧故障或请求。
+        return self.connection_generation, self.client_epoch, self.state_manager.request_context()
+
+    def change_client(self):
+        with self._connection_lock:
+            self.client_epoch += 1
+            self._clear_streams_locked("客户端连接变化")
+            self.traffic.sync(self.traffic_scope())
 
     def _init_client(self) -> None:
         """按当前回调签名创建 Paho 客户端，保留旧版本入口。"""
@@ -182,6 +191,12 @@ class MQTTPublisher:
         self.client.on_subscribe = self._on_subscribe
         self.client.on_message = self._on_message
 
+    def _clear_streams_locked(self, reason: str) -> None:
+        self._buff_stream.stop(reason)
+        self._buff_receipt = None
+        self._custom_stream.stop(reason)
+        self._custom_receipt = None
+
     def _begin_connection(self) -> None:
         """先清空旧的局次与身份回执，再让发布线程看到新连接。"""
         with self._status_publish_lock:
@@ -193,16 +208,10 @@ class MQTTPublisher:
             self._static_identity_receipt = None
             self.state_manager.get_penalty_events()
             with self._connection_lock:
-                self._awaiting_replay = self.connection_generation > 0
                 self._clear_streams_locked("MQTT 连接变化")
+                self._awaiting_replay = self.connection_generation > 0
                 self.connection_generation += 1
                 self.connected = True
-
-    def _clear_streams_locked(self, reason: str) -> None:
-        self._buff_stream.stop(reason)
-        self._buff_receipt = None
-        self._custom_stream.stop(reason)
-        self._custom_receipt = None
 
     def _on_connect(self, client, userdata, flags, rc):
         if self._stopping:
@@ -239,17 +248,6 @@ class MQTTPublisher:
         self._mark_disconnected()
         print(f"MQTTPublisher: 连接断开, rc={rc}")
 
-    def console_state(self):
-        """在同一快照内读取最近一次样本和提交计数。"""
-        with self._connection_lock:
-            state = self.state_manager.get_state()
-            state["sentryCtrlWait"] = self._request_wait(
-                (state["sentryCtrlGeneration"], state["currentRobotId"], state["gameStatus"]["current_round"]))
-            state.update(buffStream=self.buff_stream_status(), customByteStream=self.custom_byte_stream_status(),
-                         mqttGeneration=self.connection_generation, customByteMqttGeneration=self.connection_generation,
-                         mqttConnected=self.connected)
-            return state
-
     def _can_publish_now(self) -> bool:
         """断开回调可能晚于套接字关闭，提交时同时核对连接标志和 Paho 状态。"""
         return bool(not self._stopping and self.connected and self.client and self.client.is_connected())
@@ -265,12 +263,12 @@ class MQTTPublisher:
             return "等待当前机器人静态身份的 MQTT 确认，确认后请重新提交。"
         return ""
 
-    def _request_generation(self) -> tuple[int, int]:
+    def _request_generation(self) -> tuple[int, int, int]:
         # 先记录本地代次，再解析报文。换席后切回原编号也视为新会话。
-        return self.connection_generation, self._seat_generation
+        return self.connection_generation, self._seat_generation, self.client_epoch
 
     @contextmanager
-    def _request_commit(self, client, generation: tuple[int, int]):
+    def _request_commit(self, client, generation: tuple[int, int, int]):
         """先锁选席再锁连接，提交期间保持不变。局次由状态管理器持锁核对。"""
         with self._status_publish_lock, self._connection_lock:
             current = (
@@ -380,11 +378,7 @@ class MQTTPublisher:
         if getattr(msg, "retain", False):
             print("MQTTPublisher: 忽略 MapClickCmd 留存报文")
             return
-        try:
-            fields = decode_map_click_cmd(msg.payload)
-        except ValueError as exc:
-            print(f"MQTTPublisher: 拒绝 MapClickCmd，{exc}")
-            return
+        fields = decode_map_click_cmd(msg.payload)
 
         # 按协议顺序记录实发字段，保留七个编号字节。
         ordered = {f.name: fields[f.name] for f in base_pb.MapClickCmd.DESCRIPTOR.fields if f.name in fields}
@@ -392,6 +386,7 @@ class MQTTPublisher:
             ordered["robot_id"] = list(ordered["robot_id"])
         detail = json.dumps(ordered, separators=(",", ":"), allow_nan=False)
         print(f"MQTTPublisher: MapClickCmd 格式通过，{detail}")
+        return ordered
 
     def _on_message(self, client, userdata, msg):
         """由 Paho 网络线程调用，解析和状态更新由对应的请求处理函数完成。"""
@@ -467,13 +462,12 @@ class MQTTPublisher:
         self.running = False
         with self._connection_lock:
             self._stopping = True
-            self._clear_streams_locked("服务关闭")
         self._stop_event.set()
         self._sample_wake.set()
         try:
             self.disconnect()
         finally:
-            # 等待正在提交的一次性连接退出，避免关闭模拟器时仍有样本在发送。
+            # 重启前等一次性发送用的连接全部关闭。
             with self._path_submit_lock, self._map_submit_lock, self._radar_submit_lock:
                 pass
             for worker in self._workers:
@@ -634,7 +628,12 @@ class MQTTPublisher:
                 print(f"MQTTPublisher: drop {topic}, MQTT not connected, payload={detail}")
             return None
 
+        generation = self.traffic.sync(self.traffic_scope())
+        if self.traffic.paused(topic):
+            return None
         result = self.client.publish(topic, payload, qos=qos)
+        if self._publish_accepted(result):
+            self.traffic.submitted(generation, topic, payload, qos)
         if not should_log:
             return result
         if self._publish_accepted(result):
@@ -676,7 +675,7 @@ class MQTTPublisher:
     def _publish_game_status(self, state: dict):
         """接收完整快照或旧调试入口传入的 gameStatus，返回 Paho 回执。"""
         self._last_game_status_ok = False
-        if pb is None or self._awaiting_replay:
+        if self._awaiting_replay:
             return None
 
         status = state.get("gameStatus")
@@ -715,8 +714,6 @@ class MQTTPublisher:
         self._publish("GlobalUnitStatus", report.SerializeToString())
 
     def _publish_global_logistics_status(self, logistics_status: dict) -> None:
-        if pb is None:
-            return
         report = match_reports.global_logistics(logistics_status, self._current_team_name())
         self._publish("GlobalLogisticsStatus", report.SerializeToString())
 
@@ -754,39 +751,6 @@ class MQTTPublisher:
             return None
         return robot_id
 
-    def submit_robot_path_plan(self, form):
-        form = dict(form)
-        message = base_pb.RobotPathPlanInfo(**path_fields(form))
-        return self._submit_sample(form, message, "path", "路径样本", self._path_submit_lock,
-                                   self.state_manager.record_path_plan)
-
-    def submit_map_click_info(self, form):
-        form = dict(form)
-        message = base_pb.MapClickInfo(**map_click_fields(form))
-        return self._submit_sample(form, message, "map", "地图标记样本", self._map_submit_lock,
-                                   self.state_manager.record_map_click_info)
-
-    def _submit_sample(self, form, message, kind, label, lock, record=None, *, expires=None):
-        """同一 Topic 同时只允许一条待确认样本，收到 PUBACK 后才能写回记录。"""
-        if not lock.acquire(blocking=False):
-            raise ValueError(f"上次{label}仍在等待确认，请稍后再试")
-        try:
-            if kind == "radar":
-                self._wait_for_radar_context(form, expires)
-            with self._connection_lock:
-                self._check_sample_connection_locked(form, label)
-                self.state_manager.check_sample_context(form, label)
-            if kind == "map" and self._next_map_sample_at is not None:
-                if time.monotonic() < self._next_map_sample_at:
-                    raise ValueError(f"本机地图标记样本的提交间隔至少为 {MAP_CLICK_INTERVAL} 秒，请稍后再试")
-            self._publish_sample_once(form, message, kind, label, expires=expires)
-            with self._connection_lock:
-                self._check_sample_connection_locked(form, label)
-                if record is not None:
-                    return record(form, sample_fields(message))
-        finally:
-            lock.release()
-
     def _check_sample_connection_locked(self, form, label):
         if self._stopping or not self.connected or self.client is None or not self.client.is_connected():
             raise ValueError(f"MQTT 未连接或正在停止，无法提交{label}")
@@ -816,6 +780,76 @@ class MQTTPublisher:
             if client.loop(timeout=min(remaining_seconds, SAMPLE_IO_POLL_SECONDS)) != mqtt.MQTT_ERR_SUCCESS:
                 raise ConnectionError
 
+    def submit_robot_path_plan(self, form):
+        form = dict(form)
+        message = base_pb.RobotPathPlanInfo(**path_fields(form))
+        return self._submit_sample(form, message, "path", "路径样本", self._path_submit_lock,
+                                   self.state_manager.record_path_plan)
+
+    def submit_map_click_info(self, form):
+        form = dict(form)
+        message = base_pb.MapClickInfo(**map_click_fields(form))
+        return self._submit_sample(form, message, "map", "地图标记样本", self._map_submit_lock,
+                                   self.state_manager.record_map_click_info)
+
+    def publish_radar_info_to_client(self, edit, connection_generation, is_high_light=0, *, expires=None):
+        """一次性发送已保存坐标，不随周期连接重放。"""
+        message = radar_message(edit["robot_ids"], edit["positions"], edit["expected_robot_id"],
+                                edit["robot_index"], is_high_light)
+        form = dict(edit, expected_mqtt_generation=connection_generation)
+        self._submit_sample(form, message, "radar", "雷达位置", self._radar_submit_lock, expires=expires)
+
+    def submit_radar_info(self, form):
+        expires = time.monotonic() + RADAR_SUBMIT_SECONDS
+        form = dict(form)
+        message = radar_sample(form)
+
+        def record(context, fields):
+            receipt = radar_receipt(context["expected_robot_id"], fields["robot_info"])
+            return self.state_manager.record_radar_info(context, receipt)
+
+        return self._submit_sample(form, message, "radar", "雷达样本", self._radar_submit_lock,
+                                   record, expires=expires)
+
+    def _wait_for_radar_context(self, form, expires):
+        # 雷达报文没有接收阵营和局次，先等周期报文通告这两项变化。
+        deadline_seconds = time.monotonic() + RADAR_SYNC_SECONDS
+        if expires is not None:
+            deadline_seconds = min(deadline_seconds, expires)
+        while time.monotonic() < deadline_seconds:
+            with self._status_publish_lock, self._connection_lock:
+                self._check_sample_connection_locked(form, "雷达位置")
+                self.state_manager.check_sample_context(form, "雷达位置")
+                if (self.current_robot_id == form["expected_robot_id"]
+                        and self._published_round == form["expected_round"]
+                        and self._round_status_receipt is not None and self._round_status_receipt.is_published()
+                        and self._static_identity_receipt is not None and self._static_identity_receipt.is_published()):
+                    return
+            if self._stop_event.wait(RADAR_POLL_SECONDS):
+                break
+        raise ValueError("雷达位置等待局次或席位同步超时，已跳过本次发布")
+
+    def _submit_sample(self, form, message, kind, label, lock, record=None, *, expires=None):
+        """同一 Topic 同时只允许一条待确认样本，收到 PUBACK 后才能写回记录。"""
+        if not lock.acquire(blocking=False):
+            raise ValueError(f"上次{label}仍在等待确认，请稍后再试")
+        try:
+            if kind == "radar":
+                self._wait_for_radar_context(form, expires)
+            with self._connection_lock:
+                self._check_sample_connection_locked(form, label)
+                self.state_manager.check_sample_context(form, label)
+            if kind == "map" and self._next_map_sample_at is not None:
+                if time.monotonic() < self._next_map_sample_at:
+                    raise ValueError(f"本机地图标记样本的提交间隔至少为 {MAP_CLICK_INTERVAL} 秒，请稍后再试")
+            self._publish_sample_once(form, message, kind, label, expires=expires)
+            with self._connection_lock:
+                self._check_sample_connection_locked(form, label)
+                if record is not None:
+                    return record(form, sample_fields(message))
+        finally:
+            lock.release()
+
     def _publish_sample_once(self, form, message, kind, label, *, expires=None):
         client = None
         submitted = False
@@ -825,7 +859,14 @@ class MQTTPublisher:
             # 等待期间可能已经切席或超时。
             if time.monotonic() >= deadline_seconds:
                 raise ConnectionError
-            return client.publish(message.DESCRIPTOR.name, payload, qos=1, retain=False)
+            topic = message.DESCRIPTOR.name
+            generation = self.traffic.sync(self.traffic_scope())
+            if topic not in client_reports(self.current_robot_id) or self.traffic.paused(topic):
+                raise ValueError("当前席位不接收此主题，或已暂停下发")
+            result = client.publish(topic, payload, qos=1, retain=False)
+            if self._publish_accepted(result):
+                self.traffic.submitted(generation, topic, payload, 1)
+            return result
 
         try:
             client = self._new_sample_client(kind)
@@ -856,7 +897,7 @@ class MQTTPublisher:
                     self.state_manager.log("MQTT", f"{label}临时连接关闭异常（{type(exc).__name__}）", type="warning")
 
     def _connect_sample(self, client, label: str, expires) -> float:
-        """返回连接与发布共用的单调时钟截止秒数。可另给整体时限。"""
+        """返回连接与发布共用的单调时钟截止秒数。雷达操作还受整体时限约束。"""
         deadline_seconds = time.monotonic() + SAMPLE_PUBLISH_SECONDS
         if expires is not None:
             remaining_seconds = expires - time.monotonic()
@@ -882,9 +923,7 @@ class MQTTPublisher:
 
     @staticmethod
     def _global_unit_protocol_robot_ids(team_name: str):
-        """只保留旧调试工具的六项名单。实际发布按 match_reports 的四项名单。"""
-        offset = match_reports.BLUE_ID_OFFSET if str(team_name).strip().lower() == "blue" else 0
-        return [role + offset for role in (1, 2, 3, 4, 6, 7)]
+        return match_reports.unit_robot_ids(team_name)
 
     def _resolve_protocol_robot_value_maps(self, state: dict):
         robot_ids = state.get("robotIds", getattr(self.state_manager, "robot_ids", []))
@@ -899,10 +938,14 @@ class MQTTPublisher:
         return [health.get(i, default_hp) for i in roster], [bullets.get(i, 0) for i in roster]
 
     def _publish_robot_static_status(self, state: dict) -> None:
-        if pb is None or self._awaiting_replay:
+        if self._awaiting_replay:
             return
         source = dict(state.get("robotStaticStatus", {}))
         report = robot_reports.static_status(source, self.state_manager.ROBOT_STATIC_STATE_FIELDS)
+        self.traffic.sync(self.traffic_scope())
+        if self.traffic.mismatch():
+            # 只改本机测试报文，不能把其他编号的实际状态和许可带入当前会话。
+            report.robot_id = (self.current_robot_id + 100) % 200
         receipt = None
         try:
             receipt = self._publish("RobotStaticStatus", report.SerializeToString())
@@ -938,8 +981,6 @@ class MQTTPublisher:
             self._publish_robot_static_status(state or self.state_manager.get_state())
 
     def _publish_robot_dynamic_status(self, state: dict) -> None:
-        if pb is None:
-            return
         report = robot_reports.dynamic_status(dict(state.get("robotDynamicStatus", {})))
         self._publish("RobotDynamicStatus", report.SerializeToString())
 
@@ -958,11 +999,8 @@ class MQTTPublisher:
 
     def publish_event(self, event_id: int, param: str = "", *, expected_round=None):
         """提交事件并返回回执。手动触发时校验参数和当前局次，失败抛出 ValueError。"""
-        if event_id not in TRIGGERED_EVENT_IDS:
-            # 未迁移的旧工具仍使用原消息和 QoS，不进入 RM27 的事件分支。
-            message = pb.Event(event_id=event_id, param=param)
-            return self._publish("Event", message.SerializeToString())
-
+        if type(event_id) is not int or event_id not in TRIGGERED_EVENT_IDS:
+            raise ValueError("仅支持 RM27 事件 1～16")
         validate_manual_event(event_id, param)
         with self._status_publish_lock:
             self._check_event_round(expected_round)
@@ -1018,19 +1056,6 @@ class MQTTPublisher:
             raise ValueError("正在同步当前机器人身份，请稍后重新触发")
         return self._send_event(event_id, param)
 
-    def _notify_outpost_stopped(self, current_round):
-        self._send_receiving_team_notice(12, current_round)
-
-    def update_outpost_status(self, team, status, *, expected_round, expected_robot_id):
-        with self._status_publish_lock:
-            return self.state_manager.update_outpost_status(
-                team, status, expected_round=expected_round, expected_robot_id=expected_robot_id,
-                notify_stopped=self._notify_outpost_stopped)
-
-    def publish_demo_outpost_stop(self, team, ticket):
-        with self._status_publish_lock:
-            return self.state_manager.publish_pending_outpost_stop(team, ticket, self._notify_outpost_stopped)
-
     def _notify_base_attacked(self, current_round):
         self._send_receiving_team_notice(11, current_round)
 
@@ -1046,6 +1071,19 @@ class MQTTPublisher:
                 team, value, relative=relative, expected_round=expected_round,
                 expected_robot_id=expected_robot_id, expected_generation=expected_generation,
                 notify_attacked=self._notify_base_attacked)
+
+    def _notify_outpost_stopped(self, current_round):
+        self._send_receiving_team_notice(12, current_round)
+
+    def update_outpost_status(self, team, status, *, expected_round, expected_robot_id):
+        with self._status_publish_lock:
+            return self.state_manager.update_outpost_status(
+                team, status, expected_round=expected_round, expected_robot_id=expected_robot_id,
+                notify_stopped=self._notify_outpost_stopped)
+
+    def publish_demo_outpost_stop(self, team, ticket):
+        with self._status_publish_lock:
+            return self.state_manager.publish_pending_outpost_stop(team, ticket, self._notify_outpost_stopped)
 
     def update_base_protocol_state(self, team, status, shield, *, expected_round, expected_robot_id,
                                    expected_generation):
@@ -1126,6 +1164,26 @@ class MQTTPublisher:
         with self._connection_lock:
             return self._submit_buff_locked(form)
 
+    def console_state(self):
+        """在同一快照内读取最近一次样本和提交计数。"""
+        with self._connection_lock:
+            state = self.state_manager.get_state()
+            state["traffic"] = self.traffic.snapshot(self.traffic_scope(), state["currentRobotId"])
+            state["sentryCtrlWait"] = self._request_wait(
+                (state["sentryCtrlGeneration"], state["currentRobotId"], state["gameStatus"]["current_round"]))
+            state.update(buffStream=self.buff_stream_status(), customByteStream=self.custom_byte_stream_status(),
+                         mqttGeneration=self.connection_generation, customByteMqttGeneration=self.connection_generation,
+                         mqttConnected=self.connected)
+            return state
+
+    def _check_stream_context_locked(self, stream) -> None:
+        if not stream.active:
+            return
+        if self._stopping or not self.connected or stream.connection != self.connection_generation:
+            stream.stop("MQTT 连接变化")
+        elif stream.generation != self.state_manager.event_context_generation:
+            stream.stop("局次或机器人已变化")
+
     def _check_buff_stream_locked(self) -> None:
         stream = self._buff_stream
         self._check_stream_context_locked(stream)
@@ -1140,14 +1198,6 @@ class MQTTPublisher:
         except (AttributeError, ValueError, RuntimeError, OSError):
             self._buff_receipt = None
             raise ValueError("MQTT 写出失败") from None
-
-    def _check_stream_context_locked(self, stream) -> None:
-        if not stream.active:
-            return
-        if self._stopping or not self.connected or stream.connection != self.connection_generation:
-            stream.stop("MQTT 连接变化")
-        elif stream.generation != self.state_manager.event_context_generation:
-            stream.stop("局次或机器人已变化")
 
     def start_buff_stream(self, form: dict, *, owner: str):
         if not isinstance(owner, str) or not owner or form.get("command") != "start_buff_stream":
@@ -1202,6 +1252,23 @@ class MQTTPublisher:
                     stream.stop("局次或机器人已变化")
             except (ValueError, RuntimeError, ConnectionError) as error:
                 stream.stop(str(error))
+
+    def _check_custom_stream_locked(self) -> None:
+        self._check_stream_context_locked(self._custom_stream)
+
+    def _submit_custom_block_locked(self, form):
+        self._check_custom_stream_locked()
+        if self._custom_stream.active:
+            raise ValueError("请先停止正在运行的 50 Hz 测试")
+        generation = form.get("expected_mqtt_generation")
+        if type(generation) is not int or generation != self.connection_generation:
+            raise ValueError("MQTT 连接已变化，请重新输入自定义数据")
+        return self.state_manager.submit_custom_byte_block(form, self.publish_custom_byte_block)
+
+    def submit_custom_byte_block(self, form: dict):
+        with self._connection_lock:
+            payload = self._submit_custom_block_locked(form)
+            return {"size": len(payload) if payload is not None else None}
 
     def _custom_written_locked(self):
         if self._custom_receipt is None:
@@ -1282,23 +1349,6 @@ class MQTTPublisher:
             timeout_seconds = None if next_seconds is None else max(0, next_seconds - time.monotonic())
             self._sample_wake.wait(timeout_seconds)
 
-    def _check_custom_stream_locked(self) -> None:
-        self._check_stream_context_locked(self._custom_stream)
-
-    def _submit_custom_block_locked(self, form):
-        self._check_custom_stream_locked()
-        if self._custom_stream.active:
-            raise ValueError("请先停止正在运行的 50 Hz 测试")
-        generation = form.get("expected_mqtt_generation")
-        if type(generation) is not int or generation != self.connection_generation:
-            raise ValueError("MQTT 连接已变化，请重新输入自定义数据")
-        return self.state_manager.submit_custom_byte_block(form, self.publish_custom_byte_block)
-
-    def submit_custom_byte_block(self, form: dict):
-        with self._connection_lock:
-            payload = self._submit_custom_block_locked(form)
-            return {"size": len(payload) if payload is not None else None}
-
     def publish_custom_byte_block(self, data: Optional[bytes]) -> bool:
         """单次发送不能穿插到连续样本中。保留缺项、空字节串和零字节的差异。"""
         validate_custom_data(data)
@@ -1322,44 +1372,6 @@ class MQTTPublisher:
             return True
         except Exception as error:
             print(f"MQTTPublisher: 自定义字节块提交失败 ({type(error).__name__})")
-            return False
-
-    def publish_deploy_mode_status_sync(
-        self,
-        status: Optional[int] = None,
-        team: Optional[str] = None,
-        state: Optional[dict] = None,
-    ) -> bool:
-        """兼容旧工具的展开指令。True 表示调用未抛异常，不代表设备执行成功。"""
-        if pb is None:
-            return False
-        try:
-            source = {}
-            team_name = ""
-            if status is None:
-                source = state or self.state_manager.get_state()
-                team_name = self._normalize_team_name(team or self._current_team_name())
-            report = deploy_report(status, team_name, source)
-            self._publish("DeployModeStatusSync", report.SerializeToString())
-            return True
-        except Exception as error:
-            print(f"MQTTPublisher: publish DeployModeStatusSync failed - {error}")
-            return False
-
-    def _publish_air_support_status_sync(self, state: dict, team: Optional[str] = None) -> bool:
-        """旧工具按阵营回显空中支援状态，保持原有回调和日志格式。"""
-        if pb is None:
-            return False
-        try:
-            team_name = self._normalize_team_name(team or self._current_team_name())
-            report = air_support_report(state, team_name)
-            connected = bool(self.client and self.connected)
-            self._publish("AirSupportStatusSync", report.SerializeToString())
-            if connected:
-                log_air_support(report, team_name, self._is_periodic_publish())
-            return True
-        except Exception as error:
-            print(f"MQTTPublisher: publish AirSupportStatusSync failed - {error}")
             return False
 
     def _publish_seat_sync(self, state: dict, round_receipt, identity_receipt) -> None:
@@ -1535,6 +1547,8 @@ class MQTTPublisher:
 
     def submit_sentry_ctrl_result(self, form: dict) -> str:
         """手动提交哨兵演示结果。成功返回 submitted，失败抛出 ValueError，不自动重试。"""
+        if self.current_robot_id not in COMMANDER_IDS:
+            raise ValueError("哨兵干预结果只下发给指挥席")
         context = self._sentry_result_context(form)
         # 进入时尚未就绪的点击不能因等待锁而补发。拿锁后还要防止席位或连接已切换。
         waiting_on_entry = self._request_wait(context)
@@ -1556,13 +1570,11 @@ class MQTTPublisher:
         return "submitted"
 
     def _publish_pending_events(self) -> None:
-        if pb is None:
-            return
         for event in self.state_manager.get_events():
             event_type = event.get("type")
             if event_type == "robot_respawn_status" or event.get("key") == "rune_activated":
                 continue
-            if event.get("id") in DIRECT_EVENT_IDS:
+            if event.get("id") not in TRIGGERED_EVENT_IDS or event.get("id") in DIRECT_EVENT_IDS:
                 continue
             param = str(event.get("param", event_type or ""))
             self.publish_event(int(event.get("id", 0)), param)
@@ -1579,43 +1591,6 @@ class MQTTPublisher:
                 if not self._publish_accepted(receipt):
                     self.state_manager.log("MQTT", "本次判罚未被 MQTT 接受，不跨连接补发", "warning")
 
-
-    def publish_radar_info_to_client(self, edit, connection_generation, is_high_light=0, *, expires=None):
-        """一次性发送已保存坐标，不随周期连接重放。"""
-        message = radar_message(edit["robot_ids"], edit["positions"], edit["expected_robot_id"],
-                                edit["robot_index"], is_high_light)
-        form = dict(edit, expected_mqtt_generation=connection_generation)
-        self._submit_sample(form, message, "radar", "雷达位置", self._radar_submit_lock, expires=expires)
-
-    def submit_radar_info(self, form):
-        expires = time.monotonic() + RADAR_SUBMIT_SECONDS
-        form = dict(form)
-        message = radar_sample(form)
-
-        def record(context, fields):
-            receipt = radar_receipt(context["expected_robot_id"], fields["robot_info"])
-            return self.state_manager.record_radar_info(context, receipt)
-
-        return self._submit_sample(form, message, "radar", "雷达样本", self._radar_submit_lock,
-                                   record, expires=expires)
-
-    def _wait_for_radar_context(self, form, expires):
-        # 雷达报文没有接收阵营和局次，先等周期报文通告这两项变化。
-        deadline_seconds = time.monotonic() + RADAR_SYNC_SECONDS
-        if expires is not None:
-            deadline_seconds = min(deadline_seconds, expires)
-        while time.monotonic() < deadline_seconds:
-            with self._status_publish_lock, self._connection_lock:
-                self._check_sample_connection_locked(form, "雷达位置")
-                self.state_manager.check_sample_context(form, "雷达位置")
-                if (self.current_robot_id == form["expected_robot_id"]
-                        and self._published_round == form["expected_round"]
-                        and self._round_status_receipt is not None and self._round_status_receipt.is_published()
-                        and self._static_identity_receipt is not None and self._static_identity_receipt.is_published()):
-                    return
-            if self._stop_event.wait(RADAR_POLL_SECONDS):
-                break
-        raise ValueError("雷达位置等待局次或席位同步超时，已跳过本次发布")
 
 if __name__ == "__main__":
     # 独立调试入口。完整模拟器由 server.main 管理启动和退出。

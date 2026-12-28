@@ -742,9 +742,8 @@ async def run(args, evidence):
             require(time.monotonic() < deadline, "Simulator startup timed out")
             await asyncio.sleep(0.05)
         runtime = application.fastapi_app.state.simulator
-        for component in (runtime.video_streamer, runtime.industrial_camera_streamer):
-            component.video_resource_path = videos.name
-            component.video_dir = videos.name
+        runtime.video_streamer.video_resource_path = videos.name
+        runtime.video_streamer.video_dir = videos.name
         checks += await asyncio.to_thread(exercise_console, args.client_check, evidence,
                                          f"http://127.0.0.1:{web_port}", port, args.cycles)
         await asyncio.to_thread(runtime.mqtt_publisher.stop)
@@ -794,7 +793,7 @@ async def run(args, evidence):
                   "both sent zero business PUBLISH; blue infantry HP remained live while unfocused")
     runtime = application.fastapi_app.state.simulator
     for component in (runtime.state_manager, runtime.mqtt_publisher,
-                      runtime.video_streamer, runtime.industrial_camera_streamer):
+                      runtime.video_streamer):
         check_stopped(component)
     require(runtime.video_streamer.sock.fileno() == -1, "Simulator video socket leaked")
     checks.append("normal simulator workers and sockets released")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import importlib
 import json
 import os
@@ -14,34 +15,32 @@ import uuid
 from pathlib import Path
 
 if __package__:
-    from .roster import BASIC_ROBOT_IDS
+    from .roster import CLIENT_IDS
 else:
     # 兼容直接运行此文件进行 MQTT 探测。
-    from roster import BASIC_ROBOT_IDS
+    from roster import CLIENT_IDS
 
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_MQTT_PORT = 3333
 DEFAULT_WEB_PORT = 8000
 CHECK_MODULES = (
-    "fastapi", "socketio", "uvicorn", "multipart", "cv2", "numpy", "paho.mqtt.client",
-    "simulator.protocol.robomaster_pb2", "simulator.protocol.rm27_base_pb2", "simulator.server.app",
+    "fastapi", "socketio", "uvicorn", "amqtt.broker", "multipart", "paho.mqtt.client",
+    "simulator.protocol.rm27_base_pb2", "simulator.server.app",
 )
 CHECK_ASSETS = (
-    "protocol/robomaster.proto",
     "server/config.json",
     "tools/video_sender.py",
     "server/static/index.html",
     "server/static/app.js",
     "server/static/rune_scenario.js",
+    "server/static/console_bench.js",
     "server/static/console_session.js",
     "server/static/console_snapshot.js",
     "server/static/console_simulation.js",
     "server/static/console_robots.js",
     "server/static/console_minimap.js",
-    "server/static/console_path_preview.js",
     "server/static/console_drawing.js",
-    "server/static/console_path_canvas.js",
     "server/static/console_match.js",
     "server/static/console_logistics.js",
     "server/static/console_structures.js",
@@ -57,7 +56,6 @@ CHECK_ASSETS = (
     "server/static/console_rune.js",
     "server/static/console_sentry.js",
     "server/static/console_dart.js",
-    "server/static/console_legacy_roles.js",
     "server/static/console_video.js",
     "server/static/console_robot_details.js",
     "server/static/style.css",
@@ -86,8 +84,8 @@ def port(value) -> int:
 
 def robot_id(value) -> int:
     number = int(value)
-    if number not in BASIC_ROBOT_IDS:
-        raise argparse.ArgumentTypeError("basic robot ID must be 1/3/4/5/6/7 or blue +100; 2/102 are reserved")
+    if number not in CLIENT_IDS:
+        raise argparse.ArgumentTypeError("请选择重装、步兵 1、步兵 2 或指挥手，红方 1/3/4/6，蓝方 101/103/104/106")
     return number
 
 
@@ -126,17 +124,16 @@ def probe_mqtt(host, mqtt_port, timeout=2) -> bool:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="RM27 开发模拟器，保留旧角色和视频工具")
+    parser = argparse.ArgumentParser(description="RM27 客户端测试台，MQTT 与 HEVC 图传")
     parser.add_argument("--check", action="store_true", help="只检查 Python 依赖和模拟器资源")
     parser.add_argument("--probe-mqtt", nargs=2, metavar=("HOST", "PORT"), help="检查 MQTT 连接后退出")
+    parser.add_argument("--local-broker", action="store_true", help="本机按接入编号独立分发，启动脚本默认开启")
     parser.add_argument("--target-ip", default=os.getenv("RM_SIM_TARGET_IP", DEFAULT_HOST))
     parser.add_argument("--mqtt-host", default=os.getenv("RM_SIM_MQTT_HOST", DEFAULT_HOST))
     parser.add_argument("--mqtt-port", type=port, default=os.getenv("RM_SIM_MQTT_PORT", str(DEFAULT_MQTT_PORT)))
     parser.add_argument("--web-host", default=os.getenv("RM_SIM_WEB_HOST", DEFAULT_HOST))
     parser.add_argument("--web-port", type=port, default=os.getenv("RM_SIM_WEB_PORT", str(DEFAULT_WEB_PORT)))
     parser.add_argument("--current-robot-id", type=robot_id, default=os.getenv("RM_SIM_CURRENT_ROBOT_ID", "1"))
-    parser.add_argument("--enable-receiver", action="store_true", help="在 UDP 3333 接收旧格式指令")
-    parser.add_argument("--enable-udp-sender", action="store_true", help="向目标地址 UDP 3333 发送旧状态帧")
     return parser
 
 
@@ -156,7 +153,7 @@ def check_environment() -> None:
 def _print_capabilities() -> None:
     from .mqtt_publisher import TRIGGERED_EVENT_IDS
 
-    print("RM27 MQTT 默认周期发布六类基础消息。保存样本后，受伤统计、复活状态和全局机制计时按 1 Hz 发布。")
+    print("RM27 客户端测试台。按席位提供 MQTT 下行、请求观察和 HEVC 图传。")
     print("模拟器网页已接入的 RM27 全局事件编号：" + "、".join(map(str, TRIGGERED_EVENT_IDS)) + "。")
 
 
@@ -169,10 +166,19 @@ def _serve(args) -> None:
     from .app import create_app
 
     application = create_app(args)
-    server = uvicorn.Server(uvicorn.Config(application, host=args.web_host, port=args.web_port))
+    config = uvicorn.Config(
+        application, host=args.web_host, port=args.web_port, timeout_graceful_shutdown=3,
+    )
+    server = uvicorn.Server(config)
     application.fastapi_app.state.request_exit = lambda: setattr(server, "should_exit", True)
     print(f"Web: http://{args.web_host}:{args.web_port}; MQTT: {args.mqtt_host}:{args.mqtt_port}")
-    server.run()
+    if sys.platform == "win32":
+        # 浏览器强制关闭 WebSocket 时，Windows Proactor 可能在处理 10054 时漏掉断开通知，
+        # 导致等待 HTTP 连接退出的过程卡住。FFmpeg 使用独立线程，主循环只需处理套接字。
+        with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
+            runner.run(server.serve())
+    else:
+        server.run()
 
 
 def main(argv=None) -> int:

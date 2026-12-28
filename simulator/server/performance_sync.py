@@ -2,9 +2,7 @@
 
 from ..protocol.optional_uint32 import decode_optional_uint32
 from ..protocol.rm27_base_pb2 import RobotPerformanceSelectionSync
-
-
-INFANTRY_IDS = (3, 4, 5, 103, 104, 105)
+from .roster import INFANTRY_IDS
 
 
 def checked_performance_sample(sample: dict) -> dict[str, int]:

@@ -2,21 +2,6 @@
 // Copyright (c) 2025-2026 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
 window.consoleSentry = function (socket) {
     const timeoutMs = 5000;
-    const normal = 0;
-    const weakened = 1;
-    const powered = 2;
-
-    // 快捷表单用一个选项表示弱化或强化，单字段样本由独立编辑器处理。
-    function syncPosture(vm) {
-        const status = vm.sentryStatusSync;
-        const form = vm.sentryStatusForm;
-        const mode = status.is_powered ? powered : status.is_weakened ? weakened : normal;
-        form.posture_id = Number(status.posture_id ?? form.posture_id);
-        form.is_weakened = mode;
-        form.is_powered = mode === powered ? 1 : 0;
-        vm.sentryStatusDirty = false;
-    }
-
     function resultFeedback(timeout, reply) {
         if (timeout) {
             return '提交超时，请核对收件记录。不会自动重发。';
@@ -30,17 +15,6 @@ window.consoleSentry = function (socket) {
     return {
         data() {
             return {
-                sentryStatusSync: {
-                    posture_id: 0,
-                    is_weakened: false,
-                    is_powered: false
-                },
-                sentryStatusForm: {
-                    posture_id: 0,
-                    is_weakened: 0,
-                    is_powered: 0
-                },
-                sentryStatusDirty: false,
                 lastSentryCtrlResult: {},
                 sentryCtrlCommand: '',
                 sentryCtrlCode: '',
@@ -51,11 +25,6 @@ window.consoleSentry = function (socket) {
                 sentryCtrlBusy: false,
                 sentryCtrlRequest: 0,
                 sentryCtrlFeedback: '',
-                sentryPostureOptions: [
-                    { value: 1, label: '1: 进攻姿态' },
-                    { value: 2, label: '2: 防御姿态' },
-                    { value: 3, label: '3: 移动姿态' }
-                ],
                 sentryCommandOptions: [
                     { value: 1, label: '1 · 补血点补弹' },
                     { value: 3, label: '3 · 远程补弹' },
@@ -74,10 +43,6 @@ window.consoleSentry = function (socket) {
         methods: {
             syncSentryPanel(data) {
                 const seatChanged = this.sentryCtrlGeneration !== data.sentryCtrlGeneration;
-                this.sentryStatusSync = data.sentryStatusSync || this.sentryStatusSync;
-                if (!this.sentryStatusDirty || seatChanged) {
-                    syncPosture(this);
-                }
                 // 只能等待同席位、同连接的结果，版本切换时撤销旧等待。
                 if (seatChanged || this.sentryCtrlMqttGeneration !== data.mqttGeneration
                         || this.sentryCtrlReady !== data.mqttConnected) {
@@ -90,25 +55,9 @@ window.consoleSentry = function (socket) {
                     ? data.sentryCtrlWait : '等待局次和身份确认。';
                 this.lastSentryCtrlResult = data.lastSentryCtrlResult || {};
             },
-            getSentryPostureName(postureId) {
-                const option = this.sentryPostureOptions.find((item) => Number(item.value) === Number(postureId));
-                return option ? option.label.replace(/^\d+:\s*/, '') : `姿态 ${Number(postureId) || 0}`;
-            },
             getSentryCommandName(commandId) {
                 const option = this.sentryCommandOptions.find((item) => Number(item.value) === Number(commandId));
                 return option ? option.label : `指令 ${Number(commandId) || 0}`;
-            },
-            sendSentryStatusSync() {
-                if (!this.connected || !socket.connected) {
-                    return;
-                }
-                this.sentryStatusDirty = false;
-                const sentryMode = Number(this.sentryStatusForm.is_weakened);
-                this.sendCommand('set_sentry_status_sync', {
-                    posture_id: Number(this.sentryStatusForm.posture_id),
-                    is_weakened: sentryMode === weakened,
-                    is_powered: sentryMode === powered
-                });
             },
             resetSentryResult() {
                 ++this.sentryCtrlRequest;
@@ -157,10 +106,10 @@ window.consoleSentry = function (socket) {
             },
             sentryCtrlHint() {
                 if (!this.connected || !this.sentryCtrlReady) {
-                    return '未连接到控制台或 MQTT，不能提交演示结果。';
+                    return '未连接到控制台或 MQTT，不能提交干预结果。';
                 }
                 if (this.sentryCtrlBusy) {
-                    return '正在提交演示结果…';
+                    return '正在提交干预结果…';
                 }
                 if (this.sentryCtrlWait) {
                     return this.sentryCtrlWait;
@@ -168,7 +117,7 @@ window.consoleSentry = function (socket) {
                 if (this.sentryCtrlCode && !this.sentryCtrlCodeValid) {
                     return '请输入 0 到 4294967295 的十进制整数。';
                 }
-                return this.sentryCtrlFeedback || '0 表示成功，其他值表示失败。仅供本地演示。';
+                return this.sentryCtrlFeedback || '0 表示成功，其他值表示失败。请在客户端核对最近一次结果。';
             }
         }
     };

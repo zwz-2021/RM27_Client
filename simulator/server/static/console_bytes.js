@@ -151,7 +151,7 @@ window.consoleBytes = function (socket) {
                 if (!this.customByteMqttReady) {
                     return 'MQTT 未连接，暂不能提交';
                 }
-                return this.industrialCameraStatus?.is_streaming ? '工业相机正在使用字节通道' : '';
+                return '';
             },
             customByteStatus() {
                 const warning = this.customByteUnavailable || this.customByteMeasure.error;

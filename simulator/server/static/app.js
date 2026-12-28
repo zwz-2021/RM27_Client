@@ -1,28 +1,26 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2025-2026 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
 const mapGeometry = window.MapGeometry;
-const pathSample = window.PathSample;
-const mapClickSample = window.MapClickSample;
-
 const radarSample = window.RadarSample;
+const mapClickSample = window.MapClickSample;
+const pathSample = window.PathSample;
 
 // 顺序与 index.html 一致。编辑器共用一个网页连接，切换面板不重新连接。
 const consoleEditors = [
+    ['/console_bench.js', window.consoleBench],
+    ['/map_click_sample.js', mapClickSample && mapClickSample.editor],
+    ['/radar_sample.js', radarSample && radarSample.editor],
     ['/rune_scenario.js', window.runeScenarioEditor],
     ['/performance_sample.js', window.performanceSampleEditor],
     ['/sentry_status_sample.js', window.sentryStatusSampleEditor],
     ['/dart_status_sample.js', window.dartStatusSampleEditor],
     ['/tech_core_motion_state_sample.js', window.techCoreMotionStateSampleEditor],
-    ['/map_click_sample.js', mapClickSample && mapClickSample.editor],
     ['/path_sample.js', pathSample && pathSample.editor],
-    ['/radar_sample.js', radarSample && radarSample.editor],
     ['/console_session.js', window.consoleSession],
     ['/console_snapshot.js', window.consoleSnapshot],
     ['/console_simulation.js', window.consoleSimulation],
     ['/console_robots.js', window.consoleRobots],
     ['/console_minimap.js', window.consoleMinimap],
-    ['/console_path_preview.js', window.consolePathPreview],
-    ['/console_path_canvas.js', window.consolePathCanvas],
     ['/console_match.js', window.consoleMatch],
     ['/console_logistics.js', window.consoleLogistics],
     ['/console_structures.js', window.consoleStructures],
@@ -38,7 +36,6 @@ const consoleEditors = [
     ['/console_rune.js', window.consoleRune],
     ['/console_sentry.js', window.consoleSentry],
     ['/console_dart.js', window.consoleDart],
-    ['/console_legacy_roles.js', window.consoleLegacyRoles],
     ['/console_video.js', window.consoleVideo],
     ['/console_robot_details.js', window.consoleRobotDetails]
 ];
@@ -57,6 +54,7 @@ function reportMissingScripts(paths) {
         const detail = document.createElement('p');
         detail.textContent = '请检查以下脚本是否可访问。' + paths.join('、');
         panel.append(title, detail);
+        root.removeAttribute("v-cloak");
         root.replaceChildren(panel);
     });
 }
@@ -75,7 +73,16 @@ function connectConsole() {
         reportMissingScripts(missing);
         return null;
     }
-    return window.io();
+    const connection = window.io();
+    // 所有编辑器使用同一个快照标识。切换对象时丢弃旧网页已排队的请求。
+    const emit = connection.emit;
+    connection.emit = function (event, packet, ...rest) {
+        if ((event === 'referee_command' || event === 'simulation_control') && packet) {
+            return emit.call(this, event, { ...packet, _selection: connection.selection }, ...rest);
+        }
+        return emit.call(this, event, packet, ...rest);
+    };
+    return connection;
 }
 
 const logTypes = new Set(['info', 'command', 'error', 'video']);
@@ -96,22 +103,24 @@ const consoleOptions = socket && {
         },
         isEditingControlValues: false,
         logs: [],
-        logFilters: Object.fromEntries([...logTypes].map(type => [type, true])),
-        minimapLegend: [
-            { team: 'red', role: '重装', robotId: 1, icon: 'R' },
-            { team: 'red', role: '步兵', robotId: 3, icon: 'I' },
-            { team: 'red', role: '空中', robotId: 6, icon: 'A' },
-            { team: 'red', role: '哨兵', robotId: 7, icon: 'T' },
-            { team: 'blue', role: '重装', robotId: 101, icon: 'R' },
-            { team: 'blue', role: '步兵', robotId: 103, icon: 'I' },
-            { team: 'blue', role: '空中', robotId: 106, icon: 'A' },
-            { team: 'blue', role: '哨兵', robotId: 107, icon: 'T' }
-        ]
+        logFilters: Object.fromEntries([...logTypes].map(type => [type, true]))
     },
     methods: {
         sendCommand(command, data = {}) {
+            if (!socket.connected || !this.connected) {
+                this.baseInputError = '控制台未连接，操作未提交';
+                return;
+            }
+            const selection = socket.selection;
             this.baseInputError = '';
-            socket.emit('referee_command', { command, ...data }, reply => {
+            socket.volatile.timeout(5000).emit('referee_command', { command, ...data }, (error, reply) => {
+                if (selection !== socket.selection) {
+                    return;
+                }
+                if (error) {
+                    this.baseInputError = '操作未确认，请核对最新状态。不会自动重发。';
+                    return;
+                }
                 if (reply?.ok === false) {
                     this.baseInputError = reply.error || '基础输入未应用';
                 }
@@ -147,12 +156,8 @@ const consoleOptions = socket && {
     watch: {
         blueMapView() {
             this.stopDrag();
-            this.stopPathPlanDrag();
             this.drawMinimap();
-            this.drawRobotPathPlanCanvas();
-        },
-        'robotPathPlanForm.intention': 'markRobotPathPlanDirty',
-        'robotPathPlanForm.sender_id': 'markRobotPathPlanDirty'
+        }
     },
     computed: {
         seatEditors() {

@@ -1,14 +1,17 @@
 # SPDX-License-Identifier: MIT
-# 兼容工具沿用 RM26 模拟器。Copyright (c) 2026 Fudan University EGA Team.
+# Copyright (c) 2026 Fudan University EGA Team.
 """模拟器 MQTT 上行入口。订阅与处理共用一张表，主题匹配不代表允许执行。"""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from ..protocol import robomaster_pb2 as legacy
+import math
+
+from ..protocol import rm27_base_pb2 as wire
 from ..protocol.optional_scalars import decode_optional_scalars
 from ..protocol.rm27_base_pb2 import KeyboardMouseControl
+from .client_topics import client_requests
 from .custom_control import decode_custom_control
 
 if TYPE_CHECKING:
@@ -34,34 +37,10 @@ def _keyboard_mouse(publisher, client, msg):
     print(f"MQTTPublisher: KeyboardMouseControl mouse={mouse} buttons={buttons} keyboard={keys}")
 
 
-def _deploy_mode(publisher, client, msg):
-    command = legacy.HeroDeployModeEventCommand.FromString(msg.payload)
-    status = int(command.mode == 1)
-    team = publisher._current_team_name()
-    state = publisher.state_manager
-    print(f"MQTTPublisher: HeroDeployModeEventCommand mode={command.mode} -> status={status}")
-    if hasattr(state, "set_deploy_mode_status"):
-        state.set_deploy_mode_status(status, team)
-    if hasattr(state, "log_deploy_mode_publish"):
-        state.log_deploy_mode_publish(status, source="MQTT", team=team)
-    publisher.publish_deploy_mode_status_sync(status, team=team)
-
-
-def _air_support(publisher, client, msg):
-    command = legacy.AirSupportCommand.FromString(msg.payload)
-    state = publisher.state_manager
-    if hasattr(state, "handle_air_support_command"):
-        state.handle_air_support_command(publisher._current_team_name(), command.command_id)
-    publisher._publish_air_support_status_sync(state.get_state())
-    name = {0: "cancel", 1: "free", 2: "paid"}.get(command.command_id, "unknown")
-    print(f"MQTTPublisher: AirSupportCommand command_id={command.command_id} name={name}")
-
-
 def _observe(publisher, client, msg):
     publisher._receive_observed_request(client, msg)
 
 
-# 保留原有订阅次序。英雄部署和空中支援仅供旧工具使用，不属于 RM27 的请求清单。
 REQUEST_ROUTES = {
     "KeyboardMouseControl": _keyboard_mouse,
     "CustomControl": _custom_control,
@@ -69,27 +48,65 @@ REQUEST_ROUTES = {
     "AssemblyCommand": _observe,
     "RobotPerformanceSelectionCommand": _observe,
     "CommonCommand": lambda owner, client, msg: owner._receive_common_command(client, msg),
-    "HeroDeployModeEventCommand": _deploy_mode,
     "RuneActivateCommand": lambda owner, client, msg: owner._receive_rune_request(client, msg),
     "DartCommand": _observe,
     "SentryCtrlCommand": lambda owner, client, msg: owner._receive_sentry_request(client, msg),
-    "AirSupportCommand": _air_support,
 }
 
 
+def _fields(topic, payload):
+    """仅用于本机核对。保留显式零、七字节名单和控制器原始字节，不解释队内载荷。"""
+    values = {}
+    for field, value in getattr(wire, topic).FromString(payload).ListFields():
+        if isinstance(value, bytes):
+            value = list(value) if field.name == "robot_id" else value[:60].hex(" ")
+        elif isinstance(value, float) and not math.isfinite(value):
+            value = str(value)
+        values[field.name] = value
+    return values
+
+
 def dispatch_request(publisher: MQTTPublisher, client: Client, msg: MQTTMessage) -> None:
-    """同步借用当前包。拒绝错误输入并隔离单包异常，不中断 Paho 接收线程。"""
+    """只在当前连接执行一次。记录实际接收与拒绝原因，无需把队内字节写入日志。"""
     handler = REQUEST_ROUTES.get(msg.topic)
     if handler is None:
         return
-    if handler in (_keyboard_mouse, _deploy_mode, _air_support):
-        if not isinstance(msg.payload, (bytes, bytearray)):
-            return
-        print(f"MQTTPublisher: 收到消息 [{msg.topic}]: {len(msg.payload)} bytes")
+    traffic = publisher.traffic
+    generation = traffic.sync(publisher.traffic_scope())
+    fields = {}
+    size = 0
     try:
-        handler(publisher, client, msg)
-    except ValueError as exc:
-        label = "机关开启请求" if msg.topic == "RuneActivateCommand" else msg.topic
-        print(f"MQTTPublisher: 拒绝 {label}，{exc}")
+        if not isinstance(msg.payload, (bytes, bytearray)):
+            raise ValueError("报文格式错误")
+        size = len(msg.payload)
+        if getattr(msg, "retain", False):
+            raise ValueError("不处理留存报文")
+        if getattr(msg, "qos", 0) not in (0, 1):
+            raise ValueError("QoS 超过协议范围")
+        fields = _fields(msg.topic, msg.payload)
+        if msg.topic in ("KeyboardMouseControl", "RuneActivateCommand"):
+            # 只供独立协议样本，三席没有键鼠控车或机关开启权限。
+            if msg.topic == "KeyboardMouseControl":
+                handler(publisher, client, msg)
+            elif msg.payload != wire.RuneActivateCommand(activate=1).SerializeToString():
+                raise ValueError("机关开启参数不正确")
+            outcome = "仅核对协议，未执行"
+        elif msg.topic not in client_requests(publisher.current_robot_id):
+            raise ValueError("本席不允许此操作")
+        elif traffic.observing():
+            outcome = "只记录，未执行或回复"
+        else:
+            handler(publisher, client, msg)
+            outcome = {
+                "CustomControl": "已收控制字节，机端动作未知",
+                "AssemblyCommand": "已收请求，等待裁判结果",
+                "RobotPerformanceSelectionCommand": "已收请求，等待方式同步",
+                "MapClickCmd": "已收请求，等待标记同步",
+                "SentryCtrlCommand": "已提交干预结果",
+                "DartCommand": "模拟裁判已处理，请核对时钟和闸门",
+                "CommonCommand": "已受理，请核对资源和复活状态",
+            }[msg.topic]
     except Exception as exc:
-        print(f"MQTTPublisher: 处理 {msg.topic} 请求失败，{exc}")
+        outcome = f"拒绝 · {exc}"
+        print(f"MQTTPublisher: 拒绝 {msg.topic}，{exc}")
+    traffic.received(generation, msg.topic, fields, outcome, size)

@@ -31,24 +31,3 @@ def finish_respawn_bar(info: dict, elapsed_seconds: int, per_second: int = 1) ->
     info["current_progress"] = info.get("total_progress", info["current_progress"])
     info["can_free"] = True
     return not info.get("notified_complete", False)
-
-
-def advance_air_support(support: dict):
-    """兼容旧工具。剩余时间结束后按模式计费或关闭，自动关闭时返回阵营。"""
-    team = str(support.get("active_team", "")).strip().lower()
-    if team not in ("red", "blue"):
-        return None
-    left_key = f"{team}_left_time"
-    remaining_seconds = max(0, int(support.get(left_key, 0)))
-    if remaining_seconds > 0:
-        support[left_key] = remaining_seconds - 1
-        return None
-
-    support[left_key] = 0
-    if str(support.get(f"{team}_mode", "free")).strip().lower() == "paid":
-        cost_key = f"{team}_cost_coins"
-        support[cost_key] = max(0, int(support.get(cost_key, 0))) + 1
-        return None
-    support[f"{team}_status"] = 0
-    support["active_team"] = ""
-    return team

@@ -2,9 +2,7 @@
 
 from ..protocol.rm27_base_pb2 import TechCoreMotionStateSync
 from ..protocol.tech_core_motion_state import encode_tech_core_motion_state
-
-
-HEAVY_IDS = (1, 101)
+from .roster import HEAVY_IDS
 # 按完整字符串匹配字段名，避免内嵌空字符导致前缀误判。
 _FIELDS = frozenset(TechCoreMotionStateSync.DESCRIPTOR.fields_by_name)
 

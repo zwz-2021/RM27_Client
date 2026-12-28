@@ -1,4 +1,4 @@
-// 通信协议 §2.2.16。完整下行和四点预览的格式、提交与回执相互独立。
+// 通信协议 §2.2.16。完整下行按协议字段提交，并单独记录回执。
 (function (root, factory) {
     const api = factory();
     if (typeof module === 'object' && module.exports) {
@@ -25,7 +25,7 @@
         return Object.fromEntries([...scalars, ...columns].map(({ key }) => [key, '']));
     }
 
-    // 示例独立生成两列，不能用四点预览插值补齐。
+    // 示例独立生成两列，横纵增量一一配对。
     function exampleDraft() {
         return {
             intention: '1', sender_id: '7', start_pos_x: '140', start_pos_y: '75',
@@ -77,7 +77,7 @@
     function editor(socket) {
         return {
             data: () => ({
-                // MQTT 的 49 对增量独立填写，不用四点预览补齐。
+                // MQTT 的 49 对增量独立填写。
                 pathScalars: scalars,
                 pathColumns: columns,
                 pathCommand: emptyDraft(),

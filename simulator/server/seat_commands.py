@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
-"""席位下行样本、特殊机制及旧版展示面板的裁判命令。"""
+"""按席下行样本与特殊机制的裁判命令。"""
 
 from .simulator_services import SimulatorServices
 
@@ -19,38 +19,6 @@ def _save_sample(data, label, generation_key, save) -> dict:
         expected_generation=data["expected_generation"],
     )
     return {generation_key: generation}
-
-
-def _update_legacy_panel(state, cmd, data) -> dict | None:
-    """旧面板只改展示状态，不据此生成席位样本或判断命令成败。"""
-    if cmd == "set_tech_core_motion_state":
-        # RM27 事件 14 是重装战亡后临时激活，不能从敌方核心状态推断。
-        state.set_tech_core_motion_state(
-            maximum_difficulty_level=data.get("maximum_difficulty_level"),
-            basic_state=data.get("basic_state"),
-            status=data.get("status"),
-            putin_state=data.get("putin_state"),
-            move_state=data.get("move_state"),
-            rotate_state=data.get("rotate_state"),
-            enemy_core_status=data.get("enemy_core_status"),
-            remain_time_all=data.get("remain_time_all"),
-            remain_time_step=data.get("remain_time_step"),
-        )
-    elif cmd == "set_robot_performance_selection_sync":
-        state.set_robot_performance_selection_sync(
-            shooter=data.get("shooter", 1),
-            chassis=data.get("chassis", 1),
-            sentry_control=data.get("sentry_control", 0),
-        )
-    elif cmd == "set_sentry_status_sync":
-        state.set_sentry_status_sync(
-            posture_id=data.get("posture_id", 0),
-            is_weakened=data.get("is_weakened", False),
-            is_powered=data.get("is_powered", False),
-        )
-    else:
-        return None
-    return {}
 
 
 def apply_seat_command(services: SimulatorServices, cmd, data: dict) -> dict | None:
@@ -78,5 +46,5 @@ def apply_seat_command(services: SimulatorServices, cmd, data: dict) -> dict | N
     elif cmd == "set_global_special_mechanism_publishing":
         state.set_global_special_mechanism_publishing(data.get("enabled"), data.get("expected_generation"))
     else:
-        return _update_legacy_panel(state, cmd, data)
+        return None
     return {}

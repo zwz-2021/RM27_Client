@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2025-2026 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
 window.consoleRobots = function () {
-    // 网页控制台每队六个位置，演示只驱动部分编号。这里的下标不能用于线上八项血量表。
+    // 场地数组保留服务端下标。血量、地图和雷达只使用每队 1、3、4、7 号。
     const redIds = [1, 3, 4, 5, 6, 7];
     const blueIds = [101, 103, 104, 105, 106, 107];
     const roster = [...redIds, ...blueIds];
@@ -37,7 +37,7 @@ window.consoleRobots = function () {
             return null;
         }
         const angle = Number(pose.angle ?? pose.yaw ?? pose.heading);
-        return { ...previous, x, y, angle: Number.isFinite(angle) ? angle : Number(previous?.angle || 0) };
+        return { ...previous, x, y, z: pose.z, angle: Number.isFinite(angle) ? angle : Number(previous?.angle || 0) };
     }
 
     function updateHealth(status, index, robot) {
@@ -79,7 +79,6 @@ window.consoleRobots = function () {
                     blue_outpost_health: null,
                     red_base_status: null,
                     blue_base_status: null,
-                    base_shield: 1000
                 }
             };
         },
@@ -124,8 +123,11 @@ window.consoleRobots = function () {
                     this.globalUnitStatus = { ...this.globalUnitStatus, ...health };
                 }
             },
+            isFieldRobot(id) {
+                return [1, 3, 4, 7].includes(Number(id) % 100);
+            },
             getTeamRobotIds(team) {
-                return (team === 'blue' ? blueIds : redIds).slice();
+                return (team === 'blue' ? blueIds : redIds).filter(this.isFieldRobot);
             },
             getTeamRobotCards(team) {
                 return this.getTeamRobotIds(team)

@@ -70,9 +70,6 @@ window.consoleRobotDetails = function (socket) {
                 }
                 return merged;
             },
-            isGlobalBulletRobot(robotId) {
-                return [1, 3, 4, 7, 101, 103, 104, 107].includes(Number(robotId));
-            },
             setBasicRobotField(index, key, input) {
                 // 只提交当前单元格，避免覆盖其他网页在本行修改的值。
                 if (!input.value || !input.reportValidity()) {

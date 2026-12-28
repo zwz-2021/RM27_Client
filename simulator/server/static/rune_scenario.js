@@ -34,7 +34,7 @@ window.runeScenarioEditor = function (socket) {
                     return '等待模拟器同步';
                 }
                 if (this.simulationIsActive) {
-                    return '请先停止一键赛事演示';
+                    return '请先停止一键赛事推演';
                 }
                 if (![0, 1, 2, 3].includes(this.gameStatus.current_stage)) {
                     return '仅赛前可开启，请在下一局开始前操作';

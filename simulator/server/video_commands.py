@@ -34,13 +34,13 @@ def _display_path(target: Path) -> str:
         return os.path.abspath(target)
 
 
-def register_video_upload(app: FastAPI, services: SimulatorServices, sio, console) -> None:
+def register_video_upload(app: FastAPI, lab, sio, console) -> None:
     """注册 /upload。使用请求到达时的推流器，保留 HTTP 状态与旧网页的错误键。"""
 
     @app.post("/upload")
     async def upload_video(file: UploadFile = File(...)):
         try:
-            directory = Path(services.video_streamer.video_resource_path)
+            directory = Path(lab.active.video_streamer.video_resource_path)
             target = _save_video(directory, file)
             # 页面用 update 整体替换状态，不能只返回视频列表。
             await sio.emit("update", console.snapshot())
@@ -53,7 +53,8 @@ def register_video_upload(app: FastAPI, services: SimulatorServices, sio, consol
 
 def _control(streamer, action) -> None:
     if action == "start":
-        streamer.start_streaming()
+        if not streamer.start_streaming():
+            raise ValueError("请先选择可读取的本机视频")
     elif action == "pause":
         streamer.pause()
     elif action == "resume":
@@ -63,23 +64,25 @@ def _control(streamer, action) -> None:
 
 
 def apply_video_command(services: SimulatorServices, cmd, data: dict) -> dict | None:
-    """仅操作指定的推流器，空地址和未知播放动作沿用旧面板的忽略行为。"""
-    if cmd == "set_video":
-        services.video_streamer.set_video_file(data.get("filename"))
-    elif cmd == "set_industrial_video":
-        services.industrial_camera_streamer.set_video_file(data.get("filename"))
-    elif cmd == "set_custom_url":
-        url = data.get("url", "")
-        if url:
-            services.video_streamer.set_video_file(url)
+    streamer = services.video_streamer
+    if cmd in ("set_video", "set_custom_url"):
+        if streamer.is_streaming:
+            raise ValueError("请先停流，再切换视频")
+        value = data.get("filename" if cmd == "set_video" else "url")
+        if not isinstance(value, str) or not value.strip() or not streamer.set_video_file(value.strip()):
+            raise ValueError("未找到可读取的本机视频")
+    elif cmd == "video_fault":
+        streamer.request_fault(data.get("fault"))
     elif cmd == "video_control":
-        _control(services.video_streamer, data.get("action"))
-    elif cmd == "industrial_camera_control":
         action = data.get("action")
-        publisher = services.mqtt_publisher
-        if action == "start" and publisher and publisher.custom_byte_stream_status()["active"]:
-            raise ValueError("50 Hz 测试正在使用字节通道，请先停止测试")
-        _control(services.industrial_camera_streamer, action)
+        if action not in ("pattern", "start", "stop", "pause", "resume"):
+            raise ValueError("未知图传操作")
+        if action == "pattern":
+            if streamer.is_streaming:
+                raise ValueError("请先停流，再启动测试图")
+            streamer.start_pattern()
+        else:
+            _control(streamer, action)
     else:
         return None
     return {}

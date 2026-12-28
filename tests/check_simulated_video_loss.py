@@ -72,7 +72,7 @@ async def simulator_console(mqtt_port):
                 await asyncio.wait_for(serving, 15)
         runtime = application.fastapi_app.state.simulator
         for component in (runtime.state_manager, runtime.mqtt_publisher,
-                          runtime.video_streamer, runtime.industrial_camera_streamer):
+                          runtime.video_streamer):
             check_stopped(component)
         require(runtime.video_streamer.sock.fileno() == -1, "Simulator UDP sender still open")
 

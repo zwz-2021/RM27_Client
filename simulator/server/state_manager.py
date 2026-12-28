@@ -4,12 +4,13 @@
 # Copyright (c) 2025 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
 """RM27 模拟器共享状态。原 RM26 状态管理器由复旦大学星云 EGA 机器人战队提供。"""
 
+import math
 import threading
 import time
 from datetime import datetime
 from uuid import uuid4
 
-from . import legacy_role_state, match_result, resource_commands, respawn_tool, robot_opening, robot_readings
+from . import match_result, resource_commands, respawn_tool, robot_opening, robot_readings
 from . import simulation_frame, simulation_tick
 from .ammo_exchange import AmmoLedger
 from .remote_supply import RemoteSupply
@@ -17,13 +18,13 @@ from ..protocol.sentry_ctrl import checked_sentry_ctrl_command_id, encode_sentry
 from .commander_samples import COMMANDER_IDS, CommanderSamples
 from .dart_clock import DartClock, battle_seconds
 from .dart_orders import advance_gate_locked
-from .robot_path_plan import copy_path, empty_preview, path_fields
-from .radar_info import copy_radar, radar_order
-from .robot_position import check_position_value
 from .custom_byte_block import parse_console_block
-from .map_click_info import copy_map_click
 from .dart_status_sample import checked_dart_status_sample
+from .map_click_info import copy_map_click
 from .performance_sync import INFANTRY_IDS, checked_performance_sample
+from .radar_info import copy_radar, radar_order
+from .robot_path_plan import copy_path, path_fields
+from .robot_position import check_position_value
 from .rune_result import LARGE_RUNE, rune_metrics
 from .rune_opportunities import BATTLE_DURATION_SECONDS
 from .rune_scenario import ACTIVATING, ACTIVE, INACTIVE, RuneScenario
@@ -41,33 +42,10 @@ class StateManager:
 
     # 重装、步兵收到自身位置，指挥席按 P-007 收到同方哨兵位置。
     SEAT_POSITION_OWNERS = {**{robot_id: robot_id for robot_id in INFANTRY_IDS}, 1: 1, 101: 101, 6: 7, 106: 107}
-    RESULT_PENDING = match_result.PENDING
-    MANUAL_SETTLEMENT = match_result.MANUAL
-    CONSOLE_MAX_ROUNDS = 9
-    BATTLE_STAGE = 4
-    SETTLEMENT_REASONS = match_result.REASONS
-    SETTLEMENT_TOTALS = {
-        "total_CP_red": "红方累计控制度",
-        "total_CP_blue": "蓝方累计控制度",
-        "total_damage_red": "红方全队攻击伤害",
-        "total_damage_blue": "蓝方全队攻击伤害",
-    }
-    SETTLEMENT_STAGE = match_result.SETTLEMENT_STAGE
-    # 旧工具的未开始阶段预置 300 秒。准备、自检、倒计时和比赛时长按 RM27。
-    STAGE_SECONDS = {
-        0: 300, 1: 180, 2: 15, 3: 5,
-        BATTLE_STAGE: BATTLE_DURATION_SECONDS,
-        SETTLEMENT_STAGE: 0,
-    }
-    GAME_SECONDS_MIN = -2147483648
-    GAME_SECONDS_MAX = 2147483647
-
     # 旧控制台的判罚等级。与 MQTT PenaltyInfo 的编号不同。
     BOTH_YELLOW = 1
     SINGLE_YELLOW = 2
     RED_CARD = 3
-    # 控制台沿用旧等级。通信 §2.2.15 前两项顺序相反，判负不属于该报文。
-    REFEREE_LEVEL_TO_PENALTY_TYPE = {BOTH_YELLOW: 2, SINGLE_YELLOW: 1, RED_CARD: 3}
     MATCH_FORFEIT = 4
     YELLOW_WINDOW_SECONDS = 30
     YELLOW_RED_THRESHOLD = 3
@@ -77,11 +55,34 @@ class StateManager:
 
     OUTPOST_IDS = {"red": "11", "blue": "111"}  # 事件 2 的参数是前哨编号。
     OUTPOST_HP_MAX = 1000  # RM27 比赛规则 §5.6.1
-    BASE_HP_MAX = 10000  # §5.6.1，远程回血也按此上限计算。
-    BASE_ATTACK_COOLDOWN_SEC = 5
     BASE_ARMOR_OPEN = 2
+    BASE_HP_MAX = 10000  # RM27 比赛规则 §5.6.1
+    BASE_ATTACK_COOLDOWN_SEC = 5
+    # 控制台沿用旧等级。通信 §2.2.15 前两项顺序相反，判负不属于该报文。
+    REFEREE_LEVEL_TO_PENALTY_TYPE = {BOTH_YELLOW: 2, SINGLE_YELLOW: 1, RED_CARD: 3}
     SCORE_MIN = 0
     SCORE_MAX = 999
+    # RM27 通信协议 §2.2.3（PDF 54）
+    SETTLEMENT_REASONS = match_result.REASONS
+    SETTLEMENT_TOTALS = {
+        "total_CP_red": "红方累计控制度",
+        "total_CP_blue": "蓝方累计控制度",
+        "total_damage_red": "红方全队攻击伤害",
+        "total_damage_blue": "蓝方全队攻击伤害",
+    }
+    RESULT_PENDING = match_result.PENDING
+    MANUAL_SETTLEMENT = match_result.MANUAL
+    CONSOLE_MAX_ROUNDS = 9
+    BATTLE_STAGE = 4
+    SETTLEMENT_STAGE = match_result.SETTLEMENT_STAGE
+    # 旧工具的未开始阶段预置 300 秒。准备、自检、倒计时和比赛时长按 RM27。
+    STAGE_SECONDS = {
+        0: 300, 1: 180, 2: 15, 3: 5,
+        BATTLE_STAGE: BATTLE_DURATION_SECONDS,
+        SETTLEMENT_STAGE: 0,
+    }
+    GAME_SECONDS_MIN = -2147483648
+    GAME_SECONDS_MAX = 2147483647
     ECONOMY_MIN = 0
     ECONOMY_MAX = robot_readings.UINT32_MAX
     TOTAL_ECONOMY_MAX = (1 << 64) - 1
@@ -96,6 +97,7 @@ class StateManager:
     LEGACY_MAX_HP = 65535  # 旧 UDP 工具按 uint16 保存血量上限。
     _default_robot_max_hp = 600  # 仅旧面板占位，不作为空中机器人协议上限。
     TEAM_NAMES = ("red", "blue")
+    # 通信 §2.2.10 的可选 uint32 字段。
     ROBOT_STATIC_STATE_FIELDS = {
         "connection_state": "机器人连接状态",
         "field_state": "上场状态",
@@ -128,11 +130,12 @@ class StateManager:
     RESPAWN_BOOL_FIELDS = {"is_pending_respawn", "can_free_respawn", "can_pay_for_respawn"}
     RESPAWN_UINT_FIELDS = {"total_respawn_progress", "current_respawn_progress", "gold_cost_for_respawn"}
 
-    def __init__(self, *, enable_udp_warnings=True):
+    def __init__(self, *, enable_udp_warnings=False):
         self.lock = threading.Lock()
         self.running = False
         self._worker = None
         self._stop_event = threading.Event()
+        self._next_game_tick_seconds = None
 
         self.logs = []
         self.robot_ids = list(self.BASIC_ROBOT_IDS)
@@ -151,7 +154,7 @@ class StateManager:
         self.global_logistics_status = self._create_global_logistics_status_state()
         self.global_unit_status = self._create_global_unit_status_state()
         self.stopped_outposts = set()
-        self.event_context_generation = 0  # 仅供控制台防止旧请求跨席、跨局。
+        self.event_context_generation = 0  # 控制台代次不进入 MQTT 报文。
         self.last_base_attack_by_team = {}
         self.pending_outpost_stops = {}
 
@@ -160,35 +163,9 @@ class StateManager:
         self._reset_request_context_locked()
         self._reset_performance_samples_locked()
         self._reset_seat_samples_locked()
-        self.air_support = legacy_role_state.new_support(self.TEAM_NAMES)
-        self.tech_core_motion_state = {
-            "maximum_difficulty_level": 1,
-            "basic_state": 1,
-            "status": 1,  # 兼容旧版模拟器界面和状态结构
-            "putin_state": 0,
-            "move_state": 0,
-            "rotate_state": 0,
-            "enemy_core_status": 0,
-            "remain_time_all": 0,
-            "remain_time_step": 0,
-        }
-
-        self.deploy_mode_status_by_team = self._create_deploy_mode_status_by_team()
-        self.deploy_mode_status = 0
         self.mechanism_samples_by_team = {}
         self.mechanism_publishing = True
         self.mechanism_form_generation = 0
-        self.robot_performance_selection_sync = {
-            "shooter": 1,
-            "chassis": 1,
-            "sentry_control": 0,
-        }
-        self.sentry_status_sync = {
-            "posture_id": 0,
-            "is_weakened": False,
-            "is_powered": False,
-        }
-        self.robot_path_preview = empty_preview()
 
     def _init_robot_readings(self) -> None:
         self.robot_static_by_id = {}
@@ -226,10 +203,9 @@ class StateManager:
     def _init_referee_queues(self, enable_udp_warnings) -> None:
         self.event_queue = []  # 0x0101
         self.warning_queue = []  # 0x0104
-        self._enable_udp_warnings = enable_udp_warnings
-        self.penalty_events = []  # MQTT 和兼容 UDP 独立消费。
         self.game_result_queue = []  # 0x0002
-        self.kicked_all = False
+        self._enable_udp_warnings = enable_udp_warnings
+        self.penalty_events = []  # MQTT PenaltyInfo 与旧工具的 UDP 队列分开消费。
         self._reset_penalties_locked()
 
     def _init_demo_state(self) -> None:
@@ -244,7 +220,6 @@ class StateManager:
             for index, robot_id in enumerate(self.robot_ids)
         ]
         self._reset_positions_locked()
-        self._next_game_tick_seconds = None
         self._match_simulation_clock_active = False
         self.match_simulation_status = {
             "state": "idle",
@@ -265,9 +240,6 @@ class StateManager:
         }
 
     def _init_console_state(self) -> None:
-        self.dart_status_by_team = {team: self._create_dart_status() for team in self.TEAM_NAMES}
-        self.active_dart_team = "red"
-        self.dart_status = dict(self.dart_status_by_team[self.active_dart_team])
         self.last_event_command = self._create_event_command_state()
         self._reset_console_samples_locked()
 
@@ -307,13 +279,6 @@ class StateManager:
         self.referee_info = dict(self.referee_info_by_team[self.active_rune_team])
 
     @staticmethod
-    def _create_deploy_mode_status_by_team():
-        return {
-            "red": 0,
-            "blue": 0,
-        }
-
-    @staticmethod
     def _normalize_rune_type(rune_type):
         try:
             value = int(rune_type)
@@ -327,18 +292,19 @@ class StateManager:
         return LARGE_RUNE if cls._normalize_rune_type(rune_type) == 2 else "小能量机关"
 
     @staticmethod
-    def _create_dart_status():
-        return {
-            "target_id": 2,
-            "open": 0,
-        }
-
-    @staticmethod
     def _create_event_command_state():
         return {
             "event_id": 14,
             "param": "",
         }
+
+    def _reset_console_samples_locked(self):
+        self.map_click_info = None
+        self.radar_info = None
+        self.robot_path_plan_info = None
+        self.last_buff_status = None
+        self.custom_byte_block_form = self._create_custom_byte_block_form_state()
+        self.custom_byte_block_last = None
 
     @staticmethod
     def _create_custom_byte_block_form_state():
@@ -376,14 +342,6 @@ class StateManager:
     def _create_robot_module_status_state(cls):
         # None 表示未提供，模拟器不能据此宣布模块在线。
         return dict.fromkeys(cls.MODULE_STATUS_FIELDS)
-
-    @staticmethod
-    def _normalize_sentry_posture_id(posture_id):
-        try:
-            value = int(posture_id)
-        except (TypeError, ValueError, OverflowError):
-            value = 1
-        return value if value in (1, 2, 3) else 1
 
     @staticmethod
     def _create_global_logistics_status_state():
@@ -436,13 +394,10 @@ class StateManager:
         opening_hp = [self._opening_hp(robot_id) for robot_id in self.robot_ids]
         return {
             **self._create_base_opening_state(),
-            "base_status": 0,
-            "base_shield": 1,
             **self._create_outpost_opening_state(),
+            "base_status": 0,
             "red_base_status": 0,
             "blue_base_status": 0,
-            "red_base_shield": 1,
-            "blue_base_shield": 1,
             **robot_opening.console_columns(opening_hp),
             "total_damage_red": 0,
             "total_damage_blue": 0,
@@ -600,9 +555,6 @@ class StateManager:
             return
         self._update_demo_limits_locked()
         self._advance_respawn_locked(now_seconds)
-        finished_team = simulation_tick.advance_air_support(self.air_support)
-        if finished_team:
-            self.log("Referee", f"Air support finished automatically for {finished_team}")
 
     def _pause_respawn_locked(self, now_seconds: float) -> None:
         self._last_respawn_tick = now_seconds
@@ -772,15 +724,6 @@ class StateManager:
         self._reset_round_robots_locked()
         self.log("Referee", "比赛状态已重置")
 
-    def _reset_penalties_locked(self) -> None:
-        self.penalty_counts = {}
-        self.warning_queue.clear()
-        self.penalty_events.clear()
-        self.last_yellow_ts = {}
-        self.yellow_streak = dict.fromkeys(self.robot_ids, 0)
-        self.yellow_count = dict.fromkeys(self.robot_ids, 0)
-        self.double_yellow_count = 0
-
     def _reset_round_units_locked(self) -> None:
         units = self.global_unit_status
         opening_hp = [self._opening_hp(robot_id) for robot_id in self.robot_ids]
@@ -793,10 +736,9 @@ class StateManager:
                 units[field][index] = default
         units.update(self._create_base_opening_state())
         self._reset_outposts_locked()
-        units.update(base_status=0, base_shield=1)
+        units.update(base_status=0)
         for team in self.TEAM_NAMES:
             units[f"{team}_base_status"] = 0
-            units[f"{team}_base_shield"] = 1
 
     def _reset_round_samples_locked(self) -> None:
         # 重置同一编号的局次也要更换请求与样本代次，避免旧表单继续生效。
@@ -804,19 +746,8 @@ class StateManager:
         self._reset_request_context_locked()
         self._reset_performance_samples_locked()
         self._reset_seat_samples_locked()
-        self.air_support.update(legacy_role_state.new_support(self.TEAM_NAMES))
-        self.deploy_mode_status_by_team = self._create_deploy_mode_status_by_team()
-        self.deploy_mode_status = 0
         self._clear_mechanism_samples_locked()
-        self.robot_performance_selection_sync.update(shooter=1, chassis=1, sentry_control=0)
-        self.sentry_status_sync.update(posture_id=0, is_weakened=False)
-        self.robot_path_preview = empty_preview()
         self._reset_life_fixtures_locked()
-        self.dart_status_by_team = {
-            team_name: self._create_dart_status() for team_name in self.TEAM_NAMES
-        }
-        self.active_dart_team = "red"
-        self.dart_status = dict(self.dart_status_by_team[self.active_dart_team])
         self.last_event_command = self._create_event_command_state()
         self._reset_console_samples_locked()
 
@@ -824,21 +755,12 @@ class StateManager:
         self._restore_robot_readings_locked()
         self._sync_basic_robot_locked()
 
-    def kick_all(self):
-        """踢出所有客户端：标记 kicked_all 并推送事件"""
-        with self.lock:
-            self.kicked_all = True
-            self.log("Referee", "踢出所有客户端")
-            self.event_queue.append({"id": 3001, "type": "kick_all"})
-
     def reset_all(self):
-        """全局重置：阶段回到未开始，重置所有状态并清除踢出标记"""
+        """重置当前编号的模拟比赛，阶段回到未开始"""
         with self.lock:
             self._reset_game_state()
             self._enter_stage_locked(0)
             self._restart_game_clock_locked()
-            self.kicked_all = False
-            self.event_queue.append({"id": 3002, "type": "reset_all"})
             self.log("Referee", "全局重置，阶段回到未开始")
 
     def _check_dart_notice_locked(self, team, expected_round, expected_robot_id, expected_generation):
@@ -885,27 +807,6 @@ class StateManager:
                 return "own_team"
             notify_opened(expected_round)
             return "published"
-
-    def get_dart_status(self, team=None) -> dict:
-        """返回旧面板中指定阵营的独立副本。省略阵营时使用当前演示方。"""
-        with self.lock:
-            team_name = self._normalize_team(team or self.active_dart_team)
-            return self._dart_snapshot(self.dart_status_by_team.get(team_name, {}))
-
-    def set_dart_status_sync(self, target_id, open_state, team="red") -> None:
-        """只编辑旧面板，保留五个目标和三种闸门状态的工具范围。"""
-        with self.lock:
-            team_name = self._normalize_team(team)
-            status = self.dart_status_by_team.setdefault(team_name, self._create_dart_status())
-            status["target_id"] = max(1, min(5, int(target_id or 2)))
-            status["open"] = max(0, min(2, int(open_state or 0)))
-            self.log(
-                "Referee",
-                f"Set {team_name.upper()} DartSelectTargetStatusSync: "
-                f"target_id={status['target_id']}, open={status['open']}",
-            )
-            self.active_dart_team = team_name
-            self.dart_status = dict(status)
 
     def _clear_mechanism_samples_locked(self):
         self.mechanism_samples_by_team.clear()
@@ -1019,12 +920,12 @@ class StateManager:
         with self.lock:
             self.robot_injury_publishing = enabled
 
-    def set_robot_path_preview(self, form) -> None:
-        """预览使用分米起点和增量，仅保存在本机，不写入已确认的路径样本。"""
-        preview = path_fields(form, preview=True)
+    def check_sample_context(self, form, label, submit=None):
+        """在与切席、换局共用的状态锁内检查表单，可选回调只提交一次。"""
         with self.lock:
-            self.robot_path_preview = preview
-            self.log("Referee", "已保存本机四点预览，未发布 MQTT 路径")
+            self._check_sample_context_locked(form, label)
+            if submit is not None:
+                return submit()
 
     def record_path_plan(self, form, sample) -> dict:
         """收到服务器确认后才保存，返回值和存储各自持有独立增量列。"""
@@ -1038,18 +939,28 @@ class StateManager:
         with self.lock:
             return copy_path(self.robot_path_plan_info)
 
+    def record_radar_info(self, form, sample):
+        with self.lock:
+            self._check_sample_context_locked(form, "雷达样本")
+            self.radar_info = copy_radar(sample)
+            self.log("Referee", "MQTT 服务器已确认接收八项雷达样本")
+            return {"sample": copy_radar(sample)}
+
+    def record_map_click_info(self, form, sample) -> dict:
+        """保存已确认的标记。单独复制接收者列表，避免编辑草稿覆盖历史。"""
+        with self.lock:
+            self._check_sample_context_locked(form, "地图标记样本")
+            self.map_click_info = copy_map_click(sample)
+            self.log("Referee", "MQTT 服务器已确认接收地图标记样本")
+            return {"sample": copy_map_click(sample)}
+
+    def get_map_click_info(self):
+        with self.lock:
+            return copy_map_click(self.map_click_info)
+
     def _reset_request_context_locked(self):
         self._request_epoch = uuid4().hex
         self.last_sentry_ctrl_result = {}
-
-    def _reset_console_samples_locked(self):
-        # 回执属于当时的局次和机器人，切席后不能继续标作当前确认。
-        self.map_click_info = None
-        self.custom_byte_block_form = self._create_custom_byte_block_form_state()
-        self.custom_byte_block_last = None
-        self.last_buff_status = None
-        self.radar_info = None
-        self.robot_path_plan_info = None
 
     def _reset_seat_samples_locked(self):
         self._sentry_samples = CommanderSamples("sentryStatus", "哨兵姿态", checked_sentry_status_sample)
@@ -1202,27 +1113,10 @@ class StateManager:
             self.log("MQTT", f"{topic} 格式通过，{detail}")
 
     def record_performance_request(self, fields: dict[str, int], *, robot_id, expected_context):
-        """§2.2.23 的上行仅更新旧工具记录，不能改写下行步兵性能样本。"""
+        """§2.2.23 的上行与裁判同步分开记录。"""
         with self.lock:
             self._check_request_context_locked(robot_id, expected_context)
-            self.robot_performance_selection_sync = dict(fields)
             self.log("MQTT", f"收到 RobotPerformanceSelectionCommand {fields}")
-
-    def set_robot_performance_selection_sync(self, shooter=1, chassis=1, sentry_control=0) -> None:
-        """兼容旧工具的三项观察值。此处的范围裁剪不用于协议解码。"""
-        with self.lock:
-            fields = {
-                "shooter": self._normalize_robot_status_uint(shooter, maximum=4),
-                "chassis": self._normalize_robot_status_uint(chassis, maximum=4),
-                "sentry_control": self._normalize_robot_status_uint(sentry_control, maximum=1),
-            }
-            self.robot_performance_selection_sync = fields
-            details = ", ".join(f"{name}={value}" for name, value in fields.items())
-            self.log("Referee", f"Set RobotPerformanceSelectionSync: {details}")
-
-    def get_robot_performance_selection_sync(self):
-        with self.lock:
-            return dict(self.robot_performance_selection_sync)
 
     def _sync_basic_robot_locked(self) -> None:
         """按当前编号关联读数字典。全队表中有数值不表示该机器人的可选字段已提供。"""
@@ -1247,11 +1141,11 @@ class StateManager:
                 self._sentry_samples.invalidate()
                 self._dart_samples.invalidate()
                 self._tech_core_samples.invalidate()
-                self.event_context_generation += 1
-                self._reset_console_samples_locked()
                 self._reset_request_context_locked()
                 self.life_form_generation += 1
+                self.event_context_generation += 1
                 self.pending_outpost_stops.clear()
+                self._reset_console_samples_locked()
             if team_for_robot(self.current_robot_id) != team_for_robot(rid):
                 self.mechanism_form_generation += 1
             self.current_robot_id = rid
@@ -1387,22 +1281,6 @@ class StateManager:
         with self.lock:
             return dict(self.robot_module_status)
 
-    def set_sentry_status_sync(self, posture_id=0, is_weakened=False, is_powered=False) -> None:
-        """编辑演示姿态，不替换指挥席的独立下行样本。"""
-        with self.lock:
-            fields = {
-                "posture_id": self._normalize_sentry_posture_id(posture_id),
-                "is_weakened": bool(is_weakened),
-                "is_powered": bool(is_powered),
-            }
-            self.sentry_status_sync = fields
-            details = ", ".join(f"{key}={value}" for key, value in fields.items())
-            self.log("Referee", f"Set SentryStatusSync: {details}")
-
-    def get_sentry_status_sync(self):
-        with self.lock:
-            return dict(self.sentry_status_sync)
-
     def request_context(self):
         # 席位或局次变化就更换代次，改动独立的周期样本不影响本次请求。
         return self._request_epoch, self.current_robot_id, self.game_status["current_round"]
@@ -1423,22 +1301,71 @@ class StateManager:
                 return self._apply_sentry_command_locked(command_id)
 
     def apply_sentry_command(self, command_id) -> dict:
-        """按已定义的命令更新旧演示，返回本地效果，不代表裁判结果。"""
+        """返回本地操作说明，实际姿态通过独立同步样本核对。"""
         with self.lock:
             return self._apply_sentry_command_locked(checked_sentry_ctrl_command_id(command_id))
 
     def _apply_sentry_command_locked(self, command_id: int) -> dict:
         effect = console_command_effect(command_id)
-        posture_id = effect["posture_id"]
-        message = f"Apply SentryCtrlCommand: command_id={command_id} name={effect['command_name']} "
-        if posture_id is None:
-            message += f"result_code={effect['result_code']}"
-        else:
-            # 旧演示只切换基础姿态，不能从请求推断实际强化或弱化。
-            self.sentry_status_sync = {"posture_id": posture_id, "is_weakened": False, "is_powered": False}
-            message += f"-> posture_id={posture_id}, is_weakened=False, is_powered=False"
-        self.log("Referee", message)
+        # 结果与姿态是两条独立下行，收到结果不能推断姿态或持续时间。
+        self.log("Referee", f"哨兵干预 {command_id} · {effect['command_name']}")
         return effect
+
+    def _check_sample_context_locked(self, form, label):
+        for key, current in (
+            ("expected_round", self.game_status["current_round"]),
+            ("expected_generation", self.event_context_generation),
+            ("expected_robot_id", self.current_robot_id),
+        ):
+            expected = form.get(key)
+            if type(expected) is not int:
+                raise ValueError(f"提交信息不完整或格式有误，请刷新页面后重新输入{label}")
+            if expected != current:
+                raise ValueError(f"局次或机器人已变化，请重新输入{label}")
+
+    @staticmethod
+    def _buff_edit(form: dict):
+        context = {"command", "expected_round", "expected_robot_id", "expected_generation", "expected_mqtt_generation"}
+        keys = {"robot_id", "buff_type", "buff_level", "buff_max_time", "buff_left_time"}
+        if form.get("command") not in ("send_buff", "clear_buff_record"):
+            raise ValueError("未知的增益操作")
+        clear = form["command"] == "clear_buff_record"
+        allowed = context if clear else context | keys
+        if form.keys() - allowed:
+            raise ValueError("增益样本包含不支持的字段")
+        fields = {key: value for key, value in form.items() if key in keys}
+        if any(value is None for value in fields.values()):
+            raise ValueError("增益样本字段应为整数，留空时请省略字段")
+        return clear, fields
+
+    def submit_buff(self, form, publish):
+        """上次提交是本机接收记录，不是实时倒计时。清除记录不触发网络发送。"""
+        clear, fields = self._buff_edit(form)
+        with self.lock:
+            self._check_sample_context_locked(form, "增益样本")
+            if clear:
+                self.last_buff_status = None
+                self.log("Referee", "已清除本地增益提交记录，未发送报文")
+                return {"cleared": True}
+            try:
+                accepted = publish(**fields)
+            except (ConnectionError, RuntimeError) as exc:
+                raise ValueError(str(exc)) from exc
+            if accepted is not True:
+                raise ValueError("MQTT 未接受增益样本，请检查连接")
+            self.last_buff_status = fields
+            self.log("Referee", f"增益样本已提交给本机 MQTT，{fields}")
+            return {"sample": dict(fields)}
+
+    def repeat_buff(self, generation, submit_due):
+        """只对当前局次和身份提交到期样本，过期返回 False。"""
+        with self.lock:
+            if self.event_context_generation != generation:
+                return False
+            sample = submit_due()
+            if sample is not None:
+                self.last_buff_status = sample
+            return True
 
     def set_last_event_command(self, event_id=0, param="") -> None:
         """只保存事件草稿，发布结果由对应的通道记录。"""
@@ -1461,6 +1388,19 @@ class StateManager:
             detail = "省略数据字段" if size is None else f"{size} 字节"
             self.log("Referee", f"CustomByteBlock 已提交给本机 MQTT，{detail}")
             return payload
+
+    def repeat_custom_byte_block(self, generation, publish):
+        """与重置、切席及换局共用状态锁，旧版本不再发送并返回 None。"""
+        with self.lock:
+            if generation != self.event_context_generation:
+                return None
+            return publish()
+
+    def _check_game_status_round_locked(self, expected_round):
+        if expected_round is not None and (
+            type(expected_round) is not int or expected_round != self.game_status["current_round"]
+        ):
+            raise ValueError("比赛局次已变化，请核对后重新设置")
 
     def pause_match(self, *, expected_round=None) -> None:
         self._set_paused(True, expected_round)
@@ -1668,7 +1608,6 @@ class StateManager:
             if destroyed:
                 param = self.OUTPOST_IDS[team]
                 notify_destroyed(param, current_round)
-                self.event_queue.append({"id": 2, "param": param})  # 旧 UDP 工具队列。
             self._write_outpost_hp_locked(team, previous_hp, hp, destroyed)
             self.log("Referee", f"Outpost HP ({team}): {previous_hp} -> {hp}")
             return destroyed
@@ -1777,7 +1716,6 @@ class StateManager:
         """手动改局只清本局样本，保留比分和经济。旧装甲开启状态不能抑制下局首条通知。"""
         self.event_context_generation += 1
         self._reset_positions_locked()
-        self.robot_path_preview = empty_preview()
         self._reset_console_samples_locked()
         self.last_base_attack_by_team.clear()
         self._reset_penalties_locked()
@@ -1842,12 +1780,6 @@ class StateManager:
                 f"Set MatchStage: {previous_stage} -> {next_stage}, countdown={remaining_seconds}",
             )
 
-    def _check_game_status_round_locked(self, expected_round):
-        if expected_round is not None and (
-            type(expected_round) is not int or expected_round != self.game_status["current_round"]
-        ):
-            raise ValueError("比赛局次已变化，请核对后重新设置")
-
     def _game_status_fields(self, payload) -> dict:
         """协议样本允许有符号秒数。缺少字段保留原值，显式零值照常写入。"""
         updates = {}
@@ -1878,6 +1810,21 @@ class StateManager:
                 self.game_status.update(updates)
                 self._restart_game_clock_locked()
             self.log("Referee", "Set RM27 base GameStatus fixture")
+
+    def set_settlement_totals(self, payload):
+        """面板读数独立于累计总伤害，结算后冻结本局判定依据。"""
+        updates = {
+            key: self._check_basic_uint(payload[key], label)
+            for key, label in self.SETTLEMENT_TOTALS.items() if key in payload
+        }
+        with self.lock:
+            self._check_game_status_round_locked(payload.get("expected_round"))
+            generation = payload.get("expected_generation", self.event_context_generation)
+            if type(generation) is not int or generation != self.event_context_generation:
+                raise ValueError("局次或机器人已变化，请重新编辑判定数据")
+            if self.game_status["current_stage"] == self.SETTLEMENT_STAGE:
+                raise ValueError("结算阶段不能修改本局判定数据")
+            self.global_unit_status.update(updates)
 
     @staticmethod
     def _check_team_count(value):
@@ -1920,21 +1867,6 @@ class StateManager:
             if "robot_heat" in updates:
                 self.global_unit_status["robot_heat_manual_hold"][index] = True
             self._sync_basic_robot_locked()
-
-    def set_settlement_totals(self, payload):
-        """面板读数独立于累计总伤害，结算后冻结本局判定依据。"""
-        updates = {
-            key: self._check_basic_uint(payload[key], label)
-            for key, label in self.SETTLEMENT_TOTALS.items() if key in payload
-        }
-        with self.lock:
-            self._check_game_status_round_locked(payload.get("expected_round"))
-            generation = payload.get("expected_generation", self.event_context_generation)
-            if type(generation) is not int or generation != self.event_context_generation:
-                raise ValueError("局次或机器人已变化，请重新编辑判定数据")
-            if self.game_status["current_stage"] == self.SETTLEMENT_STAGE:
-                raise ValueError("结算阶段不能修改本局判定数据")
-            self.global_unit_status.update(updates)
 
     def _checked_total_economy(self, value) -> int:
         # 网页可传十进制文本。直接解析整数，避免超过 2^53 后丢失个位。
@@ -2023,96 +1955,16 @@ class StateManager:
     def set_base_protocol_state(
         self, team, status, shield, *, expected_round, expected_robot_id, notify_opened, expected_generation,
     ) -> str:
-        """更新基地护甲。旧工具的护盾数值只留在网页，不覆盖阵地控制方。"""
+        """基地状态和阵地控制独立，展开护甲按事件 13 通知对方。"""
         with self.lock:
             self._check_structure_context(team, expected_round, expected_robot_id, expected_generation)
-            if status is not None and type(status) is not int:
-                raise ValueError("基地模拟状态须为 0、1 或 2 的整数")
-            if shield is not None and type(shield) is not int:
-                raise ValueError("基地护盾模拟值须为整数")
-            status_value = None if status is None else self._check_basic_uint(status, "基地模拟状态", self.BASE_ARMOR_OPEN)
-            shield_value = None if shield is None else self._check_basic_uint(shield, "基地护盾模拟值")
-            result = self._base_open_notice_locked(team, status_value, expected_round, notify_opened)
-            updates = []
-            for field, value in (("status", status_value), ("shield", shield_value)):
-                if value is not None:
-                    self._write_base_field_locked(team, field, value)
-                    updates.append(f"{field}={value}")
-            if updates:
-                self.log("Referee", f"Set {team.upper()} base protocol fields: {', '.join(updates)}")
+            if shield is not None or type(status) is not int:
+                raise ValueError("请只提交 RM27 基地状态 0、1 或 2")
+            status = self._check_basic_uint(status, "基地状态", self.BASE_ARMOR_OPEN)
+            result = self._base_open_notice_locked(team, status, expected_round, notify_opened)
+            self._write_base_field_locked(team, "status", status)
+            self.log("Referee", f"{team} 基地状态已设为 {status}")
             return result
-
-    def start_air_support(self, team, mode="free", duration_sec=None) -> None:
-        """旧面板开启支援。duration_sec 为缺省时长，省略则沿用上一设置。"""
-        with self.lock:
-            team = self._normalize_team(team)
-            support = self.air_support
-            legacy_role_state.start(support, team, mode, duration_sec)
-            self.log(
-                "Referee",
-                f"Air support started: team={team}, mode={support[f'{team}_mode']}, "
-                f"default={support[f'{team}_default_time']}, left={support[f'{team}_left_time']}, "
-                f"cost={support[f'{team}_cost_coins']}",
-            )
-
-    def stop_air_support(self, team=None) -> None:
-        with self.lock:
-            target = None if team is None else self._normalize_team(team)
-            stopped = legacy_role_state.stop(self.air_support, target)
-            if stopped is not None:
-                self.log("Referee", f"Air support stopped: team={stopped}")
-
-    def set_air_support_duration(self, team="red", duration_sec=simulation_frame.DEMO_SUPPORT_SECONDS) -> None:
-        """同时更新旧工具的缺省秒数和剩余秒数。"""
-        with self.lock:
-            team = self._normalize_team(team)
-            seconds = max(0, int(duration_sec))
-            self.air_support[f"{team}_default_time"] = seconds
-            self.air_support[f"{team}_left_time"] = seconds
-            self.air_support["last_command_team"] = team
-            self.log("Referee", f"Set air support default duration: team={team}, duration={seconds}")
-
-    def set_air_support_status_sync(
-        self, team="red", airsupport_status=None, left_time=None, cost_coins=None,
-        is_being_targeted=None, shooter_status=None,
-    ) -> None:
-        """只填写旧面板读数。left_time 单位为秒，cost_coins 是演示累计金币。"""
-        inputs = {
-            "status": airsupport_status,
-            "left_time": left_time,
-            "cost_coins": cost_coins,
-            "is_being_targeted": is_being_targeted,
-            "shooter_status": shooter_status,
-        }
-        with self.lock:
-            team = self._normalize_team(team)
-            fields = legacy_role_state.edit(self.air_support, team, inputs)
-            details = ", ".join(f"{name}={value}" for name, value in fields.items())
-            self.log("Referee", f"Set AirSupportStatusSync: team={team}, {details}")
-
-    def reset_air_support_cost(self, team="red") -> None:
-        with self.lock:
-            team = self._normalize_team(team)
-            self.air_support[f"{team}_cost_coins"] = 0
-            self.air_support["last_command_team"] = team
-            self.log("Referee", f"Reset air support cost: team={team}")
-
-    def get_air_support_status(self) -> dict:
-        with self.lock:
-            return dict(self.air_support)
-
-    def counter_air_support(self, team) -> bool:
-        """返回操作后发射机构是否仍被反制。"""
-        with self.lock:
-            team = self._normalize_team(team)
-            disabled = legacy_role_state.counter(self.air_support, team)
-            action = "countered" if disabled else "restored"
-            shooter = self.air_support[f"{team}_shooter_status"]
-            self.log(
-                "Referee",
-                f"Air support {action}: team={team}, shooter_status={shooter}, is_being_targeted={int(disabled)}",
-            )
-            return disabled
 
     def rune_request_context(self, team):
         """等待前读取，写入时在锁内复核本次机关操作是否仍有效。"""
@@ -2392,17 +2244,17 @@ class StateManager:
             self.event_queue.clear()
             return events
 
-    def get_penalty_events(self):
-        with self.lock:
-            penalties = self.penalty_events
-            self.penalty_events = []
-            return penalties
-
     def get_warning_events(self):
         with self.lock:
             warnings = list(self.warning_queue)
             self.warning_queue.clear()
             return warnings
+
+    def get_penalty_events(self):
+        with self.lock:
+            penalties = self.penalty_events
+            self.penalty_events = []
+            return penalties
 
     def get_game_result_events(self):
         with self.lock:
@@ -2450,71 +2302,11 @@ class StateManager:
                 f"Pwr{power} FireRate{fire_rate} Bullets{units['robot_bullets'][robot_index]}",
             )
 
-    def set_tech_core_motion_state(
-        self,
-        maximum_difficulty_level=None,
-        basic_state=None,
-        status=None,
-        putin_state=None,
-        move_state=None,
-        rotate_state=None,
-        enemy_core_status=None,
-        remain_time_all=None,
-        remain_time_step=None,
-    ) -> None:
-        """编辑旧面板读数，两个剩余时间均为秒。保留旧 status 别名，不写入重装下行样本。"""
-        fields = {
-            "maximum_difficulty_level": maximum_difficulty_level,
-            "basic_state": basic_state if basic_state is not None else status,
-            "putin_state": putin_state,
-            "move_state": move_state,
-            "rotate_state": rotate_state,
-            "enemy_core_status": enemy_core_status,
-            "remain_time_all": remain_time_all,
-            "remain_time_step": remain_time_step,
-        }
-        with self.lock:
-            readings = self.tech_core_motion_state
-            for key, value in fields.items():
-                if value is None:
-                    continue
-                readings[key] = max(0, int(value))
-                if key == "basic_state":
-                    readings["status"] = readings[key]
-            self.log(
-                "Referee",
-                f"Set TechCoreMotionStateSync: max={readings['maximum_difficulty_level']} "
-                f"basic={readings['basic_state']} putin={readings['putin_state']} "
-                f"move={readings['move_state']} rotate={readings['rotate_state']} "
-                f"enemy={readings['enemy_core_status']} remain_all={readings['remain_time_all']} "
-                f"remain_step={readings['remain_time_step']}",
-            )
-
     def log_event_publish(self, event_id, param=""):
         self.log(
             "Referee",
             f"Publish Event: event_id={int(event_id)}, param={str(param)}",
         )
-
-    def get_deploy_mode_status(self, team=None):
-        with self.lock:
-            team_name = self._normalize_team(team or self._current_team_name())
-            return int(self.deploy_mode_status_by_team.get(team_name, 0))
-
-    def set_deploy_mode_status(self, status, team=None) -> None:
-        """旧英雄面板按队保存展开状态，单值栏始终跟随本机阵营。"""
-        with self.lock:
-            mode = legacy_role_state.deploy_mode(status)
-            current = self._current_team_name()
-            team = self._normalize_team(team or current)
-            self.deploy_mode_status_by_team[team] = mode
-            self.deploy_mode_status = int(self.deploy_mode_status_by_team.get(current, 0))
-            self.log("Referee", f"Set DeployModeStatusSync: team={team}, status={mode}")
-
-    def log_deploy_mode_publish(self, status, source="Referee", team=None) -> None:
-        team = self._normalize_team(team or self._current_team_name())
-        mode = legacy_role_state.deploy_mode(status)
-        self.log(source, f"Publish DeployModeStatusSync: team={team}, status={mode}")
 
     def _reset_positions_locked(self) -> None:
         # 换局和同局重置恢复整场坐标。切席只清回执，场上的机器人不动。
@@ -2575,7 +2367,7 @@ class StateManager:
     ):
         """同一状态锁内写入演示帧。时间单位为秒，None 表示不更新对应数据组。
 
-        返回本帧局号、可发通知和停转凭据。
+        返回本帧局号、可发通知和停转凭据，另附基地受击和飞镖命中的待发上下文。
         """
         with self.lock:
             if self._rune_scenario is not None:
@@ -2584,19 +2376,18 @@ class StateManager:
             previous_stops = self.stopped_outposts.copy()
             destroyed = self._apply_frame_structures_locked(dict(structure_health or {}))
 
-            previous_stage = int(self.game_status.get("current_stage", 0))
             stage = self._clamp(current_stage, 0, 5)
             self.game_status["current_stage"] = stage
             self.game_status["stage_countdown_sec"] = max(0, int(stage_countdown_sec))
             self.game_status["stage_elapsed_sec"] = max(0, int(stage_elapsed_sec))
 
-            notifications = self._apply_frame_events_locked(events or [])
+            notifications, base_attack, dart_hit = self._apply_frame_events_locked(events or [])
             pending_stop = self._frame_outpost_events_locked(previous_stops, destroyed, events_enabled, notifications)
             if simulation_status is not None:
                 self._apply_frame_clock_locked(simulation_status)
-            if stage == self.SETTLEMENT_STAGE and previous_stage != self.SETTLEMENT_STAGE:
+            if stage == 5:
                 self._settle_from_state_locked()
-            return self.game_status["current_round"], notifications, pending_stop
+            return self.game_status["current_round"], notifications, pending_stop, base_attack, dart_hit
 
     def _apply_frame_robots_locked(self, indices, positions, health) -> None:
         if positions is not None:
@@ -2637,44 +2428,34 @@ class StateManager:
 
     def _apply_frame_events_locked(self, events):
         notifications = []
+        base_attack = None
+        dart_hit = None
         for event in events:
             raw_team = str(event.get("team", "")).strip()
             team = self._normalize_team(raw_team) if raw_team else ""
             event_team = team or self._current_team_name()
-            if event.get("key") == "air_support":
-                # 旧演示只更新本地空中支援。RM27 的事件 7、8 专用于基地。
-                self.air_support[f"{event_team}_status"] = 1
-                self.air_support[f"{event_team}_left_time"] = simulation_frame.DEMO_SUPPORT_SECONDS
-                self.air_support["active_team"] = event_team
-                continue
-
             raw_target = str(event.get("target_team", "")).strip()
             target = self._normalize_team(raw_target) if raw_target else ""
             event_id = max(0, int(event.get("event_id", event.get("id", 0))))
             param = str(event.get("param", ""))
             key = str(event.get("key", ""))
-            if event_id == 1 or key == "rune_activated":
+            if event_id == 1 or key in ("dart_hit", "rune_activated"):
                 notifications.append((event_id, param))
-            if key == "dart_hit":
-                # 时间轴的通知按帧携带接收上下文。命中不会关闸，也不走通用事件队列。
-                notice = self._frame_notice_locked(event_team)
-                notice["target_id"] = event["target_id"]
-                notifications.append((event_id, notice))
-                continue
-            if key == "base_under_attack":
-                # 演示与手动扣血共享当前接收方和冷却，不再走通用队列。
-                notifications.append((event_id, self._frame_notice_locked(target or event_team)))
-                continue
-            if key != "outpost_stopped":
+            if key not in ("dart_hit", "outpost_stopped", "base_under_attack"):
                 self.event_queue.append({
                     "id": event_id, "param": param, "type": "match_simulation",
                     "key": key, "team": team, "target_team": target,
                 })
             if key == "rune_activated":
                 self._apply_frame_rune_locked(event_team, param)
+            elif key == "dart_hit":
+                dart_hit = self._frame_notice_locked(event_team)
+                dart_hit["target_id"] = event["target_id"]
+            elif key == "base_under_attack":
+                base_attack = self._frame_notice_locked(target or event_team)
             elif key == "outpost_stopped":
                 self._stop_frame_outpost_locked(target or event_team)
-        return notifications
+        return notifications, base_attack, dart_hit
 
     def _frame_notice_locked(self, team: str) -> dict:
         return {
@@ -2744,6 +2525,8 @@ class StateManager:
         if "x" in form or "y" in form:
             for name in ("x", "y"):
                 changes[name] = check_position_value(form.get(name), name)
+        if "z" in form:
+            changes["z"] = None if form["z"] is None else check_position_value(form["z"], "z")
         if form.get("angle") is not None:
             changes["angle"] = check_position_value(form["angle"], "朝向")
         if not changes:
@@ -2901,6 +2684,15 @@ class StateManager:
                 fields["penalty_effect_sec"] = 2  # 双方黄牌对所有操作界面的时长相同。
             self.penalty_events.append(fields)
 
+    def _reset_penalties_locked(self):
+        self.warning_queue.clear()
+        self.penalty_events.clear()
+        self.penalty_counts = {}
+        self.last_yellow_ts = {}
+        self.yellow_streak = {rid: 0 for rid in self.robot_ids}
+        self.yellow_count = {rid: 0 for rid in self.robot_ids}
+        self.double_yellow_count = 0
+
     def _start_respawn(self, robot_index) -> None:
         """仅在比赛阶段启动，重装自动生成下行，其他编号保留演示读条。调用方持状态锁。"""
         if not 0 <= robot_index < len(self.robot_ids):
@@ -3028,10 +2820,6 @@ class StateManager:
         if mechanism is not None:
             mechanism = {field: values.copy() for field, values in mechanism.items()}
         return {
-            "airSupport": dict(self.air_support),
-            "techCoreMotionState": self.tech_core_motion_state.copy(),
-            "deployModeStatus": int(self.deploy_mode_status_by_team.get(team, 0)),
-            "deployModeStatusByTeam": dict(self.deploy_mode_status_by_team),
             "globalSpecialMechanism": mechanism,
             "globalSpecialMechanismPublishing": self.mechanism_publishing,
             "mechanismFormGeneration": self.mechanism_form_generation,
@@ -3064,124 +2852,29 @@ class StateManager:
             **self._dart_samples.snapshot(robot_id),
             "dartClock": clock.snapshot(battle_seconds(self.game_status)) if clock else None,
             **self._tech_core_samples.snapshot(robot_id),
-            "robotPerformanceSelectionSync": dict(self.robot_performance_selection_sync),
-            "robotStaticStatusGeneration": self.event_context_generation,
             "robotStaticStatus": dict(self.robot_static_status),
+            "robotStaticStatusGeneration": self.event_context_generation,
             "robotDynamicStatus": dict(self.robot_dynamic_status),
+            "settlementGeneration": self.event_context_generation,
             "robotDynamicStatusGeneration": self.event_context_generation,
             "robotModuleStatus": dict(self.robot_module_status),
             "robotModulePublishing": self.robot_module_publishing,
-            "sentryStatusSync": dict(self.sentry_status_sync),
             "sentryCtrlGeneration": self._request_epoch,
             "lastSentryCtrlResult": dict(self.last_sentry_ctrl_result),
         }
 
-    def check_sample_context(self, form, label, submit=None):
-        """在与切席、换局共用的状态锁内检查表单，可选回调只提交一次。"""
-        with self.lock:
-            self._check_sample_context_locked(form, label)
-            if submit is not None:
-                return submit()
-
-    def _check_sample_context_locked(self, form, label):
-        for key, current in (
-            ("expected_round", self.game_status["current_round"]),
-            ("expected_generation", self.event_context_generation),
-            ("expected_robot_id", self.current_robot_id),
-        ):
-            expected = form.get(key)
-            if type(expected) is not int:
-                raise ValueError(f"提交信息不完整或格式有误，请刷新页面后重新输入{label}")
-            if expected != current:
-                raise ValueError(f"局次或机器人已变化，请重新输入{label}")
-
-    @staticmethod
-    def _buff_edit(form: dict):
-        context = {"command", "expected_round", "expected_robot_id", "expected_generation", "expected_mqtt_generation"}
-        keys = {"robot_id", "buff_type", "buff_level", "buff_max_time", "buff_left_time"}
-        if form.get("command") not in ("send_buff", "clear_buff_record"):
-            raise ValueError("未知的增益操作")
-        clear = form["command"] == "clear_buff_record"
-        allowed = context if clear else context | keys
-        if form.keys() - allowed:
-            raise ValueError("增益样本包含不支持的字段")
-        fields = {key: value for key, value in form.items() if key in keys}
-        if any(value is None for value in fields.values()):
-            raise ValueError("增益样本字段应为整数，留空时请省略字段")
-        return clear, fields
-
-    def submit_buff(self, form, publish):
-        """上次提交是本机接收记录，不是实时倒计时。清除记录不触发网络发送。"""
-        clear, fields = self._buff_edit(form)
-        with self.lock:
-            self._check_sample_context_locked(form, "增益样本")
-            if clear:
-                self.last_buff_status = None
-                self.log("Referee", "已清除本地增益提交记录，未发送报文")
-                return {"cleared": True}
-            try:
-                accepted = publish(**fields)
-            except (ConnectionError, RuntimeError) as exc:
-                raise ValueError(str(exc)) from exc
-            if accepted is not True:
-                raise ValueError("MQTT 未接受增益样本，请检查连接")
-            self.last_buff_status = fields
-            self.log("Referee", f"增益样本已提交给本机 MQTT，{fields}")
-            return {"sample": dict(fields)}
-
-    def repeat_buff(self, generation, submit_due):
-        """只对当前局次和身份提交到期样本，过期返回 False。"""
-        with self.lock:
-            if self.event_context_generation != generation:
-                return False
-            sample = submit_due()
-            if sample is not None:
-                self.last_buff_status = sample
-            return True
-
-    def repeat_custom_byte_block(self, generation, publish):
-        """与重置、切席及换局共用状态锁，旧版本不再发送并返回 None。"""
-        with self.lock:
-            if generation != self.event_context_generation:
-                return None
-            return publish()
-
-    def record_radar_info(self, form, sample):
-        with self.lock:
-            self._check_sample_context_locked(form, "雷达样本")
-            self.radar_info = copy_radar(sample)
-            self.log("Referee", "MQTT 服务器已确认接收八项雷达样本")
-            return {"sample": copy_radar(sample)}
-
-    def record_map_click_info(self, form, sample) -> dict:
-        """保存已确认的标记。单独复制接收者列表，避免编辑草稿覆盖历史。"""
-        with self.lock:
-            self._check_sample_context_locked(form, "地图标记样本")
-            self.map_click_info = copy_map_click(sample)
-            self.log("Referee", "MQTT 服务器已确认接收地图标记样本")
-            return {"sample": copy_map_click(sample)}
-
-    def get_map_click_info(self):
-        with self.lock:
-            return copy_map_click(self.map_click_info)
-
     def _map_snapshot_locked(self) -> dict:
         return {
+            "mapClickGeneration": self.event_context_generation,
+            "mapClickInfo": copy_map_click(self.map_click_info),
             "radarRobotIds": list(radar_order(self.current_robot_id)),
             "positionGeneration": self.event_context_generation,
             "radarInfoGeneration": self.event_context_generation,
             "radarInfo": copy_radar(self.radar_info),
-            "mapClickGeneration": self.event_context_generation,
-            "mapClickInfo": copy_map_click(self.map_click_info),
-            "robotPathPreview": copy_path(self.robot_path_preview),
             "robotPathPlanGeneration": self.event_context_generation,
             "robotPathPlanInfo": copy_path(self.robot_path_plan_info),
             "positions": [dict(position) for position in self.positions],
         }
-
-    @staticmethod
-    def _dart_snapshot(status: dict) -> dict:
-        return {"target_id": int(status.get("target_id", 2)), "open": int(status.get("open", 0))}
 
     def _console_snapshot_locked(self, game: dict) -> dict:
         simulation = self.match_simulation_status
@@ -3192,7 +2885,6 @@ class StateManager:
             "logs": [dict(entry) for entry in self.logs],
             "robotIds": list(self.robot_ids),
             "respawnInfo": {robot_id: dict(info) for robot_id, info in self.respawn_info.items()},
-            "kicked_all": self.kicked_all,
             "lastGameResult": {
                 "winner": winner,
                 "winner_label": {0: "平局", 1: "红方胜利", 2: "蓝方胜利"}.get(winner, "未收到胜者"),
@@ -3201,16 +2893,10 @@ class StateManager:
                 "red_score": game["red_score"],
                 "blue_score": game["blue_score"],
             },
-            "dartStatus": self._dart_snapshot(self.dart_status),
-            "dartStatusByTeam": {
-                team: self._dart_snapshot(info) for team, info in self.dart_status_by_team.items()
-            },
             "dartGateEventGeneration": self.event_context_generation,
-            "outpostHealthGeneration": self.event_context_generation,
-            "settlementGeneration": self.event_context_generation,
-            "baseAttackEventGeneration": self.event_context_generation,
             "dartHitEventGeneration": self.event_context_generation,
-            "selectedDartTeam": str(self.active_dart_team),
+            "outpostHealthGeneration": self.event_context_generation,
+            "baseAttackEventGeneration": self.event_context_generation,
             "buffGeneration": self.event_context_generation,
             "lastBuffStatus": dict(self.last_buff_status) if self.last_buff_status is not None else None,
             "lastEventCommand": dict(self.last_event_command),

@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2025-2026 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
 window.consoleVideo = function () {
-    // 共用文件列表，图传和工业相机分别选择源、接收状态并控制播放。
     const videoChannel = { select: 'set_video', control: 'video_control' };
-    const cameraChannel = { select: 'set_industrial_video', control: 'industrial_camera_control' };
-
     function initialStatus() {
         return { is_streaming: false, paused: false, current_video: '', frame_id: 0 };
     }
@@ -16,7 +13,7 @@ window.consoleVideo = function () {
     }
 
     function uploadError(result) {
-        // 上传路由保留旧版 error，FastAPI 参数校验还可能返回多条 detail。
+        // 上传路由保留原有 error，FastAPI 参数校验还可能返回多条 detail。
         const detail = result?.error || result?.detail;
         if (Array.isArray(detail)) {
             return detail.map(item => item?.msg).filter(Boolean).join('，');
@@ -46,16 +43,11 @@ window.consoleVideo = function () {
                 selectedVideo: '',
                 customVideoUrl: '',
                 videoStatus: { ...initialStatus(), error: '' },
-                selectedIndustrialVideo: '',
-                industrialCameraStatus: initialStatus()
             };
         },
         methods: {
             setVideo() {
                 chooseFile(this, videoChannel, this.selectedVideo);
-            },
-            setIndustrialVideo() {
-                chooseFile(this, cameraChannel, this.selectedIndustrialVideo);
             },
             setCustomVideo() {
                 if (this.customVideoUrl) {
@@ -91,17 +83,11 @@ window.consoleVideo = function () {
             resumeStreaming() {
                 this.sendCommand(videoChannel.control, { action: 'resume' });
             },
-            startIndustrialCamera() {
-                this.sendCommand(cameraChannel.control, { action: 'start' });
+            testPattern() {
+                this.sendCommand('video_control', { action: 'pattern' });
             },
-            stopIndustrialCamera() {
-                this.sendCommand(cameraChannel.control, { action: 'stop' });
-            },
-            pauseIndustrialCamera() {
-                this.sendCommand(cameraChannel.control, { action: 'pause' });
-            },
-            resumeIndustrialCamera() {
-                this.sendCommand(cameraChannel.control, { action: 'resume' });
+            videoFault(fault) {
+                this.sendCommand('video_fault', { fault });
             }
         }
     };

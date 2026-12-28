@@ -10,7 +10,9 @@ import os
 from fastapi import HTTPException, Request
 
 from .mqtt_publisher import ELIMINATION_ROBOT_IDS, TRIGGERED_EVENT_IDS
-from .simulator_services import SimulatorServices
+from .client_topics import REPORTS, REQUESTS
+from .roster import CLIENT_IDS
+from .simulator_services import ClientLab
 
 
 BROADCAST_PERIOD_SECONDS = 0.5
@@ -36,33 +38,40 @@ def _local_shutdown_allowed(request: Request) -> bool:
 class ConsoleStatus:
     """首次连接、HTTP 查询和周期广播共用同一份状态拼装逻辑。"""
 
-    def __init__(self, resources: SimulatorServices, sio) -> None:
-        self._resources = resources
+    def __init__(self, lab: ClientLab, sio) -> None:
+        self.lab = lab
         self._sio = sio
 
     def snapshot(self) -> dict:
-        services = self._resources
+        services = self.lab.active
         state = services.mqtt_publisher.console_state()
+        state["selection"] = self.lab.selection
+        state["clients"] = CLIENT_IDS
+        state["onlineClients"] = self.lab.online()
+        state["clientLink"] = services.broker.status() if services.broker else None
         state["eliminationRobotIds"] = ELIMINATION_ROBOT_IDS
         state["videos"] = services.video_streamer.get_available_videos()
         state["videoStatus"] = services.video_streamer.get_status()
-        state["industrialCameraStatus"] = services.industrial_camera_streamer.get_status()
         return state
 
     def health(self, args) -> dict:
         """服务就绪与 MQTT 在线分开报告。启动器通过 instanceId 识别自己管理的实例。"""
-        publisher = self._resources.mqtt_publisher
+        publisher = self.lab.active.mqtt_publisher
         return {
             "status": "ok",
-            "protocol": "rm27-base-v1.0.0+legacy-tools",
+            "protocol": "rm27-v1.0.0",
             "basicTopics": list(BASIC_TOPICS),
+            "reports": list(REPORTS),
+            "requests": list(REQUESTS),
+            "localBroker": bool(self.lab.listener),
+            "onlineClients": self.lab.online(),
             "triggeredTopics": {"Event": list(TRIGGERED_EVENT_IDS)},
             "instanceId": os.getenv("RM_SIM_INSTANCE_ID", ""),
             "mqttConnected": bool(publisher and publisher.connected),
-            "currentRobotId": self._resources.state_manager.current_robot_id,
+            "currentRobotId": self.lab.active.state_manager.current_robot_id,
             "transports": {
                 "mqtt": f"{args.mqtt_host}:{args.mqtt_port}",
-                "udpEnabled": args.enable_udp_sender,
+                "video": f"{args.target_ip}:3334/UDP",
             },
         }
 
@@ -80,12 +89,12 @@ class ConsoleStatus:
             # 首帧只发给新连接，避免其他控制台重复处理。
             print(f"客户端已连接: {sid}")
             await sio.emit("update", self.snapshot(), to=sid)
-            await sio.emit("simulation_status", self._resources.match_simulation_engine.get_status(), to=sid)
+            await sio.emit("simulation_status", self.lab.active.match_simulation_engine.get_status(), to=sid)
 
         @sio.event
         async def disconnect(sid, reason=None):
             # 一个网页断开只结束该页启动的样本。其他控制台仍可继续观察。
-            publisher = self._resources.mqtt_publisher
+            publisher = self.lab.active.mqtt_publisher
             if publisher:
                 publisher.stop_buff_stream(owner=sid)
                 publisher.stop_custom_byte_stream(owner=sid)

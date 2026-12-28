@@ -142,13 +142,6 @@ class MatchSimulationEngine:
             snapshot = self.state_manager.edit_robot_position(form, snapshot=True)
             return snapshot, was_running
 
-    def pause_for_manual_override(self):
-        """应用手动拖拽位置前暂停正在运行的演示。"""
-        with self._lock:
-            was_running = self._status == "running"
-            status = self.pause(reason="manual_position")
-            return was_running, status
-
     def _advance_clock(self, now_sec: float) -> None:
         previous_sec = self._last_clock_sec
         delta_sec = 0.0 if previous_sec is None else max(0.0, now_sec - previous_sec)
@@ -305,25 +298,29 @@ class MatchSimulationEngine:
                 self.state_manager.log("MatchSimulation", label, "error")
         self._record_outpost(team, "outpost_stopped", 12, "", label)
 
-    def _send_notifications(self, frame_round, notifications, pending_stop) -> None:
+    def _send_notifications(self, frame_round, notifications, pending_stop, base_attack, dart_hit) -> None:
         if pending_stop:
             self._submit_outpost_stop(*pending_stop)
         publisher = self.mqtt_publisher
-        for event_id, payload in notifications:
+        for event_id, param in notifications:
             if event_id == 2:
-                team = "red" if payload == StateManager.OUTPOST_IDS["red"] else "blue"
-                self._record_outpost(team, "outpost_destroyed", 2, payload, f"{team_label(team)}前哨站被摧毁")
+                team = "red" if param == StateManager.OUTPOST_IDS["red"] else "blue"
+                self._record_outpost(team, "outpost_destroyed", 2, param, f"{team_label(team)}前哨站被摧毁")
             if publisher is None:
                 continue
             try:
                 if event_id == 9:
-                    publisher.notify_dart_hit(**payload)
-                elif event_id == 11:
-                    publisher.notify_base_attacked(**payload)
+                    publisher.notify_dart_hit(**dart_hit)
                 else:
-                    publisher.publish_event(event_id, payload, expected_round=frame_round)
+                    publisher.publish_event(event_id, param, expected_round=frame_round)
             except ValueError as error:
                 self.state_manager.log("MatchSimulation", f"事件 {event_id} 未发送：{error}", "error")
+
+        if base_attack and publisher is not None:
+            try:
+                publisher.notify_base_attacked(**base_attack)
+            except ValueError as error:
+                self.state_manager.log("MatchSimulation", f"事件 11 未发送：{error}", "error")
 
     def _collect_due_events(self, battle_progress: float, stage: int) -> list[dict]:
         # 一帧可能直接跨入结算，仍处理所有刚越过的时间点。

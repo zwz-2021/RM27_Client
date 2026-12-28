@@ -1,7 +1,7 @@
 window.performanceSampleEditor = function (socket) {
     'use strict';
 
-    const infantry = [3, 4, 5, 103, 104, 105];
+    const infantry = [3, 4, 103, 104];
     const commanders = [6, 106];
     const spec = {
         id: 'performance',
@@ -10,7 +10,7 @@ window.performanceSampleEditor = function (socket) {
         command: 'set_performance_sample',
         sampleKey: 'performanceSample',
         generationKey: 'performanceGeneration',
-        unsupported: '请选择步兵 3、4、5、103、104、105 或指挥席 6、106。',
+        unsupported: '请选择步兵 3、4、103、104 或指挥席 6、106。',
         fields: [
             { key: 'shooter', seats: infantry, label: '发射机构', choices: { 1: '冷却优先', 2: '爆发优先' } },
             { key: 'chassis', seats: infantry, label: '底盘性能', choices: { 1: '血量优先', 2: '功率优先' } },

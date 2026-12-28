@@ -201,11 +201,10 @@ window.consoleMinimap = function (socket) {
                 const roleMap = {
                     1: { icon: 'R', label: '重装' },
                     3: { icon: 'I', label: '步兵' },
-                    6: { icon: 'A', label: '空中' },
                     7: { icon: 'T', label: '哨兵' }
                 };
                 const roleId = robotId % 100;
-                const role = roleMap[roleId === 4 || roleId === 5 ? 3 : roleId] || { icon: '?', label: '未知' };
+                const role = roleMap[roleId === 4 ? 3 : roleId] || { icon: '?', label: '未知' };
                 return {
                     fill: isBlue ? '#2f7bff' : '#ff4d4d',
                     ring: isBlue ? 'rgba(115, 172, 255, 0.9)' : 'rgba(255, 166, 166, 0.9)',
@@ -257,6 +256,10 @@ window.consoleMinimap = function (socket) {
                 ctx.drawImage(this.mapBackground, 0, 0, field.width, field.height);
                 ctx.restore();
             },
+            getCanvasMousePos(canvas, event) {
+                return mapGeometry.clientPointToCanvas(event.clientX, event.clientY,
+                    canvas.getBoundingClientRect(), canvas.width, canvas.height);
+            },
             initCanvas() {
                 this.canvas = document.getElementById('minimapCanvas');
                 if (!this.canvas) {
@@ -296,6 +299,7 @@ window.consoleMinimap = function (socket) {
                 this.drawFieldBackground(ctx, field);
                 drawGrid(ctx, this.canvas, field);
                 this.positions.forEach((pos, index) => {
+                    if (!this.isFieldRobot(this.robotIds[index])) return;
                     const location = index === this.draggingRobot && this.dragPreview ? this.dragPreview : pos;
                     if (!Number.isFinite(location.x) || !Number.isFinite(location.y)) {
                         return;
@@ -321,7 +325,7 @@ window.consoleMinimap = function (socket) {
                 this.draggingRobot = -1;
                 let nearest = Infinity;
                 this.positions.forEach((p, index) => {
-                    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) {
+                    if (!this.isFieldRobot(this.robotIds[index]) || !Number.isFinite(p.x) || !Number.isFinite(p.y)) {
                         return;
                     }
                     const point = mapGeometry.fieldToCanvas(p.x, p.y, field, this.blueMapView);

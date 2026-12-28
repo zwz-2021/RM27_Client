@@ -2,15 +2,14 @@
 param(
     [switch]$Install,
     [switch]$BrokerOnly,
-    [switch]$EnableUdpSender,
-    [switch]$EnableReceiver,
+    [switch]$ExternalBroker,
     [string]$VideoFile,
     [switch]$VideoOnly,
     [ValidateRange(1,65535)][int]$WebPort = 8000,
     [ValidateRange(1,65535)][int]$MqttPort = 3333,
     [string]$MqttHost = '127.0.0.1',
     [string]$TargetIP = '127.0.0.1',
-    [ValidateSet(1,3,4,5,6,7,101,103,104,105,106,107)][int]$CurrentRobotId = 1,
+    [ValidateSet(1,3,4,6,101,103,104,106)][int]$CurrentRobotId = 1,
     [string]$Python = 'python'
 )
 
@@ -42,7 +41,7 @@ function Resolve-SimulatorVideo([string]$File) {
 }
 
 function Assert-SimulatorOptions {
-    if ($BrokerOnly -and ($VideoOnly -or $VideoFile -or $EnableUdpSender -or $EnableReceiver)) {
+    if ($BrokerOnly -and ($VideoOnly -or $VideoFile)) {
         throw '-BrokerOnly cannot be combined with simulator/video options.'
     }
     if ($VideoOnly -and -not $VideoFile) { throw '-VideoOnly requires -VideoFile.' }
@@ -62,8 +61,7 @@ function Start-SimulatorWeb {
         '--mqtt-port', [string]$MqttPort, '--target-ip', $TargetIP,
         '--current-robot-id', [string]$CurrentRobotId
     )
-    if ($EnableUdpSender) { $arguments += '--enable-udp-sender' }
-    if ($EnableReceiver) { $arguments += '--enable-receiver' }
+    if ($script:UseSeatBroker) { $arguments += '--local-broker' }
     $settings = @{
         Role = 'server'
         Arguments = $arguments
@@ -154,7 +152,15 @@ function Start-SimulatorSession {
     $started = [Collections.Generic.List[object]]::new()
     $startedBroker = $null
     try {
-        Start-SimulatorBroker $MqttHost $MqttPort $state ([ref]$startedBroker)
+        $script:UseSeatBroker = -not ($ExternalBroker -or $BrokerOnly -or $VideoOnly) -and
+            $MqttHost -in @('127.0.0.1', 'localhost')
+        if ($script:UseSeatBroker) {
+            if (Test-MqttBroker $MqttHost $MqttPort) {
+                throw "MQTT port $MqttPort is already occupied. Stop the existing service, change -MqttPort, or use -ExternalBroker for a dedicated single-seat Broker."
+            }
+        } else {
+            Start-SimulatorBroker $MqttHost $MqttPort $state ([ref]$startedBroker)
+        }
         if (-not $BrokerOnly -and -not $VideoOnly) {
             $record = Start-SimulatorWeb
             Add-SimulatorProcess $state $started $record

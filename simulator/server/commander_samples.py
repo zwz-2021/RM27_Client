@@ -3,9 +3,7 @@
 from collections.abc import Callable
 
 from .seat_samples import SeatSamples
-
-
-COMMANDER_IDS = (6, 106)
+from .roster import COMMANDER_IDS
 
 
 class CommanderSamples(SeatSamples):

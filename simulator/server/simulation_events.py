@@ -19,7 +19,6 @@ _ROBOTS = {
 # 键、比赛段相对进度、协议事件编号、原始参数、说明。None 只供面板显示。
 EVENT_TIMELINE = (
     ("rune_activated", 0.12, 4, "1", "己方激活小能量机关"),
-    ("air_support", 0.22, None, "", "对方空中支援入场"),
     ("own_kill", 0.34, 1, "", "己方重装淘汰对方步兵"),
     ("dart_hit", 0.48, 9, 1, "己方飞镖命中对方前哨站"),
     ("enemy_kill", 0.62, 1, "", "己方空中机器人阵亡"),
@@ -44,7 +43,7 @@ def resolve_event(own_team, *, key, event_id, param, label) -> dict:
     target_id = None
     if key in ("rune_activated", "base_under_attack"):
         team = own_team
-    elif key in ("air_support", "outpost_stopped", "armor_deployed"):
+    elif key in ("outpost_stopped", "armor_deployed"):
         team = enemy_team
     elif key == "own_kill":
         team, target_team = own_team, enemy_team

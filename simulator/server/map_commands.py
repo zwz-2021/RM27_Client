@@ -6,6 +6,7 @@ import asyncio
 import time
 
 from .radar_info import RADAR_SUBMIT_SECONDS
+from .roster import INFANTRY_IDS
 from .simulator_services import SimulatorServices
 
 
@@ -18,7 +19,7 @@ class MapCommands:
         self._radar_submissions = asyncio.Lock()
 
     async def _notify_pause(self, status) -> None:
-        self._state.log("MatchSimulation", "手动编辑了机器人位置，演示已暂停")
+        self._state.log("MatchSimulation", "手动编辑了机器人位置，推演已暂停")
         await self._sio.emit("simulation_status", status)
 
     async def _edit_position(self, data) -> None:
@@ -30,7 +31,7 @@ class MapCommands:
         async with self._radar_submissions:
             if was_running:
                 await self._notify_pause(self._engine.get_status())
-            if not publisher:
+            if not publisher or edit["expected_robot_id"] not in INFANTRY_IDS:
                 return
             try:
                 await asyncio.to_thread(publisher.publish_radar_info_to_client, edit, generation, expires=expires)
@@ -48,7 +49,7 @@ class MapCommands:
             return await asyncio.to_thread(publisher.submit_radar_info, data)
 
     async def apply(self, cmd, data) -> dict | None:
-        """返回网页结果，非地图命令返回 None。四点预览只写本机。"""
+        """返回网页结果，非地图命令返回 None。"""
         publisher = self._services.mqtt_publisher
         match cmd:
             case "set_position":
@@ -59,8 +60,6 @@ class MapCommands:
                 if not publisher:
                     raise ValueError("MQTT 未启动，无法提交地图标记样本")
                 return await asyncio.to_thread(publisher.submit_map_click_info, data)
-            case "set_robot_path_preview":
-                self._state.set_robot_path_preview(data)
             case "set_robot_path_plan":
                 if not publisher:
                     raise ValueError("MQTT 未启动，无法提交路径样本")

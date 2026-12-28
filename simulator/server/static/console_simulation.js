@@ -9,10 +9,10 @@ window.consoleSimulation = function (socket) {
     const manualPause = ['manual_position', 'manual_drag', 'position_override'];
     const eventLimit = 10;
     const pending = {
-        start: ['starting', '正在启动赛事演示…'],
-        pause: ['pausing', '正在暂停赛事演示…'],
-        resume: ['resuming', '正在继续赛事演示…'],
-        stop: ['stopping', '正在停止并复位赛事演示…']
+        start: ['starting', '正在启动赛事推演…'],
+        pause: ['pausing', '正在暂停赛事推演…'],
+        resume: ['resuming', '正在继续赛事推演…'],
+        stop: ['stopping', '正在停止并复位赛事推演…']
     };
 
     function resetClock(mode, speed) {
@@ -92,7 +92,7 @@ window.consoleSimulation = function (socket) {
                 simulationStatus: {
                     state: 'idle',
                     ...resetClock('quick', 1),
-                    message: '选择演示模式后即可一键启动',
+                    message: '选择推演模式后即可一键启动',
                     recentEvents: [],
                     lastFrameAt: ''
                 },
@@ -118,7 +118,7 @@ window.consoleSimulation = function (socket) {
                     }
                 };
                 if (action === 'configure') {
-                    this.simulationUiMessage = '赛事演示配置已更新';
+                    this.simulationUiMessage = '赛事推演配置已更新';
                 } else if (Object.prototype.hasOwnProperty.call(pending, action)) {
                     const [state, message] = pending[action];
                     this.simulationUiMessage = message;
@@ -228,7 +228,7 @@ window.consoleSimulation = function (socket) {
                 return ['starting', 'running', 'pausing', 'paused', 'resuming', 'stopping'].includes(this.simulationState);
             },
             simulationCanStop() {
-                // 比赛演示完成后仍允许显式停止或重置，使操作者无需先启动下一局
+                // 比赛推演完成后仍允许显式停止或重置，使操作者无需先启动下一局
                 // 就能恢复初始位置和血量。
                 return !['idle', 'stopping'].includes(this.simulationState);
             },
@@ -239,12 +239,12 @@ window.consoleSimulation = function (socket) {
                 const labels = {
                     idle: '等待开始',
                     starting: '正在启动',
-                    running: '赛事演示进行中',
+                    running: '赛事推演进行中',
                     pausing: '正在暂停',
-                    paused: this.simulationManualOverride ? '手动接管 · 已暂停' : '赛事演示已暂停',
+                    paused: this.simulationManualOverride ? '手动接管 · 已暂停' : '赛事推演已暂停',
                     resuming: '正在继续',
                     stopping: '正在停止并复位',
-                    completed: '赛事演示已完成'
+                    completed: '赛事推演已完成'
                 };
                 return labels[this.simulationState] || '赛事引擎状态更新中';
             },

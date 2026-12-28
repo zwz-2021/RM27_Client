@@ -6,7 +6,6 @@ import json
 from google.protobuf.message import Message
 
 from ..protocol import rm27_base_pb2 as base_pb
-from ..protocol import robomaster_pb2 as legacy_pb
 
 
 LOG_LIMIT_CHARS = 600
@@ -54,7 +53,7 @@ def format_payload(topic: str, payload: bytes, *, present_only: bool) -> str:
     if not isinstance(payload, (bytes, bytearray)):
         return _truncate(repr(payload))
 
-    message_type = getattr(base_pb, topic, None) or getattr(legacy_pb, topic, None)
+    message_type = getattr(base_pb, topic, None)
     if message_type is None:
         return f"<{len(payload)} bytes>"
 

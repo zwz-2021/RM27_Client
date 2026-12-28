@@ -96,33 +96,12 @@ window.consoleSnapshot = function () {
         vm.refereeInfo = data.refereeInfo || vm.refereeInfo;
         vm.refereeInfoByTeam = data.refereeInfoByTeam || vm.refereeInfoByTeam;
         vm.syncRuneScenario(data);
-        vm.airSupport = Object.assign({}, vm.airSupport, data.airSupport || {});
         if (!vm.isEditingRuneMetrics || vm.getRuneInfo(vm.runeTeam).rune_status !== 2) {
             vm.syncRuneMetricsDraft();
         }
         if (!vm.isEditingControlValues) {
             vm.controlValues.red_economy = vm.globalLogisticsStatus.red_economy ?? vm.controlValues.red_economy;
             vm.controlValues.blue_economy = vm.globalLogisticsStatus.blue_economy ?? vm.controlValues.blue_economy;
-        }
-    }
-
-    function syncLegacyPanels(vm, data) {
-        const nextTechCoreMotionState = { ...vm.techCoreMotionState, ...data.techCoreMotionState };
-        if (nextTechCoreMotionState.basic_state === undefined) {
-            nextTechCoreMotionState.basic_state = nextTechCoreMotionState.status ?? 1;
-        }
-        nextTechCoreMotionState.status = nextTechCoreMotionState.basic_state;
-        vm.techCoreMotionState = nextTechCoreMotionState;
-        if (!vm.techCoreMotionStateDirty) {
-            vm.techCoreMotionStateDraft = Object.assign({}, nextTechCoreMotionState);
-        }
-        // 旧版单值部署状态只在缺失分队数据时使用。
-        if (data.deployModeStatusByTeam) {
-            vm.deployStatusByTeam = Object.assign({}, vm.deployStatusByTeam, data.deployModeStatusByTeam);
-        } else {
-            const legacy = Number(data.deployModeStatus ?? vm.deployModeStatus);
-            vm.deployModeStatus = legacy;
-            vm.deployStatusByTeam = { red: legacy, blue: legacy };
         }
     }
 
@@ -173,26 +152,6 @@ window.consoleSnapshot = function () {
         }
     }
 
-    function syncPath(vm, data) {
-        vm.robotPathPreview = data.robotPathPreview || vm.robotPathPreview;
-        if (vm.robotPathPlanDirty && vm.isRobotPathPlanStateEqual(vm.robotPathPreview)) {
-            vm.robotPathPlanDirty = false;
-        }
-        if (!vm.robotPathPlanDirty && !vm.isEditingRobotPathPlanForm) {
-            vm.syncRobotPathPlanEditorFromInfo(vm.robotPathPreview);
-        }
-    }
-
-    function syncEvents(vm, data) {
-        vm.dartStatus = data.dartStatus || vm.dartStatus;
-        vm.dartClock = data.dartClock ?? null;
-        vm.dartStatusByTeam = data.dartStatusByTeam || vm.dartStatusByTeam;
-        if (!vm.isEditingEventCommand && data.lastEventCommand) {
-            vm.eventCommand.event_id = Number(data.lastEventCommand.event_id ?? vm.eventCommand.event_id);
-            vm.eventCommand.param = String(data.lastEventCommand.param ?? vm.eventCommand.param);
-        }
-    }
-
     function syncChannels(vm, data) {
         // 仅同步服务端已接收的记录，保留本次尚未提交的输入。
         vm.syncCustomByteBlock(data);
@@ -210,15 +169,9 @@ window.consoleSnapshot = function () {
             if (!vm.selectedVideo && vm.videos.length > 0) {
                 vm.selectedVideo = vm.videos[0];
             }
-            if (!vm.selectedIndustrialVideo && vm.videos.length > 0) {
-                vm.selectedIndustrialVideo = vm.videos[0];
-            }
         }
         if (data.videoStatus) {
             vm.videoStatus = data.videoStatus;
-        }
-        if (data.industrialCameraStatus) {
-            vm.industrialCameraStatus = data.industrialCameraStatus;
         }
         vm.drawMinimap();
         if (Array.isArray(data.logs)) {
@@ -226,24 +179,22 @@ window.consoleSnapshot = function () {
         }
         vm.$nextTick(() => {
             vm.drawMinimap();
-            vm.drawRobotPathPlanCanvas();
         });
     }
 
     return {
         methods: {
             applyConsoleSnapshot(data) {
+                this.syncBench(data);
                 syncSeat(this, data);
                 syncMatch(this, data);
                 syncLogistics(this, data);
                 syncUnits(this, data);
-                syncLegacyPanels(this, data);
                 syncMechanism(this, data);
                 syncInjuryAndRespawn(this, data);
                 syncRobot(this, data);
                 this.syncSentryPanel(data);
-                syncPath(this, data);
-                syncEvents(this, data);
+                this.dartClock = data.dartClock ?? null;
                 syncChannels(this, data);
                 syncDisplay(this, data);
             }

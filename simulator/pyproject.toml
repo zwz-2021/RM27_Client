@@ -5,24 +5,22 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "rm27-referee-simulator"
 version = "0.1.0"
-description = "RM27 basic-data simulator with retained upstream RM26 tools"
+description = "RM27 client simulator for MQTT, Protobuf and HEVC video"
 readme = "README.md"
 requires-python = ">=3.11"
 license = {file = "LICENSE"}
 dependencies = [
     "fastapi",
+    "amqtt==0.11.4",
     "uvicorn",
     "python-socketio",
     "python-multipart",
-    "opencv-python",
-    "numpy",
     "paho-mqtt",
     "protobuf>=6.33.2,<7",
 ]
 
 [project.optional-dependencies]
 test = [
-    "amqtt>=0.11,<0.12",
     "requests",
     "websocket-client",
     "psutil>=7,<8; sys_platform == 'win32'",
