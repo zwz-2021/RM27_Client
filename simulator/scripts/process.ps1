@@ -94,6 +94,7 @@ function Start-OwnedServer([string[]]$Arguments, [int]$WebPort) {
         launcher = $launcher
         shutdownToken = $shutdownToken
         webPort = $WebPort
+        arguments = $Arguments
         stdout = $request.stdout
         stderr = $request.stderr
     }

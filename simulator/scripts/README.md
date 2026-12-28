@@ -17,9 +17,15 @@
 若工作区有其他正在使用的实例，可在另一组空闲端口前台运行，按 Ctrl+C 退出。
 
 ```powershell
-.\simulator\.venv\Scripts\python.exe -B -m simulator.server.main --local-broker --web-port 18000 --mqtt-port 13333
+.\simulator\.venv\Scripts\python.exe -B -m simulator.server.main --local-broker --web-port 18000 --mqtt-port 23333
 ```
 
-仅在单席独立协议检查中用 `-ExternalBroker` 指定外部 MQTT 和 `-CurrentRobotId` 指定接收方。外部 MQTT 缺少内置服务的分席路由、订阅统计及连接故障控制。
+## 独立 Broker
 
-独立 Broker 的命令行选项仍可使用。`start.ps1 -BrokerOnly` 复用已有 MQTT，或用 Docker 启动本机 Broker。`check.ps1 -BrokerOnly -Runtime` 检查 Docker 与 MQTT。`stop.ps1 -KeepBroker` 保留单独启动的 Broker。默认分席 MQTT 随网页服务一同停止。
+日常联调用内置分席 MQTT，客户端保持 `127.0.0.1:3333`。若旧容器 `rm27-simulator-broker-1` 仍映射到这个端口，先在 Docker Desktop 核对所属项目，确认无人使用后停止该容器。再从 VS Code 启动模拟器即可。
+
+只做单席协议检查时，独立 Broker 在本机默认用 `127.0.0.1:13333`。远端默认端口仍为 `3333`，显式传入的 `-MqttPort` 优先。外部 MQTT 不提供分席路由、订阅统计和连接故障控制。
+
+- `start.ps1 -BrokerOnly` 复用已在线的 MQTT 服务，或用 Docker 启动本项目的 Mosquitto。`check.ps1 -BrokerOnly -Runtime` 检查 Docker 与 MQTT。
+- `start.ps1 -ExternalBroker -CurrentRobotId 3` 让网页通过独立 Broker 向红方步兵 1 发送数据。客户端的模拟 MQTT 端口需与独立 Broker 一致。
+- `stop.ps1` 会停止脚本新建或从停止状态启动的容器，保留原本在线的服务。需要保留本次启动的独立 Broker 时用 `stop.ps1 -KeepBroker`。

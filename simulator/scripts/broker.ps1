@@ -47,10 +47,10 @@ function Get-BrokerContainer {
     return $identifier
 }
 
-function Get-OwnedBroker($Record) {
-    if ($null -eq $Record -or -not (Get-Command docker -ErrorAction SilentlyContinue)) { return $null }
+function Get-ProjectBroker([string]$ContainerId) {
+    if (-not $ContainerId) { return $null }
     try {
-        $raw = & docker inspect ([string]$Record.id) 2>$null
+        $raw = & docker inspect $ContainerId 2>$null
         if ($LASTEXITCODE -ne 0) { return $null }
         $container = @($raw | ConvertFrom-Json)[0]
         $labels = $container.Config.Labels
@@ -58,23 +58,30 @@ function Get-OwnedBroker($Record) {
         $configuration = [string]$labels.'com.docker.compose.project.config_files'
         $actualPath = $configuration.Replace('\', '/').ToLowerInvariant()
         $expectedPath = $script:ComposeFile.Replace('\', '/').ToLowerInvariant()
-        if ($container.Id -ne $Record.id -or
+        if ($container.Id -ne $ContainerId -or
             $labels.'com.docker.compose.project' -ne $script:ComposeProject -or
             $labels.'com.docker.compose.service' -ne 'broker' -or
             $actualPath -ne $expectedPath) {
             return $null
         }
-        return $container
+        # 同一容器手动重启后 ID 不变，用启动时间区分本次运行。
+        return [pscustomobject]@{
+            id = $container.Id
+            running = $container.State.Running
+            startTicks = if ($container.State.Running) {
+                ([DateTimeOffset]$container.State.StartedAt).UtcTicks.ToString()
+            }
+        }
     } catch { return $null }
 }
 
 function Assert-SimulatorBrokerReusable([string]$ContainerId) {
     if (-not $ContainerId) { return }
-    $existing = Get-OwnedBroker ([pscustomobject]@{id = $ContainerId})
+    $existing = Get-ProjectBroker $ContainerId
     if ($null -eq $existing) {
         throw 'An existing Compose broker belongs to another configuration. It will not be replaced.'
     }
-    if ($existing.State.Running) {
+    if ($existing.running) {
         throw 'A Compose broker is already running but does not accept MQTT at the requested endpoint. It will not be recreated or reconfigured.'
     }
 }
@@ -94,33 +101,29 @@ function Start-SimulatorBroker([string]$Address, [int]$Port, $State, [ref]$Start
         Write-Host "Reusing MQTT broker at ${Address}:$Port; its ownership is unchanged."
         return
     }
-    if ($Address -notin @('127.0.0.1', 'localhost')) {
+    if (-not (Test-LocalMqttHost $Address)) {
         throw 'The requested remote MQTT broker did not accept an MQTT connection. It will not be replaced by a local broker.'
     }
     Assert-TcpPortFree $Port 'MQTT'
     $oldPort = $env:RM_SIM_MQTT_PORT
     try {
         $env:RM_SIM_MQTT_PORT = [string]$Port
-        $before = Get-BrokerContainer
-        Assert-SimulatorBrokerReusable $before
+        Assert-SimulatorBrokerReusable (Get-BrokerContainer)
         Invoke-SimulatorCompose -ComposeArguments @('up', '-d', 'broker') | Out-Null
-        $containerId = Get-BrokerContainer
-        if (-not $containerId) { throw 'Docker Compose did not return a broker container ID.' }
+        $container = Get-ProjectBroker (Get-BrokerContainer)
+        if (-not $container.running) { throw 'Cannot verify the running broker for this workspace.' }
 
-        # 握手超时也要能回收本次启动的容器。已有但未经接管的容器不写入归属记录。
-        if (-not $before -or ($null -ne $State.broker -and $State.broker.id -eq $containerId)) {
-            $record = [pscustomobject]@{
-                id = $containerId
-                project = $script:ComposeProject
-                service = 'broker'
-                port = $Port
-            }
-            $StartedBroker.Value = $record
-            $State.broker = $record
-            Write-SimulatorState $State
-        } else {
-            Write-Host 'Reused a pre-existing broker container; stop.ps1 will leave it running.'
+        # 已在线的服务在握手成功时直接返回。新建和从停止状态拉起的容器都归本次脚本回收。
+        $record = [pscustomobject]@{
+            id = $container.id
+            startTicks = $container.startTicks
+            project = $script:ComposeProject
+            service = 'broker'
+            port = $Port
         }
+        $StartedBroker.Value = $record
+        $State.broker = $record
+        Write-SimulatorState $State
         Wait-SimulatorBroker $Address $Port
     } finally {
         $env:RM_SIM_MQTT_PORT = $oldPort
@@ -131,7 +134,7 @@ function Stop-OwnedBroker($Record) {
     if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
         throw 'Docker is unavailable; the owned broker could not be inspected or stopped. Its ownership record must be retained.'
     }
-    $container = Get-OwnedBroker $Record
+    $container = Get-ProjectBroker $Record.id
     if ($null -eq $container) {
         & docker info --format '{{.ServerVersion}}' 2>$null | Out-Null
         if ($LASTEXITCODE -ne 0) {
@@ -140,9 +143,12 @@ function Stop-OwnedBroker($Record) {
         Write-Host 'No matching script-owned broker container; no container will be stopped.'
         return $true
     }
-    if ($container.State.Running) {
-        & docker stop --time 5 ([string]$Record.id) | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw 'Could not stop the owned broker container.' }
+    if (-not $container.running) { return $true }
+    if ($Record.startTicks -and $Record.startTicks -ne $container.startTicks) {
+        Write-Host 'Broker restarted outside this session. Leaving it running.'
+        return $true
     }
+    & docker stop -t 5 $container.id | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Could not stop the owned broker container.' }
     return $true
 }

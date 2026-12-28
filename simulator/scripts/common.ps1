@@ -47,14 +47,33 @@ function Assert-SimulatorEnvironment {
     if (-not (Test-Path -LiteralPath $script:VenvPython -PathType Leaf)) {
         throw 'Simulator environment missing. Run simulator/scripts/start.ps1 -Install first.'
     }
-    & $script:VenvPython -m simulator.server.main --check
+    # 任务输出被重定向时也与后台服务一样使用 UTF-8。
+    & $script:VenvPython -X utf8 -m simulator.server.main --check
     if ($LASTEXITCODE -ne 0) { throw 'Simulator dependency/asset check failed.' }
+}
+
+function Test-LocalMqttHost([string]$Address) {
+    return $Address -in @('127.0.0.1', 'localhost')
+}
+
+function Resolve-SimulatorMqttPort([int]$Port, [string]$Address, [bool]$Standalone) {
+    if ($Port) { return $Port }
+    # 只有本机单席测试用独立端口。分席模拟器和远端仍与客户端默认值一致。
+    if ($Standalone -and (Test-LocalMqttHost $Address)) { return 13333 }
+    return 3333
 }
 
 function Assert-TcpPortFree([int]$Port, [string]$Purpose) {
     $listener = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, $Port)
     try { $listener.Start() }
-    catch { throw "$Purpose port $Port is occupied. Choose another port or stop its owner yourself." }
+    catch {
+        $hint = if ($Purpose -eq 'MQTT') {
+            '请检查旧 Docker Broker 或其他服务是否占用端口。改用 -MqttPort 时，同步修改客户端模拟环境的 MQTT 端口。'
+        } else {
+            '请检查已有网页服务，或用 -WebPort 指定其他端口。'
+        }
+        throw "$Purpose 无法监听 127.0.0.1:${Port}。$hint"
+    }
     finally { $listener.Stop() }
 }
 
