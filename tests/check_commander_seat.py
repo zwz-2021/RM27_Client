@@ -110,7 +110,10 @@ async def check_seat(directory, configuration, robot, broker, port, packets):
         require((directory / "commander.png").stat().st_size > 0, "missing commander capture")
 
         await check_commander_snapshots(window, directory, title, robot, inject)
-        info = await window.observe("commander source guidance", sourceDescription="指挥席只读.*红方编号 6，蓝方编号 106")
+        info = await window.observe(
+            "commander source guidance",
+            sourceDescription=r"指挥（只读）.*F6[\s\S]*红方编号 6，蓝方编号 106",
+        )
         require("步兵" not in info["sourceDescription"], "diagnostics suggested an infantry profile")
         await window.action("overviewTab")
 

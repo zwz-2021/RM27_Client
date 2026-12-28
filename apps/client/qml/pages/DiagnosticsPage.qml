@@ -17,8 +17,10 @@ ScrollView {
     if (viewModel.preview || viewModel.startupError.length > 0) {
       return ""
     }
-    if (viewModel.commanderSeat) {
-      return "\n指挥席只读。切换阵营请用对应的指挥席配置重新启动，红方编号 6，蓝方编号 106。"
+    if (viewModel.commanderSeat || viewModel.heavySeat) {
+      const ids = viewModel.commanderSeat ? "红方编号 6，蓝方编号 106" : "红方编号 1，蓝方编号 101"
+      return "\n" + viewModel.seatText + "。在工作台按 F6 查看本机许可，发送前还需满足业务条件。"
+        + "\n切换阵营请核对许可并用对应配置重新启动，" + ids + "。"
     }
     if (viewModel.personalConfigPath.length > 0) {
       return "\n可在工作台停止数据源后更改接收机器人，并保存为步兵只读席位。"
@@ -86,6 +88,7 @@ ScrollView {
       heading: "当前模式与来源"
       value: root.viewModel.modeText
       objectName: "sourceDescription"
+      Accessible.id: objectName
       Accessible.name: description
       description: root.viewModel.sourceText + root.sourceHint()
     }
