@@ -39,6 +39,8 @@ struct HeavyResources {
     std::optional<std::uint32_t> maxHealth;
 
     std::optional<RemoteHeal::Estimate> healEstimate() const;
+    // 普通兑换在增益点核对，远程操作还需要脱战和对应许可。
+    ResourceBlock activeRobotBlock() const;
     ResourceBlock remoteSupplyBlock() const;
     ResourceBlock remoteAmmoBlock() const;
     ResourceBlock remoteHealBlock() const;

@@ -47,4 +47,19 @@ inline std::optional<AmmoExchange> ordinaryAmmo(int calibreMm)
     }
 }
 
+// 操作手本次核对的场地和本局全队剩余额度，只在本地检查，不进入 CommonCommand。
+// 额度单位是对应口径的发数。实收单机剩余量及增益等级都不能替代全队账目。
+struct AmmoOrder {
+    int calibreMm = 0;
+    std::uint32_t rounds = 0;
+    std::optional<std::uint32_t> teamRoundsLeft;
+    bool fieldConfirmed = false;
+
+    bool withinQuota() const
+    {
+        const auto rule = ordinaryAmmo(calibreMm);
+        return rule && teamRoundsLeft && *teamRoundsLeft <= rule->teamCap && rounds <= *teamRoundsLeft;
+    }
+};
+
 } // namespace rm27::domain

@@ -30,6 +30,9 @@ bool ClientSession::acceptBuff(const domain::Buff &buff, const Reception &recept
         || buff.robot_id != basicState_.robotStatic.value->robot_id) {
         return false;
     }
+    if (buff.buff_type == domain::BuffReadings::exchangeType) {
+        exchangeBuffLife_ = basicState_.robotStatic.value->activeOnField() ? lifeGeneration_ : 0;
+    }
     auto &reading = basicState_.buffs.forType(buff.buff_type);
     reading.sample = {buff, false, reception.receivedAtMs};
     refreshBuff(reading, reception.nowMs);

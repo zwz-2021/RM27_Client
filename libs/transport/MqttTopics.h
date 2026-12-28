@@ -33,7 +33,7 @@ inline constexpr std::array<ReceiveTopic, 23> topics{{
     {"GlobalUnitStatus", Storage::Latest, 1, nullptr, nullptr, false, true},
     {"GlobalLogisticsStatus", Storage::LatestValid, 1, nullptr, nullptr, false, true},
     {"RobotStaticStatus", Storage::Ordered, 8, "静态身份", nullptr, true},
-    {"RobotDynamicStatus", Storage::LatestValid},
+    {"RobotDynamicStatus", Storage::LatestValid, 1, nullptr, nullptr, false, true},
     {"RobotModuleStatus"},
     {"RobotInjuryStat", Storage::Ordered, 8, "受伤统计"},
     {"RobotRespawnStatus", Storage::Ordered, 8, "复活状态", nullptr, false, true},
@@ -49,7 +49,7 @@ inline constexpr std::array<ReceiveTopic, 23> topics{{
     {"SentryStatusSync", Storage::OrderedValid, 8, "哨兵姿态", domain::receivesSentryStatus, false, true},
     {"SentryCtrlResult", Storage::OrderedValid, 32, "哨兵干预结果", domain::receivesSentryCtrlResult, false, true},
     {"DartSelectTargetStatusSync", Storage::OrderedValid, 8, "飞镖状态", domain::receivesDartStatus},
-    {"Buff", Storage::OrderedValid, 32, "增益"},
+    {"Buff", Storage::OrderedValid, 32, "增益", nullptr, false, true},
     {"PenaltyInfo", Storage::OrderedValid, 32, "判罚"},
     {"CustomByteBlock", Storage::RecentBlocks, 16, "自定义下行"},
 }};

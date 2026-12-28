@@ -131,6 +131,9 @@ bool ClientSession::acceptDynamic(const domain::RobotDynamicData &report, const 
     basicState_.robotDynamic = {report, reception.expired(fastSampleMs), reception.receivedAtMs};
     // 保留独立读数，只有当前存活期收到的样本才参与上限对照和资源许可判断。
     dynamicLifeGeneration_ = basicState_.robotStatic.value->activeOnField() ? lifeGeneration_ : 0;
+    if (pendingAmmo_ && hasCurrentLifeDynamic() && !basicState_.robotDynamic.stale) {
+        observeAmmo(report, reception.receivedAtMs);
+    }
     return true;
 }
 

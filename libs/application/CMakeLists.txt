@@ -20,6 +20,7 @@ add_library(rm27_application STATIC
     SessionTopics.h
     SessionCommander.cpp
     SessionResources.cpp
+    SessionAmmo.cpp
     SessionMessages.cpp
     SessionSeatReports.cpp
     SessionTarget.cpp

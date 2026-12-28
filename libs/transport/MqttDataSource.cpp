@@ -24,6 +24,8 @@ bool matchesCommand(domain::Operation action, const QString &topic)
 {
     using Action = domain::Operation;
     switch (action) {
+    case Action::Exchange17mm:
+    case Action::Exchange42mm:
     case Action::ConfirmRespawn:
     case Action::ImmediateRespawn: return topic == QLatin1String(protocol::commonCommandContract.name);
     case Action::MapClick: return topic == QLatin1String(protocol::mapClickCmdContract.name);

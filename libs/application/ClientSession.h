@@ -197,6 +197,12 @@ public:
     std::optional<domain::BaseLogistics> baseLogistics() const;
     // 重装的金币、复活和动态信息逐项保留未知与过期，不以估价替代服务器报价。
     std::optional<domain::HeavyResources> heavyResources() const;
+
+    // 会话线程同步调用，订单只借用到返回。核对不占额度，提交时按最新读数重验。
+    // 非空返回拒绝原因，空串表示本次检查通过或已提交，到账仍看实收发弹量。
+    QString checkAmmoExchange(quint64 generation, const domain::AmmoOrder &order) const;
+    QString exchangeAmmo(quint64 generation, const domain::AmmoOrder &order);
+
     // 会话线程。免费时不传报价，立即复活须传操作手确认的实收整金币（可为零）。
     // 空串表示提交成功，仍须等本机静态状态从战亡转为存活。
     QString requestRespawn(quint64 generation, domain::Operation action,
@@ -283,6 +289,9 @@ private:
     void acceptConnectionState(domain::ConnectionState state, const QString &detail);
     void acceptSnapshot(const domain::ClientSnapshot &snapshot);
     bool hasCurrentLifeDynamic() const;
+    bool hasCurrentExchangeBuff() const;
+    bool awaitingAmmo() const;
+    void observeAmmo(const domain::RobotDynamicData &report, qint64 receivedAtMs);
     quint64 clearSessionData();
     void notifySampleChanges(quint64 generation, bool readingsChanged, bool blockUpdated = false);
     void acceptEvent(const domain::EventData &event, qint64 receivedAtMs);
@@ -356,6 +365,14 @@ private:
     // 窗口失焦只作废输入，不能重置热量或远程补给读数。
     quint64 lifeGeneration_ = 0;
     quint64 dynamicLifeGeneration_ = 0;
+    quint64 exchangeBuffLife_ = 0;
+    struct PendingAmmo {
+        domain::Operation action;
+        quint64 life;
+        quint32 previousRounds;
+        quint32 requestedRounds;
+    };
+    std::optional<PendingAmmo> pendingAmmo_;
     domain::BasicState basicState_;
     std::optional<std::uint32_t> lastKnownRound_;
     bool inControlCountdown_ = false;

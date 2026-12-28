@@ -86,7 +86,7 @@ std::optional<RemoteHeal::Estimate> HeavyResources::healEstimate() const
     return heal.estimate(*dynamic->current_health, *maxHealth);
 }
 
-ResourceBlock HeavyResources::remoteSupplyBlock() const
+ResourceBlock HeavyResources::activeRobotBlock() const
 {
     if (life == dead) {
         return Block::Dead;
@@ -94,8 +94,13 @@ ResourceBlock HeavyResources::remoteSupplyBlock() const
     if (life != alive) {
         return Block::UnknownLife;
     }
-    if (common != Block::None) {
-        return common;
+    return common;
+}
+
+ResourceBlock HeavyResources::remoteSupplyBlock() const
+{
+    if (const auto block = activeRobotBlock(); block != Block::None) {
+        return block;
     }
     if (!dynamic) {
         return staleDynamic ? Block::StaleDynamic : Block::NoDynamic;
