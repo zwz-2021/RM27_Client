@@ -160,6 +160,18 @@ QJsonObject assemblyFields(const video::UdpVideoStatus &udp, bool available)
     };
 }
 
+QString deliveryName(video::VideoDeliveryState state)
+{
+    using State = video::VideoDeliveryState;
+    switch (state) {
+    case State::Detached: return QStringLiteral("detached");
+    case State::Waiting: return QStringLiteral("waiting");
+    case State::Fresh: return QStringLiteral("fresh");
+    case State::Stale: return QStringLiteral("stale");
+    }
+    return QStringLiteral("not_available");
+}
+
 QJsonObject snapshotSemantics()
 {
     // 保留文件格式第 1 版的时基、单位和空值定义。
@@ -200,6 +212,23 @@ QJsonObject captureLinkDiagnostics(const application::ClientSession &session,
         {"assembly", assemblyFields(udp, udpAvailable)},
         {"decode", decodeFields(udpAvailable ? decode : QJsonObject{})}
     };
+}
+
+QVariantMap captureVideoReading(const video::UdpVideoStatus &udp, const QJsonObject &decode,
+                                video::VideoDeliveryState delivery)
+{
+    // 三段与文件导出共用白名单。控件交付与解码时效独立，不能将帧数当作屏幕刷新次数。
+    QVariantMap result{
+        {QStringLiteral("udp"), udpFields(udp, true).toVariantMap()},
+        {QStringLiteral("assembly"), assemblyFields(udp, true).toVariantMap()},
+        {QStringLiteral("decode"), decodeFields(decode).toVariantMap()},
+        {QStringLiteral("delivery"), deliveryName(delivery)},
+        {QStringLiteral("freshnessMs"), video::VideoFreshnessMs}
+    };
+    if (udp.lastCompletedFrameAt.isValid()) {
+        result.insert(QStringLiteral("lastFrameAgeMs"), udp.lastCompletedFrameAt.elapsed());
+    }
+    return result;
 }
 
 SnapshotSaveResult saveLinkDiagnostics(const QString &path, const QJsonObject &snapshot)

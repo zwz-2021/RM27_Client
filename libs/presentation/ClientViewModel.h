@@ -656,6 +656,10 @@ public:
     QString selfCheckSummary() const;
     // UI 线程接收状态副本，解码出帧与当前视频控件首次收到新帧分别计时。
     void setVideoReceiveHealth(const video::VideoReceiveHealth &health);
+    // UI 线程按需采样，不写文件。available 表示此席已接入采样，收流与交付须分别看各段状态。
+    // 调用方持有返回副本。底层对象销毁前须解除回调或使用弱引用。
+    void setVideoReader(std::function<QVariantMap()> read);
+    Q_INVOKABLE QVariantMap videoReading() const;
 
     // 返回 UI 线程当前读数的独立副本，含逐主题接收时间。不会触发诊断文件写入。
     Q_INVOKABLE QVariantMap basicEvidence() const;
@@ -775,6 +779,7 @@ private:
     QString startupError_;
     QString logPath_;
     std::function<void()> saveSnapshot_;
+    std::function<QVariantMap()> readVideo_;
     bool snapshotSaving_ = false;
     QString snapshotSaveFeedback_;
     QString personalConfigPath_;

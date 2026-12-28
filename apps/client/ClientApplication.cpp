@@ -23,6 +23,7 @@
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPointer>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
 #include <QStandardPaths>
@@ -182,6 +183,13 @@ std::unique_ptr<VideoPlayback> createDecoder(UdpVideoReceiver &udp, ClientViewMo
     QObject::connect(decoder.get(), &VideoPlayback::logRecord, &viewModel,
                      [&log](const QString &level, const QString &event, const QString &detail) {
         log.write(level, event, detail);
+    });
+    // UDP 接收器比展示模型活得久，视频控件可能已经随窗口卸载。
+    viewModel.setVideoReader([&udp, output = QPointer<VideoPlayback>(decoder.get())] {
+        if (!output) {
+            return QVariantMap{};
+        }
+        return captureVideoReading(udp.diagnosticStatus(), output->diagnosticSnapshot(), output->currentDelivery());
     });
     return decoder;
 }

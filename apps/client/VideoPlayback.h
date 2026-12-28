@@ -59,6 +59,11 @@ public:
     // 按当前时刻采样。快照不含像素和错误原文，结构化自检另行提供失败详情。
     QJsonObject diagnosticSnapshot();
     video::VideoReceiveHealth receiveHealth() const;
+    // 按 UI 线程当前时刻检查控件交付，不再读取解码器或提交视频帧。
+    video::VideoDeliveryState currentDelivery() const
+    {
+        return deliveryState(Clock::now());
+    }
 
 signals:
     void videoSinkChanged();

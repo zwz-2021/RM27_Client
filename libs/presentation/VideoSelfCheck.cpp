@@ -2,6 +2,8 @@
 
 #include "ReceiveCheck.h"
 
+#include <utility>
+
 namespace rm27::presentation {
 namespace {
 
@@ -102,6 +104,19 @@ QString videoLogistics(const std::optional<domain::BaseLogistics> &base,
 }
 
 } // namespace
+
+void ClientViewModel::setVideoReader(std::function<QVariantMap()> read)
+{
+    readVideo_ = std::move(read);
+}
+
+QVariantMap ClientViewModel::videoReading() const
+{
+    auto result = videoReception() && readVideo_ ? readVideo_() : QVariantMap{};
+    const bool available = !result.isEmpty();
+    result.insert(QStringLiteral("available"), available);
+    return result;
+}
 
 void ClientViewModel::setVideoReceiveHealth(const video::VideoReceiveHealth &health)
 {

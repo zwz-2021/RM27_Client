@@ -1,9 +1,11 @@
 #pragma once
 
 #include "domain/RunMode.h"
+#include "video/VideoReceiveHealth.h"
 
 #include <QJsonObject>
 #include <QString>
+#include <QVariantMap>
 
 #include <optional>
 
@@ -24,6 +26,11 @@ inline constexpr qsizetype MaxLinkSnapshotBytes = 32 * 1024;
 QJsonObject captureLinkDiagnostics(const application::ClientSession &session,
     std::optional<domain::RunMode> mode, const video::UdpVideoStatus &udp,
     const QJsonObject &decode, bool operatorVideoEnabled = false);
+
+// 仅 UI 按需读取。udp、assembly、decode 沿用诊断文件字段，额外区分控件交付时效。
+// 计数为无符号十进制串，年龄为本机毫秒。未取得样本时不补零。
+QVariantMap captureVideoReading(const video::UdpVideoStatus &udp, const QJsonObject &decode,
+                                video::VideoDeliveryState delivery);
 
 struct SnapshotSaveResult {
     bool success = false;
