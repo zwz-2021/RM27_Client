@@ -21,11 +21,11 @@ def first_over_limit(values, flags, index: int, limit: float):
     return value if exceeded and not previous else None
 
 
-def finish_respawn_bar(info: dict, elapsed_seconds: int) -> bool:
-    """只推进旧工具的读条。首次完成返回 True，实际复活仍等待确认指令。"""
+def finish_respawn_bar(info: dict, elapsed_seconds: int, per_second: int = 1) -> bool:
+    """按经过的整秒推进。首次完成返回 True，实际复活仍等待确认指令。"""
     if not info.get("is_pending"):
         return False
-    info["current_progress"] += elapsed_seconds
+    info["current_progress"] += elapsed_seconds * per_second
     if info["current_progress"] < info.get("total_progress", 0):
         return False
     info["current_progress"] = info.get("total_progress", info["current_progress"])

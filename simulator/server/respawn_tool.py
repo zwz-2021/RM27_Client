@@ -6,14 +6,21 @@ from __future__ import annotations
 
 import time
 
+from .roster import team_for_robot
+from .rune_opportunities import BATTLE_DURATION_SECONDS
 from .tech_core_motion_state_sample import HEAVY_IDS
 
 
 _CONSOLE_RESPAWN_EVENT = 201
-_DEMO_BATTLE_SECONDS = 420
-_DEMO_INITIAL_PROGRESS = 10
-_DEMO_SECONDS_PER_PROGRESS = 10
-_DEMO_EXTRA_PROGRESS = 20
+_INITIAL_PROGRESS = 10
+_SECONDS_PER_PROGRESS = 10
+_EXTRA_PROGRESS = 20
+_BASE_ACCELERATION_HEALTH = 4000
+_ACCELERATED_PROGRESS = 4
+_HEAVY_LEVELS = (1, 5, 7, 10)
+_COINS_PER_MINUTE = 80
+_COINS_PER_LEVEL = 20
+_SECONDS_PER_MINUTE = 60
 
 
 def economy_key(robot_id) -> str:
@@ -24,13 +31,68 @@ def economy_key(robot_id) -> str:
 
 
 def demo_progress(remaining_seconds: int, paid_count: int) -> int:
-    """仅供演示计时，正式客户端使用 RobotRespawnStatus 下发的总进度。"""
-    elapsed_seconds = _DEMO_BATTLE_SECONDS - remaining_seconds
-    try:
-        base = _DEMO_INITIAL_PROGRESS + elapsed_seconds / _DEMO_SECONDS_PER_PROGRESS
-        return max(1, round(base + _DEMO_EXTRA_PROGRESS * paid_count))
-    except (ValueError, OverflowError):
-        return _DEMO_INITIAL_PROGRESS
+    """规则 §5.3.2，战亡时锁定总进度。用整数四舍五入，避免偶数舍入。"""
+    elapsed_seconds = BATTLE_DURATION_SECONDS - remaining_seconds
+    rounded = (elapsed_seconds + _SECONDS_PER_PROGRESS // 2) // _SECONDS_PER_PROGRESS
+    return max(1, _INITIAL_PROGRESS + rounded + _EXTRA_PROGRESS * paid_count)
+
+
+def _current_price(remaining_seconds: int, level: int) -> int | None:
+    """表 5-7 按当前已过分钟向上取整，异常的演示倒计时或等级不能用于报价。"""
+    if not 0 <= remaining_seconds <= BATTLE_DURATION_SECONDS or level not in _HEAVY_LEVELS:
+        return None
+    elapsed_seconds = BATTLE_DURATION_SECONDS - remaining_seconds
+    minutes = (elapsed_seconds + _SECONDS_PER_MINUTE - 1) // _SECONDS_PER_MINUTE
+    return minutes * _COINS_PER_MINUTE + level * _COINS_PER_LEVEL
+
+
+def refresh_locked(state, robot_id: int) -> None:
+    """只更新自动读条，表单整组保存后由手填样本接管。"""
+    info = state.respawn_info[robot_id]
+    index = state.robot_ids.index(robot_id)
+    price = _current_price(
+        state.game_status["stage_countdown_sec"], state.global_unit_status["robot_level"][index]
+    )
+    free = info["current_progress"] >= info["total_progress"]
+    paid = not free and price is not None and state.can_pay_for_respawn(robot_id, price)
+    info.update(can_free=free, can_pay=paid, gold_cost=price)
+    report = {
+        "is_pending_respawn": True,
+        "total_respawn_progress": info["total_progress"],
+        "current_respawn_progress": info["current_progress"],
+        "can_free_respawn": free,
+        "can_pay_for_respawn": paid,
+    }
+    if price is not None:
+        report["gold_cost_for_respawn"] = price
+    state.robot_respawn_statuses[robot_id] = report
+
+
+def start_heavy_locked(state, robot_id: int, index: int) -> None:
+    """按真实编号更新战亡读数。缺少缓冲能量上限时保留未知。"""
+    static = state.robot_static_by_id[robot_id]
+    dynamic = state.robot_dynamic_by_id[robot_id]
+    static["alive_state"] = 2
+    state.dead_fixture_robots.add(robot_id)
+    if robot_id == state.current_robot_id:
+        state.life_form_generation += 1
+    state.global_unit_status["robot_heat"][index] = 0.0
+    dynamic.update(current_health=0, current_heat=0.0)
+    if "max_buffer_energy" in static:
+        dynamic["current_buffer_energy"] = static["max_buffer_energy"]
+    else:
+        dynamic.pop("current_buffer_energy", None)
+    # 从本次战亡而非全局计时线程的上个整秒开始算。
+    state.respawn_ticks[robot_id] = time.monotonic()
+    refresh_locked(state, robot_id)
+
+
+def progress_per_second(state, robot_id: int) -> int:
+    """§5.3.2 两种加速条件不叠加。补给区由模拟场地明确提供，不从坐标猜测。"""
+    base_health = state.global_unit_status[f"{team_for_robot(robot_id)}_base_health"]
+    if base_health < _BASE_ACCELERATION_HEALTH or robot_id in state.heavy_supply_ids:
+        return _ACCELERATED_PROGRESS
+    return 1
 
 
 def progress_event(robot_id: int, index, *, pending: bool, immediate=False) -> dict:
@@ -72,6 +134,12 @@ def respawn_locked(state, robot_id: int, *, immediate: bool) -> None:
         raise ValueError("当前重装席未战亡")
     if not state.robot_respawn_publishing:
         raise ValueError("当前已停发复活同步")
+    if robot_id in state.respawn_ticks:
+        # 正处于分钟边界时，先重新核对价格，避免按未下发给操作手的新价格扣费。
+        previous = state.robot_respawn_statuses.get(robot_id)
+        refresh_locked(state, robot_id)
+        if immediate and previous != state.robot_respawn_statuses[robot_id]:
+            raise ValueError("立即复活条件已变化，请等待同步后重新确认")
     report = state.robot_respawn_statuses.get(robot_id, {})
     price = _price(report, immediate)
     key = economy_key(robot_id)

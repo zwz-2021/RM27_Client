@@ -193,7 +193,9 @@ class StateManager:
         self.life_form_generation = 0
         self._default_respawn_gold_cost = 100
         self.respawn_info = {robot_id: self._new_respawn_info() for robot_id in self.robot_ids}
-        self._last_respawn_tick = time.time()
+        self._last_respawn_tick = time.monotonic()
+        self.respawn_ticks: dict[int, float] = {}
+        self.heavy_supply_ids: set[int] = set()
 
     def _restore_robot_readings_locked(self) -> None:
         # 逐个编号生成独立字典，换局时无须临时切换当前席位。
@@ -531,7 +533,7 @@ class StateManager:
             with self.lock:
                 if not self.running:
                     break
-                self._maintain_state_locked(time.time())
+                self._maintain_state_locked(time.monotonic())
 
     def _advance_game_clock_locked(self) -> None:
         status = self.game_status
@@ -559,14 +561,13 @@ class StateManager:
                 self._enqueue_game_result()
         self._sync_rune_clock_locked()
 
-    def _maintain_state_locked(self, wall_seconds: float) -> None:
+    def _maintain_state_locked(self, now_seconds: float) -> None:
         if self.game_status["is_paused"]:
-            # 读条沿用墙钟基准，暂停时间不能累积进下一次进度。
-            self._last_respawn_tick = wall_seconds
+            self._pause_respawn_locked(now_seconds)
             return
         self._advance_game_clock_locked()
         self._update_demo_limits_locked()
-        self._advance_respawn_locked(wall_seconds)
+        self._advance_respawn_locked(now_seconds)
         finished_team = simulation_tick.advance_air_support(self.air_support)
         if finished_team:
             self.log("Referee", f"Air support finished automatically for {finished_team}")
@@ -584,21 +585,32 @@ class StateManager:
                 f"Buff expired: robot_id={sample.get('robot_id', 0)} type={sample.get('buff_type', 0)}",
             )
 
-    def _advance_respawn_locked(self, wall_seconds: float) -> None:
-        elapsed_seconds = int(wall_seconds - self._last_respawn_tick)
-        if elapsed_seconds <= 0:
+    def _pause_respawn_locked(self, now_seconds: float) -> None:
+        self._last_respawn_tick = now_seconds
+        for robot_id in self.respawn_ticks:
+            self.respawn_ticks[robot_id] = now_seconds
+
+    def _advance_respawn_locked(self, now_seconds: float) -> None:
+        if self.game_status["current_stage"] != self.BATTLE_STAGE:
+            self._pause_respawn_locked(now_seconds)
             return
-        for robot_id, info in list(self.respawn_info.items()):
-            if not simulation_tick.finish_respawn_bar(info, elapsed_seconds):
-                continue
-            try:
-                index = self.robot_ids.index(robot_id)
-            except ValueError:
-                index = None
-            self.event_queue.append(respawn_tool.progress_event(robot_id, index, pending=True))
-            info["notified_complete"] = True
-        # 保留不足一秒的余量。
+        elapsed_seconds = max(0, int(now_seconds - self._last_respawn_tick))
         self._last_respawn_tick += elapsed_seconds
+        for index, robot_id in enumerate(self.robot_ids):
+            info = self.respawn_info[robot_id]
+            if not info["is_pending"]:
+                continue
+            if robot_id in self.respawn_ticks:
+                seconds = max(0, int(now_seconds - self.respawn_ticks[robot_id]))
+                self.respawn_ticks[robot_id] += seconds
+                rate = respawn_tool.progress_per_second(self, robot_id)
+                complete = simulation_tick.finish_respawn_bar(info, seconds, rate)
+                respawn_tool.refresh_locked(self, robot_id)
+            else:
+                complete = simulation_tick.finish_respawn_bar(info, elapsed_seconds)
+            if complete:
+                self.event_queue.append(respawn_tool.progress_event(robot_id, index, pending=True))
+                info["notified_complete"] = True
 
     def _update_demo_limits_locked(self) -> None:
         units = self.global_unit_status
@@ -702,7 +714,7 @@ class StateManager:
         self.log("Referee", f"Skip to battle stage: {previous_stage} -> 4")
 
     def _new_respawn_info(self) -> dict:
-        """旧工具读条与 RM27 的 RobotRespawnStatus 独立保存，时间戳单位为秒。"""
+        """后台读条与兑换次数。仅重装自动读条生成 RobotRespawnStatus，时间戳单位为秒。"""
         return {
             "is_pending": False,
             "start_ts": 0.0,
@@ -815,8 +827,6 @@ class StateManager:
     def _reset_round_robots_locked(self) -> None:
         self._restore_robot_readings_locked()
         self._sync_basic_robot_locked()
-        for info in self.respawn_info.values():
-            info.update(self._new_respawn_info())
 
     def kick_all(self):
         """踢出所有客户端：标记 kicked_all 并推送事件"""
@@ -892,10 +902,16 @@ class StateManager:
 
     def _reset_life_fixtures_locked(self, robot_id=None):
         if robot_id is None:
+            self.respawn_ticks.clear()
+            self.heavy_supply_ids.clear()
+            for info in self.respawn_info.values():
+                info.update(self._new_respawn_info())
             self.robot_respawn_statuses.clear()
             self.robot_injury_stats.clear()
             self.dead_fixture_robots.clear()
         else:
+            if self.respawn_ticks.pop(robot_id, None) is not None:
+                self.respawn_info[robot_id].update(is_pending=False, is_dead=False, can_pay=False, can_free=False)
             self.robot_respawn_statuses.pop(robot_id, None)
             self.robot_injury_stats.pop(robot_id, None)
             self.dead_fixture_robots.discard(robot_id)
@@ -937,6 +953,8 @@ class StateManager:
                 raise ValueError("当前机器人已切换，请重新填写")
             if generation is not None and generation != self.life_form_generation:
                 raise ValueError("机器人、存活状态或局次已变化，请重新填写")
+            if fixtures is self.robot_respawn_statuses and self.respawn_ticks.pop(robot_id, None) is not None:
+                self.respawn_info[robot_id].update(is_pending=False, can_free=False, can_pay=False)
             fixtures[robot_id] = sample
             self.log("Referee", f"Set {topic}: robot_id={robot_id}, fields={sample}")
 
@@ -1466,6 +1484,12 @@ class StateManager:
             )
         health[index] = after
         self.log("Referee", message)
+        if before <= 0 < after and index < len(self.robot_ids):
+            robot_id = self.robot_ids[index]
+            if robot_id in self.respawn_ticks:
+                self.robot_static_by_id[robot_id]["alive_state"] = 1
+                self.robot_dynamic_by_id[robot_id]["current_health"] = after
+                self._reset_life_fixtures_locked(robot_id)
 
         # 只有从存活变为零血才尝试读条。缺少击杀者身份，不能据此生成 Event 1。
         if before <= 0 or after > 0 or index >= len(self.robot_ids):
@@ -2732,7 +2756,7 @@ class StateManager:
         })
 
     def _start_respawn(self, robot_index) -> None:
-        """旧工具仅在比赛阶段启动读条，时间戳单位为秒。调用方已持有状态锁。"""
+        """仅在比赛阶段启动，重装自动生成下行，其他编号保留演示读条。调用方持状态锁。"""
         if not 0 <= robot_index < len(self.robot_ids):
             return
         robot_id = self.robot_ids[robot_index]
@@ -2741,11 +2765,14 @@ class StateManager:
             return
         now_seconds = time.time()
         stage = int(self.game_status.get("current_stage", 0))
-        if stage != 4:
+        if stage != self.BATTLE_STAGE:
             self.log("Referee", f"Ignored respawn trigger for Robot {robot_id} in non-battle stage {stage}")
             return
         remaining_seconds = int(self.game_status.get("stage_countdown_sec", 0))
         paid_count = int(info.get("immediate_exchange_count", 0))
+        if robot_id in HEAVY_IDS and not 0 <= remaining_seconds <= BATTLE_DURATION_SECONDS:
+            self.log("Referee", "比赛剩余时间无效，无法计算重装复活进度")
+            return
         total = respawn_tool.demo_progress(remaining_seconds, paid_count)
         cost = info.get("gold_cost", self._default_respawn_gold_cost)
         info.update(
@@ -2759,6 +2786,8 @@ class StateManager:
             can_pay=self.can_pay_for_respawn(robot_id, cost),
             notified_complete=False,
         )
+        if robot_id in HEAVY_IDS:
+            respawn_tool.start_heavy_locked(self, robot_id, robot_index)
         self.log("Referee", f"Robot {robot_id} entered respawn: total={total} start_ts={now_seconds}")
         self.event_queue.append(respawn_tool.progress_event(robot_id, robot_index, pending=True))
 
