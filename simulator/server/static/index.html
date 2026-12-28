@@ -387,16 +387,18 @@
 
             <section class="panel score-economy">
                 <h3>比分与经济控制</h3>
+                <p class="hint">累计总伤害按己敌发送到全局单位面板。填 0 显示零，留空省略。到时判定的全队攻击伤害请单独设置。</p>
+                <p v-if="scoreInputError" role="alert" class="base-input-error">{{ scoreInputError }}</p>
                 <div class="score-control-grid">
                     <div class="score-control-card red-card">
                         <h4>红方</h4>
                         <div class="control-line">
-                            <label>比分</label>
-                            <input type="number" v-model.number="controlValues.red_score" min="0" max="999"
-                                @focus="isEditingControlValues=true" @blur="isEditingControlValues=false">
-                            <button @click="applyScore('red')">设置</button>
-                            <button @click="adjustScore('red', 1)">+1</button>
-                            <button @click="adjustScore('red', -1)">-1</button>
+                            <label for="redScore">比分</label>
+                            <input id="redScore" type="number" v-model.number="controlValues.red_score" min="0"
+                                max="999" @input="$set(scoreEdits, 'red_score', true)">
+                            <button @click="applyScore('red')" :disabled="!gameStatusReady">设置</button>
+                            <button @click="adjustScore('red', 1)" :disabled="!gameStatusReady">+1</button>
+                            <button @click="adjustScore('red', -1)" :disabled="!gameStatusReady">-1</button>
                         </div>
                         <div class="control-line">
                             <label>经济</label>
@@ -437,12 +439,12 @@
                     <div class="score-control-card blue-card">
                         <h4>蓝方</h4>
                         <div class="control-line">
-                            <label>比分</label>
-                            <input type="number" v-model.number="controlValues.blue_score" min="0" max="999"
-                                @focus="isEditingControlValues=true" @blur="isEditingControlValues=false">
-                            <button @click="applyScore('blue')">设置</button>
-                            <button @click="adjustScore('blue', 1)">+1</button>
-                            <button @click="adjustScore('blue', -1)">-1</button>
+                            <label for="blueScore">比分</label>
+                            <input id="blueScore" type="number" v-model.number="controlValues.blue_score" min="0"
+                                max="999" @input="$set(scoreEdits, 'blue_score', true)">
+                            <button @click="applyScore('blue')" :disabled="!gameStatusReady">设置</button>
+                            <button @click="adjustScore('blue', 1)" :disabled="!gameStatusReady">+1</button>
+                            <button @click="adjustScore('blue', -1)" :disabled="!gameStatusReady">-1</button>
                         </div>
                         <div class="control-line">
                             <label>经济</label>
@@ -645,8 +647,6 @@
                 </div>
                 <div class="scoreboard-meta">
                     <span>第 {{ gameStatus.current_round }} / {{ gameStatus.total_rounds }} 局</span>
-                    <span>当前判定: {{ getWinnerSummary() }}</span>
-                    <span>最近结算: {{ lastGameResult.winner_label }}<template v-if="lastGameResult.reason"> / {{ lastGameResult.reason }}</template></span>
                 </div>
             </section>
 
@@ -666,7 +666,6 @@
                             :disabled="!gameStatusReady || gameStatus.current_stage === 0 || gameStatus.is_paused">暂停</button>
                         <button @click="sendGameStatusCommand('resume')"
                             :disabled="!gameStatusReady || !gameStatus.is_paused">恢复</button>
-                        <button @click="sendCommand('end')" class="danger">结束比赛</button>
                         <button @click="issueDoubleYellow()">双方黄牌</button>
                         <button @click="sendCommand('kick_all')" class="kick">踢出所有</button>
                         <button @click="sendCommand('reset_all')" class="reset">重置所有</button>
@@ -692,18 +691,33 @@
                                 <label>当前阶段</label>
                                 <strong>{{ getStageName(gameStatus.current_stage) }}</strong>
                             </div>
-                            <div class="control-line">
-                                <label>当前判定</label>
-                                <strong>{{ getWinnerSummary() }}</strong>
+                            <p v-if="gameStatusReady" class="hint">已保存的累计控制度
+                                <strong id="saved-control-totals">红 {{ globalUnitStatus.total_CP_red ?? '—' }} / 蓝 {{ globalUnitStatus.total_CP_blue ?? '—' }}</strong>
+                            </p>
+                            <template v-if="gameStatusReady && gameStatus.current_stage === 5">
+                                <div class="control-line">
+                                    <label>当局胜者</label>
+                                    <strong id="match-settlement-winner">{{ lastGameResult.winner_label }}</strong>
+                                </div>
+                                <div class="control-line">
+                                    <label>结束原因</label>
+                                    <strong id="match-settlement-end-reason">{{ lastGameResult.reason || '未收到结束原因' }}</strong>
+                                </div>
+                            </template>
+                            <div v-if="gameStatus.current_stage !== 5 || lastGameResult.winner === 255"
+                                class="control-line">
+                                <label for="manual-match-winner">手动判定胜负</label>
+                                <select id="manual-match-winner" v-model="manualMatchWinner"
+                                    :disabled="!gameStatusReady || simulationIsActive">
+                                    <option :value="null" disabled>请选择</option>
+                                    <option :value="1">红方胜利</option>
+                                    <option :value="2">蓝方胜利</option>
+                                    <option :value="0">平局</option>
+                                </select>
+                                <button id="manual-end-match" class="danger" @click="finishMatch"
+                                    :disabled="!gameStatusReady || simulationIsActive || manualMatchWinner === null">提交判定</button>
                             </div>
-                            <div class="control-line">
-                                <label>最近胜者</label>
-                                <strong>{{ lastGameResult.winner_label }}</strong>
-                            </div>
-                            <div class="control-line">
-                                <label>结束原因</label>
-                                <strong>{{ lastGameResult.reason || '尚未结算' }}</strong>
-                            </div>
+                            <p v-if="settlementError" class="base-input-error" role="alert">{{ settlementError }}</p>
                         </div>
                         <div class="score-control-card" v-if="gameStatus.current_stage !== 5">
                             <h4>到时判定数据</h4>
@@ -716,7 +730,6 @@
                             </div>
                             <button id="apply-settlement-totals" @click="applySettlementTotals"
                                 :disabled="!gameStatusReady || !Object.keys(settlementEdits).length">应用判定数据</button>
-                            <p v-if="settlementError" class="base-input-error" role="alert">{{ settlementError }}</p>
                         </div>
                     </div>
                 </div>

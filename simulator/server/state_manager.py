@@ -42,15 +42,18 @@ class StateManager:
 
     # 重装收到自身位置，指挥席 P-007 收到同方哨兵位置。
     SEAT_POSITION_OWNERS = {1: 1, 101: 101, 6: 7, 106: 107}
+    RESULT_PENDING = match_result.PENDING
+    MANUAL_SETTLEMENT = match_result.MANUAL
     CONSOLE_MAX_ROUNDS = 9
     BATTLE_STAGE = 4
+    SETTLEMENT_REASONS = match_result.REASONS
     SETTLEMENT_TOTALS = {
         "total_CP_red": "红方累计控制度",
         "total_CP_blue": "蓝方累计控制度",
         "total_damage_red": "红方全队攻击伤害",
         "total_damage_blue": "蓝方全队攻击伤害",
     }
-    SETTLEMENT_STAGE = 5
+    SETTLEMENT_STAGE = match_result.SETTLEMENT_STAGE
     # 旧工具的未开始阶段预置 300 秒。准备、自检、倒计时和比赛时长按 RM27。
     STAGE_SECONDS = {
         0: 300, 1: 180, 2: 15, 3: 5,
@@ -172,16 +175,6 @@ class StateManager:
             "is_powered": False,
         }
         self.robot_path_preview = empty_preview()
-        self.last_game_result = {
-            "winner": 0,
-            "winner_label": "未结算",
-            "reason": "",
-            "end_reason": 255,
-            "red_score": 0,
-            "blue_score": 0,
-        }
-        self.pending_game_result_reason = ""
-        self.pending_game_result_end_reason = 255
 
     def _init_robot_readings(self) -> None:
         self.robot_static_by_id = {}
@@ -222,7 +215,6 @@ class StateManager:
         self._enable_udp_warnings = enable_udp_warnings
         self.penalty_events = []  # MQTT 和兼容 UDP 独立消费。
         self.game_result_queue = []  # 0x0002
-        self._game_result_enqueued = False
         self.kicked_all = False
         self._reset_penalties_locked()
 
@@ -275,8 +267,8 @@ class StateManager:
             "stage_countdown_sec": cls._stage_default_countdown(0),
             "stage_elapsed_sec": 0,
             "is_paused": False,
-            "game_result": 255,
-            "end_reason": 255,
+            "game_result": cls.RESULT_PENDING,
+            "end_reason": cls.RESULT_PENDING,
         }
 
     @staticmethod
@@ -462,18 +454,6 @@ class StateManager:
             return 0
 
     @staticmethod
-    def _winner_label(winner):
-        labels = {
-            0: "平局",
-            1: "红方",
-            2: "蓝方",
-        }
-        try:
-            return labels.get(int(winner), "未知")
-        except (TypeError, ValueError, OverflowError):
-            return "未知"
-
-    @staticmethod
     def _normalize_robot_status_uint(value, default=0, minimum=0, maximum=robot_readings.UINT32_MAX):
         try:
             normalized = int(value)
@@ -579,11 +559,7 @@ class StateManager:
 
         stage = status["current_stage"]
         if stage == self.BATTLE_STAGE:
-            self._enter_stage_locked(self.SETTLEMENT_STAGE)
-            self._restart_game_clock_locked()
-            self.pending_game_result_reason = "比赛时间结束"
-            self.pending_game_result_end_reason = 1
-            self._enqueue_game_result()
+            self._settle_from_state_locked()
             return
 
         next_stage = stage + 1
@@ -783,9 +759,8 @@ class StateManager:
             is_paused=False,
         )
         self.event_queue.clear()
-        self._game_result_enqueued = False
+        self._reset_game_settlement_locked()
         self._reset_penalties_locked()
-        self.game_result_queue.clear()
         self._reset_round_units_locked()
         self._reset_round_samples_locked()
         self._reset_round_robots_locked()
@@ -812,7 +787,6 @@ class StateManager:
                 units[field][index] = default
         units.update(self._create_base_opening_state())
         self._reset_outposts_locked()
-        units.update(dict.fromkeys(self.SETTLEMENT_TOTALS, 0))
         self.last_base_attack_by_team.clear()
         units.update(base_status=0, base_shield=1)
         for team in self.TEAM_NAMES:
@@ -840,18 +814,6 @@ class StateManager:
         self.active_dart_team = "red"
         self.dart_status = dict(self.dart_status_by_team[self.active_dart_team])
         self.last_event_command = self._create_event_command_state()
-        self.last_game_result = {
-            "winner": 0,
-            "winner_label": "未结算",
-            "reason": "",
-            "end_reason": 255,
-            "red_score": int(self.game_status.get("red_score", 0)),
-            "blue_score": int(self.game_status.get("blue_score", 0)),
-        }
-        self.pending_game_result_reason = ""
-        self.pending_game_result_end_reason = 255
-        self.game_status["game_result"] = 255
-        self.game_status["end_reason"] = 255
 
     def _reset_round_robots_locked(self) -> None:
         self._restore_robot_readings_locked()
@@ -1510,16 +1472,17 @@ class StateManager:
                 self._restart_game_clock_locked()
             self.log("Referee", "比赛暂停" if paused else "比赛恢复")
 
-    def end_match(self) -> None:
-        """旧工具结束当前演示，胜者按旧结果队列的比较顺序产生。"""
+    def end_match(self, winner, *, expected_round=None) -> None:
+        """按主裁判明确给出的胜者结束本局。拒绝旧局次、重复结算和正在演示的时钟。"""
+        if type(winner) is not int or winner not in (match_result.DRAW, match_result.RED, match_result.BLUE):
+            raise ValueError("请选择平局、红方胜利或蓝方胜利")
         with self.lock:
-            self._enter_stage_locked(self.SETTLEMENT_STAGE)
-            self.game_status["is_paused"] = False
-            self._restart_game_clock_locked()
-            self.pending_game_result_reason = "裁判手动结束比赛"
-            self.pending_game_result_end_reason = 1
-            self.log("Referee", "比赛结束，进入结算阶段 (Stage 5)")
-            self._enqueue_game_result()
+            self._check_game_status_round_locked(expected_round)
+            if self._match_simulation_clock_active:
+                raise ValueError("请先停止一键赛事演示，再手动判定胜负")
+            if self.game_status["game_result"] != self.RESULT_PENDING:
+                raise ValueError("本局已有结算结果")
+            self._settle_game_locked(winner, self.MANUAL_SETTLEMENT)
 
     def _robot_max_hp_locked(self, index) -> int:
         limits = self.global_unit_status.get("robot_max_hp", [])
@@ -1639,11 +1602,16 @@ class StateManager:
             key = f"{team}_base_health"
             previous_hp = self.global_unit_status[key]
             hp = self._clamp(previous_hp + value if relative else value, 0, self.BASE_HP_MAX)
+            destroyed_in_battle = previous_hp > 0 and hp == 0 and self.game_status["current_stage"] == self.BATTLE_STAGE
+            if destroyed_in_battle and self._match_simulation_clock_active:
+                raise ValueError("请先停止一键赛事演示，再提交基地摧毁")
             outcome = "unchanged"
             if hp < previous_hp:
                 outcome = self._notify_base_attacked_locked(team, notify_attacked)
             self._write_base_field_locked(team, "health", hp)
             self.log("Referee", f"Base HP ({team}): {previous_hp} -> {hp}")
+            if destroyed_in_battle:
+                self._settle_from_state_locked()
             return outcome
 
     def _check_outpost_edit_locked(self, team, expected_round, expected_generation) -> int:
@@ -1756,14 +1724,18 @@ class StateManager:
             self._send_pending_stop_locked(team, self.game_status["current_round"], notify_stopped)
             return True
 
-    def set_score(self, team, score) -> None:
-        self._edit_score(team, score, relative=False)
+    def set_score(self, team, score, *, expected_round=None) -> None:
+        score = self._check_basic_uint(score, "比分", self.SCORE_MAX)
+        self._edit_score(team, score, relative=False, expected_round=expected_round)
 
-    def adjust_score(self, team, delta) -> None:
-        self._edit_score(team, delta, relative=True)
+    def adjust_score(self, team, delta, *, expected_round=None) -> None:
+        if type(delta) is not int:
+            raise ValueError("比分增减值必须是整数")
+        self._edit_score(team, delta, relative=True, expected_round=expected_round)
 
-    def _edit_score(self, team, value, *, relative) -> None:
+    def _edit_score(self, team, value, *, relative, expected_round) -> None:
         with self.lock:
+            self._check_game_status_round_locked(expected_round)
             team_name = self._normalize_team(team)
             key = f"{team_name}_score"
             before = self.game_status.get(key, 0)
@@ -1798,7 +1770,7 @@ class StateManager:
 
     def _clear_edited_round_locked(self) -> None:
         """手动改局只清本局样本，保留比分和经济。旧装甲开启状态不能抑制下局首条通知。"""
-        self.global_unit_status.update(dict.fromkeys(self.SETTLEMENT_TOTALS, 0))
+        self._reset_game_settlement_locked()
         self.global_unit_status.update(self._create_base_opening_state())
         for team in self.TEAM_NAMES:
             self.global_logistics_status[f"{team}_total_damage"] = 0
@@ -2612,10 +2584,8 @@ class StateManager:
             pending_stop = self._frame_outpost_events_locked(previous_stops, destroyed, events_enabled, notifications)
             if simulation_status is not None:
                 self._apply_frame_clock_locked(simulation_status)
-            if stage == 5 and previous_stage != 5:
-                self.pending_game_result_reason = "一键赛事演示完成"
-                self.pending_game_result_end_reason = 1
-                self._enqueue_game_result()
+            if stage == self.SETTLEMENT_STAGE and previous_stage != self.SETTLEMENT_STAGE:
+                self._settle_from_state_locked()
             return self.game_status["current_round"], notifications, pending_stop
 
     def _apply_frame_robots_locked(self, indices, positions, health) -> None:
@@ -2999,7 +2969,7 @@ class StateManager:
             snapshot.update(self._life_snapshot_locked())
             snapshot.update(self._seat_snapshot_locked())
             snapshot.update(self._map_snapshot_locked())
-            snapshot.update(self._console_snapshot_locked())
+            snapshot.update(self._console_snapshot_locked(snapshot["gameStatus"]))
             return snapshot
 
     def _match_snapshot_locked(self) -> dict:
@@ -3011,6 +2981,8 @@ class StateManager:
                 logistics[key] = str(logistics[key])
 
         game = self.game_status.copy()
+        if game["current_stage"] != self.SETTLEMENT_STAGE:
+            game.update(game_result=self.RESULT_PENDING, end_reason=self.RESULT_PENDING)
         # 旧控制台还从 gameStatus 读取双方经济。
         game.update(logistics)
         units = {
@@ -3195,15 +3167,24 @@ class StateManager:
     def _dart_snapshot(status: dict) -> dict:
         return {"target_id": int(status.get("target_id", 2)), "open": int(status.get("open", 0))}
 
-    def _console_snapshot_locked(self) -> dict:
+    def _console_snapshot_locked(self, game: dict) -> dict:
         simulation = self.match_simulation_status
+        winner = game["game_result"]
+        end_reason = game["end_reason"]
         return {
             "simulationStatus": simulation_frame.copy_status(simulation),
             "logs": [dict(entry) for entry in self.logs],
             "robotIds": list(self.robot_ids),
             "respawnInfo": {robot_id: dict(info) for robot_id, info in self.respawn_info.items()},
             "kicked_all": self.kicked_all,
-            "lastGameResult": dict(self.last_game_result),
+            "lastGameResult": {
+                "winner": winner,
+                "winner_label": {0: "平局", 1: "红方胜利", 2: "蓝方胜利"}.get(winner, "未收到胜者"),
+                "reason": self.SETTLEMENT_REASONS.get(end_reason, ""),
+                "end_reason": end_reason,
+                "red_score": game["red_score"],
+                "blue_score": game["blue_score"],
+            },
             "dartStatus": self._dart_snapshot(self.dart_status),
             "dartStatusByTeam": {
                 team: self._dart_snapshot(info) for team, info in self.dart_status_by_team.items()
@@ -3224,7 +3205,12 @@ class StateManager:
             "currentRobotId": int(self.current_robot_id),
         }
 
-    def _record_game_result_locked(self, winner: int) -> dict:
+    def _reset_game_settlement_locked(self):
+        self.game_status.update(game_result=self.RESULT_PENDING, end_reason=self.RESULT_PENDING)
+        self.game_result_queue.clear()
+        self.global_unit_status.update(dict.fromkeys(self.SETTLEMENT_TOTALS, 0))
+
+    def _record_game_result_locked(self, winner: int) -> None:
         field = match_result.SCORE_FIELDS.get(winner)
         if field is not None:
             score = self.game_status.get(field, 0) + 1
@@ -3234,20 +3220,20 @@ class StateManager:
             "blue_score": int(self.game_status.get("blue_score", 0)),
         }
         self.game_result_queue.append({"type": "game_result", "winner": winner, **scores})
-        return scores
 
-    def _enqueue_game_result(self) -> None:
-        if self._game_result_enqueued:
+    def _settle_from_state_locked(self) -> None:
+        winner, reason = match_result.from_readings(self.global_unit_status, self.robot_ids)
+        self._settle_game_locked(winner, reason)
+
+    def _settle_game_locked(self, winner, reason) -> None:
+        self._enter_stage_locked(self.SETTLEMENT_STAGE)
+        self.game_status["is_paused"] = False
+        self._restart_game_clock_locked()
+        if self.game_status["game_result"] != self.RESULT_PENDING:
             return
-        winner = match_result.console_winner(self.global_unit_status)
-        scores = self._record_game_result_locked(winner)
-        self.last_game_result = {
-            "winner": winner,
-            "winner_label": self._winner_label(winner),
-            "reason": str(self.pending_game_result_reason or "结算完成"),
-            "end_reason": int(self.pending_game_result_end_reason),
-            **scores,
-        }
-        self.log("Referee", f"0x0002 enqueue game_result: winner={winner}, queue_size={len(self.game_result_queue)}")
-        self._game_result_enqueued = True
-        self.log("Referee", f"比赛结果入队 winner={winner}")
+        if winner is None:
+            self.log("Referee", "双方基地血量均为零，等待主裁判判定胜负")
+            return
+        self.game_status.update(game_result=winner, end_reason=reason)
+        self._record_game_result_locked(winner)
+        self.log("Referee", f"比赛按{self.SETTLEMENT_REASONS[reason]}结算，胜者编号 {winner}")

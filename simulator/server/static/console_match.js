@@ -24,6 +24,8 @@ window.consoleMatch = function (socket) {
         switch (command) {
             case 'set_base_game_status':
                 return generation === vm.runeScenario.generation;
+            case 'set_basic_robot_values':
+                return generation === vm.robotDynamicGeneration;
             case 'set_settlement_totals':
                 return generation === vm.settlementGeneration;
             default:
@@ -34,8 +36,10 @@ window.consoleMatch = function (socket) {
     return {
         data() {
             return {
-                baseGameForm: { current_stage: 0, stage_countdown_sec: 300, stage_elapsed_sec: 0, is_paused: true },
+                baseGameForm: { current_stage: 0, stage_countdown_sec: 300, stage_elapsed_sec: 0, is_paused: false },
                 baseGameEdits: {},
+                scoreEdits: {},
+                scoreInputError: '',
                 gameStatusReady: false,
                 gameStatus: {
                     current_round: 1,
@@ -52,11 +56,9 @@ window.consoleMatch = function (socket) {
                 },
                 isEditingMatchForm: false,
                 lastGameResult: {
-                    winner: 0,
-                    winner_label: '未结算',
-                    reason: '',
-                    red_score: 0,
-                    blue_score: 0
+                    winner: 255,
+                    winner_label: '未收到胜者',
+                    reason: ''
                 },
                 settlementFields: [
                     { key: 'total_CP_red', id: 'settlement-red-control', label: '红方累计控制度' },
@@ -66,7 +68,8 @@ window.consoleMatch = function (socket) {
                 ],
                 settlementEdits: {},
                 settlementGeneration: null,
-                settlementError: ''
+                settlementError: '',
+                manualMatchWinner: null
             };
         },
         methods: {
@@ -82,10 +85,24 @@ window.consoleMatch = function (socket) {
                     this.syncGameStatusEdits();
                 });
             },
+            resetGameStatusEdits() {
+                this.baseGameEdits = {};
+                this.scoreEdits = {};
+                this.baseInputError = '';
+                this.scoreInputError = '';
+                this.settlementEdits = {};
+                this.settlementError = '';
+                this.manualMatchWinner = null;
+            },
             syncGameStatusEdits() {
                 for (const key of Object.keys(this.baseGameForm)) {
                     if (!this.baseGameEdits[key]) {
                         this.baseGameForm[key] = this.gameStatus[key];
+                    }
+                }
+                for (const key of ['red_score', 'blue_score']) {
+                    if (!this.scoreEdits[key]) {
+                        this.controlValues[key] = this.gameStatus[key];
                     }
                 }
             },
@@ -114,29 +131,16 @@ window.consoleMatch = function (socket) {
                 socket.volatile.timeout(clockTimeoutMs).emit('referee_command', packet, (error, reply) =>
                     receive(error ? { error: '未收到回执，请核对比赛状态' } : reply));
             },
-            getWinnerSummary() {
-                const redScore = Number(this.gameStatus.red_score ?? 0);
-                const blueScore = Number(this.gameStatus.blue_score ?? 0);
-                if (redScore > blueScore) {
-                    return '红方领先';
-                }
-                if (blueScore > redScore) {
-                    return '蓝方领先';
-                }
-                const winner = Number(this.lastGameResult.winner ?? 0);
-                if (winner === 1) {
-                    return '最近结算红方胜';
-                }
-                if (winner === 2) {
-                    return '最近结算蓝方胜';
-                }
-                return '当前平局';
-            },
             applySettlementTotals() {
                 const payload = { ...this.settlementEdits };
                 const fields = { ...payload, expected_generation: this.settlementGeneration };
                 this.sendGameStatusCommand('set_settlement_totals', fields, () => {
                     clearSaved(this, this.settlementEdits, this.settlementEdits, payload);
+                }, 'settlementError');
+            },
+            finishMatch() {
+                this.sendGameStatusCommand('end', { winner: this.manualMatchWinner }, () => {
+                    this.manualMatchWinner = null;
                 }, 'settlementError');
             },
             applyRoundConfig() {
@@ -150,10 +154,19 @@ window.consoleMatch = function (socket) {
             },
             applyScore(team) {
                 const key = team === 'blue' ? 'blue_score' : 'red_score';
-                this.sendCommand('set_score', { team, score: this.controlValues[key] });
+                const score = this.controlValues[key];
+                this.sendGameStatusCommand('set_score', { team, score }, () => {
+                    clearSaved(this, this.controlValues, this.scoreEdits, { [key]: score });
+                    this.syncGameStatusEdits();
+                }, 'scoreInputError');
             },
             adjustScore(team, delta) {
-                this.sendCommand('adjust_score', { team, delta });
+                const key = team === 'blue' ? 'blue_score' : 'red_score';
+                const before = this.controlValues[key];
+                this.sendGameStatusCommand('adjust_score', { team, delta }, () => {
+                    clearSaved(this, this.controlValues, this.scoreEdits, { [key]: before });
+                    this.syncGameStatusEdits();
+                }, 'scoreInputError');
             },
             getStageName(stage) {
                 return stageNames[stage] || '未知阶段';

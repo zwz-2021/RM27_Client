@@ -2,10 +2,9 @@
 """比赛快照转 RM27 全局报文。网络提交与回执由 MQTTPublisher 负责。"""
 
 from ..protocol import rm27_base_pb2 as pb
+from .match_result import PENDING as UNSETTLED, SETTLEMENT_STAGE
 
 
-SETTLEMENT_STAGE = 5
-UNSETTLED = 255
 UNIT_ROSTER = (1, 3, 4, 7)
 BLUE_ID_OFFSET = 100
 

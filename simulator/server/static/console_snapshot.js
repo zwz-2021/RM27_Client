@@ -40,10 +40,12 @@ window.consoleSnapshot = function () {
     function syncMatch(vm, data) {
         const nextGameStatus = { ...vm.gameStatus, ...data.gameStatus };
         if (nextGameStatus.current_round !== vm.gameStatus.current_round) {
-            vm.baseGameEdits = {};
+            vm.resetGameStatusEdits();
             vm.controlEventFeedback = '';
             vm.outpostHealthFeedback = '';
+            vm.outpostControlFeedback = '';
             vm.outpostStatusFeedback = '';
+            vm.baseControlFeedback = '';
             vm.baseArmorFeedback = '';
             vm.runeFinishFeedback = '';
             vm.isEditingRuneMetrics = false;
@@ -56,6 +58,7 @@ window.consoleSnapshot = function () {
         }
         if (nextGameStatus.current_stage === 5 && vm.gameStatus.current_stage !== 5) {
             vm.settlementEdits = {};
+            vm.manualMatchWinner = null;
         }
         vm.gameStatus = nextGameStatus;
         if (data.gameStatus) {
@@ -93,8 +96,6 @@ window.consoleSnapshot = function () {
             vm.syncRuneMetricsDraft();
         }
         if (!vm.isEditingControlValues) {
-            vm.controlValues.red_score = vm.gameStatus.red_score ?? vm.controlValues.red_score;
-            vm.controlValues.blue_score = vm.gameStatus.blue_score ?? vm.controlValues.blue_score;
             vm.controlValues.red_economy = vm.globalLogisticsStatus.red_economy ?? vm.controlValues.red_economy;
             vm.controlValues.blue_economy = vm.globalLogisticsStatus.blue_economy ?? vm.controlValues.blue_economy;
         }

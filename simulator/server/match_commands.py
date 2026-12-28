@@ -12,7 +12,7 @@ def _change_clock(state, cmd, data) -> bool:
         case "resume":
             state.resume_match(expected_round=data.get("expected_round"))
         case "end":
-            state.end_match()
+            state.end_match(data.get("winner"), expected_round=data.get("expected_round"))
         case "skip_to_battle":
             state.skip_to_battle(expected_round=data.get("expected_round"))
         case "set_match_stage":
@@ -32,9 +32,9 @@ def _change_score(state, cmd, data) -> bool:
         case "set_round_config":
             state.set_round_config(total_rounds=data.get("total_rounds"), current_round=data.get("current_round"))
         case "set_score":
-            state.set_score(team, data.get("score", 0))
+            state.set_score(team, data.get("score"), expected_round=data.get("expected_round"))
         case "adjust_score":
-            state.adjust_score(team, data.get("delta", 0))
+            state.adjust_score(team, data.get("delta", 0), expected_round=data.get("expected_round"))
         case "set_settlement_totals":
             state.set_settlement_totals(data)
         case _:

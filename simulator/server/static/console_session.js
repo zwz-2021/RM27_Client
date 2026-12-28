@@ -79,11 +79,9 @@ window.consoleSession = function (socket) {
     function onDisconnect(vm) {
         resetSeatEditors(vm);
         vm.gameStatusReady = false;
-        vm.settlementEdits = {};
         vm.settlementGeneration = null;
-        vm.settlementError = '';
         vm.resetLogisticsDrafts('与模拟器断开，暂不能同步经济');
-        vm.baseGameEdits = {};
+        vm.resetGameStatusEdits();
         vm.syncRuneScenario(null);
         vm.connected = false;
         clearRobot(vm);
