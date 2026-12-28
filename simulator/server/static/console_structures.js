@@ -18,10 +18,11 @@ window.consoleStructures = function () {
     }
 
     const attackResult = {
-        published: '己方基地血量下降，已提交受击通知',
-        cooldown: '血量已更新，5 秒内不重复提交受击通知',
-        other_team: '对方基地血量已更新，本席无受击通知',
-        updated: '基地血量已设置'
+        published: '已提交己方基地遭到攻击通知（事件 11）',
+        enemy_team: '对方基地，本席无受击通知',
+        cooldown: '基地遭到攻击通知冷却中，本次未触发事件',
+        unchanged: '基地血量已设置，未触发事件',
+        health_only: '基地血量已设置，MQTT 未启动'
     };
 
     const armorResult = {
@@ -42,6 +43,8 @@ window.consoleStructures = function () {
         data() {
             return {
                 baseTeam: 'red',
+                baseAttackFeedback: '',
+                baseAttackEventGeneration: null,
                 baseArmorFeedback: '',
                 outpostTeam: 'red',
                 outpostHealthFeedback: '',
@@ -72,15 +75,15 @@ window.consoleStructures = function () {
             getOutpostStatus(team) {
                 return Number(compatibleValue(this.globalUnitStatus, team, 'outpost_status'));
             },
-            submitBaseHealth(command, team, fields) {
-                this.submitEvent({ command, team, expected_robot_id: this.currentRobotId, ...fields },
-                    'baseArmorFeedback', reply => attackResult[reply.outcome]);
-            },
-            setBaseHp(team, hp) {
-                this.submitBaseHealth('set_base_hp', team, { hp });
-            },
-            changeBaseHp(team, delta) {
-                this.submitBaseHealth('adjust_base_hp', team, { delta });
+            submitBaseAttack(command, fields = {}) {
+                if (this.baseAttackEventGeneration == null) {
+                    return;
+                }
+                this.submitEvent({
+                    command, team: this.baseTeam, ...fields,
+                    expected_robot_id: this.currentRobotId,
+                    expected_generation: this.baseAttackEventGeneration
+                }, 'baseAttackFeedback', reply => attackResult[reply.outcome]);
             },
             setBaseProtocolState(team, overrides = {}) {
                 this.submitEvent({
@@ -104,8 +107,14 @@ window.consoleStructures = function () {
                     'outpostStatusFeedback', reply => outpostResult[reply.outcome]);
             }
         },
+        computed: {
+            baseHealthAvailable() {
+                return this.globalUnitStatus.base_max_health > 0 && this.getBaseHp(this.baseTeam) != null;
+            }
+        },
         watch: {
             baseTeam(newTeam) {
+                this.baseAttackFeedback = '';
                 this.baseArmorFeedback = '';
                 syncShield(this, newTeam);
             },

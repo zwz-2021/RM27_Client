@@ -319,7 +319,7 @@ class MatchSimulationEngine:
                 if event_id == 9:
                     publisher.notify_dart_hit(**payload)
                 elif event_id == 11:
-                    publisher.apply_base_change(self._operator_team, expected_round=frame_round)
+                    publisher.notify_base_attacked(**payload)
                 else:
                     publisher.publish_event(event_id, payload, expected_round=frame_round)
             except ValueError as error:

@@ -129,7 +129,7 @@ class StateManager:
         self.global_unit_status = self._create_global_unit_status_state()
         self.stopped_outposts = set()
         self.event_context_generation = 0  # 仅供控制台防止旧请求跨席、跨局。
-        self._base_notice_due = {}
+        self.last_base_attack_by_team = {}
         self.pending_outpost_stops = {}
 
     def _init_role_samples(self) -> None:
@@ -482,10 +482,6 @@ class StateManager:
     def _clamp(value, minimum, maximum):
         return max(minimum, min(maximum, int(value)))
 
-    @classmethod
-    def _clamp_base_hp(cls, hp):
-        return cls._clamp(hp, 0, cls.BASE_HP_MAX)
-
     @staticmethod
     def _normalize_team(team):
         if isinstance(team, str):
@@ -764,7 +760,7 @@ class StateManager:
             units[f"{team}_outpost_status"] = 1
             units[f"{team}_outpost_destroyed"] = False
         self.stopped_outposts.clear()
-        self._base_notice_due.clear()
+        self.last_base_attack_by_team.clear()
         self.pending_outpost_stops.clear()
         units.update(base_status=0, base_shield=1)
         for team in self.TEAM_NAMES:
@@ -1519,57 +1515,52 @@ class StateManager:
         with self.lock:
             self._edit_robot_hp_locked(robot_index, damage, penalty=True)
 
-    def _check_base_edit_locked(self, expected_round, expected_robot_id) -> None:
-        if expected_round is not None and (
-            type(expected_round) is not int or expected_round != self.game_status["current_round"]
-        ):
-            raise ValueError("局次已变化，请重新核对基地")
-        if expected_robot_id is not None and (
-            type(expected_robot_id) is not int or expected_robot_id != self.current_robot_id
-        ):
-            raise ValueError("机器人身份已变化，请重新核对基地")
+    def _check_structure_context(self, team, expected_round, expected_robot_id, expected_generation, target="基地"):
+        if team not in self.TEAM_NAMES:
+            raise ValueError(f"请选择红方或蓝方{target}")
+        if type(expected_round) is not int or expected_round != self.game_status["current_round"]:
+            raise ValueError(f"请核对当前局次后重新提交{target}操作")
+        if type(expected_robot_id) is not int or expected_robot_id != self.current_robot_id:
+            raise ValueError(f"请核对当前机器人身份后重新提交{target}操作")
+        if type(expected_generation) is not int or expected_generation != self.event_context_generation:
+            raise ValueError(f"局次或机器人身份已变化，请核对后重新提交{target}操作")
 
-    def _notify_base_attacked_locked(self, team, send_notice, *, notice_only) -> str:
-        # §2.2.7 事件 11 只通知己方，不含伤害值。发布成功才开始冷却。
+    def _notify_base_attacked_locked(self, team, notify_attacked) -> str:
+        """事件 11 只通知己方，回调成功才开始冷却。"""
         if team != self._current_team_name():
-            return "other_team"
-        if send_notice is None:
-            if notice_only:
-                raise ValueError("MQTT 未启动，无法发送受击通知")
-            return "updated"
-        if time.monotonic() < self._base_notice_due.get(team, 0):
+            return "enemy_team"
+        if notify_attacked is None:
+            return "health_only"
+        previous = self.last_base_attack_by_team.get(team)
+        if previous is not None and time.monotonic() - previous < self.BASE_ATTACK_COOLDOWN_SEC:
             return "cooldown"
-        send_notice(self.game_status["current_round"])
-        self._base_notice_due[team] = time.monotonic() + self.BASE_ATTACK_COOLDOWN_SEC
+        notify_attacked(self.game_status["current_round"])
+        self.last_base_attack_by_team[team] = time.monotonic()
+        self.log_event_publish(11)
         return "published"
 
-    def apply_base_change(
-        self, team, value=None, *, relative=False, expected_round=None, expected_robot_id=None, send_notice=None,
-    ) -> str:
-        """value 为空时仅通知。返回通知结果，回调拒绝时保留原血量，冷却期间仍允许编辑。"""
+    def notify_base_attacked(self, team, *, expected_round, expected_robot_id, expected_generation, notify_attacked):
         with self.lock:
-            self._check_base_edit_locked(expected_round, expected_robot_id)
-            if team is None and value is None:
-                team = self._current_team_name()
-            if team not in self.TEAM_NAMES:
-                raise ValueError("请选择红方或蓝方基地")
-            if value is not None and type(value) is not int:
-                raise ValueError("基地血量和变化量须为整数")
-            before = self.global_unit_status[f"{team}_base_health"]
-            after = before if value is None else self._clamp_base_hp(before + value if relative else value)
-            outcome = "updated"
-            if value is None or after < before:
-                outcome = self._notify_base_attacked_locked(team, send_notice, notice_only=value is None)
-            if value is not None:
-                self._write_base_field_locked(team, "health", after)
-            self.log("Referee", f"Base {team} HP {before} -> {after}, notice: {outcome}")
+            self._check_structure_context(team, expected_round, expected_robot_id, expected_generation)
+            return self._notify_base_attacked_locked(team, notify_attacked)
+
+    def update_base_health(
+        self, team, value, *, relative, expected_round, expected_robot_id, expected_generation, notify_attacked=None,
+    ) -> str:
+        """提交基地血量并返回通知结果。拒绝发布时不扣血，冷却期间仍允许编辑。"""
+        with self.lock:
+            self._check_structure_context(team, expected_round, expected_robot_id, expected_generation)
+            if type(value) is not int:
+                raise ValueError("基地血量和增减值须为整数")
+            key = f"{team}_base_health"
+            previous_hp = self.global_unit_status[key]
+            hp = self._clamp(previous_hp + value if relative else value, 0, self.BASE_HP_MAX)
+            outcome = "unchanged"
+            if hp < previous_hp:
+                outcome = self._notify_base_attacked_locked(team, notify_attacked)
+            self._write_base_field_locked(team, "health", hp)
+            self.log("Referee", f"Base HP ({team}): {previous_hp} -> {hp}")
             return outcome
-
-    def set_base_hp(self, hp, team="red"):
-        self.apply_base_change(self._normalize_team(team), int(hp))
-
-    def adjust_base_hp(self, delta, team="red"):
-        self.apply_base_change(self._normalize_team(team), int(delta), relative=True)
 
     def _check_outpost_edit_locked(self, team, expected_round) -> int:
         if team not in self.TEAM_NAMES:
@@ -1727,7 +1718,7 @@ class StateManager:
                 self.global_unit_status[f"{team}_outpost_status"] = 1
         self.global_unit_status["outpost_status"] = self.global_unit_status["red_outpost_status"]
         self.stopped_outposts.clear()
-        self._base_notice_due.clear()
+        self.last_base_attack_by_team.clear()
         self.pending_outpost_stops.clear()
         self._reset_life_fixtures_locked()
         self._clear_mechanism_samples_locked()
@@ -2579,6 +2570,10 @@ class StateManager:
                 notice["target_id"] = event["target_id"]
                 notifications.append((event_id, notice))
                 continue
+            if key == "base_under_attack":
+                # 演示与手动扣血共享当前接收方和冷却，不再走通用队列。
+                notifications.append((event_id, self._frame_notice_locked(target or event_team)))
+                continue
             if key != "outpost_stopped":
                 self.event_queue.append({
                     "id": event_id, "param": param, "type": "match_simulation",
@@ -3099,6 +3094,7 @@ class StateManager:
                 team: self._dart_snapshot(info) for team, info in self.dart_status_by_team.items()
             },
             "dartGateEventGeneration": self.event_context_generation,
+            "baseAttackEventGeneration": self.event_context_generation,
             "dartHitEventGeneration": self.event_context_generation,
             "selectedDartTeam": str(self.active_dart_team),
             "buffGeneration": self.event_context_generation,

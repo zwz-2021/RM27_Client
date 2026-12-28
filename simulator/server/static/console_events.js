@@ -15,6 +15,8 @@ window.consoleEvents = function (socket) {
                 return packet.team === vm.outpostTeam && sameRobot;
             case 'outpostHealthFeedback':
                 return packet.team === vm.outpostTeam;
+            case 'baseAttackFeedback':
+                return packet.team === vm.baseTeam && sameRobot && generation === vm.baseAttackEventGeneration;
             case 'baseArmorFeedback':
                 return packet.team === vm.baseTeam && sameRobot;
             case 'dartGateOpenedFeedback':
@@ -119,8 +121,8 @@ window.consoleEvents = function (socket) {
             },
             // 有专用入口的事件不能再通过旧通用表单发送。
             sendEvent(eventId = null, param = null) {
-                const resolvedEventId = eventId === null ? this.eventCommand.event_id : eventId;
-                if ([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16].includes(Number(resolvedEventId))) {
+                const resolvedEventId = Number(eventId ?? this.eventCommand.event_id);
+                if (Number.isInteger(resolvedEventId) && resolvedEventId >= 1 && resolvedEventId <= 16) {
                     return;
                 }
                 const resolvedParam = param === null ? this.eventCommand.param : param;

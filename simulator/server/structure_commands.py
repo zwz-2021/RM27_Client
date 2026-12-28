@@ -18,20 +18,19 @@ def _without_param(data, event):
 
 
 def _edit_base(services, cmd, data):
-    _without_param(data, "事件 11 ")
-    relative = cmd == "adjust_base_hp"
+    _without_param(data, "基地遭到攻击事件")
+    context = {
+        "team": data.get("team"),
+        "expected_round": data.get("expected_round"),
+        "expected_robot_id": data.get("expected_robot_id"),
+        "expected_generation": data.get("expected_generation"),
+    }
     if cmd == "trigger_base_under_attack":
-        team, value = data.get("team"), None
-    else:
-        team = data.get("team", "red")
-        value = data.get("delta" if relative else "hp")
-        if type(value) is not int:
-            raise ValueError("请提供整数基地血量或变化量")
-    editor = services.mqtt_publisher if services.mqtt_publisher is not None else services.state_manager
-    return editor.apply_base_change(
-        team, value, relative=relative, expected_round=data.get("expected_round"),
-        expected_robot_id=data.get("expected_robot_id"),
-    )
+        publisher = _publisher(services, "发送事件")
+        return publisher.notify_base_attacked(**context)
+    relative = cmd == "adjust_base_hp"
+    editor = services.mqtt_publisher or services.state_manager
+    return editor.update_base_health(**context, value=data.get("delta" if relative else "hp"), relative=relative)
 
 
 def _edit_armor(services, data):

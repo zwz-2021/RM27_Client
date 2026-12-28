@@ -950,8 +950,6 @@ class MQTTPublisher:
             return self._publish("Event", message.SerializeToString())
 
         validate_manual_event(event_id, param)
-        if event_id == 11:
-            return self.apply_base_change(None, expected_round=expected_round)
         with self._status_publish_lock:
             self._check_event_round(expected_round)
             return self._send_event(event_id, param)
@@ -1019,14 +1017,21 @@ class MQTTPublisher:
         with self._status_publish_lock:
             return self.state_manager.publish_pending_outpost_stop(team, ticket, self._notify_outpost_stopped)
 
-    def apply_base_change(self, team, value=None, *, relative=False, expected_round=None, expected_robot_id=None):
-        def emit_attack(current_round):
-            self._send_receiving_team_notice(11, current_round)
+    def _notify_base_attacked(self, current_round):
+        self._send_receiving_team_notice(11, current_round)
 
+    def notify_base_attacked(self, team, *, expected_round, expected_robot_id, expected_generation):
         with self._status_publish_lock:
-            return self.state_manager.apply_base_change(
+            return self.state_manager.notify_base_attacked(
+                team, expected_round=expected_round, expected_robot_id=expected_robot_id,
+                expected_generation=expected_generation, notify_attacked=self._notify_base_attacked)
+
+    def update_base_health(self, team, value, *, relative, expected_round, expected_robot_id, expected_generation):
+        with self._status_publish_lock:
+            return self.state_manager.update_base_health(
                 team, value, relative=relative, expected_round=expected_round,
-                expected_robot_id=expected_robot_id, send_notice=emit_attack)
+                expected_robot_id=expected_robot_id, expected_generation=expected_generation,
+                notify_attacked=self._notify_base_attacked)
 
     def update_base_protocol_state(self, team, status, shield, *, expected_round, expected_robot_id):
         def notify_opened(current_round):

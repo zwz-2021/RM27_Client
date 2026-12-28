@@ -733,14 +733,24 @@
                                 :disabled="!connected || controlEventBusy">应用旧版输入</button>
                         </div>
                         <div class="actions">
-                            <button @click="changeBaseHp(baseTeam, -50)" :disabled="!connected || controlEventBusy">-50</button>
-                            <button @click="changeBaseHp(baseTeam, 50)" :disabled="!connected || controlEventBusy">+50</button>
-                            <button @click="setBaseHp(baseTeam, globalUnitStatus.base_max_health)"
-                                :disabled="!connected || controlEventBusy">满血</button>
-                            <button @click="setBaseHp(baseTeam, globalUnitStatus.base_max_health / 2)"
-                                :disabled="!connected || controlEventBusy">半血</button>
-                            <button @click="setBaseHp(baseTeam, 0)" :disabled="!connected || controlEventBusy">摧毁</button>
+                            <button id="base-hp-minus" @click="submitBaseAttack('adjust_base_hp', { delta: -50 })"
+                                :disabled="!connected || controlEventBusy || baseAttackEventGeneration === null">-50</button>
+                            <button id="base-hp-plus" @click="submitBaseAttack('adjust_base_hp', { delta: 50 })"
+                                :disabled="!connected || controlEventBusy || baseAttackEventGeneration === null">+50</button>
+                            <button id="base-hp-full"
+                                @click="submitBaseAttack('set_base_hp', { hp: globalUnitStatus.base_max_health })"
+                                :disabled="!connected || controlEventBusy || baseAttackEventGeneration === null || !baseHealthAvailable">满血</button>
+                            <button id="base-hp-half"
+                                @click="submitBaseAttack('set_base_hp', { hp: globalUnitStatus.base_max_health / 2 })"
+                                :disabled="!connected || controlEventBusy || baseAttackEventGeneration === null || !baseHealthAvailable">半血</button>
+                            <button id="base-hp-zero" @click="submitBaseAttack('set_base_hp', { hp: 0 })"
+                                :disabled="!connected || controlEventBusy || baseAttackEventGeneration === null">摧毁</button>
+                            <button id="trigger-base-under-attack"
+                                @click="submitBaseAttack('trigger_base_under_attack')"
+                                :disabled="!connected || controlEventBusy || baseAttackEventGeneration === null">仅提交受击通知</button>
                         </div>
+                        <p class="hint">本机模拟中，己方基地血量实际下降可触发事件 11。仅提交通知时保留原血量，两种入口共用 5 秒冷却。</p>
+                        <p id="base-attack-feedback" role="status" class="hint">{{ baseAttackFeedback }}</p>
                         <div class="actions">
                             <button @click="setBaseProtocolState(baseTeam, { status: 0 })"
                                 :disabled="!connected || controlEventBusy">拥有100%防御增益</button>
@@ -749,7 +759,7 @@
                             <button id="base-armor-open" @click="setBaseProtocolState(baseTeam, { status: 2 })"
                                 :disabled="!connected || controlEventBusy">无100%防御增益 护甲展开</button>
                         </div>
-                        <p class="hint">当前模拟状态 {{ getBaseStatus(baseTeam) }}。己方基地扣血触发受击通知，5 秒内不重复通知。对方基地护甲展开触发事件 13。</p>
+                        <p class="hint">当前模拟状态 {{ getBaseStatus(baseTeam) }}。对方基地护甲展开触发事件 13。</p>
                         <p id="base-armor-feedback" role="status" class="hint">{{ baseArmorFeedback }}</p>
                     </div>
                     <div id="outpost-health" class="unit-card">
@@ -1560,11 +1570,12 @@
                     </div>
                     <div class="actions">
                         <button id="legacy-event-send" @click="sendEvent()"
-                            :disabled="[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16].includes(Number(eventCommand.event_id))">发送事件</button>
+                            :disabled="Number.isInteger(eventCommand.event_id) && eventCommand.event_id >= 1 && eventCommand.event_id <= 16">发送事件</button>
                     </div>
                     <p v-if="Number(eventCommand.event_id) === 3" class="hint">事件 3 请在<a href="#rune-control">能量机关控制区</a>填写大机关结果并完成激活。</p>
                     <p v-if="Number(eventCommand.event_id) === 9" class="hint">事件 9 请在<a href="#dart-hit-control">飞镖命中通知区</a>选择命中方和命中目标。</p>
                     <p v-if="Number(eventCommand.event_id) === 10" class="hint">事件 10 请在<a href="#dart-gate-control">飞镖闸门区</a>选择阵营并提交开启通知。</p>
+                    <p v-if="Number(eventCommand.event_id) === 11" class="hint">事件 11 请在<a href="#base-armor">基地血量区</a>选择阵营并提交受击通知。</p>
                     <p v-if="Number(eventCommand.event_id) === 12" class="hint">事件 12 请在<a href="#outpost-health">前哨站状态区</a>选择阵营并设置停转。</p>
                     <p v-if="Number(eventCommand.event_id) === 13" class="hint">事件 13 请在<a href="#base-armor">基地护甲状态区</a>选择阵营并展开护甲。</p>
                     <p v-if="[1, 2, 4, 5, 6, 7, 8, 14, 15, 16].includes(Number(eventCommand.event_id))" class="hint">请在<a href="#outpost-control-event">全局事件通知</a>表单中触发该事件。</p>

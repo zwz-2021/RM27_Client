@@ -23,7 +23,7 @@ ELIMINATION_ROBOT_IDS = tuple(
     for role in (1, 3, 4, 5, 6, 7, 8, 9, 10, 11)
 )
 # 已在专用提交路径处理过的事件不能从演示队列再发一遍。
-DIRECT_EVENT_IDS = (1, 2, 9, 10, 12)
+DIRECT_EVENT_IDS = (1, 2, 9, 10, 11, 12)
 
 
 def validate_manual_event(event_id: int, param: str) -> None:
@@ -41,9 +41,7 @@ def validate_manual_event(event_id: int, param: str) -> None:
     if event_id == 10:
         raise ValueError("事件 10 请通过对应阵营的飞镖闸门开启通知触发")
     if event_id == 11:
-        if param != "":
-            raise ValueError("事件 11 无参数")
-        return
+        raise ValueError("事件 11 无参数，请通过对应阵营的基地操作触发")
     if event_id == 12:
         if param != "":
             raise ValueError("事件 12 无参数")
