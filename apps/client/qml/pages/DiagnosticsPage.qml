@@ -119,7 +119,7 @@ ScrollView {
         }
         Label {
           Layout.fillWidth: true
-          text: "JSONL 记录启动、数据源状态变化和退出，每次启动使用独立文件。"
+          text: "JSONL 记录启停和连接变化。本次最多 3 卷，每卷 4 MiB。收集上方文件及同名 .1、.2，按 part 从小到大读取。"
           color: "#526078"
           wrapMode: Text.Wrap
         }

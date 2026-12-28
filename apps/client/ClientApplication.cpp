@@ -116,7 +116,9 @@ public:
     QString start(const QString &path, const config::ConfigResult &result)
     {
         const QString level = result.config ? QStringLiteral("info") : QStringLiteral("error");
-        open_ = logger_.open(path)
+        // 文本诊断按次限量，退出后由操作者决定是否保留整组文件。
+        constexpr qint64 partLimitBytes = 4 * 1024 * 1024;
+        open_ = logger_.open(path, partLimitBytes)
             && logger_.write(level, QStringLiteral("client.start"), result.error)
             && logger_.write(QStringLiteral("info"), QStringLiteral("client.build"),
                              QCoreApplication::applicationVersion());
