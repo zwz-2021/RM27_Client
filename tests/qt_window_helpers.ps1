@@ -242,6 +242,43 @@ function Invoke-ActionShortcut([string]$Directory) {
     }
 }
 
+# 在原进程中操作选机窗口。WindowTitle 供 Get-ProductWindow 校验，不能匹配到另一个客户端。
+function Select-ProductConnection($Settings, [string]$WindowTitle, [string]$WorkbenchTitle) {
+    $robotId = [int]$Settings.mqtt.robotId
+    $target = [array]::IndexOf(@(1, 3, 4, 6), [int]($robotId % 100))
+    if ($target -lt 0 -or $robotId -lt 1 -or $robotId -gt 106) {
+        throw "测试样例没有可选的接入编号 $robotId"
+    }
+    if (!$Settings.mqtt.host -or !$Settings.mqtt.port) {
+        throw '窗口检查样例须指定要连接的 MQTT 主机和端口。'
+    }
+    switch -CaseSensitive ($Settings.mode) {
+        'simulation' { Invoke-Control 'chooseSimulation' }
+        'official' { Invoke-Control 'chooseOfficial' }
+        default { throw '窗口检查样例缺少有效的运行环境。' }
+    }
+    if ($robotId -gt 100) { Invoke-Control 'chooseBlue' }
+    else { Invoke-Control 'chooseRed' }
+    Invoke-Control "chooseTarget$target"
+
+    # 本机已保存的设置优先于开发样例。冲突时不碰个人配置，也不向意外端点发起连接。
+    $controls = Get-Controls
+    $summary = Get-ProductLabelValue $controls['selectionSummary'] 'selectionSummary'
+    $endpoints = Get-ProductLabelValue $controls['selectionEndpoints'] 'selectionEndpoints'
+    $broker = "MQTT $($Settings.mqtt.host):$($Settings.mqtt.port) "
+    if (!$summary.EndsWith("编号 $robotId") -or !$endpoints.StartsWith($broker)) {
+        throw "选机结果与检查样例不符，请核对环境、接入编号和测试端口。$summary"
+    }
+    Invoke-Control 'connectSelection'
+    $opening = [Diagnostics.Stopwatch]::StartNew()
+    while (!$client.HasExited -and $opening.ElapsedMilliseconds -lt 10000) {
+        $workbench = [RM27.ProductWindows]::Find($client.Id, $WorkbenchTitle)
+        if ($workbench -ne [IntPtr]::Zero) { return $workbench }
+        Start-Sleep -Milliseconds 80
+    }
+    throw "未打开本次选机的工作台 $WorkbenchTitle"
+}
+
 function Invoke-ProductWindow([string]$ConfigFile, [string]$WindowTitle, [string]$Configuration,
                               [string]$LogDirectory, [scriptblock]$Exercise, [switch]$TraceSimulatedVideo,
                               [switch]$TraceSimulatedReplay, [switch]$TraceSimulatedTimeline) {
@@ -254,6 +291,9 @@ function Invoke-ProductWindow([string]$ConfigFile, [string]$WindowTitle, [string
     elseif ($TraceSimulatedReplay) { $arguments += '-TraceSimulatedReplay' }
     elseif ($TraceSimulatedVideo) { $arguments += '-TraceSimulatedVideo' }
     if (-not $WindowTitle) { throw 'The expected product title must not be empty' }
+    $productFixture = Get-Content -LiteralPath $ConfigFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    $isPreviewMode = $productFixture.mode -ceq 'preview'
+    $initialTitle = if ($isPreviewMode) { $WindowTitle } else { 'RM27 Client · 选机' }
     $launcher = Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList $arguments
     $client = $null
     $productHandle = [IntPtr]::Zero
@@ -265,12 +305,15 @@ function Invoke-ProductWindow([string]$ConfigFile, [string]$WindowTitle, [string
             if (-not $client) { $client = [RM27.ProductWindows]::Child($launcher) }
             if ($client) {
                 if ($client.HasExited) { break }
-                $productHandle = [RM27.ProductWindows]::Find($client.Id, $WindowTitle)
+                $productHandle = [RM27.ProductWindows]::Find($client.Id, $initialTitle)
                 if ($productHandle -ne [IntPtr]::Zero) { break }
             }
             Start-Sleep -Milliseconds 100
         }
-        if ($productHandle -eq [IntPtr]::Zero) { throw "No product window for $WindowTitle" }
+        if ($productHandle -eq [IntPtr]::Zero) { throw "No product window for $initialTitle" }
+        if (!$isPreviewMode) {
+            $productHandle = Select-ProductConnection $productFixture $initialTitle $WindowTitle
+        }
         $timer.Stop()
         & $Exercise $client
     } catch {
@@ -285,9 +328,8 @@ function Invoke-ProductWindow([string]$ConfigFile, [string]$WindowTitle, [string
             while (-not $launcher.HasExited -and $exit.ElapsedMilliseconds -lt 7000) {
                 if (-not $client) { $client = [RM27.ProductWindows]::Child($launcher) }
                 if ($client -and -not $client.HasExited) {
-                    if ($productHandle -eq [IntPtr]::Zero) {
-                        $productHandle = [RM27.ProductWindows]::Find($client.Id, '')
-                    }
+                    # 选机页可能刚刚隐藏。只向本进程当前可见的顶层窗口请求正常退出。
+                    $productHandle = [RM27.ProductWindows]::Find($client.Id, '')
                     if ($productHandle -ne [IntPtr]::Zero) {
                         $target = Get-ProductWindowHandle
                         if (-not [RM27.ProductWindows]::PostMessage($target, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)) {
