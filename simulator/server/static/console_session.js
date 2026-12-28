@@ -7,6 +7,7 @@ window.consoleSession = function (socket) {
     function resetSeatEditors(vm) {
         vm.seatEditors.forEach(editor => editor.reset());
         vm.sentryStatusDirty = false;
+        vm.resetMapClick();
         vm.resetSentryResult();
     }
 

@@ -15,6 +15,7 @@
     <script src="/sentry_status_sample.js?v=20261221_sentry" defer></script>
     <script src="/dart_status_sample.js?v=20261221_dart" defer></script>
     <script src="/tech_core_motion_state_sample.js?v=20261222_tech_core" defer></script>
+    <script src="/map_click_sample.js?v=20261216_marker" defer></script>
     <script src="/console_session.js?v=20261228_console" defer></script>
     <script src="/console_snapshot.js?v=20261228_console" defer></script>
     <script src="/console_simulation.js?v=20261228_console" defer></script>
@@ -1589,6 +1590,62 @@
                         <button @click="sendBuffPreset(6)">可兑换允许发弹量</button>
                         <button @click="sendBuffPreset(7)">地形跨越增益</button>
                         <button @click="sendBuff({ buff_level: 0, buff_max_time: 0, buff_left_time: 0 })">清除当前 Buff</button>
+                    </div>
+                </div>
+            </section>
+
+            <section id="map-click-editor" class="panel score-economy sample-editor" aria-labelledby="map-click-title">
+                <h3 id="map-click-title">地图标记样本
+                    <span class="sample-context" id="map-click-context" v-if="!mapClickContextMissing">第 {{ gameStatus.current_round }} 局 · ID {{ statusRobotId }}</span>
+                </h3>
+                <div class="sample-layout">
+                    <div>
+                        <p id="map-click-help">留空省略，填 0 保留零值。接收编号不足 7 项时末尾自动补 0。本机测试间隔至少 3 秒。</p>
+                        <fieldset :key="mapClickRevision" :disabled="mapClickBusy || !!mapClickUnavailable"
+                            aria-label="地图标记样本字段" @input="mapClickFeedback = null" @change="mapClickFeedback = null"
+                            @compositionstart="mapClickComposing = true" @compositionend="mapClickComposing = false">
+                            <div v-for="field in mapClickFields" :key="field.key" :class="'map-field-' + field.key">
+                                <label :for="'map-click-' + field.key">{{ field.label }}</label>
+                                <select v-if="field.options" :id="'map-click-' + field.key"
+                                    v-model="mapClickForm[field.key]" :aria-invalid="mapClickDraft.invalid === field.key"
+                                    aria-describedby="map-click-help map-click-error">
+                                    <option value="">省略</option>
+                                    <option v-for="(name, code) in field.options" :key="code" :value="code">{{ code }} · {{ name }}</option>
+                                </select>
+                                <input v-else type="text" :id="'map-click-' + field.key" v-model="mapClickForm[field.key]"
+                                    :inputmode="field.inputmode" :placeholder="field.hint || '省略'" autocomplete="off"
+                                    spellcheck="false" :aria-invalid="mapClickDraft.invalid === field.key"
+                                    aria-describedby="map-click-help map-click-extra map-click-error">
+                            </div>
+                        </fieldset>
+                        <div id="map-click-extra">
+                            <p id="map-click-bytes">编号预览 <strong>{{ mapClickBytes }}</strong></p>
+                            <p>图标仅限自定义类型，可填 C–L、N、O、Q–Z。</p>
+                        </div>
+                        <div class="sample-actions">
+                            <button type="button" id="map-click-submit" class="primary"
+                                :disabled="!mapClickCanSubmit" @click="sendMapClick">{{ mapClickEmpty ? '提交空样本' : '提交一次' }}</button>
+                            <button type="button" id="map-click-example"
+                                :disabled="mapClickBusy || !!mapClickUnavailable" @click="setMapClickDraft(true)">填入示例</button>
+                            <button type="button" id="map-click-reset" :disabled="mapClickBusy"
+                                @click="setMapClickDraft()">清空草稿</button>
+                        </div>
+                        <div class="sample-notice" role="status">
+                            <span id="map-click-error" class="invalid">{{ mapClickDraft.error || '' }}</span>
+                            <span id="map-click-feedback"
+                                :class="{invalid: !!mapClickUnavailable || !!(mapClickFeedback && mapClickFeedback.error)}">{{ mapClickNotice }}</span>
+                        </div>
+                    </div>
+                    <div id="map-click-receipt" class="sample-receipt">
+                        <h4>本局最近确认</h4>
+                        <dl v-if="mapClickReceipt">
+                            <div v-for="field in mapClickFields" :key="field.key">
+                                <dt>{{ field.label }}</dt>
+                                <dd :id="'map-click-receipt-' + field.key" :data-value="mapClickReceipt[field.key] == null ? '' : String(mapClickReceipt[field.key])">{{ mapClickDisplay(field, mapClickReceipt[field.key]) }}</dd>
+                            </div>
+                        </dl>
+                        <p v-else>暂无已确认的样本</p>
+                        <p>确认仅表示本机 MQTT 已收到，各席接收情况需另验。</p>
                     </div>
                 </div>
             </section>

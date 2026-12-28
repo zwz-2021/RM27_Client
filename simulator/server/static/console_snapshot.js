@@ -173,6 +173,7 @@ window.consoleSnapshot = function () {
     }
 
     function syncChannels(vm, data) {
+        vm.syncMapClick(data);
         if (!vm.isEditingCustomByteBlockForm && data.customByteBlockForm) {
             vm.customByteBlockForm = { ...vm.customByteBlockForm, ...data.customByteBlockForm };
         }

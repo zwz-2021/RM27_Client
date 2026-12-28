@@ -2718,3 +2718,212 @@ a[href="#performance-sample"], a[href="#sentry-sample"], a[href="#tech-core-samp
         flex: 1 1 auto;
     }
 }
+
+/* 路径、标记和雷达样本的共用表单与记录 */
+.sample-editor {
+    font-variant-numeric: tabular-nums;
+}
+.sample-editor h3 {
+    flex-wrap: wrap;
+}
+.sample-context {
+    margin-left: auto;
+    color: #a1c6d8;
+    letter-spacing: 0;
+    font-size: 0.85rem;
+}
+.sample-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1.9fr) minmax(17rem, 1fr);
+    gap: clamp(1rem, 2vw, 2.25rem);
+}
+.sample-layout > * {
+    min-width: 0;
+}
+.sample-layout p {
+    margin: 0;
+    font-size: 0.84rem;
+    color: #b3cbd8;
+    line-height: 1.55;
+}
+.sample-layout fieldset {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.75rem;
+    min-width: 0;
+    padding: 0;
+    margin: 0.9rem 0;
+    border: none;
+}
+.sample-layout label, .sample-receipt dt {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.32rem;
+    color: #b9d4df;
+    font-size: 0.83rem;
+}
+.sample-layout input, .sample-layout textarea, .sample-layout select {
+    box-sizing: border-box;
+    margin-top: 0.36rem;
+    width: 100%;
+    min-width: 0;
+    padding: 0.52rem;
+    border: 1px solid #315165;
+    border-radius: 4px;
+    background: #08121c;
+    color: #ecf8fd;
+    font: 0.94rem/1.45 var(--body-font);
+}
+.sample-layout textarea {
+    display: block;
+    resize: vertical;
+    font-family: Consolas, monospace;
+}
+.sample-layout :is(input, textarea, select):focus {
+    border-color: var(--accent-color);
+}
+.sample-layout :is(input, textarea, select)[aria-invalid="true"] {
+    border-color: var(--warning-color);
+}
+.sample-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.55rem;
+}
+.sample-actions button {
+    width: auto;
+}
+.sample-actions button:not(.primary):enabled {
+    background: var(--panel-raised);
+    color: #bfdeec;
+    border-color: #325267;
+}
+.sample-notice {
+    display: grid;
+    margin-top: 0.55rem;
+    min-height: 1.5em;
+    color: #7de7be;
+    font-size: 0.87rem;
+}
+.sample-notice .invalid {
+    color: var(--warning-color);
+}
+.sample-receipt {
+    border-left: 1px solid var(--panel-line);
+    padding-left: clamp(1rem, 2vw, 2.25rem);
+}
+.sample-receipt h4 {
+    margin: 0;
+    font-size: 0.95rem;
+}
+.sample-receipt dl {
+    display: grid;
+    gap: 0.4rem;
+}
+.sample-receipt dl > div {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+}
+.sample-receipt dd {
+    margin: 0;
+    font-size: 0.9rem;
+    color: #ecf8fd;
+}
+.sample-receipt > p {
+    margin-top: 0.85rem;
+}
+.sample-receipt details {
+    font-size: 0.86rem;
+}
+.sample-receipt details > div {
+    margin-top: 0.55rem;
+}
+.sample-receipt details p {
+    font-family: Consolas, monospace;
+    overflow-wrap: anywhere;
+}
+.sample-receipt summary, .sample-editor a {
+    color: #76d7f8;
+    cursor: pointer;
+}
+.sample-editor, .sample-editor :is(button, input, textarea, select) {
+    scroll-margin-top: 7.25rem;
+}
+@media (max-width: 980px) {
+    .sample-layout {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .sample-receipt {
+        border-left: 0;
+        border-top: 1px solid var(--panel-line);
+        padding: 0.8rem 0 0;
+    }
+}
+@media (max-width: 640px) {
+    .sample-layout fieldset {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+#map-click-editor fieldset {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+#map-click-editor fieldset > div {
+    min-width: 0;
+}
+.map-field-robot_id {
+    grid-column: span 2;
+}
+#map-click-editor :is(input, select) {
+    height: 2.5rem;
+}
+#map-click-extra {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 1.3rem;
+    row-gap: 0.3rem;
+    margin: 0 0 1.1rem;
+}
+#map-click-bytes strong {
+    display: inline-block;
+    color: #91e4fc;
+    margin-left: 0.35rem;
+    font-family: Consolas, monospace;
+    font-size: 0.9rem;
+}
+#map-click-receipt dl > div {
+    column-gap: 0.8rem;
+    align-items: baseline;
+}
+#map-click-receipt dd {
+    overflow-wrap: anywhere;
+}
+#map-click-receipt dd[data-value=""] {
+    color: #91a9b9;
+}
+#map-click-editor :is(select, input, button):focus-visible {
+    outline: 2px solid var(--accent-color);
+    outline-offset: 2px;
+}
+@media (max-width: 680px) {
+    #map-click-editor fieldset {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .map-field-is_send_all, .map-field-robot_id {
+        grid-column: 1 / -1;
+    }
+}
+@media (max-width: 379px) {
+    #map-click-editor fieldset {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    #map-click-robot_id {
+        padding-inline: 0.35rem;
+        font-size: 0.88rem;
+    }
+    #map-click-bytes strong {
+        margin-left: 0;
+    }
+}

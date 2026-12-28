@@ -15,6 +15,8 @@ const mapGeometry = window.MapGeometry || {
     }
 };
 
+const mapClickSample = window.MapClickSample;
+
 // 顺序与 index.html 一致。编辑器共用一个网页连接，切换面板不重新连接。
 const consoleEditors = [
     ['/rune_scenario.js', window.runeScenarioEditor],
@@ -22,6 +24,7 @@ const consoleEditors = [
     ['/sentry_status_sample.js', window.sentryStatusSampleEditor],
     ['/dart_status_sample.js', window.dartStatusSampleEditor],
     ['/tech_core_motion_state_sample.js', window.techCoreMotionStateSampleEditor],
+    ['/map_click_sample.js', mapClickSample && mapClickSample.editor],
     ['/console_session.js', window.consoleSession],
     ['/console_snapshot.js', window.consoleSnapshot],
     ['/console_simulation.js', window.consoleSimulation],
