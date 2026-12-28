@@ -131,6 +131,7 @@ public:
     void bindErrors(ClientViewModel &viewModel)
     {
         viewModel_ = &viewModel;
+        viewModel.setLogWriteError(writeError_);
     }
 
     void write(const QString &level, const QString &event, const QString &detail = {})
@@ -139,10 +140,10 @@ public:
             return;
         }
         open_ = false;
-        const auto error = logger_.errorString();
-        qWarning().noquote() << error;
+        writeError_ = logger_.errorString();
+        qWarning().noquote() << writeError_;
         if (viewModel_) {
-            viewModel_->setLogWriteError(error);
+            viewModel_->setLogWriteError(writeError_);
         }
     }
 
@@ -150,6 +151,7 @@ private:
     diagnostics::JsonlLogger logger_;
     // 退出时会话可能晚于展示模型销毁。
     QPointer<ClientViewModel> viewModel_;
+    QString writeError_;
     bool open_ = false;
 };
 
@@ -343,8 +345,11 @@ public:
 
     ~Workbench()
     {
-        session_.stop();
+        session_.retire();
+        monitor_.close();
     }
+
+    ClientViewModel *viewModel() { return &viewModel_; }
 
 private:
     // 逆序销毁。先释放引用播放和状态对象的 QML，数据源须活到会话结束。
@@ -359,6 +364,26 @@ private:
     presentation::ControllerMonitor monitor_;
     QQmlApplicationEngine engine_;
 };
+
+void bindReselection(std::unique_ptr<Workbench> &workbench, QWindow &window,
+                     ConnectionPicker &picker, ClientLog &log)
+{
+    // 点击回调返回后才能销毁发出信号的 QML 树。弱引用同时挡住旧窗口的迟到事件。
+    QPointer<ClientViewModel> current(workbench->viewModel());
+    QObject::connect(current.data(), &ClientViewModel::reselectionRequested, &window, [&, current] {
+        if (!current || !workbench || current.data() != workbench->viewModel()) {
+            return;
+        }
+        const bool quitOnClose = QGuiApplication::quitOnLastWindowClosed();
+        QGuiApplication::setQuitOnLastWindowClosed(false);
+        workbench.reset();
+        picker.clearTarget();
+        window.showNormal();
+        window.requestActivate();
+        QGuiApplication::setQuitOnLastWindowClosed(quitOnClose);
+        log.write(QStringLiteral("info"), QStringLiteral("client.reselect"));
+    }, Qt::QueuedConnection);
+}
 
 } // namespace
 
@@ -413,6 +438,7 @@ int ClientApplication::run(QGuiApplication &app)
                 app.exit(1);
                 return;
             }
+            bindReselection(workbench, *window, picker, log);
             window->hide();
         });
     }

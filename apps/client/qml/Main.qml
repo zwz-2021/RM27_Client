@@ -41,7 +41,7 @@ ApplicationWindow {
     RowLayout {
       Layout.fillWidth: true
       Label {
-        visible: !root.headerError && root.width >= 900
+        visible: !root.headerError && root.width >= 1000
         text: "RM27 Client"
         font.pixelSize: root.compactField ? 22 : 28
         font.bold: true
@@ -88,6 +88,13 @@ ApplicationWindow {
             color: "#526078"
           }
         }
+      }
+      Button {
+        objectName: "disconnectAndReselect"
+        Accessible.id: objectName
+        visible: !root.viewModel.preview
+        text: "断开并重选"
+        onClicked: root.viewModel.disconnectAndReselect()
       }
     }
 

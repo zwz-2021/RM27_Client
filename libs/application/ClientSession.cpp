@@ -94,7 +94,7 @@ ClientSession::~ClientSession()
 
 void ClientSession::start()
 {
-    if (active_) {
+    if (active_ || retired_) {
         return;
     }
     receiveClock_.start();
@@ -108,6 +108,19 @@ void ClientSession::start()
     if (active_ && generation == dataGeneration_) {
         source_.start();
     }
+}
+
+void ClientSession::retire()
+{
+    if (retired_) {
+        return;
+    }
+    // stop 会同步通知多个观察者。先封住重入和旧许可，再清输入、回执和网络。
+    retired_ = true;
+    permissions_ = {};
+    stop();
+    discardOperatorDrafts();
+    emit identityChanged();
 }
 
 void ClientSession::stop()
@@ -194,7 +207,7 @@ void ClientSession::configureIdentity(int robotId, const QString &description, d
 void ClientSession::configureAccess(int robotId, const QString &description, domain::OperatorSeat seat,
                                     const domain::OperationGrants &permissions)
 {
-    if (active_) {
+    if (active_ || retired_) {
         return;
     }
     if (robotId_ == robotId && sourceDescription_ == description && seat_ == seat && permissions_ == permissions) {

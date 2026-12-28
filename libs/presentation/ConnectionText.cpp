@@ -112,7 +112,7 @@ bool ClientViewModel::active() const
 
 bool ClientViewModel::canStart() const
 {
-    return mode_.has_value() && !active();
+    return mode_.has_value() && !active() && !session_.retired();
 }
 
 bool ClientViewModel::hasSnapshot() const
@@ -261,6 +261,19 @@ void ClientViewModel::start()
 void ClientViewModel::stop()
 {
     session_.stop();
+}
+
+void ClientViewModel::disconnectAndReselect()
+{
+    if (!mode_ || preview() || session_.retired()) {
+        return;
+    }
+    const bool wasStopped = canStart();
+    session_.retire();
+    if (wasStopped) {
+        emit stateChanged();
+    }
+    emit reselectionRequested();
 }
 
 void ClientViewModel::requestBusinessAction()

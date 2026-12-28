@@ -701,6 +701,9 @@ public:
 
     Q_INVOKABLE void start();
     Q_INVOKABLE void stop();
+    // 仅限联网工作台的 GUI 线程。同步停发、断开，随后由应用释放本模型并显示选机页。
+    // 调用方须在 reselectionRequested 后丢弃模型及其关联的输入、画面和草稿。
+    Q_INVOKABLE void disconnectAndReselect();
     Q_INVOKABLE void requestBusinessAction();
     // 只在停止后保存步兵接收配置，结果由 configFeedbackChanged 通知。
     Q_INVOKABLE void saveInfantryConfig(int robotId);
@@ -710,6 +713,7 @@ public:
     Q_INVOKABLE void saveLinkSeries();
 
 signals:
+    void reselectionRequested();
     void stateChanged();
     void sessionReadingChanged();
     void sessionNoticesChanged();

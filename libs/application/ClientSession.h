@@ -63,6 +63,9 @@ public:
 
     void start();
     void stop();
+    // 换机前在会话线程调用。永久停用本实例，阻止排队中的启动、改号或发令再次生效。
+    void retire();
+    bool retired() const { return retired_; }
 
     // 仅会话线程使用。未确认、未订阅和已断开的主题都没有可用 QoS。
     SubscriptionReply subscriptionReply(const QString &topic) const
@@ -440,6 +443,7 @@ private:
     domain::ClientSnapshot snapshot_;
     bool hasSnapshot_ = false;
     bool active_ = false;
+    bool retired_ = false;
     bool announcedByteBlock_ = false;
     quint64 dataGeneration_ = 0;
     quint64 draftGeneration_ = 0;

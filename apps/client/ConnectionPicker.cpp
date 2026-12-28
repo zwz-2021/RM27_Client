@@ -86,4 +86,9 @@ void ConnectionPicker::confirm()
     }
 }
 
+void ConnectionPicker::clearTarget()
+{
+    choose(selection_.value("simulation").toBool(), selection_.value("blue").toBool(), -1);
+}
+
 } // namespace rm27::client
