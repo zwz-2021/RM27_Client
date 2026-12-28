@@ -72,6 +72,7 @@ class MQTTPublisher:
     """负责连接、发布调度和回执。状态由 StateManager 持有，旧工具不参与 RM27 客户端授权。"""
 
     PRESENT_ONLY_LOG_TOPICS = {
+        "PenaltyInfo",
         "RobotPosition",
         "RuneStatusSync",
         "SentryCtrlResult",
@@ -100,8 +101,6 @@ class MQTTPublisher:
         "RobotRespawnStatus",
         "RadarInfoToClient",
     }
-    PENALTY_EFFECT_DEFAULT_SEC = 10  # PenaltyInfo 默认处罚时长 10 秒
-    PENALTY_COUNT_DEFAULT = 1  # PenaltyInfo 默认处罚次数 1 次
 
     def __init__(
         self,
@@ -168,6 +167,7 @@ class MQTTPublisher:
             self._published_round = None
             self._round_status_receipt = None
             self._static_identity_receipt = None
+            self.state_manager.get_penalty_events()
             with self._connection_lock:
                 self._awaiting_replay = self.connection_generation > 0
                 self.connection_generation += 1
@@ -1196,26 +1196,17 @@ class MQTTPublisher:
             self.publish_event(int(event.get("id", 0)), param)
 
     def publish_pending_warnings(self) -> None:
-        """裁判操作后立即取出旧工具的警告队列，按秒填写处罚时长。"""
-        self._publish_pending_warnings()
+        """取出排队的判罚样本。离线样本随本次发送机会到期，不跨连接补发。"""
+        with self._status_publish_lock:
+            penalties = self.state_manager.get_penalty_events()
+            if not self.connected:
+                return
+            for fields in penalties:
+                message = base_pb.PenaltyInfo(**fields)
+                receipt = self._publish("PenaltyInfo", message.SerializeToString())
+                if not self._publish_accepted(receipt):
+                    self.state_manager.log("MQTT", "本次判罚未被 MQTT 接受，不跨连接补发", "warning")
 
-    def _publish_pending_warnings(self) -> None:
-        if pb is None:
-            return
-        for warning in self.state_manager.get_warning_events():
-            count = int(warning.get("count", self.PENALTY_COUNT_DEFAULT))
-            message = pb.PenaltyInfo(
-                penalty_type=int(warning.get("level", 0)),
-                penalty_effect_sec=self.PENALTY_EFFECT_DEFAULT_SEC,
-                total_penalty_num=max(self.PENALTY_COUNT_DEFAULT, count),
-            )
-            self._publish("PenaltyInfo", message.SerializeToString())
-            print(
-                "MQTTPublisher: PenaltyInfo "
-                f"penalty_type={message.penalty_type} "
-                f"penalty_effect_sec={message.penalty_effect_sec} "
-                f"total_penalty_num={message.total_penalty_num}"
-            )
 
     def publish_radar_info_to_client(
         self,

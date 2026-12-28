@@ -53,6 +53,8 @@ class StateManager:
     BOTH_YELLOW = 1
     SINGLE_YELLOW = 2
     RED_CARD = 3
+    # 控制台沿用旧等级。通信 §2.2.15 前两项顺序相反，判负不属于该报文。
+    REFEREE_LEVEL_TO_PENALTY_TYPE = {BOTH_YELLOW: 2, SINGLE_YELLOW: 1, RED_CARD: 3}
     MATCH_FORFEIT = 4
     YELLOW_WINDOW_SECONDS = 30
     YELLOW_RED_THRESHOLD = 3
@@ -98,7 +100,7 @@ class StateManager:
     RESPAWN_BOOL_FIELDS = {"is_pending_respawn", "can_free_respawn", "can_pay_for_respawn"}
     RESPAWN_UINT_FIELDS = {"total_respawn_progress", "current_respawn_progress", "gold_cost_for_respawn"}
 
-    def __init__(self):
+    def __init__(self, *, enable_udp_warnings=True):
         self.lock = threading.Lock()
         self.running = False
         self._worker = None
@@ -110,7 +112,7 @@ class StateManager:
         self._init_match_state()
         self._init_role_samples()
         self._init_robot_readings()
-        self._init_referee_queues()
+        self._init_referee_queues(enable_udp_warnings)
         self._init_demo_state()
         self._init_console_state()
         self.log("System", "Server Initialized")
@@ -210,9 +212,11 @@ class StateManager:
             self.robot_static_by_id[robot_id] = self._create_robot_static_status_state(robot_id)
             self.robot_dynamic_by_id[robot_id] = self._create_robot_dynamic_status_state(robot_id)
 
-    def _init_referee_queues(self) -> None:
+    def _init_referee_queues(self, enable_udp_warnings) -> None:
         self.event_queue = []  # 0x0101
         self.warning_queue = []  # 0x0104
+        self._enable_udp_warnings = enable_udp_warnings
+        self.penalty_events = []  # MQTT 和兼容 UDP 独立消费。
         self.game_result_queue = []  # 0x0002
         self._game_result_enqueued = False
         self.kicked_all = False
@@ -759,6 +763,7 @@ class StateManager:
     def _reset_penalties_locked(self) -> None:
         self.penalty_counts = {}
         self.warning_queue.clear()
+        self.penalty_events.clear()
         self.last_yellow_ts = dict.fromkeys(self.robot_ids, 0.0)
         self.yellow_streak = dict.fromkeys(self.robot_ids, 0)
         self.yellow_count = dict.fromkeys(self.robot_ids, 0)
@@ -1787,6 +1792,7 @@ class StateManager:
         self.pending_outpost_stops.clear()
         self._reset_life_fixtures_locked()
         self._clear_mechanism_samples_locked()
+        self._reset_penalties_locked()
         self._reset_rune_states()
         self.event_context_generation += 1
         self._reset_request_context_locked()
@@ -2369,6 +2375,12 @@ class StateManager:
             self.event_queue.clear()
             return events
 
+    def get_penalty_events(self):
+        with self.lock:
+            penalties = self.penalty_events
+            self.penalty_events = []
+            return penalties
+
     def get_warning_events(self):
         with self.lock:
             warnings = list(self.warning_queue)
@@ -2772,20 +2784,15 @@ class StateManager:
             return self._apply_double_yellow_penalty_locked()
 
     def _warning_target_locked(self, level, robot_id):
-        # 旧面板以单方黄牌为回退等级，未指定对象时只记录，不扣血。
-        try:
-            level = int(level)
-        except (TypeError, ValueError, OverflowError):
-            level = self.SINGLE_YELLOW
-        if not self.BOTH_YELLOW <= level <= self.MATCH_FORFEIT:
-            level = self.SINGLE_YELLOW
+        level = self._check_basic_uint(level, "判罚等级", self.MATCH_FORFEIT)
+        if level == 0:
+            raise ValueError("判罚等级须为 1～4")
         if level not in (self.SINGLE_YELLOW, self.RED_CARD):
             return level, 0
-        try:
-            robot_id = int(robot_id)
-        except (TypeError, ValueError, OverflowError):
-            robot_id = 0
-        return level, robot_id if robot_id in self.robot_ids else 0
+        robot_id = self._check_basic_uint(robot_id, "违规机器人编号")
+        if robot_id not in self.robot_ids:
+            raise ValueError("需指定在场的违规机器人")
+        return level, robot_id
 
     def _record_warning_locked(self, level, robot_id) -> int:
         key = (level, robot_id)
@@ -2820,13 +2827,16 @@ class StateManager:
                 f"Referee warning issued: level={level}, offending_robot_id={robot_id}, count={count}",
             )
 
-    def _enqueue_referee_warning_locked(self, level, robot_id, count) -> None:
-        self.warning_queue.append({
-            "type": "referee_warning",
-            "level": level,
-            "offending_robot_id": robot_id,
-            "count": count,
-        })
+    def _enqueue_referee_warning_locked(self, level, robot_id, count):
+        if self._enable_udp_warnings:
+            self.warning_queue.append({"level": level, "offending_robot_id": robot_id, "count": count})
+
+        penalty_type = self.REFEREE_LEVEL_TO_PENALTY_TYPE.get(level)
+        if penalty_type is not None:
+            fields = {"penalty_type": penalty_type, "total_penalty_num": count}
+            if level == self.BOTH_YELLOW:
+                fields["penalty_effect_sec"] = 2  # 双方黄牌对所有操作界面的时长相同。
+            self.penalty_events.append(fields)
 
     def _start_respawn(self, robot_index) -> None:
         """仅在比赛阶段启动，重装自动生成下行，其他编号保留演示读条。调用方持状态锁。"""

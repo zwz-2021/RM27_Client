@@ -85,8 +85,9 @@ window.consoleRobotDetails = function (socket) {
                 }
                 this.sendCommand('referee_warning', { robot_id: robotId, level });
             },
+            // 旧控制台 1 表示双方黄牌，服务端再转换为 MQTT 类型 2。
             issueDoubleYellow() {
-                this.sendCommand('referee_warning', { level: 2, robot_id: 0 });
+                this.sendCommand('referee_warning', { level: 1, robot_id: 0 });
             },
             triggerOverheat(index) {
                 sendLimitSample(this, index, { heat: demoHeat });

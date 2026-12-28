@@ -48,7 +48,7 @@ def _prepare_services(resources: SimulatorServices, args) -> None:
 
 def create_app(args):
     """装配一个独立应用。导入模块和创建应用时均不启动网络收发。"""
-    state_manager = StateManager()
+    state_manager = StateManager(enable_udp_warnings=args.enable_udp_sender)
     state_manager.select_robot(args.current_robot_id)
     match_simulation_engine = MatchSimulationEngine(state_manager)
     resources = SimulatorServices(state_manager, match_simulation_engine)
