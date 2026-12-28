@@ -1,5 +1,6 @@
 #include "ClientViewModel.h"
 
+#include "DecimalInput.h"
 #include "domain/BaseLogistics.h"
 
 namespace rm27::presentation {
@@ -164,24 +165,10 @@ QVariantMap currentRespawn(const application::ClientSession &session,
             {QStringLiteral("error"), session.operationAccessError(action)}};
 }
 
-// 发数和全队剩余额度只接受十进制整数，排除正负号和其他进制。
-std::optional<quint32> decimalRounds(const QString &input)
-{
-    const auto text = input.trimmed();
-    for (const auto digit : text) {
-        if (digit < QLatin1Char('0') || digit > QLatin1Char('9')) {
-            return std::nullopt;
-        }
-    }
-    bool ok = false;
-    const auto rounds = text.toUInt(&ok, 10);
-    return ok ? std::optional<quint32>{rounds} : std::nullopt;
-}
-
 domain::AmmoOrder remoteOrder(int calibreMm, const QString &teamRoundsLeft)
 {
     return {calibreMm, domain::RemoteAmmo::roundsFor(calibreMm).value_or(0),
-            decimalRounds(teamRoundsLeft), false, domain::AmmoOrder::Method::Remote};
+            decimalInput(teamRoundsLeft), false, domain::AmmoOrder::Method::Remote};
 }
 
 } // namespace
@@ -280,7 +267,7 @@ QString ClientViewModel::checkAmmoExchange(int calibreMm, const QString &roundsT
         return QStringLiteral("未知口径。");
     }
 
-    const auto rounds = decimalRounds(roundsText).value_or(0);
+    const auto rounds = decimalInput(roundsText).value_or(0);
     if (rounds == 0) {
         return QStringLiteral("请填写有效的正整数发数。");
     }
@@ -299,7 +286,7 @@ QString ClientViewModel::requestAmmoExchange(const QString &context, int calibre
                                              const QString &teamRoundsLeft, bool fieldConfirmed)
 {
     const domain::AmmoOrder order{
-        calibreMm, decimalRounds(rounds).value_or(0), decimalRounds(teamRoundsLeft), fieldConfirmed
+        calibreMm, decimalInput(rounds).value_or(0), decimalInput(teamRoundsLeft), fieldConfirmed
     };
     return session_.exchangeAmmo(context.toULongLong(), order);
 }

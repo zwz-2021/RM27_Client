@@ -10,6 +10,7 @@ add_library(rm27_presentation STATIC
     TopicRows.cpp
     PositionText.cpp
     DartReading.cpp
+    DecimalInput.h
     SentryQuotes.cpp
     SentryCommandText.cpp
     SentryReading.cpp

@@ -1,5 +1,6 @@
 #include "ClientViewModel.h"
 
+#include "DecimalInput.h"
 #include "DisplayText.h"
 #include "domain/DartConditions.h"
 
@@ -119,6 +120,26 @@ QString ClientViewModel::openDartGate(const QString &context, int target, int re
     return session_.openDartGate(context.toULongLong(), order);
 }
 
+QString ClientViewModel::confirmDartLaunch(const QString &context, const QString &previousId, int target,
+                                          const QString &openedAtSeconds, const QString &remainingDarts,
+                                          bool confirmed)
+{
+    bool ok = false;
+    const auto previous = previousId.toULongLong(&ok);
+    if (!ok || previousId != QString::number(previous)) {
+        return QStringLiteral("请重新核对前次发射结果。");
+    }
+    domain::DartLaunchOrder order;
+    order.expectedTarget = static_cast<quint32>(target);
+    const auto opened = decimalInput(openedAtSeconds);
+    if (opened && *opened < domain::matchDurationSeconds) {
+        order.fullyOpenedAtSeconds = static_cast<std::int32_t>(*opened);
+    }
+    order.verifiedRemainingDarts = decimalInput(remainingDarts);
+    order.confirmed = confirmed;
+    return session_.confirmDartLaunch(context.toULongLong(), previous, order);
+}
+
 QString ClientViewModel::checkDartTarget(int target) const
 {
     using Change = domain::DartTargetChange;
@@ -158,6 +179,8 @@ void ClientViewModel::refreshDartReading()
             {QStringLiteral("target"), raw ? reportedName(raw->target_id, dartTargetLabels()) : missing},
             {QStringLiteral("gate"), raw ? reportedName(raw->open, gates) : missing},
             {QStringLiteral("generated"), count},
+            {QStringLiteral("reviewLaunch"), rules.phase == Limits::Phase::GrantReached
+                                               && rules.gate == Limits::Gate::Open},
             {QStringLiteral("reviewOpening"), rules.phase == Limits::Phase::GrantReached
                                                 && rules.gate == Limits::Gate::Closed}
         };

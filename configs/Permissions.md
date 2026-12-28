@@ -94,3 +94,9 @@ UI 线程用 `dartTargets` 的下标加一得到目标编号，试选时保存 `
 指挥席获准后登记 `dartGate`。先看总览的实收目标和闸门，向官方端核实实际剩余机会和冷却。仅选择核实过的剩余次数，确认无冷却后点开闸。首次关闸后冷却 15 秒。没有可靠依据时不要提交，限时及机会由官方系统判定。
 
 UI 线程用 `dartReading.targetId` 和试核时的 `draftContext` 调用 `openDartGate(context, target, remaining, cooldownClear)`。后两项是现场核实的剩余次数和当前无冷却结论，负数表示未核实次数。返回空串表示已提交。查看 `commandStates.dartGate` 和后续 `dartReading.gateCode`，0 为关闭、1 为开启中、2 为已开启。缺项、过期或无效时无对应编号。`generatedCount` 只表示累计产生次数，`reviewOpening` 只用于展示核对入口。
+
+## 单次发射确认
+
+指挥席登记实际获准的 `dartLaunch`。在总览核对实收目标和已开启门态。只有能从官方记录确认本次完全开启的比赛已过秒数、当前仍在 30 秒发射窗内及实际余镖时才填写。点“已核实当前窗口与余镖”，再次核对目标，点“确认发射一次”。没有正式记录时保持未知。不可用开闸申请时刻或门态收包时间代替完全开启时刻。
+
+UI 线程调用 `confirmDartLaunch(context, previousId, target, openedAtSeconds, remainingDarts, confirmed)`。核实时保存 `draftContext`、`commandStates.dartLaunch.requestId`（首次用字符串 `"0"`）和 `dartReading.targetId`。秒数和枚数填十进制文本，最后一个参数仅在操作手主动确认时为真。空串表示已提交。结果查 `commandStates.dartLaunch`，MQTT 回执不能证明实际发出，先核实上次结果再操作。

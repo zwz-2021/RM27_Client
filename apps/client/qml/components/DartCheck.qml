@@ -140,4 +140,8 @@ ColumnLayout {
     Layout.fillWidth: true
     viewModel: root.viewModel
   }
+  DartLaunchControl {
+    Layout.fillWidth: true
+    viewModel: root.viewModel
+  }
 }
