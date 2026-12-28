@@ -214,6 +214,15 @@ public:
     QString checkRemoteHeal(quint64 generation, quint32 confirmedCoins) const;
     QString requestRemoteHeal(quint64 generation, quint32 confirmedCoins);
 
+    // 会话线程调用。只记录已核实的装配区时间，不发操作、不覆盖裁判读数或授予权限。
+    // 返回本局最后的核对副本。失去重装身份、断线或换局清除，缺少新鲜局号时暂不可读。
+    std::optional<domain::AssemblyProtection> assemblyProtection() const;
+    // generation 取自本次核对开始时的 draftGeneration()。首条必填已用毫秒，后续只传状态变化。
+    // 空串表示本地记录成功，非空为原因。遗漏区间或裁判更正后先清除，再恢复已知累计值。
+    QString recordAssemblyProtection(quint64 generation, domain::AssemblyObservation at,
+                                     std::optional<qint64> baselineUsedMs = std::nullopt);
+    QString clearAssemblyProtection(quint64 generation);
+
     using AssemblyProgress = domain::AssemblyProgress;
     using AssemblyPrerequisites = AssemblyProgress::Prerequisites;
     // 表 5-11 只给出当前可选难度上限（1～4），不授予装配权限。

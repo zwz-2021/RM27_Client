@@ -21,6 +21,7 @@ add_library(rm27_application STATIC
     SessionCommander.cpp
     SessionDart.cpp
     SessionResources.cpp
+    SessionAssembly.cpp
     SessionAmmo.cpp
     SessionMessages.cpp
     SessionSeatReports.cpp

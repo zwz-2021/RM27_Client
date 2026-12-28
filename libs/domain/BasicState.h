@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AssemblyProtection.h"
 #include "BasicData.h"
 #include "BasicSample.h"
 #include "MapClickReading.h"
@@ -24,6 +25,8 @@ struct BasicState {
     BasicSample<GlobalSpecialMechanismData> globalSpecialMechanism;
 
     BasicSample<TechCoreMotionStateSync> techCoreMotionState;
+    // 当前重装席的本局人工核对记录，独立于裁判系统的增益与科技核心读数。
+    std::optional<AssemblyProtection> assemblyProtection;
     BasicSample<RobotPerformanceSelectionSync> performanceSelection;
     PositionReading sentryPosition;
     BasicSample<SentryStatusSync> sentryStatus;
@@ -65,6 +68,8 @@ struct BasicState {
     bool clearSeatReadings()
     {
         bool changed = techCoreMotionState.clear();
+        changed |= assemblyProtection.has_value();
+        assemblyProtection.reset();
         changed |= performanceSelection.clear();
         changed |= rune.clear();
         changed |= sentryPosition.clear();
