@@ -567,7 +567,7 @@ public:
                                          bool conditionsChecked, const QString &postureMs,
                                          const QString &poweredMs, const QString &sinceSwitchMs);
 
-    // 时段来自比赛阶段，姿态和强化标志来自同步报文。二者独立。
+    // 时段、姿态和 modeReport 分别来自比赛阶段、姿态同步和方式同步，三者独立。
     QVariantMap sentryReading() const
     {
         return sentryReading_;

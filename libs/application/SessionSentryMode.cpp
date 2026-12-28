@@ -74,11 +74,29 @@ QString ClientSession::selectSentryMode(quint64 generation, quint64 previousRequ
     // 正式服务器对该身份的接受和反馈归属由现场核对。请求不能直接参与干预计价。
     domain::RobotPerformanceSelectionCommand request;
     request.sentry_control = domain::sentryControlCode(mode);
-    const auto result = submitCommand(domain::Operation::SentryMode, protocol::encodePerformanceCommand(request));
-    if (result.isEmpty()) {
-        requestedSentryMode_ = mode;
+    constexpr auto action = domain::Operation::SentryMode;
+    const auto result = submitCommand(action, protocol::encodePerformanceCommand(request));
+    if (!result.isEmpty()) {
+        return result;
     }
-    return result;
+    requestedSentryMode_ = mode;
+    if (sentryModeReport().state == domain::SentryModeReport::State::Denied) {
+        markResultUnknown(action, receiveClock_.elapsed(),
+                          QStringLiteral("方式同步被拒订，结果未知，请在官方端核实。"));
+    }
+    return {};
+}
+
+void ClientSession::observeSentryMode(qint64 receivedAtMs)
+{
+    // 1 Hz 周期同步可能先到上一份选择。缺项、冲突或归属不清时继续等，超时统一记为未知。
+    if (requestedSentryMode_ == domain::SentryControlMode::Unverified
+        || sentryModeReport().comparableMode() != requestedSentryMode_) {
+        return;
+    }
+    // §2.2.24 没有请求号、操作人或结果码。只记录观察到相符，不写入成功结果。
+    observeCommand(domain::Operation::SentryMode, receivedAtMs,
+                   QStringLiteral("实收方式相符，本机请求是否生效仍未知。"));
 }
 
 } // namespace rm27::application

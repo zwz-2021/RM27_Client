@@ -59,7 +59,7 @@ struct SentryOrder {
 enum class SentryBlock {
     None, UnknownCommand, NotVerified, MissingHealth, StillAlive, NoHealth,
     MissingPosture, AlreadyMatches, MissingCost, MissingBalance, InsufficientCoins,
-    InvalidTiming, SwitchingTooSoon, PoweredLimitReached
+    InvalidTiming, SwitchingTooSoon, PoweredLimitReached, ModeMismatch
 };
 
 // §5.7.2 干预附加费与操作本身的金币费用分开。实收方式不明时同时报价，不从结果倒推方式。
@@ -69,6 +69,18 @@ struct SentryIntervention {
     static constexpr unsigned postureCooldownSeconds = SentryTiming::cooldownSeconds;
     std::optional<std::uint32_t> balance;
     RemoteHeal heal;
+    SentryControlMode syncedMode = SentryControlMode::Unverified;
+
+    // 只计算每次干预的附加费。明确的半自动是零，方式不明不提供单一估价。
+    static constexpr std::optional<unsigned> surcharge(SentryControlMode mode)
+    {
+        switch (mode) {
+        case SentryControlMode::Automatic: return automaticFee;
+        case SentryControlMode::SemiAutomatic: return semiAutomaticFee;
+        case SentryControlMode::Unverified: break;
+        }
+        return std::nullopt;
+    }
 
     // §2.2.4 和 P-002 两个数组的第 4 项均为己方哨兵。长度不符时单独放弃相应读数。
     struct Stock {
@@ -200,9 +212,12 @@ struct SentryIntervention {
         if (!validSentryCommand(id)) {
             return Block::UnknownCommand;
         }
-        if (!order.externalConditionsChecked
-            || (order.verifiedMode != Mode::Automatic && order.verifiedMode != Mode::SemiAutomatic)) {
+        const auto fee = surcharge(order.verifiedMode);
+        if (!order.externalConditionsChecked || !fee) {
             return Block::NotVerified;
+        }
+        if (syncedMode != Mode::Unverified && order.verifiedMode != syncedMode) {
+            return Block::ModeMismatch;
         }
         if (!stock || !stock->health) {
             return Block::MissingHealth;
@@ -233,8 +248,7 @@ struct SentryIntervention {
         if (!base) {
             return Block::MissingCost;
         }
-        const auto fee = order.verifiedMode == Mode::Automatic ? automaticFee : semiAutomaticFee;
-        const auto total = static_cast<std::uint64_t>(*base) + fee;
+        const auto total = static_cast<std::uint64_t>(*base) + *fee;
         if (total && !balance) {
             return Block::MissingBalance;
         }

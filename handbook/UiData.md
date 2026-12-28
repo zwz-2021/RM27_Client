@@ -64,6 +64,12 @@ Column {
 - `vm.commandStates.assembly` 给出本机最近提交的 `requestId`、`operation`、`operationText` 和 `difficulty`。`delivery` 追踪 MQTT，`observation` 追踪观察状态。开始后看到运动或到位只说明观察到核心变化。确认或取消后，即使收到了“成功”，也不能直接将其归为本次成功。
 - `vm.techCoreReading` 的 `position`、`putin`、`move`、`rotate` 来自核心报告。`assemblyResultCode` 仅在实收有效事件 15 时存在，0 表示成功，1～8 的解释见 `assemblyResult`。`bufferEntry` 单独表示本局是否收到事件 14。通知不含本机请求编号，界面应分别展示本次请求和本局最近结果。
 
+### 指挥席哨兵方式
+
+- `vm.commandStates.sentryMode` 只在本机提交后出现。`mode` 和 `modeLabel` 是上次提交的键和名称，另查 `delivery`、`observation` 和 `text`。同步相符记作 `observed`，不填结果码。拒订或观察超时为 `unknown`。换局、断线、身份失效清理请求。
+- `vm.sentryReading.selectionWindow` 显示选择时段。`vm.sentryReading.modeReport` 独立取自性能同步字段 3。`state` 可为 `unavailable`、`denied`、`waiting`、`expired`、`missing`、`unknown` 或 `received`，`text` 给出说明。原码 `code` 缺项时无此键。自动 `0` 对应 `mode=automatic`，半自动 `1` 对应 `semiAutomatic`，其余方式键为空。
+- `sameRound` 表示收包和查看时可核实同一正局号。`includesPerformance` 表示同包出现地面性能字段。只有本局、方式明确且不含地面性能时，`comparableMode` 才可用于核对。此时 `surchargeCoins` 为每次干预的附加费估计，自动 50，半自动 0。没有这一键时不能默认零。实际生效、扣费和请求来源仍须现场核实。
+
 ## 接入图传
 
 根窗口沿用 `simulationVideo` 这个属性名，两种连接配置共用 `VideoPlayback`。在 `Main.qml` 中导入 `"components"` 后可以直接复用下例。父布局给加载器分配非零宽高。

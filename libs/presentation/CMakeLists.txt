@@ -15,6 +15,8 @@ add_library(rm27_presentation STATIC
     SentryQuotes.cpp
     SentryCommandText.cpp
     SentryReading.cpp
+    SentryModeText.h
+    SentryModeText.cpp
     OperatorStateText.cpp
     CommandStates.cpp
     BuffText.cpp

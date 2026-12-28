@@ -39,6 +39,13 @@ struct SentryModeReport {
         }
         return SentryControlMode::Unverified;
     }
+
+    // 混有地面性能的报文仍可查看，但协议未标明接收对象，不用来核对本席操作。
+    SentryControlMode comparableMode() const
+    {
+        return state == State::Received && sameRound && !includesPerformance
+            ? mode() : SentryControlMode::Unverified;
+    }
 };
 
 } // namespace rm27::domain

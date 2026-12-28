@@ -13,6 +13,7 @@ QString sentryBlockText(domain::SentryBlock block)
     case Block::None: return {};
     case Block::UnknownCommand: return QStringLiteral("未定义的哨兵干预编号。");
     case Block::NotVerified: return QStringLiteral("请先核对实际控制方式和官方侧操作条件。");
+    case Block::ModeMismatch: return QStringLiteral("核对的控制方式与本局实收不符，请重新核实方式和附加费。");
     case Block::MissingHealth: return QStringLiteral("请等待有效的己方哨兵血量。");
     case Block::StillAlive: return QStringLiteral("哨兵仍有血量，不能申请复活。");
     case Block::NoHealth: return QStringLiteral("哨兵血量为零，当前操作不可用。");
@@ -47,6 +48,7 @@ std::optional<domain::SentryIntervention> ClientSession::sentryIntervention() co
 
     // 姿态、弹量和金币独立同步，任一缺项不抹掉其他已知条件。
     domain::SentryIntervention intervention;
+    intervention.syncedMode = sentryModeReport().comparableMode();
     if (const auto *posture = freshSample(basicState_.sentryStatus, *nowMs, slowSampleMs)) {
         intervention.postureReport = *posture;
     }

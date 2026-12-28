@@ -1,6 +1,7 @@
 #include "ClientViewModel.h"
 
 #include "DisplayText.h"
+#include "SentryModeText.h"
 #include "domain/SentryEffect.h"
 
 #include <utility>
@@ -106,6 +107,7 @@ void ClientViewModel::refreshSentryReading()
             {QStringLiteral("freshness"), issue.isEmpty() ? status(sample) : issue},
             {QStringLiteral("attention"), !issue.isEmpty() || sample.stale},
             {QStringLiteral("selectionWindow"), sentrySelectionLabel(session_.sentrySelectionWindow())},
+            {QStringLiteral("modeReport"), sentryModeFields(session_.sentryModeReport())},
             {QStringLiteral("posture"), raw ? postureLabel(*raw) : missing},
             {QStringLiteral("weakened"), raw ? flagLabel(raw->is_weakened) : missing},
             {QStringLiteral("powered"), raw ? flagLabel(raw->is_powered) : missing}

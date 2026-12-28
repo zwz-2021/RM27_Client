@@ -2,6 +2,7 @@
 
 #include "DecimalInput.h"
 #include "DisplayText.h"
+#include "SentryModeText.h"
 #include "domain/SentryIntervention.h"
 
 #include <QRegularExpression>
@@ -19,11 +20,7 @@ domain::SentryOrder sentryOrder(int commandId, const QString &verifiedMode, bool
     domain::SentryOrder order;
     order.commandId = static_cast<std::uint32_t>(commandId);
     order.externalConditionsChecked = conditionsChecked;
-    if (verifiedMode == QStringLiteral("automatic")) {
-        order.verifiedMode = domain::SentryOrder::Mode::Automatic;
-    } else if (verifiedMode == QStringLiteral("semiAutomatic")) {
-        order.verifiedMode = domain::SentryOrder::Mode::SemiAutomatic;
-    }
+    order.verifiedMode = parseSentryMode(verifiedMode);
     return order;
 }
 

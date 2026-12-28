@@ -273,7 +273,7 @@ public:
     // 会话线程按值读取指挥席字段 3。三秒到期或身份失效后不返回旧码，实收不证明本机生效。
     domain::SentryModeReport sentryModeReport() const;
     std::optional<domain::SentryIntervention> sentryIntervention() const;
-    // 仅使用操作手当次核对的方式与条件。返回空串表示已提交，同号反馈仍需核对来源。
+    // 当次核对的方式不得与本局有效同步冲突。返回空串表示已提交，同号反馈仍需核对来源。
     QString sendSentryControl(quint64 generation, const domain::SentryOrder &order);
     // 返回按比赛时间已产生的开闸次数（0～2），无法由此得出剩余次数。
     std::optional<unsigned> dartOpportunitiesGenerated() const;
@@ -353,6 +353,7 @@ private:
     void markResultUnknown(domain::Operation action, qint64 receivedAtMs, const QString &reason);
     void observeCommand(domain::Operation action, qint64 receivedAtMs, const QString &detail,
                         quint32 commandId = 0, std::optional<quint32> resultCode = std::nullopt);
+    void observeSentryMode(qint64 receivedAtMs);
     void observeSentryResult(const domain::SentryCtrlResult &result, qint64 receivedAtMs);
     QString submitDartTarget(quint32 target);
     QString dartPrerequisiteError(domain::Operation action, quint64 generation) const;

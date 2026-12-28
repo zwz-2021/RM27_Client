@@ -28,6 +28,7 @@ bool ClientSession::dispatchSeatMessage(const domain::BasicMessage &message, con
         if (changed) {
             const auto *game = freshGame(basicState_, reception.nowMs);
             basicState_.performanceSelectionRound = game ? game->current_round : std::nullopt;
+            observeSentryMode(reception.receivedAtMs);
         }
     } else if (const auto *posture = std::get_if<domain::SentryStatusSync>(&message)) {
         changed = replace(basicState_.sentryStatus, *posture, receivesSentryStatus());

@@ -24,7 +24,7 @@
 | `MapClickInfo` | 收 | — | 收 | 触发 | 实收标记 `fieldMapClick`，单独保留本地草稿 |
 | `RadarInfoToClient` | 收 | — | — | 触发 | 雷达目标 `fieldRadar` |
 | `RuneStatusSync` | 收 | — | — | 3 秒 | 能量机关 `runeReading` |
-| `RobotPerformanceSelectionSync` | 收 | — | 收 | 3 秒 | 步兵只读性能 `performanceReading`，指挥只读哨兵方式 `ClientSession::sentryModeReport()` |
+| `RobotPerformanceSelectionSync` | 收 | — | 收 | 3 秒 | 步兵只读性能 `performanceReading`，指挥读取哨兵方式 `sentryReading.modeReport` |
 | `TechCoreMotionStateSync` | — | 收 | — | 3 秒 | 科技核心运动 `techCoreReading` |
 | `SentryStatusSync` | — | — | 收 | 3 秒 | 哨兵姿态与状态 `sentryReading` |
 | `SentryCtrlResult` | — | — | 收 | 触发 | 干预结果 `sentryResultReading` |

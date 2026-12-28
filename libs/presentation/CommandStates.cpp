@@ -1,5 +1,7 @@
 #include "ClientViewModel.h"
 
+#include "SentryModeText.h"
+
 namespace rm27::presentation {
 namespace {
 
@@ -85,6 +87,10 @@ QVariantMap ClientViewModel::commandStates() const
                     row.insert(QStringLiteral("operationText"), assemblyActionLabel(request->action));
                     row.insert(QStringLiteral("difficulty"), request->difficulty);
                 }
+            } else if (spec.action == domain::Operation::SentryMode) {
+                const auto requested = session_.requestedSentryMode();
+                row.insert(QStringLiteral("mode"), sentryModeKey(requested));
+                row.insert(QStringLiteral("modeLabel"), sentryModeLabel(requested));
             }
             states.insert(QString::fromLatin1(spec.key), row);
         }
