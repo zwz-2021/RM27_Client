@@ -21,6 +21,7 @@ add_library(rm27_domain STATIC
     AssemblyCommand.h
     AssemblyLevels.h
     AssemblyPrerequisite.h
+    AssemblyProtection.h
     AssemblyRewards.h
     AssemblySteps.h
     CustomControl.h
