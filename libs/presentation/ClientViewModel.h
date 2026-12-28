@@ -308,6 +308,11 @@ public:
     Q_INVOKABLE QString checkMapDraft(const QString &context, int scope, const QString &recipients,
                                       int style, const QString &icon, int type, const QString &x,
                                       const QString &y, const QString &opponent) const;
+    // 同一输入的结构化结果。text 沿用格式说明，error 非空表示格式或实际投递对象不合规。
+    // 场地坐标单位为米。另查 sessionReading.mapClickError 取得当前权限和阶段限制。
+    Q_INVOKABLE QVariantMap reviewMapDraft(const QString &context, int scope, const QString &recipients,
+                                          int style, const QString &icon, int type, const QString &x,
+                                          const QString &y, const QString &opponent) const;
 
     // 参数同 checkMapDraft。操作手确认后调用一次，返回空串表示已提交，异步结果见 commandStates。
     Q_INVOKABLE QString sendMapClick(const QString &context, int scope, const QString &recipients,

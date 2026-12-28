@@ -69,7 +69,7 @@ Column {
 | `exchange17mm`、`exchange42mm` | `vm.checkAmmoExchange(mm, rounds)` → `vm.requestAmmoExchange(ctx, mm, rounds, teamLeft, checked)` | 口径为整数 17 或 42。本次发数和本局该口径全队剩余额度为十进制文本。还要核实增益点与当前资格。 |
 | `remoteAmmo17mm`、`remoteAmmo42mm` | `vm.reviewRemoteAmmo(mm, teamLeft)` → `vm.requestRemoteAmmo(ctx, mm, teamLeft)` | 有 `error` 就停下。核实发数和费用后按返回的 `context`、`calibreMm`、`teamRoundsLeft` 提交。 |
 | `remoteHeal` | `vm.reviewRemoteHeal()` → `vm.requestRemoteHeal(ctx, coins)` | 提交核对时返回的代次及金币文本。报价变化时重新核对。 |
-| `mapClick` | `vm.checkMapDraft(ctx, scope, ids, style, icon, type, x, y, opponent)` → `vm.sendMapClick(ctx, scope, ids, style, icon, type, x, y, opponent)` | 范围 0 指定、1 广播不含哨兵、2 广播含哨兵。指定时用逗号分隔编号。图标类型 1～4，目标类型 1 坐标、2 敌方编号。X、Y 用场地米值文本。 |
+| `mapClick` | `vm.reviewMapDraft(ctx, scope, ids, style, icon, type, x, y, opponent)` → `vm.sendMapClick(ctx, scope, ids, style, icon, type, x, y, opponent)` | 不预选。核对返回的 `error` 与 `vm.sessionReading.mapClickError` 均为空。范围 0 指定、1 广播不含哨兵、2 广播含哨兵。指定时用逗号分隔编号。图标类型 1～4，目标类型 1 坐标、2 敌方编号。X、Y 用场地米值文本。 |
 | `sentryControl` | `vm.sendSentryControl(ctx, id, mode, baseCoins, checked)` | 指令 1、3～6。方式为 `automatic` 或 `semiAutomatic`。1、3、6 填不含附加费的原价文本。 |
 | `sentryControl` 姿态 | `vm.reviewSentryTiming(id, postureMs, poweredMs, sinceSwitchMs)` → `vm.sendSentryPosture(ctx, id, mode, checked, postureMs, poweredMs, sinceSwitchMs)` | 指令 7～12，填该姿态累计、该姿态强化累计、距上次生效的毫秒文本。未知留空，核实依据后才可确认。 |
 | `dartTarget` | `vm.dartTargetAction(target)`、`vm.checkDartTarget(target)` → `vm.selectDartTarget(ctx, target)` | 目标 1～5。普通选择对应 `select`，闭闸后按实收目标核对。 |

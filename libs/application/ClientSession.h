@@ -318,6 +318,10 @@ public:
     using MapDraft = std::variant<domain::MapClickCmd, QString>;
     MapDraft checkMapDraft(quint64 generation, domain::MapClickCmd draft,
                            const std::vector<std::uint32_t> &recipients) const;
+    // 核对本席授权、身份与阶段。空串表示可继续核对具体标记，不消耗发送间隔。
+    QString mapClickPrerequisiteError(quint64 generation) const;
+    // 对 checkMapDraft 成功返回的副本检查实际投递对象，去掉非当前模式字段。非空表示拒绝。
+    static QString prepareMapClick(domain::MapClickCmd &mark);
 
     // 使用当前草稿代次和场地米值。空串表示提交成功，失败不排队，需人工重新确认。
     QString sendMapClick(quint64 generation, domain::MapClickCmd draft,

@@ -196,19 +196,33 @@ QString ClientViewModel::checkMapDraft(const QString &context, int scope, const 
                                        int style, const QString &icon, int type, const QString &x,
                                        const QString &y, const QString &opponent) const
 {
+    return reviewMapDraft(context, scope, recipients, style, icon, type, x, y, opponent)
+        .value(QStringLiteral("text")).toString();
+}
+
+QVariantMap ClientViewModel::reviewMapDraft(const QString &context, int scope, const QString &recipients,
+                                           int style, const QString &icon, int type, const QString &x,
+                                           const QString &y, const QString &opponent) const
+{
+    const auto invalid = [](const QString &error) {
+        return QVariantMap{{QStringLiteral("text"), error}, {QStringLiteral("error"), error}};
+    };
     if (!commanderSeat() || context.isEmpty() || context != draftContext_) {
-        return QStringLiteral("请等待当前指挥席身份。");
+        return invalid(QStringLiteral("请等待当前指挥席身份。"));
     }
     auto input = readMapInput(scope, recipients, style, icon, type, x, y, opponent);
     if (const auto *error = std::get_if<QString>(&input)) {
-        return *error;
+        return invalid(*error);
     }
     auto &[draft, ids] = std::get<MapInput>(input);
-    const auto checked = session_.checkMapDraft(context.toULongLong(), std::move(draft), ids);
+    auto checked = session_.checkMapDraft(context.toULongLong(), std::move(draft), ids);
     if (const auto *error = std::get_if<QString>(&checked)) {
-        return *error;
+        return invalid(*error);
     }
-    return checkedDraftText(std::get<domain::MapClickCmd>(checked));
+    auto &mark = std::get<domain::MapClickCmd>(checked);
+    // 原接口保留格式核对结果。诊断编号即便符合格式，也不能据此启用发送。
+    return {{QStringLiteral("text"), checkedDraftText(mark)},
+            {QStringLiteral("error"), application::ClientSession::prepareMapClick(mark)}};
 }
 
 QString ClientViewModel::sendMapClick(const QString &context, int scope, const QString &recipients,

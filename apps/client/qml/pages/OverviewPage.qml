@@ -13,6 +13,8 @@ ScrollView {
   property QtObject controller: null
   contentWidth: availableWidth
   clip: true
+  // StackLayout 切页时保留总览和图传，未提交的标记草稿则随页面隐藏销毁。
+  onVisibleChanged: if (!visible) markEditor.editing = false
 
   component Notice: Label {
     Accessible.id: objectName

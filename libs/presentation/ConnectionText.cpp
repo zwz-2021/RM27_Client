@@ -65,6 +65,9 @@ void ClientViewModel::refreshSessionReading()
             }
         }
         reading.insert(QStringLiteral("accessErrors"), accessErrors);
+        if (commanderSeat()) {
+            reading.insert(QStringLiteral("mapClickError"), session_.mapClickPrerequisiteError(session_.draftGeneration()));
+        }
         if (const auto *robot = fresh(state.robotStatic)) {
             addField(reading, QStringLiteral("reportedRobotId"), robot->robot_id);
             reading.insert(QStringLiteral("typeMismatch"), robot->hasTypeMismatch());

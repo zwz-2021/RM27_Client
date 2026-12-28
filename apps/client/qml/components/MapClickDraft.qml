@@ -11,7 +11,9 @@ Frame {
   readonly property bool picking: useMap && field.blue !== undefined
 
   readonly property var markState: viewModel.commandStates.mapClick
-  readonly property string accessError: viewModel.operationAccessError("mapClick")
+  readonly property string accessError: viewModel.sessionReading.mapClickError ?? "请等待当前指挥席身份。"
+  readonly property var review: checkDraft()
+  readonly property bool canConfirm: !submitted && !accessError && !review.error
   property string refusal: ""
   property bool submitted: false
 
@@ -23,6 +25,7 @@ Frame {
 
   function sendMark()
   {
+    if (!canConfirm) return
     refusal = viewModel.sendMapClick(viewModel.draftContext, scope.currentIndex, recipients.text,
                                      style.currentIndex + 1, iconCode.text, target.currentIndex + 1,
                                      xInput.text, yInput.text, opponent.text)
@@ -34,8 +37,16 @@ Frame {
   {
     const styleCode = style.currentIndex + 1
     const targetCode = target.currentIndex + 1
-    return viewModel.checkMapDraft(viewModel.draftContext, scope.currentIndex, recipients.text,
-                                   styleCode, iconCode.text, targetCode, xInput.text, yInput.text, opponent.text)
+    return viewModel.reviewMapDraft(viewModel.draftContext, scope.currentIndex, recipients.text,
+                                    styleCode, iconCode.text, targetCode, xInput.text, yInput.text, opponent.text)
+  }
+
+  component DraftChoice: ComboBox {
+    Accessible.id: objectName
+    Layout.fillWidth: true
+    currentIndex: -1
+    displayText: currentIndex < 0 ? "请选择" : currentText
+    onCurrentIndexChanged: root.edited()
   }
 
   component DraftInput: TextField {
@@ -62,12 +73,12 @@ Frame {
       columnSpacing: 10
       rowSpacing: 6
       Label { text: "接收范围" }
-      ComboBox {
-        onCurrentIndexChanged: root.edited()
+      DraftChoice {
         id: scope
+        objectName: "markScope"
         Accessible.name: "接收范围"
-        Layout.fillWidth: true
         model: ["指定编号", "广播（不含哨兵）", "广播（含哨兵）"]
+        onActivated: if (currentIndex !== 0) recipients.clear()
       }
       Label { text: "己方编号" }
       DraftInput {
@@ -76,15 +87,16 @@ Frame {
         Accessible.id: objectName
         Accessible.name: "己方接收编号"
         enabled: scope.currentIndex === 0
-        placeholderText: enabled ? (root.field.blue ? "例如 101,107" : "例如 1,7") : "广播无需指定"
+        placeholderText: scope.currentIndex < 0 ? "先选择接收范围"
+                         : enabled ? (root.field.blue ? "例如 101,107" : "例如 1,7") : "广播无需指定"
       }
       Label { text: "标记类型" }
-      ComboBox {
-        onCurrentIndexChanged: root.edited()
+      DraftChoice {
         id: style
+        objectName: "markStyle"
         Accessible.name: "标记类型"
-        Layout.fillWidth: true
         model: ["攻击", "防御", "警戒", "自定义"]
+        onActivated: if (currentIndex !== 3) iconCode.clear()
       }
       Label { text: "自定义图标" }
       DraftInput {
@@ -94,14 +106,21 @@ Frame {
         placeholderText: enabled ? "C–L、N、O、Q–Z" : ""
       }
       Label { text: "目标" }
-      ComboBox {
-        onCurrentIndexChanged: root.edited()
+      DraftChoice {
         id: target
+        objectName: "markTarget"
         Accessible.name: "标记目标"
-        Layout.fillWidth: true
         model: ["地图坐标", "对方机器人"]
+        onActivated: {
+          if (root.useMap) {
+            opponent.clear()
+          } else {
+            xInput.clear()
+            yInput.clear()
+          }
+        }
       }
-      Label { text: root.useMap ? "场地坐标（米）" : "对方编号" }
+      Label { text: target.currentIndex < 0 ? "" : root.useMap ? "场地坐标（米）" : "对方编号" }
       RowLayout {
         Layout.fillWidth: true
         DraftInput {
@@ -122,6 +141,8 @@ Frame {
         }
         DraftInput {
           id: opponent
+          objectName: "markOpponent"
+          Accessible.id: objectName
           Accessible.name: "对方编号"
           visible: target.currentIndex === 1
           placeholderText: "对方机器人 ID"
@@ -131,10 +152,11 @@ Frame {
     Label {
       objectName: "markDraftResult"
       Accessible.id: objectName
+      Accessible.name: text
       Layout.fillWidth: true
       Layout.minimumWidth: 0
       textFormat: Text.PlainText
-      text: root.submitted ? "本次标记已提交。修改草稿后可重新核对。" : root.checkDraft()
+      text: root.submitted ? "本次标记已提交。修改草稿后可重新核对。" : root.review.error || root.review.text
       font.bold: true
       color: "#153f6b"
       wrapMode: Text.Wrap
@@ -145,7 +167,7 @@ Frame {
         objectName: "sendMapClick"
         Accessible.id: objectName
         text: "确认发送标记"
-        enabled: !root.submitted && !root.accessError
+        enabled: root.canConfirm
         onClicked: root.sendMark()
       }
       Label {

@@ -67,7 +67,17 @@ bool fieldRobot(std::uint32_t id)
     return identity && std::find(numbers.begin(), numbers.end(), identity->teamNumber()) != numbers.end();
 }
 
-QString prepareMark(domain::MapClickCmd &mark)
+// §2.2.17–18 字段同序。保留省略与显式零的区别，不按屏幕四舍五入后的坐标比对。
+template<class Mark>
+auto markFields(const Mark &mark)
+{
+    return std::tie(mark.is_send_all, mark.robot_id, mark.mode, mark.enemy_id, mark.ascii,
+                    mark.type, mark.map_x, mark.map_y);
+}
+
+} // namespace
+
+QString ClientSession::prepareMapClick(domain::MapClickCmd &mark)
 {
     if (mark.robot_id) {
         std::string seen;
@@ -97,15 +107,10 @@ QString prepareMark(domain::MapClickCmd &mark)
     return {};
 }
 
-// §2.2.17–18 字段同序。保留省略与显式零的区别，不按屏幕四舍五入后的坐标比对。
-template<class Mark>
-auto markFields(const Mark &mark)
+QString ClientSession::mapClickPrerequisiteError(quint64 generation) const
 {
-    return std::tie(mark.is_send_all, mark.robot_id, mark.mode, mark.enemy_id, mark.ascii,
-                    mark.type, mark.map_x, mark.map_y);
+    return commandPrerequisiteError(domain::Operation::MapClick, generation);
 }
-
-} // namespace
 
 ClientSession::MapDraft ClientSession::checkMapDraft(
     quint64 generation, domain::MapClickCmd draft, const std::vector<std::uint32_t> &recipients) const
@@ -143,7 +148,7 @@ QString ClientSession::sendMapClick(quint64 generation, domain::MapClickCmd draf
                                     const std::vector<std::uint32_t> &recipients)
 {
     constexpr auto action = domain::Operation::MapClick;
-    if (const auto error = commandPrerequisiteError(action, generation); !error.isEmpty()) {
+    if (const auto error = mapClickPrerequisiteError(generation); !error.isEmpty()) {
         return error;
     }
     auto checked = checkMapDraft(generation, std::move(draft), recipients);
@@ -151,7 +156,7 @@ QString ClientSession::sendMapClick(quint64 generation, domain::MapClickCmd draf
         return *error;
     }
     auto &mark = std::get<domain::MapClickCmd>(checked);
-    if (const auto error = prepareMark(mark); !error.isEmpty()) {
+    if (const auto error = prepareMapClick(mark); !error.isEmpty()) {
         return error;
     }
 
