@@ -7,6 +7,7 @@
 import json
 import threading
 import time
+import uuid
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Callable, Optional
 
@@ -41,9 +42,10 @@ from .event_reports import (
     validate_manual_event,
 )
 from .legacy_role_reports import air_support_report, deploy_report, log_air_support
+from .map_click_info import MIN_INTERVAL_SECONDS as MAP_CLICK_INTERVAL, map_click_fields
 from .map_click_cmd import decode_map_click_cmd
 from .performance_sync import INFANTRY_IDS, encode_performance_sample
-from .publish_log import format_payload
+from .publish_log import format_payload, sample_fields
 from .request_routes import REQUEST_ROUTES, dispatch_request
 from .resource_commands import apply_resource_command
 from .dart_orders import apply_dart_request
@@ -66,6 +68,11 @@ RUNE_START_SAMPLE = encode_rune_activate_command()
 # 重装和指挥席在重置后即使局次与身份编号复用，也要重新确认。
 _EPOCH_CHECKED_IDS = COMMANDER_IDS + HEAVY_IDS
 _SEAT_IDS = INFANTRY_IDS + _EPOCH_CHECKED_IDS
+
+
+SAMPLE_CONNECT_SECONDS = 1.5
+SAMPLE_PUBLISH_SECONDS = 3
+SAMPLE_IO_POLL_SECONDS = 0.05
 
 
 class MQTTPublisher:
@@ -127,6 +134,8 @@ class MQTTPublisher:
         # 本地代次只用于阻止跨连接或跨选席写入，绝不进入线上载荷。
         self.connection_generation = 0
         self._seat_generation = 0
+        self._map_submit_lock = threading.Lock()
+        self._next_map_sample_at = None
         self._connection_lock = threading.RLock()
         self._status_publish_lock = threading.Lock()
         self._exchange_buff_owner = None
@@ -436,6 +445,9 @@ class MQTTPublisher:
         try:
             self.disconnect()
         finally:
+            # 等待正在提交的一次性连接退出，避免关闭模拟器时仍有样本在发送。
+            with self._map_submit_lock:
+                pass
             for worker in self._workers:
                 if worker is not threading.current_thread():
                     worker.join(timeout=WORKER_JOIN_SECONDS)
@@ -696,6 +708,113 @@ class MQTTPublisher:
         if self.current_robot_id != robot_id or owner != robot_id:
             return None
         return robot_id
+
+    def submit_map_click_info(self, form):
+        form = dict(form)
+        message = base_pb.MapClickInfo(**map_click_fields(form))
+        return self._submit_sample(form, message, "map", "地图标记样本", self._map_submit_lock,
+                                   self.state_manager.record_map_click_info)
+
+    def _submit_sample(self, form, message, kind, label, lock, record=None, *, expires=None):
+        """同一 Topic 同时只允许一条待确认样本，收到 PUBACK 后才能写回记录。"""
+        if not lock.acquire(blocking=False):
+            raise ValueError(f"上次{label}仍在等待确认，请稍后再试")
+        try:
+            with self._connection_lock:
+                self._check_sample_connection_locked(form, label)
+                self.state_manager.check_sample_context(form, label)
+            if kind == "map" and self._next_map_sample_at is not None:
+                if time.monotonic() < self._next_map_sample_at:
+                    raise ValueError(f"本机地图标记样本的提交间隔至少为 {MAP_CLICK_INTERVAL} 秒，请稍后再试")
+            self._publish_sample_once(form, message, kind, label, expires=expires)
+            with self._connection_lock:
+                self._check_sample_connection_locked(form, label)
+                if record is not None:
+                    return record(form, sample_fields(message))
+        finally:
+            lock.release()
+
+    def _check_sample_connection_locked(self, form, label):
+        if self._stopping or not self.connected or self.client is None or not self.client.is_connected():
+            raise ValueError(f"MQTT 未连接或正在停止，无法提交{label}")
+        generation = form.get("expected_mqtt_generation")
+        if type(generation) is not int or generation != self.connection_generation:
+            raise ValueError(f"MQTT 连接已变化，请重新输入{label}")
+
+    @staticmethod
+    def _new_sample_client(kind):
+        # 每次提交使用独立连接。禁用自动重连，避免跨局重发未确认的 QoS 1 消息。
+        options = {
+            "client_id": f"rm27_{kind}_" + uuid.uuid4().hex[:12],
+            "clean_session": True,
+            "reconnect_on_failure": False,
+        }
+        if hasattr(mqtt, "CallbackAPIVersion"):
+            options["callback_api_version"] = mqtt.CallbackAPIVersion.VERSION2
+        client = mqtt.Client(**options)
+        client.connect_timeout = SAMPLE_CONNECT_SECONDS
+        return client
+
+    def _wait_for_sample_io(self, client, complete, deadline_seconds):
+        while not complete():
+            remaining_seconds = deadline_seconds - time.monotonic()
+            if self._stopping or not self.connected or remaining_seconds <= 0:
+                raise ConnectionError
+            if client.loop(timeout=min(remaining_seconds, SAMPLE_IO_POLL_SECONDS)) != mqtt.MQTT_ERR_SUCCESS:
+                raise ConnectionError
+
+    def _publish_sample_once(self, form, message, kind, label, *, expires=None):
+        client = None
+        submitted = False
+        payload = message.SerializeToString()
+
+        def enqueue():
+            # 等待期间可能已经切席或超时。
+            if time.monotonic() >= deadline_seconds:
+                raise ConnectionError
+            return client.publish(message.DESCRIPTOR.name, payload, qos=1, retain=False)
+
+        try:
+            client = self._new_sample_client(kind)
+            deadline_seconds = self._connect_sample(client, label, expires)
+            # 连接和状态锁内只检查代次并入队，网络等待放在锁外。
+            with self._connection_lock:
+                self._check_sample_connection_locked(form, label)
+                result = self.state_manager.check_sample_context(form, label, enqueue)
+            if not self._publish_accepted(result):
+                raise ValueError(f"MQTT 未接受{label}，请检查连接")
+            submitted = True
+            if kind == "map":
+                # 未收到回执也可能已送达，因此入队后就开始限频。
+                self._next_map_sample_at = time.monotonic() + MAP_CLICK_INTERVAL
+            self._wait_for_sample_io(client, result.is_published, deadline_seconds)
+            if time.monotonic() > deadline_seconds:
+                raise ConnectionError
+        except (OSError, RuntimeError) as exc:
+            if submitted:
+                raise ValueError(f"未收到{label}确认，请核对接收记录，不会自动重发") from exc
+            raise ValueError(f"提交{label}失败，请检查 MQTT 连接") from exc
+        finally:
+            if client is not None:
+                try:
+                    client.disconnect()
+                except (OSError, RuntimeError) as exc:
+                    # 关闭失败不触发重发，也不覆盖前面的提交错误。
+                    self.state_manager.log("MQTT", f"{label}临时连接关闭异常（{type(exc).__name__}）", type="warning")
+
+    def _connect_sample(self, client, label: str, expires) -> float:
+        """返回连接与发布共用的单调时钟截止秒数。可另给整体时限。"""
+        deadline_seconds = time.monotonic() + SAMPLE_PUBLISH_SECONDS
+        if expires is not None:
+            remaining_seconds = expires - time.monotonic()
+            if remaining_seconds <= 0:
+                raise ValueError(f"{label}等待发送超时，已跳过本次发布")
+            deadline_seconds = min(deadline_seconds, expires)
+            client.connect_timeout = min(client.connect_timeout, remaining_seconds)
+        if client.connect(self.broker_host, self.broker_port) != mqtt.MQTT_ERR_SUCCESS:
+            raise ConnectionError
+        self._wait_for_sample_io(client, client.is_connected, deadline_seconds)
+        return deadline_seconds
 
     def _publish_robot_path_plan_info(self, state: dict) -> None:
         """保留旧控制台的路径入口，坐标和有符号偏移按分米传递。"""

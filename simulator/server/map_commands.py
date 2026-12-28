@@ -2,6 +2,8 @@
 # Copyright (c) 2025 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
 """控制台地图操作。编辑位置使用场地米值与朝向度数，路线起点和增量使用分米。"""
 
+import asyncio
+
 from .simulator_services import SimulatorServices
 
 
@@ -61,9 +63,14 @@ class MapCommands:
 
     async def apply(self, cmd, data) -> dict | None:
         """由地图入口处理的命令返回应答字段，其余命令返回 None。"""
+        publisher = self._services.mqtt_publisher
         match cmd:
             case "set_position":
                 await self._edit_position(data)
+            case "set_map_click_info":
+                if not publisher:
+                    raise ValueError("MQTT 未启动，无法提交地图标记样本")
+                return await asyncio.to_thread(publisher.submit_map_click_info, data)
             case "set_robot_path_plan":
                 self._edit_path(data)
             case _:

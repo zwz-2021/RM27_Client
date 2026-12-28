@@ -18,6 +18,7 @@ from ..protocol.sentry_ctrl import checked_sentry_ctrl_command_id, encode_sentry
 from .commander_samples import COMMANDER_IDS, CommanderSamples
 from .dart_clock import DartClock, battle_seconds
 from .dart_orders import advance_gate_locked
+from .map_click_info import copy_map_click
 from .dart_status_sample import checked_dart_status_sample
 from .performance_sync import INFANTRY_IDS, checked_performance_sample
 from .rune_result import LARGE_RUNE, rune_metrics
@@ -1078,6 +1079,7 @@ class StateManager:
         self.last_sentry_ctrl_result = {}
 
     def _reset_seat_samples_locked(self):
+        self.map_click_info = None
         self._sentry_samples = CommanderSamples("sentryStatus", "哨兵姿态", checked_sentry_status_sample)
         self.dart_clocks = {robot_id: DartClock() for robot_id in COMMANDER_IDS}
         self._dart_samples = CommanderSamples("dartStatus", "飞镖状态", checked_dart_status_sample)
@@ -3009,8 +3011,41 @@ class StateManager:
             "lastSentryCtrlResult": dict(self.last_sentry_ctrl_result),
         }
 
+    def check_sample_context(self, form, label, submit=None):
+        """在与切席、换局共用的状态锁内检查表单，可选回调只提交一次。"""
+        with self.lock:
+            self._check_sample_context_locked(form, label)
+            if submit is not None:
+                return submit()
+
+    def _check_sample_context_locked(self, form, label):
+        for key, current in (
+            ("expected_round", self.game_status["current_round"]),
+            ("expected_generation", self.event_context_generation),
+            ("expected_robot_id", self.current_robot_id),
+        ):
+            expected = form.get(key)
+            if type(expected) is not int:
+                raise ValueError(f"提交信息不完整或格式有误，请刷新页面后重新输入{label}")
+            if expected != current:
+                raise ValueError(f"局次或机器人已变化，请重新输入{label}")
+
+    def record_map_click_info(self, form, sample) -> dict:
+        """保存已确认的标记。单独复制接收者列表，避免编辑草稿覆盖历史。"""
+        with self.lock:
+            self._check_sample_context_locked(form, "地图标记样本")
+            self.map_click_info = copy_map_click(sample)
+            self.log("Referee", "MQTT 服务器已确认接收地图标记样本")
+            return {"sample": copy_map_click(sample)}
+
+    def get_map_click_info(self):
+        with self.lock:
+            return copy_map_click(self.map_click_info)
+
     def _map_snapshot_locked(self) -> dict:
         return {
+            "mapClickGeneration": self.event_context_generation,
+            "mapClickInfo": copy_map_click(self.map_click_info),
             "robotPathPlanInfo": self._path_snapshot_locked(),
             "positions": [dict(position) for position in self.positions],
         }
