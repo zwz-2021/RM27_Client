@@ -48,6 +48,20 @@ QString confirmationError(domain::AssemblyConfirmBlock block)
     return QStringLiteral("无法核实装配确认条件。");
 }
 
+QString cancellationError(domain::AssemblyCancelBlock block)
+{
+    using Block = domain::AssemblyCancelBlock;
+    switch (block) {
+    case Block::None: return {};
+    case Block::NoActiveCore: return QStringLiteral("请等待当前装配的核心运动或到位状态。");
+    case Block::NotVerified: return QStringLiteral("请核实本次难度、仍需取消且现场允许回收。");
+    case Block::CheckLife: return QStringLiteral("当前同步为存活，请清除战亡时刻并重新核对。");
+    case Block::NeedDeathTime: return QStringLiteral("请按本局比赛时钟填写实际战亡时刻（已用毫秒）。");
+    case Block::WithdrawalExpired: return QStringLiteral("战亡已满 15 秒，请核对核心自动回收情况。");
+    }
+    return QStringLiteral("无法核实装配取消条件。");
+}
+
 } // namespace
 
 std::optional<domain::AssemblyRequest> ClientSession::lastAssemblyRequest() const
@@ -55,8 +69,10 @@ std::optional<domain::AssemblyRequest> ClientSession::lastAssemblyRequest() cons
     return confirmedReadTimeMs() ? lastAssembly_ : std::nullopt;
 }
 
-QString ClientSession::assemblyPrerequisiteError(quint64 generation, quint64 previousRequestId) const
+QString ClientSession::assemblyPrerequisiteError(quint64 generation, quint64 previousRequestId,
+                                                 domain::AssemblyAction operation) const
 {
+    using Action = domain::AssemblyAction;
     constexpr auto action = domain::Operation::Assembly;
     if (const auto error = commandPrerequisiteError(action, generation); !error.isEmpty()) {
         return error;
@@ -65,11 +81,22 @@ QString ClientSession::assemblyPrerequisiteError(quint64 generation, quint64 pre
     if (previous.requestId != previousRequestId) {
         return QStringLiteral("装配请求已变化，请重新核对。");
     }
-    if (previous.delivery == CommandDelivery::Submitted || previous.observation == CommandObservation::Waiting) {
+    const auto &robot = *basicState_.robotStatic.value;
+    const bool withdrawal = operation == Action::Cancel && robot.reportsDeath();
+    if (!staticFromCurrentRound_ || (!robot.reportsAlive() && !withdrawal)
+        || domain::resourceBlock(freshGameForIdentity(), robot) != domain::ResourceBlock::None) {
+        return QStringLiteral("请核对本局重装在线、在场和存活状态。战亡时仅允许核实后取消。");
+    }
+    if (operation != Action::Start && lastAssembly_ && lastAssembly_->action == Action::Cancel) {
+        return QStringLiteral("本次已提交取消，请核实回收结果，不能继续确认或重复取消。");
+    }
+    // 战亡后仍需手动取消。允许结束上笔业务等待，但不能抢占未结束的 MQTT 写入。
+    if (previous.delivery == CommandDelivery::Submitted
+        || (!withdrawal && previous.observation == CommandObservation::Waiting)) {
         return QStringLiteral("上次装配请求仍在等待反馈，请勿重复提交。");
     }
-    if (!staticFromCurrentRound_ || !basicState_.robotStatic.value->activeOnField()) {
-        return QStringLiteral("请等待本局重装在线、在场且存活的身份同步。");
+    if (operation == Action::Cancel && lastAssemblyConfirmMs_ && !withdrawal) {
+        return QStringLiteral("已确认装配，请勿干预，等待核心回收。");
     }
     return {};
 }
@@ -77,7 +104,8 @@ QString ClientSession::assemblyPrerequisiteError(quint64 generation, quint64 pre
 QString ClientSession::checkAssemblyStart(quint64 generation, quint64 previousRequestId,
                                           const domain::AssemblyStart &order) const
 {
-    if (const auto error = assemblyPrerequisiteError(generation, previousRequestId); !error.isEmpty()) {
+    const auto error = assemblyPrerequisiteError(generation, previousRequestId, domain::AssemblyAction::Start);
+    if (!error.isEmpty()) {
         return error;
     }
     const auto progress = assemblyProgress();
@@ -85,8 +113,8 @@ QString ClientSession::checkAssemblyStart(quint64 generation, quint64 previousRe
         return QStringLiteral("请等待本席装配数据。");
     }
     const auto *core = freshSample(basicState_.techCoreMotionState, receiveClock_.elapsed(), slowSampleMs);
-    if (lastAssemblyConfirmMs_ && (!core || core->basic_state != 1)) {
-        return QStringLiteral("已确认装配，请勿干预，等待核心回到初始位置。");
+    if (lastAssembly_ && lastAssembly_->action != domain::AssemblyAction::Start && (!core || core->basic_state != 1)) {
+        return QStringLiteral("已提交确认或取消，请勿干预，等待核心回到初始位置。");
     }
     return startError(domain::assemblyStartBlock(order, *progress, core));
 }
@@ -113,8 +141,9 @@ QString ClientSession::assemblyDifficultyError(unsigned difficulty) const
 QString ClientSession::checkAssemblyConfirmation(quint64 generation, quint64 previousRequestId,
                                                  const domain::AssemblyConfirmation &order) const
 {
-    if (const auto error = assemblyPrerequisiteError(generation, previousRequestId); !error.isEmpty()) {
-        return error;
+    const auto prerequisite = assemblyPrerequisiteError(generation, previousRequestId, domain::AssemblyAction::Confirm);
+    if (!prerequisite.isEmpty()) {
+        return prerequisite;
     }
     if (const auto error = assemblyDifficultyError(order.difficulty); !error.isEmpty()) {
         return error;
@@ -142,6 +171,31 @@ QString ClientSession::confirmAssembly(quint64 generation, quint64 previousReque
         return error;
     }
     return submitAssembly({domain::AssemblyAction::Confirm, order.difficulty});
+}
+
+QString ClientSession::checkAssemblyCancellation(quint64 generation, quint64 previousRequestId,
+                                                 const domain::AssemblyCancellation &order) const
+{
+    const auto prerequisite = assemblyPrerequisiteError(generation, previousRequestId, domain::AssemblyAction::Cancel);
+    if (!prerequisite.isEmpty()) {
+        return prerequisite;
+    }
+    if (const auto error = assemblyDifficultyError(order.difficulty); !error.isEmpty()) {
+        return error;
+    }
+    const auto *core = freshSample(basicState_.techCoreMotionState, receiveClock_.elapsed(), slowSampleMs);
+    const bool dead = basicState_.robotStatic.value->reportsDeath();
+    return cancellationError(domain::assemblyCancelBlock(order, dead, core, freshGameForIdentity()));
+}
+
+QString ClientSession::cancelAssembly(quint64 generation, quint64 previousRequestId,
+                                      const domain::AssemblyCancellation &order)
+{
+    const auto error = checkAssemblyCancellation(generation, previousRequestId, order);
+    if (!error.isEmpty()) {
+        return error;
+    }
+    return submitAssembly({domain::AssemblyAction::Cancel, order.difficulty});
 }
 
 void ClientSession::observeAssemblyCore(const domain::TechCoreMotionStateSync &core, qint64 receivedAtMs)

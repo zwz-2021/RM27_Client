@@ -27,6 +27,34 @@ struct AssemblyConfirmation {
     std::optional<std::uint32_t> failedAtMs; // 仅重试填写上次确认失败的比赛已用毫秒。
 };
 
+struct AssemblyCancellation {
+    unsigned difficulty = 0;
+    bool verified = false; // 已核实同次装配仍需取消，现场已确认可以执行回收。
+    std::optional<std::uint32_t> deathAtMs; // 只在战亡时填写当次战亡的比赛已用毫秒。
+};
+
+enum class AssemblyCancelBlock {
+    None, NoActiveCore, NotVerified, CheckLife, NeedDeathTime, WithdrawalExpired
+};
+
+inline AssemblyCancelBlock assemblyCancelBlock(const AssemblyCancellation &order, bool dead,
+                                              const TechCoreMotionStateSync *core, const GameData *game)
+{
+    using Block = AssemblyCancelBlock;
+    if (!core || (core->basic_state != 2 && core->basic_state != 3)) {
+        return Block::NoActiveCore;
+    }
+    if (!order.verified) return Block::NotVerified;
+    if (!dead) return order.deathAtMs ? Block::CheckLife : Block::None;
+
+    // §5.4.3 截止时核心执行回收。事件 14 只有通知，事件 15 也没有战亡时刻。
+    const auto elapsedSeconds = matchElapsedSeconds(game);
+    if (!order.deathAtMs || !elapsedSeconds) return Block::NeedDeathTime;
+    const auto window = assemblyTiming(AssemblyInterval::Withdrawal, *order.deathAtMs, *elapsedSeconds * 1000u);
+    if (!window) return Block::NeedDeathTime;
+    return window->state == AssemblyTimingState::BeforeDeadline ? Block::None : Block::WithdrawalExpired;
+}
+
 enum class AssemblyConfirmBlock {
     None, InvalidDifficulty, NotInPosition, NoUnit, NoTranslation, NoRotation, VerifyConditions,
     TotalWindow, StepWindow, VerifyCooperation, VerifyFailure, RetryTooSoon

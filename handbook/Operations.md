@@ -76,7 +76,7 @@ Column {
 | `dartTarget` 改选 | `vm.retargetDartAfterHit(ctx, target, openedAt, hit, unused)` | `retarget` 时核实同次完全开启的比赛已过秒数、命中前哨和未使用改选机会。 |
 | `dartGate` | `vm.openDartGate(ctx, target, remaining, cooldownClear)` | 目标用实收编号。剩余机会是整数，冷却解除须另行核实。 |
 | `dartLaunch` | `vm.confirmDartLaunch(ctx, previousId, target, openedAt, remainingDarts, checked)` | 保存上一笔请求号，首次传字符串 `"0"`。完全开启的比赛已过秒数与实际余镖都用十进制文本。 |
-| `assembly` | `vm.reviewAssemblyTiming(ctx, rule, firstMs, secondMs, step)` | 本地核对时序。正常会话已接入 `ClientSession::startAssembly`，操作 0 随附所选难度。`confirmAssembly` 按本次难度提交操作 1，核实到位、动作和时限。取消和 UI 入口待接入。 |
+| `assembly` | `vm.reviewAssemblyTiming(ctx, rule, firstMs, secondMs, step)` | 本地核对时序。正常会话已接入 `ClientSession::startAssembly`，操作 0 随附所选难度。`confirmAssembly` 按本次难度提交操作 1，核实到位、动作和时限。`cancelAssembly` 按当次难度提交操作 2，战亡后按比赛已用毫秒核实 15 秒撤离窗。UI 入口待接入。 |
 | `sentryMode` | 暂不发送 | 方式选择的发令席、字段组合和同步确认待依据。现场核实的方式只用于干预核对。 |
 
 重装根窗口还注入 `controller`。可调 `controller.open(name, baud, dataBits, parity, stopBits)` 和 `controller.close()`，用 `controller.busy`、`controller.online`、`controller.status` 了解收数。波特率用十进制文本，校验用 N、O、E。串口按原始分段只读。队内的帧长、校验、静默判据和机端保护待定，程序不会将串口分段直接发送给机器人。

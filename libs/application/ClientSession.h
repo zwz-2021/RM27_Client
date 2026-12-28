@@ -254,6 +254,11 @@ public:
                                       const domain::AssemblyConfirmation &order) const;
     QString confirmAssembly(quint64 generation, quint64 previousRequestId,
                             const domain::AssemblyConfirmation &order);
+    // 取消沿用本次难度。战亡时必须重新核实回收条件和战亡时刻，满 15 秒不提交。
+    QString checkAssemblyCancellation(quint64 generation, quint64 previousRequestId,
+                                      const domain::AssemblyCancellation &order) const;
+    QString cancelAssembly(quint64 generation, quint64 previousRequestId,
+                           const domain::AssemblyCancellation &order);
     // 仅返回本席上次提交的副本，不代表已生效。身份失效、换局或断线后不可沿用。
     std::optional<domain::AssemblyRequest> lastAssemblyRequest() const;
 
@@ -323,7 +328,8 @@ private:
     QString submitOperation(domain::Operation action, const protocol::EncodeResult &packet,
                             quint64 requestId = 0);
     QString commandPrerequisiteError(domain::Operation action, quint64 generation) const;
-    QString assemblyPrerequisiteError(quint64 generation, quint64 previousRequestId) const;
+    QString assemblyPrerequisiteError(quint64 generation, quint64 previousRequestId,
+                                      domain::AssemblyAction operation) const;
     QString assemblyDifficultyError(unsigned difficulty) const;
     void observeAssemblyCore(const domain::TechCoreMotionStateSync &core, qint64 receivedAtMs);
     QString submitAssembly(domain::AssemblyRequest request);
