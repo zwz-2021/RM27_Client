@@ -1,11 +1,67 @@
 #include "ClientViewModel.h"
 
+#include "ConnectionNames.h"
 #include "DisplayText.h"
+#include "ReadingFields.h"
 #include "domain/VideoAccess.h"
 
 #include <utility>
 
 namespace rm27::presentation {
+
+namespace {
+
+template<class T>
+QString sampleState(const domain::BasicSample<T> &sample)
+{
+    if (!sample.value) {
+        return QStringLiteral("missing");
+    }
+    return sample.stale ? QStringLiteral("stale") : QStringLiteral("fresh");
+}
+
+QString identityState(const application::ClientSession &session)
+{
+    if (session.identityRejected()) {
+        return session.rejectedRobotId() ? QStringLiteral("mismatch") : QStringLiteral("missing_id");
+    }
+    const auto &sample = session.basicState().robotStatic;
+    // P-003 先按实收编号认定身份。类型冲突单独给出，不改变连接编号。
+    return fresh(sample) ? QStringLiteral("matched") : sampleState(sample);
+}
+
+} // namespace
+
+void ClientViewModel::refreshSessionReading()
+{
+    const bool mqtt = mode_ && !preview();
+    const auto connection = session_.connectionState();
+    QVariantMap reading{
+        {QStringLiteral("mode"), modeName(mode_)},
+        {QStringLiteral("seat"), seatName(session_.seat())},
+        {QStringLiteral("connection"), connectionName(connection)},
+        {QStringLiteral("active"), active()},
+        {QStringLiteral("subscriptionsReady"), mqtt && connection == domain::ConnectionState::Connected},
+        {QStringLiteral("detail"), connectionDetail()},
+        {QStringLiteral("videoReception"), videoReception()}
+    };
+    if (mqtt) {
+        const auto &state = session_.basicState();
+        reading.insert(QStringLiteral("configuredRobotId"), configuredRobotId());
+        reading.insert(QStringLiteral("identity"), identityState(session_));
+        reading.insert(QStringLiteral("game"), sampleState(state.game));
+        if (const auto *robot = fresh(state.robotStatic)) {
+            addField(reading, QStringLiteral("reportedRobotId"), robot->robot_id);
+            reading.insert(QStringLiteral("typeMismatch"), robot->hasTypeMismatch());
+        } else {
+            addField(reading, QStringLiteral("reportedRobotId"), session_.rejectedRobotId());
+        }
+    }
+    if (sessionReading_ != reading) {
+        sessionReading_ = std::move(reading);
+        emit sessionReadingChanged();
+    }
+}
 
 QString ClientViewModel::modeText() const
 {

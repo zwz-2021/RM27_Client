@@ -22,6 +22,7 @@ namespace rm27::presentation {
 // 只把应用状态投影给 QML；不解析配置文件或协议，也不创建数据源。
 class ClientViewModel : public QObject {
     Q_OBJECT
+    Q_PROPERTY(QVariantMap sessionReading READ sessionReading NOTIFY sessionReadingChanged)
     Q_PROPERTY(QString modeText READ modeText CONSTANT)
     Q_PROPERTY(QString connectionText READ connectionText NOTIFY stateChanged)
     Q_PROPERTY(QString connectionDetail READ connectionDetail NOTIFY stateChanged)
@@ -235,6 +236,13 @@ public:
                     std::optional<domain::RunMode> mode,
                     QString startupError, QString logPath, QObject *parent = nullptr,
                     bool operatorVideoEnabled = false);
+
+    // UI 线程取得本机连接和身份状态。subscriptionsReady 仅代表 MQTT 订阅通过。
+    // 报文、时效和操作许可分别查对应的 Reading、topicStates 和 operationPermissions。
+    QVariantMap sessionReading() const
+    {
+        return sessionReading_;
+    }
 
     QString modeText() const;
     QString connectionText() const;
@@ -662,6 +670,7 @@ public:
 
 signals:
     void stateChanged();
+    void sessionReadingChanged();
     void snapshotChanged();
     void basicStateChanged();
     void eventReadingChanged();
@@ -738,8 +747,10 @@ private:
     enum class TopicDetail { Overview, Diagnostics };
     QVariantList buildTopicRows(TopicDetail detail) const;
     QVariantList buildModuleRows() const;
+    void refreshSessionReading();
     void refreshSelfCheck();
     application::ClientSession &session_;
+    QVariantMap sessionReading_;
     QVariantMap performanceReading_;
     QVariantMap techCoreReading_;
     QVariantMap sentryReading_;

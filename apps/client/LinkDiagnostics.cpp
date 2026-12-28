@@ -2,6 +2,7 @@
 
 #include "application/SessionTopics.h"
 #include "domain/VideoAccess.h"
+#include "presentation/ConnectionNames.h"
 #include "video/UdpVideoStatus.h"
 
 #include <QDateTime>
@@ -17,19 +18,6 @@
 namespace rm27::client {
 namespace {
 
-QString connectionName(domain::ConnectionState state)
-{
-    switch (state) {
-    case domain::ConnectionState::Disconnected: return QStringLiteral("disconnected");
-    case domain::ConnectionState::Connecting: return QStringLiteral("connecting");
-    case domain::ConnectionState::Subscribing: return QStringLiteral("subscribing");
-    case domain::ConnectionState::Connected: return QStringLiteral("connected");
-    case domain::ConnectionState::RetryWaiting: return QStringLiteral("retry_waiting");
-    case domain::ConnectionState::Unavailable: return QStringLiteral("unavailable");
-    }
-    return QStringLiteral("unavailable");
-}
-
 QString udpStateName(video::UdpVideoState state)
 {
     switch (state) {
@@ -39,30 +27,6 @@ QString udpStateName(video::UdpVideoState state)
     case video::UdpVideoState::ReadFailed: return QStringLiteral("read_failed");
     }
     return QStringLiteral("not_available");
-}
-
-QString seatName(domain::OperatorSeat seat)
-{
-    switch (seat) {
-    case domain::OperatorSeat::Heavy: return QStringLiteral("heavy");
-    case domain::OperatorSeat::Commander: return QStringLiteral("commander");
-    case domain::OperatorSeat::Infantry: return QStringLiteral("infantry");
-    case domain::OperatorSeat::Unspecified: break;
-    }
-    return QStringLiteral("unspecified");
-}
-
-QString modeName(std::optional<domain::RunMode> mode)
-{
-    if (!mode) {
-        return QStringLiteral("unavailable");
-    }
-    switch (*mode) {
-    case domain::RunMode::Official: return QStringLiteral("official");
-    case domain::RunMode::Simulation: return QStringLiteral("simulation");
-    case domain::RunMode::Preview: return QStringLiteral("preview");
-    }
-    return QStringLiteral("unavailable");
 }
 
 QJsonValue count(quint64 value, bool available = true)
@@ -81,7 +45,7 @@ QJsonObject mqttFields(const application::ClientSession &session, bool available
     using Scope = application::TopicScope;
     application::visitSessionTopics(session, available ? Scope::ForSeat : Scope::Common, append);
     return {
-        {"state", available ? connectionName(session.connectionState()) : QStringLiteral("not_available")},
+        {"state", available ? presentation::connectionName(session.connectionState()) : QStringLiteral("not_available")},
         {"diagnostic_present", available && !session.diagnostic().isEmpty()},
         {"topics", topics}
     };
@@ -229,7 +193,7 @@ QJsonObject captureLinkDiagnostics(const application::ClientSession &session,
         {"sampled_at_utc", sampled.toUTC().toString(Qt::ISODateWithMs)},
         {"semantics", snapshotSemantics()},
         {"session", QJsonObject{
-            {"active", session.active()}, {"mode", modeName(mode)}, {"seat", seatName(session.seat())}
+            {"active", session.active()}, {"mode", presentation::modeName(mode)}, {"seat", presentation::seatName(session.seat())}
         }},
         {"mqtt", mqttFields(session, mqttAvailable)},
         {"udp", udpFields(udp, udpAvailable)},

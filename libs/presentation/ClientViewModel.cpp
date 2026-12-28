@@ -82,6 +82,8 @@ void ClientViewModel::bindSeatReadings()
         connect(this, &ClientViewModel::identityChanged, this, refresh);
         (this->*refresh)();
     };
+    connect(this, &ClientViewModel::stateChanged, this, &ClientViewModel::refreshSessionReading);
+    bindReading(&ClientViewModel::refreshSessionReading);
     connect(this, &ClientViewModel::stateChanged, this, &ClientViewModel::refreshFieldView);
     bindReading(&ClientViewModel::refreshFieldView);
     bindReading(&ClientViewModel::refreshBuffRows);

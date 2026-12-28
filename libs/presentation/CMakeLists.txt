@@ -29,6 +29,7 @@ add_library(rm27_presentation STATIC
     RobotReadings.cpp
     RobotStatusText.cpp
     DisplayText.cpp
+    ConnectionNames.h
     ConnectionText.cpp
     VideoSelfCheck.cpp
     ReceiveCheck.h
