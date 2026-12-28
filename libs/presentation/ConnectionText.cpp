@@ -83,7 +83,10 @@ QString ClientViewModel::connectionText() const
     case domain::ConnectionState::Connecting: return QStringLiteral("连接中");
     case domain::ConnectionState::Subscribing: return QStringLiteral("Broker 已连接 · 正在订阅");
     case domain::ConnectionState::Connected:
-        return preview() ? QStringLiteral("预览运行中") : QStringLiteral("订阅就绪");
+        if (preview()) {
+            return QStringLiteral("预览运行中");
+        }
+        return session_.hasDeniedSubscriptions() ? QStringLiteral("部分订阅就绪") : QStringLiteral("订阅就绪");
     case domain::ConnectionState::RetryWaiting: return QStringLiteral("等待重连");
     case domain::ConnectionState::Unavailable: return QStringLiteral("连接不可用");
     }

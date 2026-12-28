@@ -37,9 +37,11 @@
 
 当前软件交接范围见[交接与已知限制](../handbook/Handoff.md)。[三席接收清单](../handbook/Subscriptions.md)、[操作许可](../configs/Permissions.md)、[UI 数据](../handbook/UiData.md)和[操作接口](../handbook/Operations.md)已经归入接手手册。T 与 [REQ 和 AT](01_Requirements.md) 同号。保留后文缺少明确依据、现场条件或专项验收的部分。
 
-本次交付版本为 `0.1.0+73af85b4d680`。按[构建说明](../handbook/Build.md)从 [GitHub 源码提交](https://github.com/zwz-2021/RM27_Client/commit/73af85b4d6804739cea7329d5887a780b7926b9c)生成源码、离线依赖和 Windows x64 程序包。交接时连同 `source-manifest.json` 和 `SHA256SUMS.txt` 一起保留，构建产物不进 Git。
+首版交付版本为 `0.1.0+73af85b4d680`。按[构建说明](../handbook/Build.md)从 [GitHub 源码提交](https://github.com/zwz-2021/RM27_Client/commit/73af85b4d6804739cea7329d5887a780b7926b9c)生成源码、离线依赖和 Windows x64 程序包。交接时连同 `source-manifest.json` 和 `SHA256SUMS.txt` 一起保留，构建产物不进 Git。
 
 `RM27_Client-0.1.0-73af85b4d680-win64.zip` 的 SHA-256 为 `020f1a158daf9a970bd79a3bced0d8bac9d33ce1734b1b7968d7457a5a9dee49`。本机已从该 ZIP 解压启动，按[快速开始](../handbook/Start.md)接入现场。代码已实现，实机待验证。
+
+后续 T-010/011/013/058 已支持[单项 MQTT 拒订隔离](../handbook/Subscriptions.md#从工作台判断数据有没有到)。首版 `73af85b` 不含此修复，现场使用包含修复的版本。
 
 ### 移交前的代码整理
 

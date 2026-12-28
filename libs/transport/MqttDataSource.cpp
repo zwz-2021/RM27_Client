@@ -8,6 +8,7 @@
 #include <QHostAddress>
 #include <QHostInfo>
 #include <QPointer>
+#include <QStringList>
 #include <QThread>
 
 #include <algorithm>
@@ -147,6 +148,31 @@ void MqttDataSource::subscribe()
     }
 }
 
+void MqttDataSource::finishSubscriptions(const application::SubscriptionReplies &replies)
+{
+    // 最后一份回执与本次完整订阅表在同一批交付。没有任何可收主题时才按拒订重连。
+    QStringList denied;
+    for (auto it = replies.cbegin(); it != replies.cend(); ++it) {
+        if (it->state == application::SubscriptionReply::State::Denied) {
+            denied.append(it.key());
+        }
+    }
+    denied.sort();
+    const auto total = replies.size();
+    const auto granted = total - denied.size();
+    if (!granted) {
+        fail(QStringLiteral("Broker 拒绝订阅全部 %1 类消息（SUBACK 0x80）。").arg(total));
+        return;
+    }
+    const auto detail = denied.isEmpty()
+        ? QStringLiteral("%1 类消息订阅就绪（QoS≤1）；收到报文后显示数据。").arg(total)
+        : QStringLiteral("%1/%2 类消息订阅就绪，Broker 拒绝订阅 %3（SUBACK 0x80）。")
+            .arg(granted).arg(total).arg(denied.join(QStringLiteral("、")));
+    ready_ = true;
+    nextRetryMs_ = initialRetryMs;
+    emit connectionChanged(domain::ConnectionState::Connected, detail);
+}
+
 void MqttDataSource::drain()
 {
     if (!active_ || !connection_) {
@@ -175,11 +201,8 @@ void MqttDataSource::drain()
         subscribe();
         return;
     }
-    if (!ready_ && batch.allAccepted) {
-        ready_ = true;
-        nextRetryMs_ = initialRetryMs;
-        emit connectionChanged(domain::ConnectionState::Connected,
-            QStringLiteral("%1 类消息订阅就绪（QoS≤1）；收到报文后显示数据。").arg(connection_->topicCount()));
+    if (!ready_ && batch.subscriptionsSettled) {
+        finishSubscriptions(batch.subscriptions);
         if (!alive || !active_ || generation != generation_) {
             return;
         }

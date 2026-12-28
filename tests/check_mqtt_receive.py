@@ -365,7 +365,14 @@ class FaultBroker:
                         pending_pubacks = {1, 2}
                         await writer.drain()
                         continue
+                    if 0x80 in codes:
+                        # 拒订前可能已有暂存报文，获准的身份和被拒的血量必须分开处理。
+                        send_publish("RobotStaticStatus", bytes.fromhex("20 03 28 03"), "granted-static")
+                        send_publish("RobotDynamicStatus", bytes.fromhex("08 c1 02"), "before-denial")
                     writer.write(bytes([0x90, 2 + len(codes)]) + body[:2] + bytes(codes))
+                    if 0x80 in codes:
+                        send_publish("RobotDynamicStatus", bytes.fromhex("08 c2 02"), "after-denial")
+                        send_publish("GameStatus", bytes.fromhex("30 29"), "granted-clock")
                     if self.mode == "delayed" and subscribed_topics == TOPICS:
                         await writer.drain()
                         require(await asyncio.to_thread(self.identity_barrier.wait, 10),
@@ -426,6 +433,16 @@ def exercise_fault(executable, evidence, mode, port, fixture=None):
             sample = qt.wait(lambda s: s["subscriptionsReady"], "accepted subscriptions without data")
             require(sample["connected"] and not sample["topics"] and sample["health"] is None,
                     "Connected empty broker created fake robot data")
+        elif mode == "reject":
+            sample = qt.wait(lambda s: s["subscriptionsReady"] and s["receivedRobotId"] == 3
+                             and s["gameCountdown"] == "41" and s.get("qmlConnection") == "部分订阅就绪",
+                             "同一连接交付拒订前的身份和拒订后的比赛状态")
+            detail = sample["connectionDetail"]
+            require(all(part in detail for part in ("拒绝订阅", "RobotDynamicStatus", "SUBACK", "0x80")),
+                    f"缺少被拒主题或原因：{detail}")
+            require(fixture.accept_count == 1 and all(not s["retryWaiting"] and s["health"] is None
+                    and "RobotDynamicStatus" not in s["topics"] for s in qt.samples),
+                    "单个主题被拒后发生重连或交付了被拒主题的数据")
         elif mode == "delayed":
             pending = qt.wait(lambda s: s["subscriptionsReady"] and s["health"] == "321"
                     and "RobotDynamicStatus" in s["staleTopics"] and s["qmlHealth"] == "—",
@@ -479,9 +496,6 @@ def exercise_fault(executable, evidence, mode, port, fixture=None):
             sample = qt.wait(lambda s: s["retryWaiting"], f"visible {mode} failure", timeout=15)
             require(not sample["subscriptionsReady"] and sample["health"] is None,
                     f"{mode} failure falsely became ready or populated robot HP")
-            if mode == "reject":
-                require(all(part in sample["error"] for part in ("拒绝订阅", "RobotDynamicStatus", "SUBACK", "0x80")),
-                        f"SUBACK rejection lacks its topic or reason: {sample['error']}")
         qt.stop()
 
 

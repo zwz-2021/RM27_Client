@@ -33,14 +33,14 @@ struct CommandReceipt {
     QString error;
 };
 
-// 批次移交给 Qt 后独立于 Paho 的回调缓冲区。仅在全部订阅就绪时携带数据。
+// 批次移交给 Qt 后独立于 Paho 的回调缓冲区。等全部 SUBACK 返回后，只携带获准主题的数据。
 struct MqttBatch {
     using Mailbox = std::array<std::vector<MqttPacket>, mqtt::topics.size()>;
 
     QString failure;
     QString diagnostic;
     bool connected = false;
-    bool allAccepted = false;
+    bool subscriptionsSettled = false;
     application::SubscriptionReplies subscriptions; // 仅在确认结果发生变化时携带
     Mailbox mailbox;
     std::optional<CommandReceipt> receipt;

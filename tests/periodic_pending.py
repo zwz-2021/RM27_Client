@@ -61,7 +61,14 @@ async def release_batch(qt, reader, writer, mode, result, *, topic, label, clear
     ack = b"\x90\x03" + result["subscriptions"][topic].to_bytes(2, "big")
     if mode == "reject":
         writer.write(ack + b"\x80")
-        reason = ("拒绝订阅", topic, "SUBACK", "0x80")
+        await writer.drain()
+        ready = await asyncio.to_thread(qt.wait, lambda s: s["subscriptionsReady"] and "GameStatus" in s["topics"],
+                                        f"{topic} 被拒后继续接收比赛状态", 6)
+        detail = ready["connectionDetail"]
+        require(all(word in detail for word in ("拒绝订阅", topic, "SUBACK", "0x80")), detail)
+        require(all(not s["retryWaiting"] and cleared(s) for s in qt.samples), f"{topic} 拒订未隔离")
+        result["denied"] = detail
+        return False
     elif mode == "qos2":
         writer.write(ack + b"\x02")
         reason = ("QoS 超过 1", topic, "返回 2")
@@ -86,7 +93,7 @@ async def release_batch(qt, reader, writer, mode, result, *, topic, label, clear
 
 
 async def check_attempts(executable, evidence, name, pairs, exercise, *, robot_id=3, seat="infantry"):
-    """Each failed subscription is followed by a new attempt in the same Qt process."""
+    """拒订保留原连接。对端主动断开后，才在同一个 Qt 进程核对下一次订阅。"""
     results = {}
     for failure, recovery in pairs:
         connections = asyncio.Queue()
@@ -107,6 +114,10 @@ async def check_attempts(executable, evidence, name, pairs, exercise, *, robot_i
                             writer.close()
                             with suppress(ConnectionError):
                                 await writer.wait_closed()
+                        if mode == "reject":
+                            await asyncio.to_thread(qt.wait, lambda s: s["retryWaiting"] and not s["topics"],
+                                                    "对端关闭后清空本次连接读数")
+                            qt.samples.clear()
                 require(connections.empty(), f"unexpected third connection after {failure}")
             finally:
                 server.close()

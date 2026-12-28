@@ -17,7 +17,7 @@ class MqttConnection;
 struct MqttBatch;
 
 // MQTT 3.1.1。Qt 所属线程管理启停、订阅和交付，Paho 回调只写本次连接的队列。
-// 每次重连独占上下文。停止后旧消息失效，新的连接要重新取得全部订阅确认。
+// 每次重连独占上下文。停止后旧消息失效，新连接重新逐项确认，只交付获准主题。
 class MqttDataSource final : public application::IDataSource {
     Q_OBJECT
 public:
@@ -42,6 +42,7 @@ private:
     void drain();
     void deliverBatch(MqttBatch &batch);
     void subscribe();
+    void finishSubscriptions(const application::SubscriptionReplies &replies);
     void fail(const QString &detail);
     void releaseAttempt();
 

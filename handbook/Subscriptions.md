@@ -32,6 +32,10 @@
 
 ## 从工作台判断数据有没有到
 
+**部分订阅就绪** 表示本次订阅回执已收齐，至少一个主题获准，另有主题被服务器拒绝（`SUBACK 0x80`）。客户端保持原连接，继续按到达顺序交付获准消息。被拒主题在回执前暂存的消息和后续消息都会丢弃。在“运行信息”查看获准数量和被拒主题，操作手可以据此核对编号与服务器配置。
+
+此时 `sessionReading.subscriptionsReady` 为 `true`，MQTT 自检行的 `state` 为 `partial`。逐项查看 `topicStates`。若拒绝的是 `RobotStaticStatus`，比赛状态仍可更新，依赖匹配身份的读数和操作仍须等待。全部被拒、确认超时、异常回执或断线时仍会自动重连。服务器调整权限后可停止再启动数据源，重新申请本席位订阅。
+
 1. 查看运行信息中的连接地址和编号。用 `sessionReading` 分开判断连接、订阅就绪、实收身份及本局数据状态。切换环境不会改变席位许可。
 2. 工作台读取 `visibleTopicRows`。按 `topic` 检索，`subscription` 可能是 `unconfirmed`、`pending`、`granted`、`denied`、`failed`。仅 `granted` 带 `grantedQos`，值为 0 也有效。不要依赖行号。
 3. 用 `received` 与 `stale` 区分未收到、过期和可用。需要到达时间时取 `topicStates` 的 `receivedAtMs`，单位为本次会话的单调时钟毫秒。表中秒数为客户端有效期，从收到报文起算，含排队时间，到期即失效。协议发送频率另计。

@@ -246,7 +246,7 @@ public:
         return sessionNotices_;
     }
 
-    // UI 线程取得本机连接和身份状态。subscriptionsReady 仅代表 MQTT 订阅通过。
+    // UI 线程取得本机连接和身份状态。subscriptionsReady 表示已有可接收的订阅，逐项结果见 topicStates。
     // 报文、时效和操作许可分别查对应的 Reading、topicStates 和 operationPermissions。
     QVariantMap sessionReading() const
     {

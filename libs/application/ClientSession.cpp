@@ -1,5 +1,7 @@
 #include "ClientSession.h"
 
+#include <algorithm>
+
 namespace rm27::application {
 
 ClientSession::ClientSession(IDataSource &source, QObject *parent)
@@ -32,6 +34,13 @@ ClientSession::ClientSession(IDataSource &source, QObject *parent)
         if (active_) {
             setDiagnostic(detail);
         }
+    });
+}
+
+bool ClientSession::hasDeniedSubscriptions() const
+{
+    return std::any_of(subscriptionReplies_.cbegin(), subscriptionReplies_.cend(), [](const auto &reply) {
+        return reply.state == SubscriptionReply::State::Denied;
     });
 }
 

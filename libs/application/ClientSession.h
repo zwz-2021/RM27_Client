@@ -70,6 +70,9 @@ public:
         return subscriptionReplies_.value(topic);
     }
 
+    // 仅会话线程读取。按本次订阅回执判断，连接可用时也可能有部分 Topic 被拒。
+    bool hasDeniedSubscriptions() const;
+
     domain::ConnectionState connectionState() const
     {
         return connectionState_;

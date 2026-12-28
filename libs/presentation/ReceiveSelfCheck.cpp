@@ -13,6 +13,9 @@ QString stateLabel(const QString &state)
     if (state == "ready") {
         return QStringLiteral("就绪");
     }
+    if (state == "partial") {
+        return QStringLiteral("部分就绪");
+    }
     if (state == "reported") {
         return QStringLiteral("已收到");
     }
@@ -45,6 +48,9 @@ ReceiveCheck checkMqtt(const application::ClientSession &session)
     using State = domain::ConnectionState;
     const auto connection = session.connectionState();
     if (connection == State::Connected) {
+        if (session.hasDeniedSubscriptions()) {
+            return {"partial", session.connectionDetail()};
+        }
         return {"ready", QStringLiteral("已确认全部订阅，各项数据另外检查。")};
     }
     if (connection == State::RetryWaiting || connection == State::Unavailable) {
