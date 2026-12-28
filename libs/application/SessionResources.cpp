@@ -138,6 +138,26 @@ QString ClientSession::requestRespawn(quint64 generation, domain::Operation acti
     return submitCommand(action, paid ? protocol::encodeImmediateRespawn() : protocol::encodeConfirmRespawn());
 }
 
+QString ClientSession::requestRemoteHeal(quint64 generation, quint32 confirmedCoins)
+{
+    constexpr auto action = domain::Operation::RemoteHeal;
+    if (const auto error = commandPrerequisiteError(action, generation); !error.isEmpty()) {
+        return error;
+    }
+    if (commandStatus(action).observation == CommandObservation::Waiting) {
+        return QStringLiteral("本次远程回血仍在等待同步。");
+    }
+    const auto resources = heavyResources();
+    if (!resources || resources->remoteHealBlock() != domain::ResourceBlock::None) {
+        return QStringLiteral("请核对存活、脱战、远程回血许可、比赛剩余时间与后勤余额。");
+    }
+    if (resources->heal.price() != confirmedCoins) {
+        return QStringLiteral("远程回血费用已变化，请按最新报价重新确认。");
+    }
+    // P-006 传基准百分比。基地后勤系数由服务器在生效时应用，不能在发包前重复折算。
+    return submitCommand(action, protocol::encodeRemoteHeal());
+}
+
 std::optional<unsigned> ClientSession::assemblyDifficultyTimeLimit() const
 {
     if (!domain::isHeavySeat(seat_, robotId_)) {

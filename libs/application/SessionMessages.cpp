@@ -128,6 +128,16 @@ bool ClientSession::acceptDynamic(const domain::RobotDynamicData &report, const 
         setDiagnostic(QStringLiteral("已丢弃 RobotDynamicStatus 坏包，上一次弹丸射速必须为有限数值。"));
         return false;
     }
+    // 只比较本次存活连续有效的两份实收血量，其他增益也可能造成上升。
+    if (!commands_.empty() && hasCurrentLifeDynamic() && !reception.expired(fastSampleMs)
+        && basicState_.robotStatic.value->activeOnField() && report.current_health) {
+        const auto *before = freshSample(basicState_.robotDynamic, reception.nowMs, fastSampleMs);
+        if (before && before->current_health && *report.current_health > *before->current_health) {
+            const auto detail = QStringLiteral("实收血量从 %1 增至 %2 点，回血来源待核。")
+                                    .arg(*before->current_health).arg(*report.current_health);
+            observeCommand(domain::Operation::RemoteHeal, reception.receivedAtMs, detail);
+        }
+    }
     basicState_.robotDynamic = {report, reception.expired(fastSampleMs), reception.receivedAtMs};
     // 保留独立读数，只有当前存活期收到的样本才参与上限对照和资源许可判断。
     dynamicLifeGeneration_ = basicState_.robotStatic.value->activeOnField() ? lifeGeneration_ : 0;

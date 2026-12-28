@@ -13,6 +13,7 @@ int effectDelaySeconds(domain::Operation action)
 {
     using Action = domain::Operation;
     switch (action) {
+    case Action::RemoteHeal: return domain::RemoteHeal::delaySeconds;
     case Action::RemoteAmmo17mm:
     case Action::RemoteAmmo42mm: return domain::RemoteAmmo::delaySeconds;
     default: return 0;
@@ -137,7 +138,7 @@ void ClientSession::observeCommand(domain::Operation action, qint64 receivedAtMs
         return;
     }
     auto &command = found->second;
-    // §5.4.2 远程补弹成功后才计六秒，本地提交仅给出最早可能的生效时刻。
+    // §5.3.1、§5.4.2 远程兑换成功后才计六秒，本地提交仅给出最早可能的生效时刻。
     const auto earliestMs = earliestEffectMs(action, command);
     if (command.observation != CommandObservation::Waiting || receivedAtMs < earliestMs
         || sampleExpired(earliestMs, receivedAtMs, observationTimeoutMs)) {
@@ -147,6 +148,26 @@ void ClientSession::observeCommand(domain::Operation action, qint64 receivedAtMs
     command.observation = CommandObservation::Observed;
     command.resultCode = resultCode;
     command.detail = detail;
+    notifyCommands();
+}
+
+void ClientSession::stopHealOnDeath(qint64 receivedAtMs)
+{
+    constexpr auto action = domain::Operation::RemoteHeal;
+    const auto found = commands_.find({action, 0});
+    if (found == commands_.end()) {
+        return;
+    }
+    auto &command = found->second;
+    if (command.observation != CommandObservation::Waiting || receivedAtMs < command.submittedAtMs) {
+        return;
+    }
+    // 战亡同步可能晚于服务器判定。只结束本次生命的观察，不能从到账前的 PUBACK 推断扣费。
+    command.detail = receivedAtMs < earliestEffectMs(action, command)
+        ? QStringLiteral("等待期内已同步战亡。若本次回血已受理，按规则失效且不退金币，扣费待核。")
+        : QStringLiteral("已同步战亡，停止关联上一生命的回血，生效与扣费待核。");
+    command.delayRemainingSeconds = 0;
+    command.observation = CommandObservation::Unknown;
     notifyCommands();
 }
 

@@ -51,6 +51,7 @@ void ClientSession::observeLife(const domain::RobotStaticData &robot, qint64 rec
         observedDead_ = true;
         if (domain::isHeavySeat(seat_, robotId_)) {
             ++draftGeneration_;
+            stopHealOnDeath(receivedAtMs);
             heavyControlInput_.clear();
         }
     } else if (observedDead_ && robot.reportsAlive()) {

@@ -209,6 +209,10 @@ public:
     QString requestRespawn(quint64 generation, domain::Operation action,
                            std::optional<quint32> confirmedCoins);
 
+    // UI 线程按表 5-7 重算费用并核对本次确认的金币数，空串仅表示已提交。
+    // 默认请求 60%，实际回血量受生效时的基地和上限影响，结果查 commandStatus(RemoteHeal)。
+    QString requestRemoteHeal(quint64 generation, quint32 confirmedCoins);
+
     using AssemblyProgress = domain::AssemblyProgress;
     using AssemblyPrerequisites = AssemblyProgress::Prerequisites;
     // 表 5-11 只给出当前可选难度上限（1～4），不授予装配权限。
@@ -279,6 +283,7 @@ private:
     void finishCommandTransport(domain::Operation action, const CommandStatus &command);
     void acceptCommandReceipt(quint64 requestId, const QString &error);
     void expireCommands(qint64 nowMs);
+    void stopHealOnDeath(qint64 receivedAtMs);
     void clearCommands();
     void notifyCommands();
     void observeCommand(domain::Operation action, qint64 receivedAtMs, const QString &detail,
