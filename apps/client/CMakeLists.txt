@@ -24,8 +24,16 @@ target_link_libraries(RM27_Client PRIVATE
 if(WIN32)
     target_link_libraries(RM27_Client PRIVATE bcrypt)
 endif()
+# 发行脚本只为归档的源码传入提交号。日常构建可能含本地改动。
+set(RM27_SOURCE_REVISION "local" CACHE STRING "Git revision of the archived source")
+if(NOT RM27_SOURCE_REVISION STREQUAL "local")
+    string(LENGTH "${RM27_SOURCE_REVISION}" revision_length)
+    if(NOT RM27_SOURCE_REVISION MATCHES "^[0-9a-f]+$" OR revision_length LESS 7 OR revision_length GREATER 40)
+        message(FATAL_ERROR "RM27_SOURCE_REVISION must be local or a Git commit (7-40 hex digits)")
+    endif()
+endif()
 target_compile_definitions(RM27_Client PRIVATE
-    RM27_VERSION="${PROJECT_VERSION}"
+    RM27_VERSION="${PROJECT_VERSION}+${RM27_SOURCE_REVISION}"
 )
 set_target_properties(RM27_Client PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"

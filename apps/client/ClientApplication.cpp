@@ -117,7 +117,9 @@ public:
     {
         open_ = logger_.open(path);
         const QString level = result.config ? QStringLiteral("info") : QStringLiteral("error");
-        if (open_ && logger_.write(level, QStringLiteral("client.start"), result.error)) {
+        if (open_ && logger_.write(level, QStringLiteral("client.start"), result.error)
+            && logger_.write(QStringLiteral("info"), QStringLiteral("client.build"),
+                             QCoreApplication::applicationVersion())) {
             return result.error;
         }
         return result.error.isEmpty() ? logger_.errorString() : result.error + '\n' + logger_.errorString();

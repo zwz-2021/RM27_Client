@@ -30,6 +30,15 @@ ScrollView {
     width: root.availableWidth
     spacing: 16
 
+    Label {
+      objectName: "clientVersion"
+      Accessible.id: objectName
+      Accessible.name: text
+      Layout.fillWidth: true
+      text: "客户端版本 " + Application.version
+      wrapMode: Text.WrapAnywhere
+    }
+
     SelfCheckPanel {
       Layout.fillWidth: true
       viewModel: root.viewModel
