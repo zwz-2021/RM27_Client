@@ -1,41 +1,46 @@
 # RM27 Windows 客户端
 
-本仓库用于 RMUC 2027 三席联调。下文说明已交付版本 `0.1.0+d71203228d7d`。双击独立包里的 `RM27_Client.exe` 即以红方步兵 3 启动，默认连官方 MQTT 服务器 `192.168.12.1:3333`，本机监听 `192.168.12.2:3334` 接收 UDP 图传。发行包自带 Qt、QML 和 FFmpeg，运行无需 Python、模拟器或开发工具。
+完整解压 Windows x64 发行包，双击 **RM27_Client.exe**。先选环境、阵营，再选重装、步兵 1、步兵 2 或指挥手。默认预选正式，点击「连接」之前不联网。换机点「断开并重选」。运行包自带 Qt、QML 和 FFmpeg，无需 Python、模拟器或开发工具。
 
 **代码已实现，实机待验证。** 包内的工作台、运行信息和场地页供基础联调使用。实机授权、正式分发、长时稳定性等边界见[交接与已知限制](handbook/Handoff.md)。
 
-当前源码已支持[程序内选机](docs/04_Development_Plan.md#单入口选机与席位权限)。启动后选择环境、阵营和连接对象，确认后才连接。步兵 1 和步兵 2 全程只读，重装和指挥按本席许可操作。本机联调请按[模拟器说明](simulator/README.md)连接。
-
 | 任务 | 入口 |
 | --- | --- |
-| 第一次连接、切席位、查日志、回退 | [快速开始](handbook/Start.md) |
-| 选用官方配置 | [步兵](configs/infantry.official.example.json) · [重装](configs/heavy.official.example.json) · [指挥](configs/commander.official.example.json) |
+| 第一次连接、核对编号、换机 | [选机表](handbook/Start.md#第一次连接) · [网络与设置](handbook/Start.md#网络与设置) · [断开并重选](handbook/Start.md#断开并重选) |
+| 查日志和恢复旧版本 | [日志与诊断](handbook/Start.md#日志与诊断) · [离线回退](handbook/Start.md#离线回退) |
 | 逐项核实操作权限 | [许可配置与手动操作](configs/Permissions.md) · [重装装配](configs/Permissions.md#重装装配) · [哨兵控制方式](configs/Permissions.md#哨兵控制方式) |
 | 接正式 UI | [接收清单](handbook/Subscriptions.md) · [读数和图传](handbook/UiData.md) · [请求与结果](handbook/Operations.md) |
 | 修改源码、干净构建、重新打包 | [构建说明](handbook/Build.md) · [组件来源](handbook/ThirdParty.md) |
 
 ## 同一程序切换连接
 
-保留样例原件，在个人副本中切换 `mode` 并重启同一个 EXE。`official` 使用官方默认地址，`simulation` 使用本机模拟器的默认地址。显式配置的主机、监听地址及端口优先。两种连接共用 MQTT、协议、UDP 组帧、HEVC 解码、会话、业务判断、权限和 UI。独立的 `preview` 只提供内置演示心跳。
+正式连接官方设备，模拟连接本地开发服务。两种环境共用 MQTT、Protobuf、UDP 组帧、HEVC 解码、会话、业务判断、权限和 UI。正式连接失败不会回退到模拟。程序按[选机表](libs/domain/ConnectionTarget.h)确定编号和席位，每次重选都新建会话。
 
-步兵只读，赛前性能选择也由官方端完成。重装和指挥需按实际授权分别登记操作，官方样例没有默认许可。席位和编号决定接收范围，画面布局、服务器地址和 MQTT 回执均不能授予操作权限。
+两台步兵全程只读，控车、赛前性能选择和机关激活均在官方端完成。重装和指挥按当前环境、编号逐项登记实际授权。发送前客户端还会复核本席身份、当局阶段和业务条件。三席均不提交底盘或发射机构性能。
 
 ### 可选的开发联调
 
-当前源码配套的[RM27 模拟器](simulator/README.md)在本机启动一个网页和内置 MQTT。首次安装或更新依赖时执行第一行。第三行启动已构建的 Release 客户端。
+配套的 [RM27 模拟器](simulator/README.md)在本机启动网页和内置 MQTT。开发机需 Python 3.11 或更高版本。首次安装或更新依赖时执行第一行。第三行适用于按[公共预设](handbook/Build.md)构建并设置了工具链的终端，也可以直接双击发行包里的客户端。
 
 ```powershell
 .\simulator\scripts\start.ps1 -Install
 .\simulator\scripts\start.ps1
-.\scripts\run.ps1 -Configuration Release -SkipBuild
+.\build\client-release\bin\RM27_Client.exe
 ```
 
 打开[联测总览](http://127.0.0.1:8000/)。在当前源码构建的客户端选择「模拟」、阵营和对象，按需在「高级设置」中为重装或指挥[登记许可](configs/Permissions.md)，再连接。网页按接入编号显示可测项目。点「断开并重选」即可换机。
 
 [测试清单](simulator/README.md#按席位核对)列出各席订阅、操作和实际反馈方法。图传可直接在网页启动动态测试图，需要带 `libx265` 的 FFmpeg。开发联调结束后运行 `.\simulator\scripts\stop.ps1`。
 
+### 本地复现两项操作
+
+| 选机和模拟许可 | 操作与预期 |
+| --- | --- |
+| 模拟红方重装 1，登记「装配」 | 进入比赛，核实本机在线、在场、存活且未暂停。网页给出可选上限、核心初始位置和未放入状态。按[装配步骤](configs/Permissions.md#重装装配)选择本次难度并确认开始。查看请求中的操作和难度，再独立下发核心变化和事件 15，核对请求和实收。 |
+| 模拟红方指挥手 6，登记「哨兵控制方式」 | 在三分钟准备阶段、自检开始前选自动或半自动并确认。核对网页只收到 `sentry_control`，分别为显式 0 或 1。另存同步样本，查看本机选择和实收。实际生效、来源和扣费待实机核对。 |
+
 ## 维护入口
 
-- 从 [ClientApplication.cpp](apps/client/ClientApplication.cpp) 看对象创建和关闭顺序。业务流程由 [ClientSession](libs/application/ClientSession.h) 调度，展示层从 [ClientViewModel](libs/presentation/ClientViewModel.h) 接入。
+- 从 [ClientApplication.cpp](apps/client/ClientApplication.cpp) 看对象创建和关闭顺序。[ConnectionPicker](apps/client/ConnectionPicker.h) 管选机，[ClientSession](libs/application/ClientSession.h) 调度业务流程，工作台从 [ClientViewModel](libs/presentation/ClientViewModel.h) 接入。
 - 协议从 [rm27_base.proto](libs/protocol/proto/rm27_base.proto) 和 [BasicCodec.h](libs/protocol/BasicCodec.h) 查起。网络接收、业务判断与展示在不同模块中维护。
 - 现场应用的手册原件在 [docs/rules](docs/rules/)。本季以通信协议 V1.0.0（2026-10-29），比赛规则、制作规范及参赛手册 V1.0.0（2026-10-15）为依据。当前可交付操作和构建方法以本页所链手册及对应源码为准，历史规划不作为现场操作依据。

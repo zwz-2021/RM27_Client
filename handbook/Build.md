@@ -4,7 +4,9 @@
 
 ## 准备 64 位工具链
 
-使用 Qt 的 MinGW 版本，Qt、编译器和运行库保持配套。本次构建组合为 Qt 6.11.2 MinGW 64 位、MinGW 13.1.0、CMake 3.30.5 和 Ninja 1.12.1。Qt 组件包括 Core、Network、Gui、Qml、Quick、QuickControls2、Multimedia 和部署工具。项目最低要求见根目录 `CMakeLists.txt`。图传需要支持 HEVC 解码的 FFmpeg 可执行文件。
+使用 Qt 的 MinGW 版本，Qt、编译器和运行库保持配套。本次构建组合为 Qt 6.11.2 MinGW 64 位、MinGW 13.1.0、CMake 3.30.5 和 Ninja 1.12.1。Qt 组件包括 Core、Network、Gui、Qml、Quick、QuickControls2、Multimedia、Concurrent 和部署工具。项目最低要求见根目录 `CMakeLists.txt`。图传需要支持 HEVC 解码的 FFmpeg 可执行文件。
+
+拿到源码交接包后，解压 `*-source.zip`，找到含 `CMakeLists.txt` 的源码根目录。离线构建时，先将 `*-dependencies.zip` 解压到该目录的 `build` 下，确认有 `build/dependency-downloads` 和下文三个归档。工具链需另行准备。独立运行包已经包含运行库。
 
 在源码根目录打开 PowerShell。按本机实际安装位置替换下列路径，建议源码和构建目录使用较短的绝对路径，给依赖工程的中间文件留出空间。
 
@@ -21,7 +23,7 @@ $env:PATH = "$env:RM27_QT_ROOT\bin;$env:RM27_MINGW_ROOT\bin;$env:RM27_NINJA_ROOT
 if ($LASTEXITCODE) { throw 'CMake configure failed' }
 & $cmake --build --preset client-release --parallel 6
 if ($LASTEXITCODE) { throw 'Client build failed' }
-.\build\client-release\bin\RM27_Client.exe --config .\configs\infantry.official.example.json
+.\build\client-release\bin\RM27_Client.exe
 ```
 
 用同一个终端启动，便于加载匹配的 Qt、MinGW 和 FFmpeg。这里的 `bin` 目录只供开发，分发请使用打包后的完整目录。修改代码后重跑构建命令即可。若替换编译器或 Qt 版本，请使用新的构建目录。Windows 会锁定正在运行的程序，重新链接前先退出该程序。
@@ -33,7 +35,12 @@ if ($LASTEXITCODE) { throw 'Client build failed' }
 - CMake 由本次编译的 `protoc` 从 `libs/protocol/proto/rm27_base.proto` 生成 C++，输出在构建树的 `libs/protocol/generated`。改字段先核对本季定义，再改源文件和对应编解码，勿直接改生成代码。
 - 工程入口 `apps/client/ClientApplication.cpp` 负责组合会话。配置在 `libs/config`，MQTT 和 UDP 在 `libs/transport`，组帧解码在 `libs/video`，业务规则在 `libs/domain`，操作流程在 `libs/application`，[UI 数据和视频](UiData.md)与[操作接口](Operations.md)在 `libs/presentation`。应用资源从 `apps/client/client.qrc` 进入可执行文件。
 
-原开发脚本仍按 `local-debug`、`local-release` 读取 `CMakeUserPresets.json`。需要这些脚本时再从 `CMakeUserPresets.json.example` 复制并填写个人路径，使用 `.\scripts\build.ps1 -Configuration Release` 和 `.\scripts\run.ps1 -Configuration Release -ConfigFile configs/heavy.example.json`。该开发目录与公共预设分开。
+## 开发入口与样例
+
+- 日常使用无参数选机。见[快速开始](Start.md)。模拟器单独运行，步骤见[模拟器说明](../simulator/README.md)。只有模拟开发需要 Python。
+- 可选的 `local-debug`、`local-release` 预设另读 `CMakeUserPresets.json`。需要时从 `CMakeUserPresets.json.example` 复制并填写个人路径，安装 Qt Test，执行 `.\scripts\build.ps1 -Configuration Release`，再执行 `.\scripts\run.ps1 -Configuration Release -SkipBuild`。这套脚本使用 `build/local-release`，不查找公共预设的输出。
+- 仅在开发排查时使用 `--config` 或启动脚本的 `-ConfigFile`。正式和模拟样例都要经过选机页。只有环境、席位、编号全部匹配且本机尚未保存设置时，样例才提供连接、视频与窗口参数，不能导入许可。登记许可要用「高级设置」。无效样例会阻止确认，请核对文件或无参数启动。
+- `.\scripts\run.ps1 -Configuration Release -SkipBuild -Mode preview` 使用离线心跳预览。它不连接设备或模拟器，不作为实际数据的验收依据。
 
 ## 从提交制作独立发行包
 
@@ -44,6 +51,7 @@ if ($LASTEXITCODE) { throw 'Client build failed' }
 ```
 
 - `-Revision` 可换成本仓库已确认的提交号。脚本用 `git archive` 取指定提交，解压源码与依赖后再构建。工作区未提交改动和个人预设不会进入客户端。默认的三个缓存都按所选版本中的 SHA-256 核对，也可用 `-DependencyCache` 指定其他目录。
-- 构建中间文件在 `build/pkg-*`。构建或交付失败会停止并保留现场，确认原因后另选输出目录。只有三个 ZIP 和 `SHA256SUMS.txt` 均已生成才视为完成。
+- 构建中间文件在 `build/pkg-*`。构建或交付失败会停止并保留现场，确认原因后另选输出目录。交接时核对三个 ZIP、`source-manifest.json` 和 `SHA256SUMS.txt`，保留完整交付目录。
 - `*-win64.zip` 用于直接运行，解压后看 `handbook/Start.md`。`*-source.zip` 是完整源码。`*-dependencies.zip` 解压到源码的 `build` 目录会生成 `dependency-downloads`。`source-manifest.json` 给出源码提交与缓存校验依据。`SHA256SUMS.txt` 记录三个 ZIP 和源码清单的摘要，可用 `Get-FileHash -Algorithm SHA256` 比对。
-- 发行包内的 `release-manifest.json` 含真实提交号、版本和除清单本身外的文件摘要。显示版本为工程版本加提交号前 12 位。普通源码构建显示 `+local`。离线回退保留完整目录与对应配置，不要将不同包解压到同一目录。
+- 发行包内的 `release-manifest.json` 含真实提交号、版本和除清单本身外的文件摘要。清单第 2 版的 `entryPoint` 指向 `RM27_Client.exe`，`defaults.autoConnect` 为假，席位和编号均为空。构建版本为工程版本加提交号前 12 位。普通源码构建显示 `+local`。
+- 交接前在含中文和空格的新目录完整解压，脱离开发工具环境，无参数打开主程序。应看到正式、红方、未选对象和「未连接」。保留此前各版的独立目录和相应设置，详见[离线回退](Start.md#离线回退)。
