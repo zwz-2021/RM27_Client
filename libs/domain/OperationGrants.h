@@ -21,12 +21,15 @@ struct OperationSpec {
     OperatorSeat seat;
     const char *key;
     const char *title;
+    // 登记配置不等于知道如何发送。确认协议及接通入口后再移除对应缺口。
+    const char *protocolGap = nullptr;
 };
 
 inline constexpr std::size_t operationCount = static_cast<std::size_t>(Operation::Count);
 inline constexpr std::array<OperationSpec, operationCount> operationSpecs{{
     {Operation::CustomControl, OperatorSeat::Heavy, "customControl", "重装控制器"},
-    {Operation::Assembly, OperatorSeat::Heavy, "assembly", "装配"},
+    {Operation::Assembly, OperatorSeat::Heavy, "assembly", "装配",
+        "待确认操作 0 的含义、难度编号和确认或取消时的填法"},
     {Operation::Exchange17mm, OperatorSeat::Heavy, "exchange17mm", "17 mm 普通兑换"},
     {Operation::Exchange42mm, OperatorSeat::Heavy, "exchange42mm", "42 mm 普通兑换"},
     {Operation::ConfirmRespawn, OperatorSeat::Heavy, "confirmRespawn", "确认免费复活"},
@@ -35,7 +38,8 @@ inline constexpr std::array<OperationSpec, operationCount> operationSpecs{{
     {Operation::RemoteAmmo42mm, OperatorSeat::Heavy, "remoteAmmo42mm", "42 mm 远程补弹"},
     {Operation::RemoteHeal, OperatorSeat::Heavy, "remoteHeal", "远程回血"},
     {Operation::MapClick, OperatorSeat::Commander, "mapClick", "大地图指挥标记"},
-    {Operation::SentryMode, OperatorSeat::Commander, "sentryMode", "哨兵控制方式"},
+    {Operation::SentryMode, OperatorSeat::Commander, "sentryMode", "哨兵控制方式",
+        "待确认发送席位、选择字段组合和生效反馈"},
     {Operation::SentryControl, OperatorSeat::Commander, "sentryControl", "哨兵干预"},
     {Operation::DartTarget, OperatorSeat::Commander, "dartTarget", "选择飞镖目标"},
     {Operation::DartGate, OperatorSeat::Commander, "dartGate", "飞镖闸门"},

@@ -191,6 +191,10 @@ QString ClientSession::operationAccessError(domain::Operation action) const
     if (!hasOperationGrant(action)) {
         return QStringLiteral("本席未配置“%1”许可，请先核对实际授权。").arg(QString::fromUtf8(spec->title));
     }
+    if (spec->protocolGap) {
+        return QStringLiteral("%1已登记，尚不能发送。%2。")
+            .arg(QString::fromUtf8(spec->title), QString::fromUtf8(spec->protocolGap));
+    }
     return {};
 }
 
@@ -204,15 +208,29 @@ bool ClientSession::requestBusinessAction()
 
     // F6 只查清单。重复按键不构成确认，也不复用上一次操作的参数。
     QStringList names;
+    QStringList pending;
     for (const auto &spec : domain::operationSpecs) {
-        if (hasOperationGrant(spec.action)) {
-            names.append(QString::fromUtf8(spec.title));
+        if (!hasOperationGrant(spec.action)) {
+            continue;
+        }
+        const auto title = QString::fromUtf8(spec.title);
+        if (spec.protocolGap) {
+            pending.append(QStringLiteral("%1（%2）").arg(title, QString::fromUtf8(spec.protocolGap)));
+        } else {
+            names.append(title);
         }
     }
     const auto seat = seat_ == domain::OperatorSeat::Heavy ? QStringLiteral("重装席") : QStringLiteral("指挥席");
-    const auto detail = names.isEmpty()
-        ? QStringLiteral("未配置操作许可，发送尚未开放。")
-        : QStringLiteral("本机许可清单：%1。请在对应入口核对条件后操作。").arg(names.join(QStringLiteral("、")));
+    QString detail;
+    if (!names.isEmpty()) {
+        detail = QStringLiteral("本机许可清单：%1。请在对应入口核对条件后操作。").arg(names.join(QStringLiteral("、")));
+    }
+    if (!pending.isEmpty()) {
+        detail += QStringLiteral("已登记但不能发送：%1。").arg(pending.join(QStringLiteral("、")));
+    }
+    if (detail.isEmpty()) {
+        detail = QStringLiteral("未配置操作许可，发送尚未开放。");
+    }
     setActionFeedback(seat + detail);
     return false;
 }

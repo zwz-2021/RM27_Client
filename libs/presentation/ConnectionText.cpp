@@ -128,7 +128,7 @@ QString ClientViewModel::seatText() const
     if (heavySeat() || commanderSeat()) {
         const auto name = heavySeat() ? QStringLiteral("重装") : QStringLiteral("指挥");
         for (const auto &spec : domain::operationSpecs) {
-            if (session_.hasOperationGrant(spec.action)) {
+            if (!spec.protocolGap && session_.hasOperationGrant(spec.action)) {
                 return QStringLiteral("本地席位 · %1（按许可操作）").arg(name);
             }
         }

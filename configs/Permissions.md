@@ -16,7 +16,7 @@
 | 席位与接入编号 | 配置名 | 用途 |
 | --- | --- | --- |
 | 重装 1 或 101 | `customControl` | 重装控制器 |
-| 重装 1 或 101 | `assembly` | 装配 |
+| 重装 1 或 101 | `assembly` | 装配请求保留项，暂不能发送 |
 | 重装 1 或 101 | `exchange17mm` | 17 mm 普通兑换 |
 | 重装 1 或 101 | `exchange42mm` | 42 mm 普通兑换 |
 | 重装 1 或 101 | `confirmRespawn` | 确认免费复活 |
@@ -25,11 +25,15 @@
 | 重装 1 或 101 | `remoteAmmo42mm` | 42 mm 远程补弹 |
 | 重装 1 或 101 | `remoteHeal` | 远程回血 |
 | 指挥 6 或 106 | `mapClick` | 大地图指挥标记 |
-| 指挥 6 或 106 | `sentryMode` | 哨兵控制方式 |
+| 指挥 6 或 106 | `sentryMode` | 哨兵方式选择保留项，暂不能发送 |
 | 指挥 6 或 106 | `sentryControl` | 哨兵干预 |
 | 指挥 6 或 106 | `dartTarget` | 选择飞镖目标 |
 | 指挥 6 或 106 | `dartGate` | 飞镖闸门 |
 | 指挥 6 或 106 | `dartLaunch` | 飞镖发射确认 |
+
+重装装配须确认操作 0 的含义、难度编码和确认或取消时如何填报难度。指挥席选择哨兵方式须明确发送端、字段组合及生效依据。这两项只保留配置键和协议处理，登记后仍无法发送。装配和哨兵状态的查看、时限核对以及获准的哨兵干预各自独立。
+
+按 F6 只查看本机已登记的清单，未接通项会另列原因。UI 的 `operationPermissions` 分别返回 `configured`、`protocolReady`、`protocolGap`。提交时还要通过各自的业务检查。
 
 程序按[操作清单](../libs/domain/OperationGrants.h)逐项核对。配置名区分大小写，未知、重复、跨席和编号错配都阻止启动连接。切换 `official` 与 `simulation` 不改变清单。
 

@@ -101,7 +101,9 @@ QVariantList ClientViewModel::operationPermissions() const
             rows.append(QVariantMap{
                 {QStringLiteral("key"), QString::fromLatin1(spec.key)},
                 {QStringLiteral("title"), QString::fromUtf8(spec.title)},
-                {QStringLiteral("configured"), session_.hasOperationGrant(spec.action)}
+                {QStringLiteral("configured"), session_.hasOperationGrant(spec.action)},
+                {QStringLiteral("protocolReady"), spec.protocolGap == nullptr},
+                {QStringLiteral("protocolGap"), spec.protocolGap ? QString::fromUtf8(spec.protocolGap) : QString{}}
             });
         }
     }

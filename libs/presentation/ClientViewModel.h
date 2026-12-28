@@ -392,6 +392,7 @@ public:
     // UI 线程持有保存回调。传入机器人编号，返回空串表示成功，否则返回失败说明。
     void setPersonalConfigEditor(QString path, std::function<QString(int)> save);
     // UI 线程读取当前席位清单副本。key 是配置名，configured 只表示已列入本机许可。
+    // protocolReady 表示发送入口已接通。protocolGap 说明缺少哪项依据，不能由配置覆盖。
     QVariantList operationPermissions() const;
     // 以许可键查最近一次提交。未提交或身份失效没有该键。delivery 和 observation 独立变化。
     QVariantMap commandStates() const;

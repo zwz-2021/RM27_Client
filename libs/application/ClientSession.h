@@ -58,7 +58,7 @@ public:
         return permissions_.allows(action, seat_, robotId_);
     }
 
-    // 空串表示通过连接、身份与本机清单检查。发送前仍需检查具体动作的业务条件。
+    // 空串表示通过连接、身份、本机清单与发送入口检查。发送前仍需检查具体动作的业务条件。
     QString operationAccessError(domain::Operation action) const;
 
     void start();
