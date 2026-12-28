@@ -15,6 +15,8 @@ add_library(rm27_application STATIC
     SampleFreshness.cpp
     SampleFreshness.h
     SessionActions.cpp
+    CommandStatus.h
+    SessionCommands.cpp
     SessionTopics.h
     SessionCommander.cpp
     SessionResources.cpp

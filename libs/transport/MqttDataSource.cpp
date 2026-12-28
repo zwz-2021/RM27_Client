@@ -158,6 +158,16 @@ void MqttDataSource::drain()
         }
     }
     if (ready_) {
+        if (batch.receipt) {
+            commandClock_.invalidate();
+            emit uplinkFinished(batch.receipt->requestId, batch.receipt->error);
+            if (!alive || !active_ || generation != generation_) {
+                return;
+            }
+        } else if (commandClock_.isValid() && commandClock_.elapsed() >= timeoutMs_) {
+            fail(QStringLiteral("MQTT 操作回执超时，执行结果未知。将重连，不重发。"));
+            return;
+        }
         deliverBatch(batch);
     } else if (phaseClock_.elapsed() >= timeoutMs_) {
         fail(subscribing_ ? QStringLiteral("MQTT 订阅确认超时，请检查 Broker 权限。")
@@ -187,8 +197,8 @@ void MqttDataSource::deliverBatch(MqttBatch &batch)
         if (!alive || !active_ || generation != generation_) {
             return;
         }
-        if (topic.affectsControl) {
-            connection_->controlStateDelivered();
+        if (topic.affectsControl || topic.affectsCommand) {
+            connection_->stateDelivered(packet.topicIndex);
         }
     }
 }
@@ -209,11 +219,19 @@ QString MqttDataSource::submitUplink(const application::UplinkSubmission &reques
     if (!active_ || !ready_ || !connection_) {
         return QStringLiteral("当前 MQTT 连接尚未就绪。");
     }
-    if (request.action != domain::Operation::CustomControl
-        || request.topic != QLatin1String(protocol::customControlContract.name)) {
+    if (request.action == domain::Operation::CustomControl && !request.requestId
+        && request.topic == QLatin1String(protocol::customControlContract.name)) {
+        return connection_->submitControl(request.topic.toUtf8(), request.payload);
+    }
+    if (request.action != domain::Operation::MapClick || !request.requestId
+        || request.topic != QLatin1String(protocol::mapClickCmdContract.name)) {
         return QStringLiteral("操作与可用的 MQTT 上行主题不符。");
     }
-    return connection_->submitControl(request.topic.toUtf8(), request.payload);
+    const auto error = connection_->submitCommand(request.requestId, request.topic.toUtf8(), request.payload);
+    if (error.isEmpty()) {
+        commandClock_.start();
+    }
+    return error;
 }
 
 void MqttDataSource::releaseAttempt()
@@ -229,6 +247,7 @@ void MqttDataSource::releaseAttempt()
     // 先让代次和解析请求失效，再等本次连接的回调退出。
     connection_.reset();
     phaseClock_.invalidate();
+    commandClock_.invalidate();
 }
 
 void MqttDataSource::fail(const QString &detail)

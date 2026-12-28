@@ -1,6 +1,8 @@
 #pragma once
 
+#include "CommandStatus.h"
 #include "HeavyControlInput.h"
+#include "MapClickInterval.h"
 #include "IDataSource.h"
 #include "SampleFreshness.h"
 #include "domain/AssemblyPrerequisite.h"
@@ -17,6 +19,7 @@
 #include <QElapsedTimer>
 #include <QTimer>
 
+#include <array>
 #include <variant>
 #include <vector>
 
@@ -232,7 +235,14 @@ public:
     MapDraft checkMapDraft(quint64 generation, domain::MapClickCmd draft,
                            const std::vector<std::uint32_t> &recipients) const;
 
+    // 使用当前草稿代次和场地米值。空串表示提交成功，失败不排队，需人工重新确认。
+    QString sendMapClick(quint64 generation, domain::MapClickCmd draft,
+                         const std::vector<std::uint32_t> &recipients);
+    // 会话线程取最近一次已提交操作的值副本。换身份、换局、重连后返回空闲状态。
+    CommandStatus commandStatus(domain::Operation action) const;
+
 signals:
+    void commandsChanged();
     // 同线程报告本次控制字节的提交结果。空错误仅表示交给传输层，数据引用在回调期间有效。
     void heavyControlSubmitted(const QString &error, const QByteArray &data);
     void stateChanged();
@@ -246,7 +256,14 @@ signals:
     void actionFeedbackChanged();
 
 private:
-    QString submitOperation(domain::Operation action, const protocol::EncodeResult &packet);
+    QString submitOperation(domain::Operation action, const protocol::EncodeResult &packet,
+                            quint64 requestId = 0);
+    QString commandPrerequisiteError(domain::Operation action, quint64 generation) const;
+    QString submitCommand(domain::Operation action, const protocol::EncodeResult &packet);
+    void acceptCommandReceipt(quint64 requestId, const QString &error);
+    void expireCommands(qint64 nowMs);
+    void clearCommands();
+    void notifyCommands();
     void submitHeavyControl(const QByteArray &data);
     void acceptConnectionState(domain::ConnectionState state, const QString &detail);
     void acceptSnapshot(const domain::ClientSnapshot &snapshot);
@@ -304,6 +321,10 @@ private:
 
     IDataSource &source_;
     HeavyControlInput heavyControlInput_{*this};
+    MapClickInterval mapClickInterval_{MapClickSource::Gunner};
+    quint64 lastRequestId_ = 0;
+    std::array<CommandStatus, domain::operationCount> commands_{};
+    std::optional<domain::MapClickCmd> lastMapClick_;
     domain::ConnectionState connectionState_ = domain::ConnectionState::Disconnected;
     QString connectionDetail_ = QStringLiteral("数据源尚未启动。");
     domain::ClientSnapshot snapshot_;

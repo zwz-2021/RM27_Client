@@ -54,6 +54,7 @@ private:
     QTimer retryTimer_;
     int nextRetryMs_ = 0;
     QElapsedTimer phaseClock_;
+    QElapsedTimer commandClock_;
     std::shared_ptr<application::HeavyControlWriteClock> controlWrites_;
     std::unique_ptr<MqttConnection> connection_;
     int lookupId_ = -1;

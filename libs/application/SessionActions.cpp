@@ -101,7 +101,8 @@ QString ClientSession::businessActionPrerequisiteError() const
     return {};
 }
 
-QString ClientSession::submitOperation(domain::Operation action, const protocol::EncodeResult &packet)
+QString ClientSession::submitOperation(domain::Operation action, const protocol::EncodeResult &packet,
+                                       quint64 requestId)
 {
     if (const auto error = operationAccessError(action); !error.isEmpty()) {
         return error;
@@ -112,7 +113,7 @@ QString ClientSession::submitOperation(domain::Operation action, const protocol:
     if (!protocol::uplinkContractFor(packet.topic)) {
         return QStringLiteral("消息不在终端上行清单内。");
     }
-    return source_.submitUplink({robotId_, action, packet.topic, packet.payload});
+    return source_.submitUplink({robotId_, action, packet.topic, packet.payload, requestId});
 }
 
 void ClientSession::submitHeavyControl(const QByteArray &data)

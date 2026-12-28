@@ -8,6 +8,7 @@
 
 #include <chrono>
 #include <memory>
+#include <optional>
 #include <variant>
 #include <vector>
 
@@ -26,6 +27,11 @@ struct MqttPacket {
     qint64 ageMs() const;
 };
 
+struct CommandReceipt {
+    quint64 requestId;
+    QString error;
+};
+
 // 批次移交给 Qt 后独立于 Paho 的回调缓冲区。仅在全部订阅就绪时携带数据。
 struct MqttBatch {
     using Mailbox = std::array<std::vector<MqttPacket>, mqtt::topics.size()>;
@@ -35,13 +41,14 @@ struct MqttBatch {
     bool connected = false;
     bool allAccepted = false;
     Mailbox mailbox;
+    std::optional<CommandReceipt> receipt;
 
     // 移出本批全部数据，按回调到达顺序合并，保证身份和换局先后关系。
     std::vector<MqttPacket> inArrivalOrder();
 };
 
 // 每次连接独占 Paho 句柄和回调上下文。由 Qt 线程创建、调用和释放，回调不触碰 Qt 会话。
-// open、subscribe、submitControl 返回空串只表示本地提交成功。连接及订阅结果由 takeBatch 获取。
+// open、subscribe 和两类提交 返回空串只表示本地提交成功。连接及订阅结果由 takeBatch 获取。
 class MqttConnection final {
 public:
     MqttConnection(domain::OperatorSeat seat, int robotId,
@@ -53,9 +60,11 @@ public:
     std::size_t topicCount() const;
 
     MqttBatch takeBatch();
-    void controlStateDelivered();
+    void stateDelivered(std::size_t topicIndex);
 
     QString submitControl(const QByteArray &topic, const QByteArray &payload);
+    // 当前连接仅保留一个等待 PUBACK 的离散请求。立即拒绝时不另发回调。
+    QString submitCommand(quint64 requestId, const QByteArray &topic, const QByteArray &payload);
     bool transportConnected() const;
 
 private:

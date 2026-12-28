@@ -18,6 +18,7 @@ ClientSession::ClientSession(IDataSource &source, QObject *parent)
     constexpr int freshnessPollMs = 250;
     freshnessTimer_.setInterval(freshnessPollMs);
     connect(&freshnessTimer_, &QTimer::timeout, this, &ClientSession::refreshFreshness);
+    connect(&source_, &IDataSource::uplinkFinished, this, &ClientSession::acceptCommandReceipt);
     connect(&source_, &IDataSource::connectionChanged, this, &ClientSession::acceptConnectionState);
     connect(&source_, &IDataSource::basicMessageReceived, this, &ClientSession::acceptBasicMessage);
     connect(&source_, &IDataSource::snapshotReceived, this, &ClientSession::acceptSnapshot);
@@ -115,6 +116,7 @@ void ClientSession::stop()
 quint64 ClientSession::clearSessionData()
 {
     const auto generation = ++dataGeneration_;
+    clearCommands();
     heavyControlInput_.clear();
     // 先清完所有状态，再通知同步槽，避免观察到新连接与旧读数混在一起。
     const bool notifySnapshot = hasSnapshot_;

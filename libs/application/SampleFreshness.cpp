@@ -82,10 +82,12 @@ void ClientSession::refreshFreshness()
     changed |= refreshAge(state.robotRespawn, nowMs, slowSampleMs);
 
     if (state.robotStatic.stale) {
+        clearCommands();
         // 身份过期后，依赖归属的读数不能随下一次身份恢复而复用。
         changed |= state.clearSeatReadings();
         changed |= state.units.clear();
     } else {
+        expireCommands(nowMs);
         changed |= refreshSeatReadings(state, nowMs);
         changed |= refreshAge(state.robotPosition.sample, nowMs, slowSampleMs);
         for (auto &reading : state.buffs.byType) {

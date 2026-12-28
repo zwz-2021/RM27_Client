@@ -67,6 +67,9 @@ struct MqttConnection::Context {
     MqttBatch::Mailbox mailbox;
     quint64 arrival = 0;
     std::size_t pendingControlState = 0;
+    std::size_t pendingCommandState = 0;
+    quint64 commandInFlight = 0;
+    std::optional<CommandReceipt> receipt;
     bool controlInFlight = false;
     std::shared_ptr<application::HeavyControlWriteClock> controlWrites;
     std::array<Subscription, topics.size()> subscriptions{};
@@ -97,19 +100,31 @@ struct MqttConnection::Context {
         // 先到的数据留在有界队列内，全部 SUBACK 通过后才交给 Qt。
         if (batch.allAccepted) {
             batch.mailbox.swap(mailbox);
+            batch.receipt.swap(receipt);
+            if (batch.receipt) {
+                commandInFlight = 0;
+            }
         }
         return batch;
     }
 
-    // 与回调共用一把锁。原子检查连接、待交付状态和上次写出时间，再占用唯一在途位置。
-    QString reserveControl()
+    // 以下条件在持有回调锁时检查。状态正在交付给 Qt 时不接受依据旧读数作出的操作。
+    QString connectionError() const
     {
-        std::lock_guard lock(mutex);
         if (!accepting || !connected || !failure.isEmpty()) {
             return QStringLiteral("当前 MQTT 连接已失效。");
         }
         if (pendingControlState != 0) {
             return QStringLiteral("请等待本次身份或比赛状态处理完成。");
+        }
+        return {};
+    }
+
+    QString reserveControl()
+    {
+        std::lock_guard lock(mutex);
+        if (const auto error = connectionError(); !error.isEmpty()) {
+            return error;
         }
         if (controlInFlight) {
             return QStringLiteral("上一份自定义控制数据仍在传输中。");
@@ -145,6 +160,42 @@ struct MqttConnection::Context {
         auto &self = *static_cast<Context *>(data);
         const int code = response ? response->code : MQTTASYNC_FAILURE;
         self.releaseControl(QStringLiteral("自定义控制数据发送失败：%1").arg(codeText(code)));
+    }
+
+    QString reserveCommand(quint64 requestId)
+    {
+        std::lock_guard lock(mutex);
+        if (const auto error = connectionError(); !error.isEmpty()) {
+            return error;
+        }
+        if (pendingCommandState) {
+            return QStringLiteral("正在接收新的操作状态，请核对后再提交。");
+        }
+        if (commandInFlight || !requestId) {
+            return QStringLiteral("上一条操作仍在等待 MQTT 回执。");
+        }
+        commandInFlight = requestId;
+        return {};
+    }
+
+    void finishCommand(const QString &error)
+    {
+        std::lock_guard lock(mutex);
+        if (accepting && commandInFlight) {
+            receipt = CommandReceipt{commandInFlight, error};
+        }
+    }
+
+    static void commandSent(void *data, MQTTAsync_successData *)
+    {
+        static_cast<Context *>(data)->finishCommand({});
+    }
+
+    static void commandFailed(void *data, MQTTAsync_failureData *response)
+    {
+        const int code = response ? response->code : MQTTASYNC_FAILURE;
+        static_cast<Context *>(data)->finishCommand(
+            QStringLiteral("MQTT 传输失败：%1").arg(codeText(code)));
     }
 
     static void connectedCallback(void *data, MQTTAsync_successData *)
@@ -228,6 +279,9 @@ struct MqttConnection::Context {
         switch (topic.storage) {
         case Storage::Latest:
         case Storage::LatestValid:
+            if (topic.affectsCommand) {
+                pendingCommandState -= queue.size();
+            }
             queue.clear();
             return true;
         case Storage::RecentBlocks:
@@ -267,6 +321,9 @@ struct MqttConnection::Context {
         queue.push_back(std::move(packet));
         if (topic.affectsControl) {
             ++pendingControlState;
+        }
+        if (topic.affectsCommand) {
+            ++pendingCommandState;
         }
     }
 
@@ -384,10 +441,15 @@ MqttBatch MqttConnection::takeBatch()
     return context_->takeBatch();
 }
 
-void MqttConnection::controlStateDelivered()
+void MqttConnection::stateDelivered(std::size_t topicIndex)
 {
     std::lock_guard lock(context_->mutex);
-    --context_->pendingControlState;
+    if (topics[topicIndex].affectsControl) {
+        --context_->pendingControlState;
+    }
+    if (topics[topicIndex].affectsCommand) {
+        --context_->pendingCommandState;
+    }
 }
 
 bool MqttConnection::transportConnected() const
@@ -417,6 +479,32 @@ QString MqttConnection::submitControl(const QByteArray &topic, const QByteArray 
     if (result != MQTTASYNC_SUCCESS) {
         context_->releaseControl();
         return QStringLiteral("无法提交自定义控制数据：%1").arg(codeText(result));
+    }
+    return {};
+}
+
+QString MqttConnection::submitCommand(quint64 requestId, const QByteArray &topic, const QByteArray &payload)
+{
+    if (!transportConnected()) {
+        return QStringLiteral("当前 MQTT 连接已断开。");
+    }
+    if (const auto error = context_->reserveCommand(requestId); !error.isEmpty()) {
+        return error;
+    }
+
+    // P-009。离散操作用 QoS 1 等待 PUBACK，不保留、不离线缓存，不在应用层重发。
+    MQTTAsync_responseOptions options = MQTTAsync_responseOptions_initializer;
+    options.context = context_.get();
+    options.onSuccess = &Context::commandSent;
+    options.onFailure = &Context::commandFailed;
+    constexpr int qos = 1;
+    constexpr int retain = 0;
+    const int result = MQTTAsync_send(client_, topic.constData(), static_cast<int>(payload.size()),
+                                      payload.constData(), qos, retain, &options);
+    if (result != MQTTASYNC_SUCCESS) {
+        std::lock_guard lock(context_->mutex);
+        context_->commandInFlight = 0;
+        return QStringLiteral("无法提交操作：%1").arg(codeText(result));
     }
     return {};
 }

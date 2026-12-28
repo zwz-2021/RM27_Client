@@ -25,6 +25,7 @@ struct UplinkSubmission {
     domain::Operation action;
     QString topic;
     QByteArray payload;
+    quint64 requestId = 0; // 仅本地关联异步回执。连续控制使用 0，不写入协议。
 };
 
 // 所有信号和启停在对象所属线程处理，异步网络回调先进入连接专属队列。
@@ -51,6 +52,8 @@ signals:
     // 引用只在回调期间有效，跨回调使用时保留值副本。
     void basicMessageReceived(const rm27::domain::BasicMessage &message, qint64 ageMs = 0);
     void diagnosticReceived(const QString &detail);
+    // 只关联当前连接的离散请求。空错误表示收到 QoS 1 的 PUBACK，不能据此变更业务状态。
+    void uplinkFinished(quint64 requestId, const QString &error);
 
 private:
     friend class ClientSession;

@@ -17,7 +17,8 @@ struct ReceiveTopic {
     std::size_t capacity = 1;
     const char *queueLabel = nullptr;
     bool (*fieldAccess)(domain::OperatorSeat, int) = nullptr;
-    bool affectsControl = false;
+    bool affectsControl = false; // 身份和阶段，影响所有操作
+    bool affectsCommand = false; // 离散操作的条件或反馈，不能阻断连续控制
 
     bool decodeBeforeQueue() const
     {
@@ -40,7 +41,7 @@ inline constexpr std::array<ReceiveTopic, 23> topics{{
     {"Event", Storage::Ordered, 32, "比赛事件"},
     {"RobotPosition", Storage::OrderedValid, 8, "位置", domain::receivesPosition},
     {"RobotPathPlanInfo", Storage::OrderedValid, 32, "路径", domain::receivesPathPlan},
-    {"MapClickInfo", Storage::OrderedValid, 32, "地图标记", domain::receivesMapClick},
+    {"MapClickInfo", Storage::OrderedValid, 32, "地图标记", domain::receivesMapClick, false, true},
     {"RadarInfoToClient", Storage::OrderedValid, 32, "雷达", domain::receivesRadar},
     {"RuneStatusSync", Storage::OrderedValid, 8, "能量机关", domain::receivesRuneStatus},
     {"RobotPerformanceSelectionSync", Storage::OrderedValid, 8, "性能选择", domain::receivesPerformanceSelection},

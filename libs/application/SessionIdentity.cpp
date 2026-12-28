@@ -16,6 +16,7 @@ void ClientSession::acceptIdentity(const domain::RobotStaticData &robot, bool pr
     rejectedRobotStatic_.reset();
     observeLife(robot);
     if (!previousReady) {
+        clearCommands();
         // 同号身份也可能隔了一个过期窗口。旧草稿和动态数据不能跨过这段空白。
         ++draftGeneration_;
         ++lifeGeneration_;
@@ -68,6 +69,7 @@ void ClientSession::rejectIdentity(const domain::RobotStaticData &robot)
 void ClientSession::clearAttributedReadings()
 {
     // 错身份和换局都会失去这些读数的归属，比赛时钟仍由 GameStatus 独立更新。
+    clearCommands();
     heavyControlInput_.clear();
     basicState_.clearSeatReadings();
     basicState_.units.clear();

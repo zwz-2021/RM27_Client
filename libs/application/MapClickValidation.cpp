@@ -2,7 +2,9 @@
 
 #include "domain/MapClickContent.h"
 #include "domain/MapClickRecipients.h"
+#include "protocol/BasicCodec.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace rm27::application {
@@ -56,6 +58,44 @@ QString fillRecipients(domain::MapClickCmd &draft, domain::Team team,
     return {};
 }
 
+// 草稿可以保留诊断编号。实际发送仅采用本赛季地面机器人，场地设施和重复投递没有依据。
+bool fieldRobot(std::uint32_t id)
+{
+    const auto identity = domain::identifyRobot(id);
+    const auto &numbers = domain::fieldRobotNumbers;
+    return identity && std::find(numbers.begin(), numbers.end(), identity->teamNumber()) != numbers.end();
+}
+
+QString prepareMark(domain::MapClickCmd &mark)
+{
+    if (mark.robot_id) {
+        std::string seen;
+        for (const unsigned char id : *mark.robot_id) {
+            if (id == 0) {
+                break;
+            }
+            if (!fieldRobot(id) || seen.find(static_cast<char>(id)) != std::string::npos) {
+                return QStringLiteral("请指定不重复的己方地面机器人编号。");
+            }
+            seen.push_back(static_cast<char>(id));
+        }
+    }
+    // §2.2.18 只填写当前选择的可选项，不把上次的图标或另一种目标一起发送。
+    if (domain::mapClickKind(mark.mode) != domain::MarkerKind::Custom) {
+        mark.ascii.reset();
+    }
+    if (domain::mapClickMode(mark.type) == domain::MarkerMode::Map) {
+        mark.enemy_id.reset();
+    } else {
+        if (!mark.enemy_id || !fieldRobot(*mark.enemy_id)) {
+            return QStringLiteral("请指定对方地面机器人编号。");
+        }
+        mark.map_x.reset();
+        mark.map_y.reset();
+    }
+    return {};
+}
+
 } // namespace
 
 ClientSession::MapDraft ClientSession::checkMapDraft(
@@ -88,6 +128,36 @@ ClientSession::MapDraft ClientSession::checkMapDraft(
         return targetError(*issue);
     }
     return draft;
+}
+
+QString ClientSession::sendMapClick(quint64 generation, domain::MapClickCmd draft,
+                                    const std::vector<std::uint32_t> &recipients)
+{
+    constexpr auto action = domain::Operation::MapClick;
+    if (const auto error = commandPrerequisiteError(action, generation); !error.isEmpty()) {
+        return error;
+    }
+    auto checked = checkMapDraft(generation, std::move(draft), recipients);
+    if (const auto *error = std::get_if<QString>(&checked)) {
+        return *error;
+    }
+    auto &mark = std::get<domain::MapClickCmd>(checked);
+    if (const auto error = prepareMark(mark); !error.isEmpty()) {
+        return error;
+    }
+
+    // §1.3.1 大地图指挥标记。只计实际交接，不让修改草稿消耗间隔。
+    using Clock = MapClickInterval::Clock;
+    if (mapClickInterval_.tryStart(Clock::now()) != MapClickTiming::Started) {
+        return QStringLiteral("上一条标记仍在传输或间隔不足 0.5 秒，请稍后重新确认。");
+    }
+    const auto error = submitCommand(action, protocol::encodeMapClickCmd(mark));
+    if (!error.isEmpty()) {
+        mapClickInterval_.finish(Clock::now());
+        return error;
+    }
+    lastMapClick_ = std::move(mark);
+    return {};
 }
 
 } // namespace rm27::application
