@@ -1,0 +1,44 @@
+# 三席接收清单
+
+先用本机席位和 MQTT 编号选择订阅。红方步兵用 3、4 或 5，重装用 1，指挥用 6。蓝方各加 100。指挥席连接用空中编号，查看己方哨兵时目标编号为 7 或 107。配置编号、实收静态身份和报文对象是三个不同的值。
+
+下表适用于 `official` 和 `simulation`。客户端向服务器申请 QoS 1，按每项 SUBACK 记录实际结果。表中“收”表示客户端申请订阅，服务器实际分发与席位授权须在现场核实。步兵全程只读。重装和指挥的发送条件另见[操作许可](../configs/Permissions.md)。
+
+| MQTT Topic | 步兵 19 | 重装 15 | 指挥 18 | 本机时效 | 用途与 ClientViewModel 入口 |
+| --- | --- | --- | --- | --- | --- |
+| `GameStatus` | 收 | 收 | 收 | 1 秒 | 局次、阶段与比赛时间 `gameReading` |
+| `GlobalUnitStatus` | 收 | 收 | 收 | 3 秒 | 全局单位 `unitsReading` |
+| `GlobalLogisticsStatus` | 收 | 收 | 收 | 3 秒 | 经济与后勤 `logisticsReading` |
+| `GlobalSpecialMechanism` | 收 | 收 | 收 | 3 秒 | 特殊机制 `mechanismReading` |
+| `RobotStaticStatus` | 收 | 收 | 收 | 3 秒 | 实收身份和静态属性 `staticReading` |
+| `RobotDynamicStatus` | 收 | 收 | 收 | 1 秒 | 血量、热量、弹量等 `dynamicReading` |
+| `RobotModuleStatus` | 收 | 收 | 收 | 3 秒 | 模块状态 `moduleRows` |
+| `RobotInjuryStat` | 收 | 收 | 收 | 3 秒 | 受伤统计 `injuryReading` |
+| `RobotRespawnStatus` | 收 | 收 | 收 | 3 秒 | 复活进度 `respawnReading` |
+| `Event` | 收 | 收 | 收 | 触发 | 事件历史与各类最近一次通知 `eventReading` |
+| `Buff` | 收 | 收 | 收 | 3 秒 | 按类型独立更新 `buffReadings` |
+| `PenaltyInfo` | 收 | 收 | 收 | 触发 | 判罚通知 `penaltyReading` |
+| `CustomByteBlock` | 收 | 收 | 收 | 1 秒 | 队内原始字节 `customByteReading` |
+| `RobotPosition` | 收 | 收 | 收 | 3 秒 | 步兵 `fieldPosition`、重装 `heavyPositionText` 为本机，指挥 `sentryPositionText` 为己方哨兵 |
+| `RobotPathPlanInfo` | 收 | — | — | 触发 | 路径与坐标点 `fieldPath`、`fieldPathPoints` |
+| `MapClickInfo` | 收 | — | 收 | 触发 | 实收标记 `fieldMapClick`，单独保留本地草稿 |
+| `RadarInfoToClient` | 收 | — | — | 触发 | 雷达目标 `fieldRadar` |
+| `RuneStatusSync` | 收 | — | — | 3 秒 | 能量机关 `runeReading` |
+| `RobotPerformanceSelectionSync` | 收 | — | — | 3 秒 | 性能选择同步 `performanceReading` |
+| `TechCoreMotionStateSync` | — | 收 | — | 3 秒 | 科技核心运动 `techCoreReading` |
+| `SentryStatusSync` | — | — | 收 | 3 秒 | 哨兵姿态与状态 `sentryReading` |
+| `SentryCtrlResult` | — | — | 收 | 触发 | 干预结果 `sentryResultReading` |
+| `DartSelectTargetStatusSync` | — | — | 收 | 3 秒 | 飞镖闸门与选定目标 `dartReading` |
+
+## 从工作台判断数据有没有到
+
+1. 查看运行信息中的连接地址和编号。用 `sessionReading` 分开判断连接、订阅就绪、实收身份及本局数据状态。切换环境不会改变席位许可。
+2. 工作台读取 `visibleTopicRows`。按 `topic` 检索，`subscription` 可能是 `unconfirmed`、`pending`、`granted`、`denied`、`failed`。仅 `granted` 带 `grantedQos`，值为 0 也有效。不要依赖行号。
+3. 用 `received` 与 `stale` 区分未收到、过期和可用。需要到达时间时取 `topicStates` 的 `receivedAtMs`，单位为本次会话的单调时钟毫秒。表中秒数为客户端有效期，从收到报文起算，含排队时间，到期即失效。协议发送频率另计。
+4. 触发类按实收内容更新，不按周期判停。查看时间与上下文后再解释旧通知。身份变化、换局和断线会清理相关读数。重连后重新订阅，等待新的匹配身份和必要数据。读到一条消息也不能推断操作已获准。
+
+## 源码定位
+
+- 主题、队列和订阅回执在 `libs/transport/MqttTopics.h` 与 `MqttConnection.cpp`。分席筛选见 `libs/domain/PositionAccess.h`。
+- 过期与失效处理在 `libs/application/SampleFreshness.h`、`SampleFreshness.cpp`，展示清单在 `SessionTopics.h` 和 `libs/presentation/TopicRows.cpp`。
+- 图传另走 UDP。用 `sessionReading.videoReception` 判断配置是否启用，用 `videoReading()` 查看实际接收、组帧、解码和交付。
