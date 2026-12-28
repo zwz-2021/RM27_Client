@@ -64,3 +64,9 @@ UI 可先调 `inspectHeavyControl(hex)`，再在 `canSendHeavyControl` 有效且
 免费复活使用 `confirmRespawn`，立即复活使用 `immediateRespawn`。总览按实收读条、许可和余额显示可核对的一项，先核对价格或免费条件，再点“确认复活”。条件变化、换局或失焦会撤回本地确认。付费只认服务器当前报价，即便本地规则估算不同。
 
 UI 读取 `respawnOffer` 后冻结当次 `draftContext`、`key` 和 `price`，确认时调用 `requestRespawn(context, key, price)`。免费报价为空字符串，付费传十进制整金币字符串。非空返回值是拒绝原因。通过 `commandStates[key]` 分开查看传输与存活同步，进度读满和 MQTT 回执都不能认定已存活。
+
+## 普通兑换
+
+重装按实际获准的口径登记 `exchange17mm` 或 `exchange42mm`。在总览填写**本次发数**，点对应口径核对报价。17 mm 每 10 发 10 金币，42 mm 每 1 发 10 金币。按官方记录填写本局该口径**全队还能兑换的发数**，包括本次。不能用自己的余弹、增益数值或全队上限代填。核实已在允许兑换的增益点且当前口径有资格，点“已核实增益点和额度”，再确认兑换。缺少依据时保留报价即可。
+
+UI 线程先用 `checkAmmoExchange(calibreMm, rounds)` 核价，确认后调用 `requestAmmoExchange(draftContext, calibreMm, rounds, teamRoundsLeft, fieldConfirmed)`。口径传整数 17 或 42，两个发数传十进制文本，最后一项仅在现场已核实时传真。空串表示已提交，其他文字为本地拒绝原因。通过 `commandStates.exchange17mm` 或 `commandStates.exchange42mm` 观察后续同步。当前允许发弹量没有口径和请求号，数值吻合也要核对官方账目。两种口径共用等待状态，未知结果不自动重发。

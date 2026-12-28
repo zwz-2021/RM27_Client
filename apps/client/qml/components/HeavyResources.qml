@@ -6,9 +6,6 @@ import RM27.Client 1.0
 ColumnLayout {
   id: root
   required property ClientViewModel viewModel
-  // calibre 只记录上次选择的毫米口径，0 表示尚未核对。界面不据报价判断授权。
-  property int calibre: 0
-  property string quote: ""
   readonly property var offer: viewModel.respawnOffer
   property var approval: null
   property string refusal: ""
@@ -31,33 +28,11 @@ ColumnLayout {
   onOfferChanged: clearRespawn()
   onVisibleChanged: if (!visible) clearRespawn()
 
-  function calculate(calibreMm)
-  {
-    calibre = calibreMm
-    quote = calibreMm > 0 ? viewModel.checkAmmoExchange(calibreMm, rounds.text) : ""
-  }
-
-  function clearQuote()
-  {
-    calibre = 0
-    quote = ""
-  }
-
   Connections {
     target: root.viewModel
-
-    function onHeavyBalanceChanged()
-    {
-      if (root.calibre > 0) {
-        root.calculate(root.calibre)
-      }
-    }
-
     function onDraftContextChanged()
     {
       root.clearRespawn()
-      rounds.clear()
-      root.clearQuote()
     }
   }
 
@@ -151,49 +126,9 @@ ColumnLayout {
     text: "远程回血 · " + root.viewModel.remoteHealText
   }
 
-  Flow {
+  AmmoExchange {
+    viewModel: root.viewModel
     Layout.fillWidth: true
     Layout.minimumWidth: 0
-    spacing: 8
-    TextField {
-      id: rounds
-      objectName: "ordinaryRounds"
-      Accessible.id: objectName
-      Accessible.name: "普通兑换发数"
-      placeholderText: "普通兑换发数"
-      inputMethodHints: Qt.ImhDigitsOnly
-      // 手动改发数会撤掉旧报价，等待重新选择口径。
-      onTextChanged: root.clearQuote()
-    }
-    Button {
-      objectName: "ordinary42"
-      Accessible.id: objectName
-      text: "核对 42 mm · 每 1 发"
-      onClicked: root.calculate(42)
-    }
-    Button {
-      objectName: "ordinary17"
-      Accessible.id: objectName
-      text: "核对 17 mm · 每 10 发"
-      onClicked: root.calculate(17)
-    }
-  }
-  ResourceLine {
-    objectName: "ordinaryQuote"
-    visible: text.length > 0
-    text: root.quote
-  }
-  ResourceLine {
-    objectName: "ordinaryBuff"
-    Accessible.name: text
-    color: "#31435f"
-    text: root.viewModel.exchangeBuffText
-  }
-  Label {
-    Layout.fillWidth: true
-    Layout.minimumWidth: 0
-    wrapMode: Text.Wrap
-    color: "#526078"
-    text: "需激活允许兑换的增益点。增益值不能用来推算全队剩余额度。场地资格和可用口径待确认。"
   }
 }

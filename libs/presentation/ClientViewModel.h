@@ -334,6 +334,10 @@ public:
 
     // calibre 为 17 或 42（毫米），rounds 为十进制发数。只返回报价或失败原因，不发布请求。
     Q_INVOKABLE QString checkAmmoExchange(int calibre, const QString &rounds) const;
+    // 逐单核实场地与本口径的全队剩余额度（十进制发数），不沿用上一笔。
+    // UI 线程，空串表示已提交。非空是拒绝原因，到账观察见 commandStates。
+    Q_INVOKABLE QString requestAmmoExchange(const QString &context, int calibreMm, const QString &rounds,
+                                            const QString &teamRoundsLeft, bool fieldConfirmed);
     // 当前连接配置的 MQTT 编号，和静态报文中收到的编号分开显示。
     int configuredRobotId() const
     {

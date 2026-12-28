@@ -164,6 +164,20 @@ QVariantMap currentRespawn(const application::ClientSession &session,
             {QStringLiteral("error"), session.operationAccessError(action)}};
 }
 
+// 发数和全队剩余额度只接受十进制整数，排除正负号和其他进制。
+std::optional<quint32> decimalRounds(const QString &input)
+{
+    const auto text = input.trimmed();
+    for (const auto digit : text) {
+        if (digit < QLatin1Char('0') || digit > QLatin1Char('9')) {
+            return std::nullopt;
+        }
+    }
+    bool ok = false;
+    const auto rounds = text.toUInt(&ok, 10);
+    return ok ? std::optional<quint32>{rounds} : std::nullopt;
+}
+
 } // namespace
 
 QString ClientViewModel::requestRespawn(const QString &context, const QString &key, const QString &coins)
@@ -217,15 +231,8 @@ QString ClientViewModel::checkAmmoExchange(int calibreMm, const QString &roundsT
         return QStringLiteral("未知口径。");
     }
 
-    const auto text = roundsText.trimmed();
-    for (const auto digit : text) {
-        if (digit < QLatin1Char('0') || digit > QLatin1Char('9')) {
-            return QStringLiteral("发数请填正整数。");
-        }
-    }
-    bool parsed = false;
-    const auto rounds = text.toUInt(&parsed, 10);
-    if (!parsed || !rounds) {
+    const auto rounds = decimalRounds(roundsText).value_or(0);
+    if (rounds == 0) {
         return QStringLiteral("请填写有效的正整数发数。");
     }
     if (rounds > rule->teamCap) {
@@ -237,6 +244,15 @@ QString ClientViewModel::checkAmmoExchange(int calibreMm, const QString &roundsT
     }
     return QStringLiteral("%1 mm 普通兑换 %2 发需 %3 金币，%4。全队上限 %5 发，剩余额度未知。")
         .arg(calibreMm).arg(rounds).arg(*price).arg(funding(*resources, *price)).arg(rule->teamCap);
+}
+
+QString ClientViewModel::requestAmmoExchange(const QString &context, int calibreMm, const QString &rounds,
+                                             const QString &teamRoundsLeft, bool fieldConfirmed)
+{
+    const domain::AmmoOrder order{
+        calibreMm, decimalRounds(rounds).value_or(0), decimalRounds(teamRoundsLeft), fieldConfirmed
+    };
+    return session_.exchangeAmmo(context.toULongLong(), order);
 }
 
 } // namespace rm27::presentation
