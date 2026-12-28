@@ -86,7 +86,7 @@ function Get-Rm27RuntimeFiles([string]$Directory) {
         if ($path -match '^configs/' -and $path -notmatch '^configs/((infantry|heavy|commander)\.official\.example\.json|Permissions\.md)$') {
             throw "Unexpected configuration: $path"
         }
-        if ($path -match '(^|/)(logs|simulator|\.venv|build|qmltooling)/|(^|/)link-snapshot\.json$|\.(log|jsonl|py|ps1|pdb|pem|key|pfx)$' -or
+        if ($path -match '(^|/)(logs|simulator|\.venv|build|qmltooling)/|(^|/)link-(snapshot|series)\.json$|\.(log|jsonl|py|ps1|pdb|pem|key|pfx)$' -or
             ($path -match '\.exe$' -and $path -notin 'RM27_Client.exe', 'runtime/ffmpeg/ffmpeg.exe')) {
             throw "Unexpected runtime file: $path"
         }

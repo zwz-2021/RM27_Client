@@ -231,15 +231,17 @@ QVariantMap captureVideoReading(const video::UdpVideoStatus &udp, const QJsonObj
     return result;
 }
 
-SnapshotSaveResult saveLinkDiagnostics(const QString &path, const QJsonObject &snapshot)
+namespace {
+
+SnapshotSaveResult saveDocument(const QString &path, const QJsonObject &document, qsizetype limitBytes)
 {
     const auto target = QFileInfo(path).absoluteFilePath();
     const auto failure = [&target](const QString &error) {
         return SnapshotSaveResult{false, target, error};
     };
-    const auto contents = QJsonDocument(snapshot).toJson(QJsonDocument::Indented);
-    if (contents.size() > MaxLinkSnapshotBytes) {
-        return failure(QStringLiteral("快照超过 32 KiB 上限，未写入。"));
+    const auto contents = QJsonDocument(document).toJson(QJsonDocument::Indented);
+    if (contents.size() > limitBytes) {
+        return failure(QStringLiteral("快照超过 %1 KiB 上限，未写入。").arg(limitBytes / 1024));
     }
     if (path.isEmpty() || !QDir().mkpath(QFileInfo(target).absolutePath())) {
         return failure(QStringLiteral("无法创建快照目录，请检查路径和写入权限。"));
@@ -260,6 +262,18 @@ SnapshotSaveResult saveLinkDiagnostics(const QString &path, const QJsonObject &s
         return failure(QStringLiteral("无法保存快照，原文件保持不变：%1").arg(file.errorString()));
     }
     return {true, target, {}};
+}
+
+} // namespace
+
+SnapshotSaveResult saveLinkDiagnostics(const QString &path, const QJsonObject &snapshot)
+{
+    return saveDocument(path, snapshot, MaxLinkSnapshotBytes);
+}
+
+SnapshotSaveResult saveLinkSeries(const QString &path, const QJsonObject &series)
+{
+    return saveDocument(path, series, MaxLinkSeriesBytes);
 }
 
 } // namespace rm27::client

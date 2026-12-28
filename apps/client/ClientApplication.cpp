@@ -2,6 +2,7 @@
 #include "DisplayMetrics.h"
 #include "HeavyControlFocus.h"
 #include "LinkDiagnostics.h"
+#include "LinkRecorder.h"
 #include "VideoPlayback.h"
 
 #include "application/ClientSession.h"
@@ -20,7 +21,6 @@
 #include <QDebug>
 #include <QDir>
 #include <QFileInfo>
-#include <QFutureWatcher>
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -28,7 +28,6 @@
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
 #include <QStandardPaths>
-#include <QtConcurrentRun>
 #include <QWindow>
 
 #include <memory>
@@ -369,21 +368,10 @@ int ClientApplication::run(QGuiApplication &app)
     bindVideoReception(session, udp, viewModel, settings, trace, log);
     bindPersonalConfig(session, viewModel, *source, result, configPath, log);
 
-    QFutureWatcher<SnapshotSaveResult> snapshotWriter;
-    QObject::connect(&snapshotWriter, &QFutureWatcher<SnapshotSaveResult>::finished, &viewModel, [&] {
-        const auto saved = snapshotWriter.result();
-        viewModel.finishDiagnosticSnapshotSave(saved.success, saved.success ? saved.path : saved.error);
-    });
-    viewModel.setDiagnosticSnapshotSaver([&] {
-        // 只在主线程取快照，后台任务仅持有路径和 JSON 副本。
-        const auto snapshot = captureLinkDiagnostics(session,
-            mode,
-            udp.diagnosticStatus(), decoder ? decoder->diagnosticSnapshot() : QJsonObject{},
-            settings.video.operatorVideoEnabled());
-        const auto path = QFileInfo(logPath).absoluteDir().filePath(QStringLiteral("link-snapshot.json"));
-        snapshotWriter.setFuture(QtConcurrent::run([path, snapshot] {
-            return saveLinkDiagnostics(path, snapshot);
-        }));
+    LinkRecorder recorder(viewModel, [&] {
+        return captureLinkDiagnostics(session, mode, udp.diagnosticStatus(),
+                                      decoder ? decoder->diagnosticSnapshot() : QJsonObject{},
+                                      settings.video.operatorVideoEnabled());
     });
 
     transport::ControllerSerial serial;
@@ -409,7 +397,6 @@ int ClientApplication::run(QGuiApplication &app)
     }
     const int exitCode = app.exec();
     session.stop();
-    snapshotWriter.waitForFinished();
     log.write(QStringLiteral("info"), QStringLiteral("client.stop"));
     return exitCode;
 }

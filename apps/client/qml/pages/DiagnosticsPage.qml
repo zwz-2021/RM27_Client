@@ -56,7 +56,7 @@ ScrollView {
         Label { text: "链路诊断快照"; font.bold: true }
         Label {
           Layout.fillWidth: true
-          text: "保存当前 MQTT 和视频链路状态；每次替换同一个 JSON 文件。"
+          text: "保存当前状态，或每秒采样一次，共 6 次。两种文件各保留最近一份，均不含地址、报文内容和画面。"
           wrapMode: Text.Wrap
         }
         Button {
@@ -65,8 +65,17 @@ ScrollView {
           enabled: !root.viewModel.snapshotSaving
           onClicked: root.viewModel.saveDiagnosticSnapshot()
         }
+        Button {
+          objectName: "saveLinkSeriesButton"
+          Accessible.id: objectName
+          text: "采集并保存短段"
+          enabled: root.viewModel.active && !root.viewModel.preview && !root.viewModel.snapshotSaving
+          onClicked: root.viewModel.saveLinkSeries()
+        }
         TextArea {
           objectName: "snapshotSaveFeedback"
+          Accessible.id: objectName
+          Accessible.name: text
           Layout.fillWidth: true
           visible: text.length > 0
           text: root.viewModel.snapshotSaveFeedback

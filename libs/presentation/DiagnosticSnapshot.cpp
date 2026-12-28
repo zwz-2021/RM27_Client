@@ -9,28 +9,48 @@ void ClientViewModel::setDiagnosticSnapshotSaver(std::function<void()> save)
     saveSnapshot_ = std::move(save);
 }
 
+void ClientViewModel::setLinkSeriesSaver(std::function<void()> save)
+{
+    saveSeries_ = std::move(save);
+}
+
 void ClientViewModel::saveDiagnosticSnapshot()
+{
+    beginDiagnosticSave(false);
+}
+
+void ClientViewModel::saveLinkSeries()
+{
+    beginDiagnosticSave(true);
+}
+
+void ClientViewModel::beginDiagnosticSave(bool series)
 {
     if (snapshotSaving_) {
         return;
     }
-    if (!saveSnapshot_) {
+    const auto save = series ? saveSeries_ : saveSnapshot_;
+    if (!save) {
         finishDiagnosticSnapshotSave(false, QStringLiteral("诊断保存入口不可用。"));
         return;
     }
 
-    // 回调可能同步返回结果。先标记写入中，再通知界面并调用保存入口。
+    // 写入和短段采样共用一个入口，一次只接受一个请求。回调可能同步返回。
     snapshotSaving_ = true;
-    snapshotSaveFeedback_ = QStringLiteral("正在保存本次采样……");
+    savingSeries_ = series;
+    snapshotSaveFeedback_ = series ? QStringLiteral("正在采样，请保持数据源运行……")
+                                   : QStringLiteral("正在保存本次采样……");
     emit snapshotSaveChanged();
-    saveSnapshot_();
+    save();
 }
 
 void ClientViewModel::finishDiagnosticSnapshotSave(bool success, const QString &detail)
 {
     snapshotSaving_ = false;
-    const auto title = success ? QStringLiteral("已保存诊断快照：\n") : QStringLiteral("保存失败：\n");
-    snapshotSaveFeedback_ = title + detail;
+    const auto title = savingSeries_ ? QStringLiteral("已保存链路记录：\n")
+                                     : QStringLiteral("已保存诊断快照：\n");
+    savingSeries_ = false;
+    snapshotSaveFeedback_ = (success ? title : QStringLiteral("保存失败：\n")) + detail;
     emit snapshotSaveChanged();
 }
 

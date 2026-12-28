@@ -12,6 +12,8 @@ qt_add_executable(RM27_Client WIN32
     SimulationVideoTrace.h
     SimulationVideoTimeline.cpp
     SimulationVideoTimeline.h
+    LinkRecorder.cpp
+    LinkRecorder.h
     LinkDiagnostics.cpp
     LinkDiagnostics.h
     client.qrc

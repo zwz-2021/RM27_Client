@@ -278,6 +278,7 @@ public:
 
     // 在 UI 线程安装保存入口。回调发起后台写入，结束时须回到 UI 线程报告路径或失败原因。
     void setDiagnosticSnapshotSaver(std::function<void()> save);
+    void setLinkSeriesSaver(std::function<void()> save);
     void finishDiagnosticSnapshotSave(bool success, const QString &detail);
     bool preview() const;
     QString sourceText() const;
@@ -688,6 +689,8 @@ public:
     Q_INVOKABLE void saveInfantryConfig(int robotId);
     // 写入中忽略重复点击。用 snapshotSaveChanged 读取进度和最终反馈。
     Q_INVOKABLE void saveDiagnosticSnapshot();
+    // 同一 UI 线程启动一次短段，与单次快照共用忙状态和反馈。停止数据源时取消采样。
+    Q_INVOKABLE void saveLinkSeries();
 
 signals:
     void stateChanged();
@@ -742,6 +745,7 @@ signals:
     void videoLogisticsChanged();
 
 private:
+    void beginDiagnosticSave(bool series);
     void appendEventEvidence(QVariantMap &evidence) const;
     void bindSessionSignals();
     void bindSeatReadings();
@@ -802,8 +806,10 @@ private:
     QString logPath_;
     QString logWriteError_;
     std::function<void()> saveSnapshot_;
+    std::function<void()> saveSeries_;
     std::function<QVariantMap()> readVideo_;
     bool snapshotSaving_ = false;
+    bool savingSeries_ = false;
     QString snapshotSaveFeedback_;
     QString personalConfigPath_;
     std::function<QString(int)> saveConfig_;
