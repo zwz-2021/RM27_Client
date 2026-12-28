@@ -174,6 +174,11 @@ ScrollView {
     }
 
     SeatPanel {
+      active: root.viewModel.heavySeat && root.viewModel.draftContext.length > 0
+      sourceComponent: AssemblyTimingReview { viewModel: root.viewModel }
+    }
+
+    SeatPanel {
       active: root.viewModel.runeReading.freshness !== undefined
       sourceComponent: RunePanel { reading: root.viewModel.runeReading }
     }
