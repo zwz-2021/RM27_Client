@@ -63,6 +63,13 @@ struct ConfigResult {
 // 同步读取文件或 Qt 资源。仅解析配置，不启动连接或监控文件变化。
 ConfigResult loadConfig(const QString &path);
 
+// 仅接受选机表中的网络身份。按环境取默认端点，不登记任何操作许可。
+ConfigResult connectionConfig(domain::RunMode mode, int robotId);
+
+// 本机设置按环境和编号隔离。未保存时返回选机默认值，坏文件或身份不符时拒绝连接。
+QString connectionProfilePath(domain::RunMode mode, int robotId);
+ConfigResult loadConnectionProfile(domain::RunMode mode, int robotId);
+
 // 过滤资源和模板。实际写入能力由保存时的文件锁与原子替换决定。
 bool isEditableConfigPath(const QString &path);
 

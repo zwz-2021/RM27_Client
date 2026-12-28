@@ -41,7 +41,7 @@ ApplicationWindow {
     RowLayout {
       Layout.fillWidth: true
       Label {
-        visible: !root.headerError
+        visible: !root.headerError && root.width >= 900
         text: "RM27 Client"
         font.pixelSize: root.compactField ? 22 : 28
         font.bold: true
@@ -64,16 +64,30 @@ ApplicationWindow {
         targetWindow: root
         displayMetrics: root.displayMetrics
       }
-      Label {
-        objectName: "seatLabel"
-        text: root.viewModel.seatText
-        visible: text.length > 0
-        font.bold: true
-      }
-      Label {
-        objectName: "modeLabel"
-        text: root.viewModel.modeText
-        color: "#526078"
+      ColumnLayout {
+        spacing: 2
+        Label {
+          objectName: "sessionTarget"
+          Accessible.id: objectName
+          readonly property var session: root.viewModel.sessionReading
+          visible: !!session.target
+          text: visible ? (session.team === "blue" ? "蓝方" : "红方") + " · " + session.target
+                        + " · 编号 " + session.configuredRobotId : ""
+          font.bold: true
+        }
+        RowLayout {
+          Label {
+            objectName: "seatLabel"
+            text: root.viewModel.seatText
+            visible: text.length > 0
+            font.bold: true
+          }
+          Label {
+            objectName: "modeLabel"
+            text: root.viewModel.modeText
+            color: "#526078"
+          }
+        }
       }
     }
 

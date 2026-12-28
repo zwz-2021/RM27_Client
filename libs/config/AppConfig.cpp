@@ -1,9 +1,11 @@
 #include "AppConfig.h"
+#include "domain/ConnectionTarget.h"
 #include "domain/OperatorSeat.h"
 #include "domain/RobotIdentity.h"
 #include "domain/VideoAccess.h"
 
 #include <QCryptographicHash>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QHostAddress>
@@ -14,6 +16,7 @@
 #include <QLockFile>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QStandardPaths>
 #include <QStringList>
 #include <QUrl>
 
@@ -78,6 +81,15 @@ QString checkReceiveId(int robotId)
     return {};
 }
 
+void setNetworkDefaults(domain::RunMode mode, AppConfig &config)
+{
+    config.mode = mode;
+    if (mode == domain::RunMode::Simulation) {
+        config.mqtt.host = QStringLiteral("127.0.0.1");
+        config.video.bindAddress = QStringLiteral("127.0.0.1");
+    }
+}
+
 QString readProfile(const QJsonObject &object, AppConfig &config)
 {
     const auto error = checkKeys(object, {"mode", "seat", "window", "simulation", "logging", "mqtt", "video", "permissions"});
@@ -91,12 +103,8 @@ QString readProfile(const QJsonObject &object, AppConfig &config)
     if (!mode) {
         return QStringLiteral("字段 mode 仅支持 official、simulation 或 preview；回放尚未实现。");
     }
-    config.mode = *mode;
     // 模式只提供默认地址，后续各节允许显式覆盖。
-    if (config.mode == domain::RunMode::Simulation) {
-        config.mqtt.host = QStringLiteral("127.0.0.1");
-        config.video.bindAddress = QStringLiteral("127.0.0.1");
-    }
+    setNetworkDefaults(*mode, config);
 
     if (!object.contains("seat")) {
         return {};
@@ -398,6 +406,49 @@ ConfigResult loadConfig(const QString &path)
 {
     QJsonObject object;
     return readConfig(path.startsWith(":/") ? path : QFileInfo(path).absoluteFilePath(), object);
+}
+
+ConfigResult connectionConfig(domain::RunMode mode, int robotId)
+{
+    const auto *target = domain::connectionTargetFor(robotId);
+    if (!target || (mode != domain::RunMode::Official && mode != domain::RunMode::Simulation)) {
+        return configError(QStringLiteral("选机"), QStringLiteral("请重新选择环境和连接对象。"));
+    }
+    AppConfig config;
+    setNetworkDefaults(mode, config);
+    config.seat = target->seat;
+    config.mqtt.robotId = robotId;
+    // 沿用正式样例，重装和指挥默认启用主图传。步兵始终接收。
+    config.video.simulationPreview = domain::hasOptionalVideo(config.seat);
+    return {config, {}, {}};
+}
+
+QString connectionProfilePath(domain::RunMode mode, int robotId)
+{
+    if (!connectionConfig(mode, robotId).config) {
+        return {};
+    }
+    const auto directory = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    const auto environment = mode == domain::RunMode::Official ? QStringLiteral("official") : QStringLiteral("simulation");
+    return QDir(directory).filePath(QStringLiteral("connections/%1/%2.json").arg(environment).arg(robotId));
+}
+
+ConfigResult loadConnectionProfile(domain::RunMode mode, int robotId)
+{
+    const auto path = connectionProfilePath(mode, robotId);
+    if (path.isEmpty() || !QFileInfo::exists(path)) {
+        return connectionConfig(mode, robotId);
+    }
+    auto result = loadConfig(path);
+    if (result.config) {
+        auto &settings = *result.config;
+        if (settings.mode != mode || settings.mqtt.robotId != robotId
+            || settings.seat != domain::connectionTargetFor(robotId)->seat) {
+            return configError(path, QStringLiteral("本机设置与所选环境、编号或席位不一致。"));
+        }
+        settings.permissions = {};
+    }
+    return result;
 }
 
 bool isEditableConfigPath(const QString &path)

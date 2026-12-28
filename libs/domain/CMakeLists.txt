@@ -14,6 +14,7 @@ add_library(rm27_domain STATIC
     EventData.cpp
     EventData.h
     RobotIdentity.h
+    ConnectionTarget.h
     RobotStaticData.h
     RobotStatusData.h
     ModuleApplicability.h

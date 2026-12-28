@@ -3,6 +3,7 @@
 #include "ConnectionNames.h"
 #include "DisplayText.h"
 #include "ReadingFields.h"
+#include "domain/ConnectionTarget.h"
 #include "domain/VideoAccess.h"
 
 #include <utility>
@@ -48,6 +49,12 @@ void ClientViewModel::refreshSessionReading()
     if (mqtt) {
         const auto &state = session_.basicState();
         reading.insert(QStringLiteral("configuredRobotId"), configuredRobotId());
+        if (const auto *target = domain::connectionTargetFor(configuredRobotId());
+            target && target->seat == session_.seat()) {
+            const bool blue = target->robotId(domain::Team::Blue) == configuredRobotId();
+            reading.insert(QStringLiteral("team"), blue ? QStringLiteral("blue") : QStringLiteral("red"));
+            reading.insert(QStringLiteral("target"), QString::fromUtf8(target->title));
+        }
         reading.insert(QStringLiteral("identity"), identityState(session_));
         reading.insert(QStringLiteral("game"), sampleState(state.game));
         if (const auto *robot = fresh(state.robotStatic)) {

@@ -1,4 +1,5 @@
 #include "ClientApplication.h"
+#include "ConnectionPicker.h"
 #include "DisplayMetrics.h"
 #include "HeavyControlFocus.h"
 #include "LinkDiagnostics.h"
@@ -14,7 +15,6 @@
 #include "transport/MockDataSource.h"
 #include "transport/MqttDataSource.h"
 #include "transport/UdpVideoReceiver.h"
-#include "transport/UnavailableDataSource.h"
 
 #include <QCommandLineParser>
 #include <QDateTime>
@@ -32,6 +32,7 @@
 
 #include <memory>
 #include <optional>
+#include <utility>
 
 namespace rm27::client {
 namespace {
@@ -76,7 +77,7 @@ void parseOptions(QCommandLineParser &parser, QGuiApplication &app)
     parser.addHelpOption();
     parser.addVersionOption();
     parser.addOption({QStringLiteral("config"), QStringLiteral("JSON configuration file"),
-                      QStringLiteral("path"), QStringLiteral(":/RM27/Client/defaults.json")});
+                      QStringLiteral("path")});
     parser.addOption({QStringLiteral("log-dir"), QStringLiteral("Override log directory"),
                       QStringLiteral("path")});
     parser.addOption({QStringLiteral("trace-simulated-video"),
@@ -152,12 +153,8 @@ private:
     bool open_ = false;
 };
 
-std::unique_ptr<application::IDataSource> createSource(const config::ConfigResult &result)
+std::unique_ptr<application::IDataSource> createSource(const config::AppConfig &settings)
 {
-    if (!result.config) {
-        return std::make_unique<transport::UnavailableDataSource>();
-    }
-    const auto &settings = *result.config;
     if (settings.mode == domain::RunMode::Preview) {
         return std::make_unique<transport::MockDataSource>(settings.simulation.intervalMs);
     }
@@ -166,7 +163,7 @@ std::unique_ptr<application::IDataSource> createSource(const config::ConfigResul
         mqtt.host, mqtt.port, mqtt.robotId, mqtt.connectTimeoutMs, settings.seat);
 }
 
-void configureIdentity(ClientSession &session, const config::AppConfig &settings)
+ClientSession &configureIdentity(ClientSession &session, const config::AppConfig &settings)
 {
     const auto &mqtt = settings.mqtt;
     const QString source = settings.mode == domain::RunMode::Preview
@@ -174,6 +171,7 @@ void configureIdentity(ClientSession &session, const config::AppConfig &settings
         : QStringLiteral("MQTT %1:%2 · 连接机器人 clientID %3 · 终端 IP 由系统配置")
               .arg(mqtt.host).arg(mqtt.port).arg(mqtt.robotId);
     session.configureAccess(mqtt.robotId, source, settings.seat, settings.permissions);
+    return session;
 }
 
 void bindSessionLog(ClientSession &session, ClientLog &log)
@@ -255,40 +253,9 @@ void bindVideoReception(ClientSession &session, UdpVideoReceiver &udp, ClientVie
     });
 }
 
-void bindPersonalConfig(ClientSession &session, ClientViewModel &viewModel, application::IDataSource &source,
-                        const config::ConfigResult &result, const QString &configPath, ClientLog &log)
-{
-    auto *mqtt = qobject_cast<transport::MqttDataSource *>(&source);
-    if (!mqtt || !result.config || !config::isEditableConfigPath(configPath)) {
-        return;
-    }
-    const auto seat = result.config->seat;
-    if (seat != domain::OperatorSeat::Unspecified && seat != domain::OperatorSeat::Infantry) {
-        return;
-    }
-
-    viewModel.setPersonalConfigEditor(QFileInfo(configPath).absoluteFilePath(),
-        [&session, &log, configPath, mqtt, revision = result.revision](int robotId) mutable -> QString {
-            const auto saved = config::saveInfantryConfig(configPath, robotId, revision);
-            if (!saved.config) {
-                log.write(QStringLiteral("warning"), QStringLiteral("config.save_failed"), saved.error);
-                return saved.error;
-            }
-            // 保存成功后才替换内存身份，下一次保存必须基于这次写入的版本。
-            revision = saved.revision;
-            mqtt->setIdentityWhileStopped(robotId, saved.config->seat);
-            configureIdentity(session, *saved.config);
-            log.write(QStringLiteral("info"), QStringLiteral("config.saved"),
-                      QStringLiteral("步兵只读 · MQTT clientID %1").arg(robotId));
-            return {};
-        });
-}
-
 bool loadWindow(QQmlApplicationEngine &engine, ClientViewModel &viewModel,
                 VideoPlayback *decoder, QObject *controller, const config::WindowConfig &window)
 {
-    qmlRegisterUncreatableType<ClientViewModel>(
-        "RM27.Client", 1, 0, "ClientViewModel", QStringLiteral("由应用组合根创建"));
     QQmlEngine::setObjectOwnership(&viewModel, QQmlEngine::CppOwnership);
     if (decoder) {
         QQmlEngine::setObjectOwnership(decoder, QQmlEngine::CppOwnership);
@@ -333,70 +300,125 @@ void bindWindowFocus(QGuiApplication &app, QObject *root, ClientSession &session
     });
 }
 
+// 每次确认创建一组独立对象。各回调只引用本组成员，不读取之后的选机状态。
+class Workbench final {
+public:
+    Workbench(config::AppConfig settings, ClientLog &log, const QString &logPath,
+              const QString &startupError, Trace trace)
+        : settings_(std::move(settings)), source_(createSource(settings_)), session_(*source_),
+          viewModel_(configureIdentity(session_, settings_), settings_.mode, startupError,
+                     logPath, nullptr, settings_.video.operatorVideoEnabled()),
+          recorder_(viewModel_, [this] {
+              return captureLinkDiagnostics(session_, settings_.mode, udp_.diagnosticStatus(),
+                  decoder_ ? decoder_->diagnosticSnapshot() : QJsonObject{},
+                  settings_.video.operatorVideoEnabled());
+          }), monitor_(serial_)
+    {
+        bindSessionLog(session_, log);
+        log.bindErrors(viewModel_);
+        if (settings_.mode != domain::RunMode::Preview) {
+            decoder_ = createDecoder(udp_, viewModel_, log, trace, settings_.mode);
+        }
+        bindVideoReception(session_, udp_, viewModel_, settings_, trace, log);
+        QObject::connect(&session_, &ClientSession::stateChanged, &monitor_, [this] {
+            if (!session_.active() || session_.connectionState() == domain::ConnectionState::RetryWaiting) {
+                monitor_.close();
+            }
+        });
+    }
+
+    bool open(QGuiApplication &app)
+    {
+        auto *controller = viewModel_.heavySeat() ? &monitor_ : nullptr;
+        if (!loadWindow(engine_, viewModel_, decoder_.get(), controller, settings_.window)) {
+            return false;
+        }
+        if (settings_.mode != domain::RunMode::Preview) {
+            bindWindowFocus(app, engine_.rootObjects().constFirst(), session_, settings_.seat);
+        }
+        QObject::connect(&app, &QCoreApplication::aboutToQuit, &session_, &ClientSession::stop);
+        session_.start();
+        return true;
+    }
+
+    ~Workbench()
+    {
+        session_.stop();
+    }
+
+private:
+    // 逆序销毁。先释放引用播放和状态对象的 QML，数据源须活到会话结束。
+    const config::AppConfig settings_;
+    std::unique_ptr<application::IDataSource> source_;
+    UdpVideoReceiver udp_;
+    ClientSession session_;
+    ClientViewModel viewModel_;
+    std::unique_ptr<VideoPlayback> decoder_;
+    LinkRecorder recorder_;
+    transport::ControllerSerial serial_;
+    presentation::ControllerMonitor monitor_;
+    QQmlApplicationEngine engine_;
+};
+
 } // namespace
 
 int ClientApplication::run(QGuiApplication &app)
 {
     QQuickStyle::setStyle(QStringLiteral("Basic"));
+    qmlRegisterUncreatableType<ClientViewModel>(
+        "RM27.Client", 1, 0, "ClientViewModel", QStringLiteral("由应用组合根创建"));
     QCommandLineParser parser;
     parseOptions(parser, app);
-    const QString configPath = parser.value(QStringLiteral("config"));
-    const auto result = config::loadConfig(configPath);
-    // 失败时只借用默认窗口尺寸，不能用默认连接替用户启动。
-    const auto settings = result.config.value_or(config::AppConfig{});
-    const auto mode = result.config ? std::optional<domain::RunMode>(settings.mode) : std::nullopt;
-    const QString logPath = clientLogPath(parser, settings, configPath);
+    const auto configPath = parser.value(QStringLiteral("config"));
+    const auto sample = parser.isSet(QStringLiteral("config"))
+        ? std::optional(config::loadConfig(configPath)) : std::nullopt;
+    const auto result = sample.value_or(config::ConfigResult{config::AppConfig{}, {}, {}});
+    const auto logPath = clientLogPath(parser, result.config.value_or(config::AppConfig{}), configPath);
     ClientLog log;
-    const QString startupError = log.start(logPath, result);
+    const auto startupError = log.start(logPath, result);
 
-    // 逆序销毁。日志和数据源比会话活得久，QML 必须先于它引用的对象释放。
-    auto source = createSource(result);
-    UdpVideoReceiver udp;
-    ClientSession session(*source);
-    if (result.config) {
-        configureIdentity(session, settings);
-    }
-    bindSessionLog(session, log);
-    ClientViewModel viewModel(session, mode, startupError, logPath, nullptr, settings.video.operatorVideoEnabled());
-    log.bindErrors(viewModel);
-    const auto trace = mode == domain::RunMode::Simulation ? videoTrace(parser) : Trace::Off;
-    std::unique_ptr<VideoPlayback> decoder;
-    // 允许在停机时保存步兵身份后重新绑定。只有 UDP 绑定成功才启动解码线程。
-    if (mode && *mode != domain::RunMode::Preview) {
-        decoder = createDecoder(udp, viewModel, log, trace, *mode);
-    }
-    bindVideoReception(session, udp, viewModel, settings, trace, log);
-    bindPersonalConfig(session, viewModel, *source, result, configPath, log);
-
-    LinkRecorder recorder(viewModel, [&] {
-        return captureLinkDiagnostics(session, mode, udp.diagnosticStatus(),
-                                      decoder ? decoder->diagnosticSnapshot() : QJsonObject{},
-                                      settings.video.operatorVideoEnabled());
-    });
-
-    transport::ControllerSerial serial;
-    presentation::ControllerMonitor monitor(serial);
-    QObject::connect(&session, &ClientSession::stateChanged, &monitor, [&] {
-        if (!session.active() || session.connectionState() == domain::ConnectionState::RetryWaiting) {
-            monitor.close();
+    ConnectionPicker picker(sample);
+    QQmlApplicationEngine launcher;
+    std::unique_ptr<Workbench> workbench;
+    const auto open = [&](const config::AppConfig &settings) {
+        const auto trace = settings.mode == domain::RunMode::Simulation ? videoTrace(parser) : Trace::Off;
+        workbench = std::make_unique<Workbench>(settings, log, logPath, startupError, trace);
+        if (!workbench->open(app)) {
+            log.write(QStringLiteral("error"), QStringLiteral("client.qml_failed"));
+            return false;
         }
-    });
+        return true;
+    };
 
-    QQmlApplicationEngine engine;
-    auto *controller = viewModel.heavySeat() ? &monitor : nullptr;
-    if (!loadWindow(engine, viewModel, decoder.get(), controller, settings.window)) {
-        log.write(QStringLiteral("error"), QStringLiteral("client.qml_failed"));
-        return 1;
+    // 只有显式开发预览可以直接打开工作台，预览没有网络和外设。
+    if (sample && sample->config && sample->config->mode == domain::RunMode::Preview) {
+        if (!open(*sample->config)) {
+            return 1;
+        }
+    } else {
+        QQmlEngine::setObjectOwnership(&picker, QQmlEngine::CppOwnership);
+        launcher.setInitialProperties({{"picker", QVariant::fromValue(static_cast<QObject *>(&picker))}});
+        launcher.load(QUrl(QStringLiteral("qrc:/RM27/Client/ConnectionWindow.qml")));
+        auto *window = qobject_cast<QWindow *>(launcher.rootObjects().value(0));
+        if (!window) {
+            log.write(QStringLiteral("error"), QStringLiteral("client.picker_failed"));
+            return 1;
+        }
+        QObject::connect(&picker, &ConnectionPicker::connectionRequested, window, [&, window] {
+            const auto settings = picker.settings();
+            if (workbench || !settings) {
+                return;
+            }
+            if (!open(*settings)) {
+                app.exit(1);
+                return;
+            }
+            window->hide();
+        });
     }
-    if (mode && *mode != domain::RunMode::Preview) {
-        bindWindowFocus(app, engine.rootObjects().constFirst(), session, settings.seat);
-    }
-    QObject::connect(&app, &QCoreApplication::aboutToQuit, &session, &ClientSession::stop);
-    if (result.config) {
-        session.start();
-    }
+
     const int exitCode = app.exec();
-    session.stop();
+    workbench.reset();
     log.write(QStringLiteral("info"), QStringLiteral("client.stop"));
     return exitCode;
 }
