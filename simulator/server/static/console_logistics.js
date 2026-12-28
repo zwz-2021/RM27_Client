@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2025-2026 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
-window.consoleLogistics = function () {
+window.consoleLogistics = function (socket) {
     const maxEconomy = 0xffffffff;
     const teamKey = team => team === 'blue' ? 'blue' : 'red';
 
@@ -8,10 +8,11 @@ window.consoleLogistics = function () {
         return Number(vm.controlValues[teamKey(team) + '_economy']);
     }
 
+    const saveTimeoutMs = 5000;
+
     return {
         data() {
             return {
-                isEditingGlobalLogisticsStatus: false,
                 globalLogisticsStatus: {
                     red_economy: 550,
                     blue_economy: 550,
@@ -23,7 +24,10 @@ window.consoleLogistics = function () {
                     blue_tech_level: 1,
                     red_encryption_level: 1,
                     blue_encryption_level: 1
-                }
+                },
+                logisticsDrafts: { red: {}, blue: {} },
+                logisticsBusy: { red: false, blue: false },
+                logisticsFeedback: { red: '', blue: '' }
             };
         },
         methods: {
@@ -36,16 +40,48 @@ window.consoleLogistics = function () {
                 const next = Math.max(0, Math.min(maxEconomy, current + delta));
                 this.sendCommand('adjust_economy', { team, delta: next - current });
             },
+            resetLogisticsDrafts(feedback = '') {
+                this.logisticsDrafts = { red: {}, blue: {} };
+                this.logisticsBusy = { red: false, blue: false };
+                this.logisticsFeedback = { red: feedback, blue: feedback };
+            },
+            logisticsValue(team, field) {
+                return this.logisticsDrafts[team][field] ?? this.globalLogisticsStatus[`${team}_${field}`];
+            },
+            editLogistics(team, field, value) {
+                // 累计值用十进制原文，空伤害表示省略，不能被 Number 转为零。
+                const keepText = field === 'total_economy_obtained' || field === 'total_damage';
+                const number = keepText ? NaN : Number(value);
+                const draft = Number.isFinite(number) ? number : value;
+                this.$set(this.logisticsDrafts[team], field, draft);
+                this.logisticsFeedback[team] = '';
+            },
             setLogisticsProtocolState(team) {
-                const prefix = teamKey(team);
-                const value = key => this.globalLogisticsStatus[prefix + '_' + key];
-                this.sendCommand('set_logistics_protocol_state', {
-                    team: prefix,
-                    // 累计金币为 uint64，十进制字符串直达后端，避免 JavaScript 精度损失。
-                    total_economy_obtained: String(value('total_economy_obtained') ?? '0'),
-                    total_damage: Number(value('total_damage') ?? 0),
-                    tech_level: Number(value('tech_level') ?? 0),
-                    encryption_level: Number(value('encryption_level') ?? 0)
+                const draft = this.logisticsDrafts[team];
+                if (!this.connected || this.logisticsBusy[team] || !Object.keys(draft).length) {
+                    return;
+                }
+                this.logisticsBusy[team] = true;
+                this.logisticsFeedback[team] = '正在保存…';
+                socket.timeout(saveTimeoutMs).emit('referee_command', {
+                    command: 'set_logistics_protocol_state',
+                    team,
+                    ...draft,
+                    expected_round: this.gameStatus.current_round,
+                    expected_generation: this.settlementGeneration
+                }, (error, reply) => {
+                    if (draft !== this.logisticsDrafts[team]) {
+                        return;
+                    }
+                    this.logisticsBusy[team] = false;
+                    if (error || !reply) {
+                        this.logisticsFeedback[team] = '保存超时，请检查连接后重试';
+                        return;
+                    }
+                    this.logisticsDrafts[team] = {};
+                    this.logisticsFeedback[team] = reply.ok
+                        ? '已保存，按 1 Hz 周期发布'
+                        : reply.error || '协议字段保存失败';
                 });
             }
         }

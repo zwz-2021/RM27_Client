@@ -35,6 +35,8 @@ def _change_score(state, cmd, data) -> bool:
             state.set_score(team, data.get("score", 0))
         case "adjust_score":
             state.adjust_score(team, data.get("delta", 0))
+        case "set_settlement_totals":
+            state.set_settlement_totals(data)
         case _:
             return False
     return True
@@ -55,6 +57,8 @@ def _change_logistics(state, cmd, data) -> bool:
                 total_damage=data.get("total_damage"),
                 tech_level=data.get("tech_level"),
                 encryption_level=data.get("encryption_level"),
+                expected_round=data.get("expected_round"),
+                expected_generation=data.get("expected_generation"),
             )
         case _:
             return False

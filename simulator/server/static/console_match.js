@@ -24,6 +24,8 @@ window.consoleMatch = function (socket) {
         switch (command) {
             case 'set_base_game_status':
                 return generation === vm.runeScenario.generation;
+            case 'set_settlement_totals':
+                return generation === vm.settlementGeneration;
             default:
                 return true;
         }
@@ -55,7 +57,16 @@ window.consoleMatch = function (socket) {
                     reason: '',
                     red_score: 0,
                     blue_score: 0
-                }
+                },
+                settlementFields: [
+                    { key: 'total_CP_red', id: 'settlement-red-control', label: '红方累计控制度' },
+                    { key: 'total_CP_blue', id: 'settlement-blue-control', label: '蓝方累计控制度' },
+                    { key: 'total_damage_red', id: 'settlement-red-damage', label: '红方全队攻击伤害' },
+                    { key: 'total_damage_blue', id: 'settlement-blue-damage', label: '蓝方全队攻击伤害' }
+                ],
+                settlementEdits: {},
+                settlementGeneration: null,
+                settlementError: ''
             };
         },
         methods: {
@@ -124,6 +135,13 @@ window.consoleMatch = function (socket) {
                     return '最近结算蓝方胜';
                 }
                 return '当前平局';
+            },
+            applySettlementTotals() {
+                const payload = { ...this.settlementEdits };
+                const fields = { ...payload, expected_generation: this.settlementGeneration };
+                this.sendGameStatusCommand('set_settlement_totals', fields, () => {
+                    clearSaved(this, this.settlementEdits, this.settlementEdits, payload);
+                }, 'settlementError');
             },
             applyRoundConfig() {
                 this.sendCommand('set_round_config', {

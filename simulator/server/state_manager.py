@@ -44,6 +44,12 @@ class StateManager:
     SEAT_POSITION_OWNERS = {1: 1, 101: 101, 6: 7, 106: 107}
     CONSOLE_MAX_ROUNDS = 9
     BATTLE_STAGE = 4
+    SETTLEMENT_TOTALS = {
+        "total_CP_red": "红方累计控制度",
+        "total_CP_blue": "蓝方累计控制度",
+        "total_damage_red": "红方全队攻击伤害",
+        "total_damage_blue": "蓝方全队攻击伤害",
+    }
     SETTLEMENT_STAGE = 5
     # 旧工具的未开始阶段预置 300 秒。准备、自检、倒计时和比赛时长按 RM27。
     STAGE_SECONDS = {
@@ -770,7 +776,7 @@ class StateManager:
                 units[field][index] = default
         units.update(self._create_base_opening_state())
         self._reset_outposts_locked()
-        units.update(total_damage_red=0, total_damage_blue=0)
+        units.update(dict.fromkeys(self.SETTLEMENT_TOTALS, 0))
         self.last_base_attack_by_team.clear()
         units.update(base_status=0, base_shield=1)
         for team in self.TEAM_NAMES:
@@ -1751,16 +1757,14 @@ class StateManager:
 
     def _clear_edited_round_locked(self) -> None:
         """手动改局只清本局样本，保留比分和经济。旧装甲开启状态不能抑制下局首条通知。"""
+        self.global_unit_status.update(dict.fromkeys(self.SETTLEMENT_TOTALS, 0))
+        self.global_unit_status.update(self._create_base_opening_state())
         for team in self.TEAM_NAMES:
+            self.global_logistics_status[f"{team}_total_damage"] = 0
             self.global_unit_status[f"{team}_base_status"] = 0
         self.global_unit_status["base_status"] = 0
-        for team in self.stopped_outposts:
-            if self.global_unit_status[f"{team}_outpost_status"] == 2:
-                self.global_unit_status[f"{team}_outpost_status"] = 1
-        self.global_unit_status["outpost_status"] = self.global_unit_status["red_outpost_status"]
-        self.stopped_outposts.clear()
+        self._reset_outposts_locked()
         self.last_base_attack_by_team.clear()
-        self.pending_outpost_stops.clear()
         self._reset_life_fixtures_locked()
         self._clear_mechanism_samples_locked()
         self._reset_penalties_locked()
@@ -1904,12 +1908,42 @@ class StateManager:
                 self.global_unit_status["robot_heat_manual_hold"][index] = True
             self._sync_basic_robot_locked()
 
+    def set_settlement_totals(self, payload):
+        """面板读数独立于累计总伤害，结算后冻结本局判定依据。"""
+        updates = {
+            key: self._check_basic_uint(payload[key], label)
+            for key, label in self.SETTLEMENT_TOTALS.items() if key in payload
+        }
+        with self.lock:
+            self._check_game_status_round_locked(payload.get("expected_round"))
+            generation = payload.get("expected_generation", self.event_context_generation)
+            if type(generation) is not int or generation != self.event_context_generation:
+                raise ValueError("局次或机器人已变化，请重新编辑判定数据")
+            if self.game_status["current_stage"] == self.SETTLEMENT_STAGE:
+                raise ValueError("结算阶段不能修改本局判定数据")
+            self.global_unit_status.update(updates)
+
+    def _checked_total_economy(self, value) -> int:
+        # 网页可传十进制文本。直接解析整数，避免超过 2^53 后丢失个位。
+        try:
+            if type(value) not in (int, str):
+                raise ValueError
+            return self._check_basic_uint(value, "累计总经济", self.TOTAL_ECONOMY_MAX)
+        except ValueError as error:
+            raise ValueError(f"累计总经济必须是 0～{self.TOTAL_ECONOMY_MAX} 的十进制整数") from error
+
+    def _checked_total_damage(self, team, value):
+        if team not in self.TEAM_NAMES:
+            raise ValueError("累计总伤害须指定红方或蓝方")
+        if type(value) not in (int, str):
+            raise ValueError("累计总伤害必须是 0～4294967295 的整数，留空表示省略")
+        # 空文本主动省略，调用方没有提供字段时才沿用原值。
+        return None if value == "" else self._check_basic_uint(value, "累计总伤害")
+
     def _logistics_fields(self, team, total_economy_obtained, total_damage, tech_level, encryption_level) -> dict:
         updates = {}
         if total_economy_obtained is not None:
-            updates["total_economy_obtained"] = self._check_basic_uint(
-                total_economy_obtained, "累计总经济", self.TOTAL_ECONOMY_MAX,
-            )
+            updates["total_economy_obtained"] = self._checked_total_economy(total_economy_obtained)
         for key, name, value in (
             ("tech_level", "科技等级", tech_level),
             ("encryption_level", "加密等级", encryption_level),
@@ -1917,7 +1951,7 @@ class StateManager:
             if value is not None:
                 updates[key] = self._check_basic_uint(value, name)
         if total_damage is not None:
-            updates["total_damage"] = max(0, int(total_damage))
+            updates["total_damage"] = self._checked_total_damage(team, total_damage)
         return updates
 
     def set_logistics_protocol_state(
@@ -1927,16 +1961,21 @@ class StateManager:
         total_damage=None,
         tech_level=None,
         encryption_level=None,
+        *,
+        expected_round=None,
+        expected_generation=None,
     ) -> None:
         """先校验所有输入再按阵营写入。未指定的后勤读数保持原值。"""
         updates = self._logistics_fields(team, total_economy_obtained, total_damage, tech_level, encryption_level)
         with self.lock:
+            self._check_game_status_round_locked(expected_round)
+            if expected_generation is not None and (
+                type(expected_generation) is not int or expected_generation != self.event_context_generation
+            ):
+                raise ValueError("局次或机器人已变化，请重新编辑协议字段")
             team_name = self._normalize_team(team)
             for key, value in updates.items():
                 self.global_logistics_status[f"{team_name}_{key}"] = value
-            if "total_damage" in updates:
-                # 旧工具的结算从单位表读取累计伤害。
-                self.global_unit_status[f"total_damage_{team_name}"] = updates["total_damage"]
             if updates:
                 details = ", ".join(f"{key}={value}" for key, value in updates.items())
                 self.log("Referee", f"Set {team_name.upper()} logistics protocol fields: {details}")
@@ -3128,6 +3167,7 @@ class StateManager:
             },
             "dartGateEventGeneration": self.event_context_generation,
             "outpostHealthGeneration": self.event_context_generation,
+            "settlementGeneration": self.event_context_generation,
             "baseAttackEventGeneration": self.event_context_generation,
             "dartHitEventGeneration": self.event_context_generation,
             "selectedDartTeam": str(self.active_dart_team),

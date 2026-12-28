@@ -408,31 +408,31 @@
                             <button @click="adjustEconomy('red', -50)">-50</button>
                         </div>
                         <div class="control-line">
-                            <label>累计经济</label>
-                            <input type="text" inputmode="numeric" pattern="[0-9]+"
-                                v-model="globalLogisticsStatus.red_total_economy_obtained"
-                                @focus="isEditingGlobalLogisticsStatus=true"
-                                @blur="isEditingGlobalLogisticsStatus=false">
+                            <label for="logistics-red-total">累计经济</label>
+                            <input id="logistics-red-total" type="text" inputmode="numeric" pattern="[0-9]+"
+                                   :value="logisticsValue('red', 'total_economy_obtained')" :disabled="!connected || logisticsBusy.red"
+                                   @input="editLogistics('red', 'total_economy_obtained', $event.target.value)">
                         </div>
                         <div class="control-line">
-                            <label>累计总伤害（本次不发送）</label>
-                            <input type="number" v-model.number="globalLogisticsStatus.red_total_damage" min="0"
-                                @focus="isEditingGlobalLogisticsStatus=true"
-                                @blur="isEditingGlobalLogisticsStatus=false">
+                            <label for="logistics-red-damage">累计总伤害</label>
+                            <input id="logistics-red-damage" type="text" inputmode="numeric" pattern="[0-9]*" placeholder="省略"
+                                   :value="logisticsValue('red', 'total_damage')" :disabled="!connected || logisticsBusy.red"
+                                   @input="editLogistics('red', 'total_damage', $event.target.value)">
+                            <span class="hint">已保存 <strong id="saved-red-damage">{{ globalLogisticsStatus.red_total_damage ?? '—' }}</strong></span>
                         </div>
                         <div class="control-line">
                             <label>科技等级</label>
-                            <input type="number" v-model.number="globalLogisticsStatus.red_tech_level" min="0"
-                                @focus="isEditingGlobalLogisticsStatus=true"
-                                @blur="isEditingGlobalLogisticsStatus=false">
+                            <input type="number" min="0" :value="logisticsValue('red', 'tech_level')" :disabled="!connected || logisticsBusy.red"
+                                   @input="editLogistics('red', 'tech_level', $event.target.value)">
                         </div>
                         <div class="control-line">
                             <label>加密等级</label>
-                            <input type="number" v-model.number="globalLogisticsStatus.red_encryption_level"
-                                min="0" @focus="isEditingGlobalLogisticsStatus=true"
-                                @blur="isEditingGlobalLogisticsStatus=false">
-                            <button @click="setLogisticsProtocolState('red')">同步协议字段</button>
+                            <input type="number" min="0" :value="logisticsValue('red', 'encryption_level')" :disabled="!connected || logisticsBusy.red"
+                                   @input="editLogistics('red', 'encryption_level', $event.target.value)">
+                            <button @click="setLogisticsProtocolState('red')"
+                                :disabled="!connected || logisticsBusy.red || !Object.keys(logisticsDrafts.red).length">同步协议字段</button>
                         </div>
+                        <p id="logistics-red-feedback" role="status" class="hint">{{ logisticsFeedback.red }}</p>
                     </div>
                     <div class="score-control-card blue-card">
                         <h4>蓝方</h4>
@@ -454,31 +454,31 @@
                             <button @click="adjustEconomy('blue', -50)">-50</button>
                         </div>
                         <div class="control-line">
-                            <label>累计经济</label>
-                            <input type="text" inputmode="numeric" pattern="[0-9]+"
-                                v-model="globalLogisticsStatus.blue_total_economy_obtained"
-                                @focus="isEditingGlobalLogisticsStatus=true"
-                                @blur="isEditingGlobalLogisticsStatus=false">
+                            <label for="logistics-blue-total">累计经济</label>
+                            <input id="logistics-blue-total" type="text" inputmode="numeric" pattern="[0-9]+"
+                                   :value="logisticsValue('blue', 'total_economy_obtained')" :disabled="!connected || logisticsBusy.blue"
+                                   @input="editLogistics('blue', 'total_economy_obtained', $event.target.value)">
                         </div>
                         <div class="control-line">
-                            <label>累计总伤害（本次不发送）</label>
-                            <input type="number" v-model.number="globalLogisticsStatus.blue_total_damage" min="0"
-                                @focus="isEditingGlobalLogisticsStatus=true"
-                                @blur="isEditingGlobalLogisticsStatus=false">
+                            <label for="logistics-blue-damage">累计总伤害</label>
+                            <input id="logistics-blue-damage" type="text" inputmode="numeric" pattern="[0-9]*" placeholder="省略"
+                                   :value="logisticsValue('blue', 'total_damage')" :disabled="!connected || logisticsBusy.blue"
+                                   @input="editLogistics('blue', 'total_damage', $event.target.value)">
+                            <span class="hint">已保存 <strong id="saved-blue-damage">{{ globalLogisticsStatus.blue_total_damage ?? '—' }}</strong></span>
                         </div>
                         <div class="control-line">
                             <label>科技等级</label>
-                            <input type="number" v-model.number="globalLogisticsStatus.blue_tech_level" min="0"
-                                @focus="isEditingGlobalLogisticsStatus=true"
-                                @blur="isEditingGlobalLogisticsStatus=false">
+                            <input type="number" min="0" :value="logisticsValue('blue', 'tech_level')" :disabled="!connected || logisticsBusy.blue"
+                                   @input="editLogistics('blue', 'tech_level', $event.target.value)">
                         </div>
                         <div class="control-line">
                             <label>加密等级</label>
-                            <input type="number" v-model.number="globalLogisticsStatus.blue_encryption_level"
-                                min="0" @focus="isEditingGlobalLogisticsStatus=true"
-                                @blur="isEditingGlobalLogisticsStatus=false">
-                            <button @click="setLogisticsProtocolState('blue')">同步协议字段</button>
+                            <input type="number" min="0" :value="logisticsValue('blue', 'encryption_level')" :disabled="!connected || logisticsBusy.blue"
+                                   @input="editLogistics('blue', 'encryption_level', $event.target.value)">
+                            <button @click="setLogisticsProtocolState('blue')"
+                                :disabled="!connected || logisticsBusy.blue || !Object.keys(logisticsDrafts.blue).length">同步协议字段</button>
                         </div>
+                        <p id="logistics-blue-feedback" role="status" class="hint">{{ logisticsFeedback.blue }}</p>
                     </div>
                 </div>
             </section>
@@ -703,13 +703,26 @@
                                 <strong>{{ lastGameResult.reason || '尚未结算' }}</strong>
                             </div>
                         </div>
+                        <div class="score-control-card" v-if="gameStatus.current_stage !== 5">
+                            <h4>到时判定数据</h4>
+                            <p class="hint">应用后按 1 Hz 同步累计控制度。读数按接收席位区分己方和对方。</p>
+                            <div class="control-line" v-for="field in settlementFields" :key="field.key">
+                                <label :for="field.id">{{ field.label }}</label>
+                                <input :id="field.id" type="number" min="0" max="4294967295" step="1"
+                                    :value="settlementEdits[field.key] ?? globalUnitStatus[field.key]"
+                                    @input="$set(settlementEdits, field.key, $event.target.value)">
+                            </div>
+                            <button id="apply-settlement-totals" @click="applySettlementTotals"
+                                :disabled="!gameStatusReady || !Object.keys(settlementEdits).length">应用判定数据</button>
+                            <p v-if="settlementError" class="base-input-error" role="alert">{{ settlementError }}</p>
+                        </div>
                     </div>
                 </div>
             </section>
 
             <!-- 战场状态 -->
             <section class="panel battlefield">
-                <h3>旧版战场工具（本次仅血量进入基础报文）</h3>
+                <h3>战场状态与通知</h3>
                 <div class="unit-group">
                     <div id="base-armor" class="unit-card">
                         <h4>基地血量、受击与护甲通知</h4>

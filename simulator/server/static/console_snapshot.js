@@ -48,6 +48,15 @@ window.consoleSnapshot = function () {
             vm.runeFinishFeedback = '';
             vm.isEditingRuneMetrics = false;
         }
+        if (vm.settlementGeneration !== data.settlementGeneration) {
+            vm.resetLogisticsDrafts();
+            vm.settlementGeneration = data.settlementGeneration;
+            vm.settlementEdits = {};
+            vm.settlementError = '';
+        }
+        if (nextGameStatus.current_stage === 5 && vm.gameStatus.current_stage !== 5) {
+            vm.settlementEdits = {};
+        }
         vm.gameStatus = nextGameStatus;
         if (data.gameStatus) {
             vm.gameStatusReady = true;
@@ -60,15 +69,13 @@ window.consoleSnapshot = function () {
     }
 
     function syncLogistics(vm, data) {
-        if (!vm.isEditingGlobalLogisticsStatus) {
-            // 后勤同步优先，旧服务只把当前金币放在比赛状态中。
-            vm.globalLogisticsStatus = {
-                ...vm.globalLogisticsStatus,
-                red_economy: vm.gameStatus.red_economy,
-                blue_economy: vm.gameStatus.blue_economy,
-                ...data.globalLogisticsStatus
-            };
-        }
+        // 后勤同步优先，旧服务只把当前金币放在比赛状态中。
+        vm.globalLogisticsStatus = {
+            ...vm.globalLogisticsStatus,
+            red_economy: vm.gameStatus.red_economy,
+            blue_economy: vm.gameStatus.blue_economy,
+            ...data.globalLogisticsStatus
+        };
     }
 
     function syncUnits(vm, data) {

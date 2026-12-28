@@ -87,6 +87,17 @@ def _outpost_fields(report, status, ally, enemy):
             setattr(report, prefix + "status", codes[control])
 
 
+def _team_totals(report, status, logistics, ally, enemy):
+    # 面板填写的累计总伤害独立于超时判定用的攻击统计。
+    for side, team in (("ally", ally), ("enemy", enemy)):
+        damage = logistics.get(f"{team}_total_damage")
+        if damage is not None:
+            setattr(report, f"total_damage_{side}", damage)
+        control = status.get(f"total_CP_{team}")
+        if control is not None:
+            setattr(report, f"total_CP_{side}", control)
+
+
 def global_units(state: dict, ally: str, health: dict, bullets: dict) -> pb.GlobalUnitStatus:
     """基地按己敌，前哨按红蓝。血量先己后敌，累计发弹量只列己方。"""
     status = state.get("globalUnitStatus", {})
@@ -96,7 +107,7 @@ def global_units(state: dict, ally: str, health: dict, bullets: dict) -> pb.Glob
     report.enemy_base_health = int(status[f"{enemy}_base_health"])
     _base_fields(report, status, ally, enemy)
     _outpost_fields(report, status, ally, enemy)
-    # 未提供的累计伤害和控制度留空。
+    _team_totals(report, status, state.get("globalLogisticsStatus", {}), ally, enemy)
     allies = unit_robot_ids(ally)
     report.robot_health.extend(health[robot_id] for robot_id in allies + unit_robot_ids(enemy))
     report.robot_bullets.extend(bullets[robot_id] for robot_id in allies)
