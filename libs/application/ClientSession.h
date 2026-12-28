@@ -341,6 +341,8 @@ private:
     void stopHealOnDeath(qint64 receivedAtMs);
     void clearCommands();
     void notifyCommands();
+    CommandStatus *pendingObservation(domain::Operation action, qint64 receivedAtMs, quint32 commandId);
+    void markResultUnknown(domain::Operation action, qint64 receivedAtMs, const QString &reason);
     void observeCommand(domain::Operation action, qint64 receivedAtMs, const QString &detail,
                         quint32 commandId = 0, std::optional<quint32> resultCode = std::nullopt);
     void observeSentryResult(const domain::SentryCtrlResult &result, qint64 receivedAtMs);

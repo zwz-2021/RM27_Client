@@ -200,11 +200,17 @@ QString ClientSession::cancelAssembly(quint64 generation, quint64 previousReques
 
 void ClientSession::observeAssemblyCore(const domain::TechCoreMotionStateSync &core, qint64 receivedAtMs)
 {
+    if (!lastAssembly_) {
+        return;
+    }
     // 运动或到位允许操作手核实后继续，不能证明本机选档已生效。三项操作共用一个本地请求槽。
-    if (lastAssembly_ && lastAssembly_->action == domain::AssemblyAction::Start
-        && (core.basic_state == 2 || core.basic_state == 3)) {
-        observeCommand(domain::Operation::Assembly, receivedAtMs,
-                       QStringLiteral("已观察到核心运动或到位，请核实当前装配难度。"));
+    constexpr auto action = domain::Operation::Assembly;
+    if (lastAssembly_->action == domain::AssemblyAction::Start) {
+        if (core.basic_state == 2 || core.basic_state == 3) {
+            observeCommand(action, receivedAtMs, QStringLiteral("已观察到核心运动或到位，请核实当前装配难度。"));
+        }
+    } else if (core.basic_state == 1 && core.putin_state == 0) {
+        markResultUnknown(action, receivedAtMs, QStringLiteral("核心已回初始位置，未放入单元。本次结果未知。"));
     }
 }
 

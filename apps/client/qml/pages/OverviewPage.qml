@@ -165,7 +165,10 @@ ScrollView {
 
     SeatPanel {
       active: root.viewModel.techCoreReading.freshness !== undefined
-      sourceComponent: TechCorePanel { reading: root.viewModel.techCoreReading }
+      sourceComponent: TechCorePanel {
+        reading: root.viewModel.techCoreReading
+        command: root.viewModel.commandStates.assembly ?? ({})
+      }
     }
 
     SeatPanel {

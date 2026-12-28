@@ -277,6 +277,9 @@ void addAssemblyProgress(QVariantMap &reading, const std::optional<AssemblyProgr
     const auto notice = result ? assemblyResultDescription(*result) : QStringLiteral("未收到");
     const auto entry = state.receivedHeavyBufferEntry ? QStringLiteral("已收到") : QStringLiteral("未收到");
     reading.insert(QStringLiteral("assemblyResult"), progress ? notice : missing);
+    if (progress && result) {
+        reading.insert(QStringLiteral("assemblyResultCode"), static_cast<int>(*result));
+    }
     reading.insert(QStringLiteral("bufferEntry"), progress ? entry : missing);
 }
 

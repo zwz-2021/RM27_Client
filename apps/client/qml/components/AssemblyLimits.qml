@@ -146,7 +146,7 @@ Frame {
       spacing: 10
 
       Caption {
-        text: "本局最近一次装配结果"
+        text: "本局最近一次装配结果（无请求编号）"
       }
       ResultValue {
         Layout.fillWidth: true

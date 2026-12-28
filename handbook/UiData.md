@@ -59,6 +59,11 @@ Column {
 | 地图 | `vm.fieldView`、`vm.fieldRadar`、`vm.fieldMapClick`、`vm.fieldPath`、`vm.fieldPathPoints` | 仅在 `ClientViewModel.FieldRed` 或 `ClientViewModel.FieldBlue` 下绘制。沿用 `FieldProjection.cpp` 和 `qml/pages/FieldPage.qml`，勿再次翻转坐标。 |
 | 分席状态 | `vm.performanceReading`、`vm.runeReading`、`vm.techCoreReading`、`vm.sentryReading`、`vm.sentryResultReading`、`vm.dartReading` | 按席位读取，先检查对应读数的时效、可选字段与提示。形状参见 `InfantryReadings.cpp`、`AssemblyReading.cpp`、`SentryReading.cpp`、`DartReading.cpp`。 |
 
+### 重装装配的请求与实收
+
+- `vm.commandStates.assembly` 给出本机最近提交的 `requestId`、`operation`、`operationText` 和 `difficulty`。`delivery` 追踪 MQTT，`observation` 追踪观察状态。开始后看到运动或到位只说明观察到核心变化。确认或取消后，即使收到了“成功”，也不能直接将其归为本次成功。
+- `vm.techCoreReading` 的 `position`、`putin`、`move`、`rotate` 来自核心报告。`assemblyResultCode` 仅在实收有效事件 15 时存在，0 表示成功，1～8 的解释见 `assemblyResult`。`bufferEntry` 单独表示本局是否收到事件 14。通知不含本机请求编号，界面应分别展示本次请求和本局最近结果。
+
 ## 接入图传
 
 根窗口沿用 `simulationVideo` 这个属性名，两种连接配置共用 `VideoPlayback`。在 `Main.qml` 中导入 `"components"` 后可以直接复用下例。父布局给加载器分配非零宽高。

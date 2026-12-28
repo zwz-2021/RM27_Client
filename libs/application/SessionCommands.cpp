@@ -135,25 +135,42 @@ void ClientSession::acceptCommandReceipt(quint64 requestId, const QString &error
     }
 }
 
-void ClientSession::observeCommand(domain::Operation action, qint64 receivedAtMs, const QString &detail,
-                                   quint32 commandId, std::optional<quint32> resultCode)
+CommandStatus *ClientSession::pendingObservation(domain::Operation action, qint64 receivedAtMs, quint32 commandId)
 {
     const auto found = commands_.find({action, commandId});
     if (found == commands_.end()) {
-        return;
+        return nullptr;
     }
     auto &command = found->second;
     // §5.3.1、§5.4.2 远程兑换成功后才计六秒，本地提交仅给出最早可能的生效时刻。
     const auto earliestMs = earliestEffectMs(action, command);
     if (command.observation != CommandObservation::Waiting || receivedAtMs < earliestMs
         || sampleExpired(earliestMs, receivedAtMs, observationTimeoutMs)) {
-        return;
+        return nullptr;
     }
-    command.delayRemainingSeconds = 0;
-    command.observation = CommandObservation::Observed;
-    command.resultCode = resultCode;
-    command.detail = detail;
-    notifyCommands();
+    return &command;
+}
+
+void ClientSession::observeCommand(domain::Operation action, qint64 receivedAtMs, const QString &detail,
+                                   quint32 commandId, std::optional<quint32> resultCode)
+{
+    if (auto *command = pendingObservation(action, receivedAtMs, commandId)) {
+        command->delayRemainingSeconds = 0;
+        command->observation = CommandObservation::Observed;
+        command->resultCode = resultCode;
+        command->detail = detail;
+        notifyCommands();
+    }
+}
+
+void ClientSession::markResultUnknown(domain::Operation action, qint64 receivedAtMs, const QString &reason)
+{
+    // 无编号的通知单独留在实收记录中，不能把原码记为本次命令的结果。
+    if (auto *command = pendingObservation(action, receivedAtMs, 0)) {
+        command->observation = CommandObservation::Unknown;
+        command->detail = reason;
+        notifyCommands();
+    }
 }
 
 void ClientSession::stopHealOnDeath(qint64 receivedAtMs)

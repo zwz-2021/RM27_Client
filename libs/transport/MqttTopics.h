@@ -38,7 +38,7 @@ inline constexpr std::array<ReceiveTopic, 23> topics{{
     {"RobotInjuryStat", Storage::Ordered, 8, "受伤统计"},
     {"RobotRespawnStatus", Storage::Ordered, 8, "复活状态", nullptr, false, true},
     {"GlobalSpecialMechanism", Storage::Ordered, 8, "全局特殊机制"},
-    {"Event", Storage::Ordered, 32, "比赛事件"},
+    {"Event", Storage::Ordered, 32, "比赛事件", nullptr, false, true},
     {"RobotPosition", Storage::OrderedValid, 8, "位置", domain::receivesPosition},
     {"RobotPathPlanInfo", Storage::OrderedValid, 32, "路径", domain::receivesPathPlan},
     {"MapClickInfo", Storage::OrderedValid, 32, "地图标记", domain::receivesMapClick, false, true},

@@ -6,6 +6,7 @@ Frame {
   id: root
   objectName: "techCorePanel"
   required property var reading
+  property var command: ({})
   horizontalPadding: 16
   verticalPadding: 8
 
@@ -91,6 +92,20 @@ Frame {
           color: root.reading.attention ? "#ffedd5" : "#ecf3fc"
         }
       }
+    }
+
+    Label {
+      Layout.fillWidth: true
+      Layout.minimumWidth: 0
+      objectName: "assemblyRequestStatus"
+      Accessible.id: objectName
+      Accessible.name: text
+      visible: !!root.command.requestId
+      text: visible ? "本机请求 #" + root.command.requestId + " · " + root.command.operationText
+                      + " · " + root.command.difficulty + " 级 · " + root.command.text : ""
+      wrapMode: Text.Wrap
+      color: "#153f6b"
+      font.bold: true
     }
 
     GridLayout {

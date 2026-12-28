@@ -34,6 +34,17 @@ Label describeObservation(application::CommandObservation observation)
     return {};
 }
 
+QString assemblyActionLabel(domain::AssemblyAction action)
+{
+    using Action = domain::AssemblyAction;
+    switch (action) {
+    case Action::Start: return QStringLiteral("开始装配");
+    case Action::Confirm: return QStringLiteral("确认装配");
+    case Action::Cancel: return QStringLiteral("取消装配");
+    }
+    return {};
+}
+
 QVariantMap commandRow(const application::CommandStatus &command)
 {
     const auto delivery = describeDelivery(command.delivery);
@@ -67,7 +78,15 @@ QVariantMap ClientViewModel::commandStates() const
     for (const auto &spec : domain::operationSpecs) {
         const auto command = session_.commandStatus(spec.action);
         if (command.requestId) {
-            states.insert(QString::fromLatin1(spec.key), commandRow(command));
+            auto row = commandRow(command);
+            if (spec.action == domain::Operation::Assembly) {
+                if (const auto request = session_.lastAssemblyRequest()) {
+                    row.insert(QStringLiteral("operation"), static_cast<int>(request->action));
+                    row.insert(QStringLiteral("operationText"), assemblyActionLabel(request->action));
+                    row.insert(QStringLiteral("difficulty"), request->difficulty);
+                }
+            }
+            states.insert(QString::fromLatin1(spec.key), row);
         }
     }
     return states;

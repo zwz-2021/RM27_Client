@@ -30,6 +30,13 @@ QString parameterPreview(const domain::EventData &event)
 void ClientSession::acceptEvent(const domain::EventData &event, qint64 receivedAtMs)
 {
     if (basicState_.recordEvent(event, receivedAtMs)) {
+        // §2.2.7 事件 14 只说明进入缓冲。事件 15 不带请求号、难度或判定时刻。
+        // 开始请求仍观察核心运动，不能用一次无归属的旧结果解除选档等待。
+        if (event.kind() == domain::EventKind::AssemblyResult && lastAssembly_
+            && lastAssembly_->action != domain::AssemblyAction::Start) {
+            markResultUnknown(domain::Operation::Assembly, receivedAtMs,
+                              QStringLiteral("已收到无编号装配结果，无法归属，本次结果未知。"));
+        }
         clearEventDiagnostic();
         return;
     }
