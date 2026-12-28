@@ -3,6 +3,7 @@
 #include "Ammunition.h"
 #include "BasicData.h"
 #include "RemoteHeal.h"
+#include "SentryControlMode.h"
 #include "SentryTiming.h"
 
 #include <array>
@@ -46,7 +47,7 @@ constexpr bool validSentryCommand(std::int64_t id)
 
 // 由指挥手核对当局实际方式和官方侧条件，只参与本地判断，不增加线上字段。
 struct SentryOrder {
-    enum class Mode { Unverified, Automatic, SemiAutomatic };
+    using Mode = SentryControlMode;
     std::uint32_t commandId = 0;
     Mode verifiedMode = Mode::Unverified;
     bool externalConditionsChecked = false;

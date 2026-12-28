@@ -264,6 +264,12 @@ public:
 
     // 指挥席在会话线程查询。时段和条件独立判读，失去有效身份时返回未知或空，不代表授权。
     domain::SentrySelectionWindow sentrySelectionWindow() const;
+    // 会话线程。仅空中编号 6/106 的指挥手主动选择后调用。首笔 previousRequestId 为 0，
+    // 后续用核对时 commandStatus(SentryMode) 的请求号。空串为通过或已提交，非空为拒绝原因。
+    QString checkSentryMode(quint64 generation, quint64 previousRequestId, domain::SentryControlMode mode) const;
+    QString selectSentryMode(quint64 generation, quint64 previousRequestId, domain::SentryControlMode mode);
+    // 只读最近一次本机提交。未提交、失去身份、断线或换局返回 Unverified，不是实际控制方式。
+    domain::SentryControlMode requestedSentryMode() const;
     std::optional<domain::SentryIntervention> sentryIntervention() const;
     // 仅使用操作手当次核对的方式与条件。返回空串表示已提交，同号反馈仍需核对来源。
     QString sendSentryControl(quint64 generation, const domain::SentryOrder &order);
@@ -422,6 +428,7 @@ private:
     std::optional<domain::MapClickCmd> lastMapClick_;
     std::optional<domain::AssemblyRequest> lastAssembly_;
     std::optional<quint32> lastAssemblyConfirmMs_; // 提交时比赛已用毫秒，只作失败时间的下界。
+    domain::SentryControlMode requestedSentryMode_ = domain::SentryControlMode::Unverified;
     SubscriptionReplies subscriptionReplies_;
     domain::ConnectionState connectionState_ = domain::ConnectionState::Disconnected;
     QString connectionDetail_ = QStringLiteral("数据源尚未启动。");

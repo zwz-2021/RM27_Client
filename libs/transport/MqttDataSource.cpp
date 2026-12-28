@@ -37,6 +37,7 @@ bool matchesCommand(domain::Operation action, const QString &topic)
     case Action::DartGate:
     case Action::DartTarget: return topic == QLatin1String(protocol::dartCommandContract.name);
     case Action::MapClick: return topic == QLatin1String(protocol::mapClickCmdContract.name);
+    case Action::SentryMode: return topic == QLatin1String(protocol::performanceCommandContract.name);
     case Action::SentryControl: return topic == QLatin1String(protocol::sentryCtrlCommandContract.name);
     default: return false;
     }

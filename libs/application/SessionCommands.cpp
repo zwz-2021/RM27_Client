@@ -43,6 +43,16 @@ QString ClientSession::commandPrerequisiteError(domain::Operation action, quint6
     if (game->is_paused.value_or(true)) {
         return QStringLiteral("比赛暂停或未提供暂停状态。");
     }
+    if (action == domain::Operation::SentryMode) {
+        // §5.7.2 只有方式选择走赛前窗口。赛中哨兵干预仍由比赛阶段和独立许可约束。
+        using Window = domain::SentrySelectionWindow;
+        switch (domain::sentrySelectionWindow(game)) {
+        case Window::Preparation: return {};
+        case Window::NotStarted: return QStringLiteral("三分钟准备阶段尚未开始。");
+        case Window::Closed: return QStringLiteral("已进入自检或后续阶段，哨兵方式选择已截止。");
+        case Window::Unknown: return QStringLiteral("无法核实哨兵方式选择时段。");
+        }
+    }
     if (*game->current_stage != domain::competitionStage) {
         return QStringLiteral("这项操作需要在比赛进行中提交。");
     }
@@ -222,6 +232,7 @@ void ClientSession::clearCommands()
 {
     lastAssembly_.reset();
     lastAssemblyConfirmMs_.reset();
+    requestedSentryMode_ = domain::SentryControlMode::Unverified;
     pendingAmmo_.reset();
     lastDartRetargetSeconds_.reset();
     if (commands_.empty()) {

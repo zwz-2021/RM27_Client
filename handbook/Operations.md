@@ -78,7 +78,7 @@ Column {
 | `dartLaunch` | `vm.confirmDartLaunch(ctx, previousId, target, openedAt, remainingDarts, checked)` | 保存上一笔请求号，首次传字符串 `"0"`。完全开启的比赛已过秒数与实际余镖都用十进制文本。 |
 | `assembly` | `vm.checkAssemblyOrder(ctx, previousId, action, level, checked, paired, timeMs)` → `vm.submitAssemblyOrder(…)` | 保存核对时的全部参数，提交时原样传入。`previousId` 取上笔装配请求号字符串，首笔用 `"0"`。`start`、`confirm`、`cancel` 分别发操作 0、1、2，均带实际等级 1～4。 |
 | `assembly` 时限 | `vm.reviewAssemblyTiming(ctx, rule, firstMs, secondMs, step)` | 只读核对。同次动作的时间取比赛已用毫秒。 |
-| `sentryMode` | 暂不发送 | 方式选择的发令席、字段组合和同步确认待依据。现场核实的方式只用于干预核对。 |
+| `sentryMode` | `ClientSession::checkSentryMode` → `ClientSession::selectSentryMode` | 指挥席 6/106 主动选择 `Automatic` 或 `SemiAutomatic`。只填方式，不代填底盘或发射机构。UI 接入和同步处理待续。 |
 
 [装配操作](../configs/Permissions.md#重装装配)的 `checked` 代表本次现场条件已核实，`paired` 仅在核实了四级双核心协作时为真。`timeMs` 为十进制字符串，重试填确认失败时刻，战亡取消填战亡时刻，其他情况传空串。确认和取消用当次难度，不能按可选上限或后勤等级代填。查看[本机请求与无编号结果](UiData.md#重装装配的请求与实收)。
 

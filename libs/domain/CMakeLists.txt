@@ -27,6 +27,7 @@ add_library(rm27_domain STATIC
     AssemblySteps.h
     AssemblyTiming.h
     SentryEffect.h
+    SentryControlMode.h
     SentryIntervention.h
     SentryTiming.h
     CustomControl.h
