@@ -212,6 +212,33 @@ void addStepRows(QVariantMap &reading, const domain::TechCoreMotionStateSync *co
     reading.insert(QStringLiteral("steps"), rows);
 }
 
+void addOpponentLimit(QVariantMap &reading, const domain::TechCoreMotionStateSync *core)
+{
+    using Limit = domain::OpponentAssemblyLimit;
+    QString code;
+    QString text;
+    switch (domain::opponentLimitIfApplicable(core)) {
+    case Limit::Unknown:
+        code = QStringLiteral("unknown");
+        text = QStringLiteral("对方限制待核");
+        break;
+    case Limit::None:
+        code = QStringLiteral("none");
+        text = QStringLiteral("对方空闲，仍需核对己方选档条件");
+        break;
+    case Limit::LevelFourOnly:
+        code = QStringLiteral("levelFourOnly");
+        text = QStringLiteral("对方正在装配一至三级，仅限制己方选择四级");
+        break;
+    case Limit::AllLevels:
+        code = QStringLiteral("allLevels");
+        text = QStringLiteral("对方正在装配四级，己方各档均不得进入装配流程");
+        break;
+    }
+    reading.insert(QStringLiteral("opponentLimitIfApplicable"), code);
+    reading.insert(QStringLiteral("opponentRule"), QStringLiteral("仅己方四级装配可用时有效。%1。").arg(text));
+}
+
 void addCoreStatus(QVariantMap &reading, const domain::TechCoreMotionStateSync *core)
 {
     static const QStringList difficulties{QStringLiteral("未知值 0"), QStringLiteral("1 级"), QStringLiteral("2 级"),
@@ -267,6 +294,7 @@ void ClientViewModel::refreshTechCoreReading()
         const auto *core = issue.isEmpty() ? fresh(sample) : nullptr;
         addCoreStatus(next, core);
         addStepRows(next, core);
+        addOpponentLimit(next, core);
         addAssemblyProgress(next, session_.assemblyProgress(), state);
     }
     if (next == techCoreReading_) {

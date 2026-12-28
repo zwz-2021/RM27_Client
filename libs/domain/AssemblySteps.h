@@ -7,6 +7,22 @@ namespace rm27::domain {
 
 enum class AssemblyStepState { NotRequired, Unknown, Pending, Reported };
 
+enum class OpponentAssemblyLimit { Unknown, None, LevelFourOnly, AllLevels };
+
+// §2.2.22 字段 6 仅在己方四级装配可用时有效。这里仅解释该前提下的限制，不签发许可。
+inline OpponentAssemblyLimit opponentLimitIfApplicable(const TechCoreMotionStateSync *core)
+{
+    if (!core || !core->enemy_core_status) {
+        return OpponentAssemblyLimit::Unknown;
+    }
+    switch (*core->enemy_core_status) {
+    case 0: return OpponentAssemblyLimit::None;
+    case 1: return OpponentAssemblyLimit::LevelFourOnly;
+    case 2: return OpponentAssemblyLimit::AllLevels;
+    default: return OpponentAssemblyLimit::Unknown;
+    }
+}
+
 struct AssemblySteps {
     AssemblyStepState pose;
     AssemblyStepState insertion;

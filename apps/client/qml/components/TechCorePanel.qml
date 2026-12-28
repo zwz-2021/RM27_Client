@@ -173,7 +173,7 @@ Frame {
           caption: "对方核心状态"
           key: "techCoreEnemy"
           value: root.reading.enemy ?? ""
-          rule: "仅己方四级装配可用时有效"
+          rule: root.reading.opponentRule ?? ""
         }
         ConditionalReading {
           Layout.preferredWidth: 2
