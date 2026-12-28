@@ -10,6 +10,7 @@ window.consoleSession = function (socket) {
         vm.sentryStatusDirty = false;
         vm.resetMapClick();
         vm.resetPathSample();
+        vm.resetCustomByteBlock();
         vm.resetBuffForm();
         vm.resetRadar();
         vm.resetSentryResult();

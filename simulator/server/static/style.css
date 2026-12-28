@@ -3356,3 +3356,132 @@ a[href="#performance-sample"], a[href="#sentry-sample"], a[href="#tech-core-samp
         flex-basis: 100%;
     }
 }
+
+/* 自定义字节输入、长度和最近记录 */
+#custom-bytes {
+    align-self: start;
+}
+#custom-bytes .byte-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+    color: #acc3cf;
+    font-size: 0.84rem;
+    font-variant-numeric: tabular-nums;
+}
+#custom-bytes h4 {
+    color: var(--text-color);
+    font-size: 1rem;
+    margin: 0;
+}
+#custom-bytes fieldset {
+    min-width: 0;
+    margin: 0.8rem 0 0;
+    border: 0;
+    padding: 0;
+}
+.byte-modes {
+    display: grid;
+    grid-template-columns: 1fr 0.85fr 1fr;
+    gap: 3px;
+}
+.byte-modes label {
+    position: relative;
+    cursor: pointer;
+    border: 1px solid var(--panel-line);
+    border-radius: 3px;
+    padding: 0.4rem 0.1rem;
+    font-size: 0.82rem;
+    color: #b2c8d4;
+    text-align: center;
+    background: var(--panel-raised);
+}
+.byte-modes input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: inherit;
+    margin: 0;
+}
+.byte-modes label.selected {
+    background: #103949;
+    color: #8deaff;
+    border-color: #208baf;
+}
+.byte-modes label:focus-within, #custom-byte-input:focus-visible {
+    outline: 2px solid var(--accent-color);
+    outline-offset: 1px;
+}
+#custom-bytes fieldset:disabled .byte-modes label {
+    opacity: 0.6;
+    cursor: default;
+}
+#custom-byte-input, #custom-byte-hex, #custom-bytes .byte-help {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    margin: 0.65rem 0;
+    padding: 0.55rem;
+    color: var(--text-color);
+    background: #050d14;
+    border: 1px solid var(--panel-line);
+    border-radius: 3px;
+    overflow-wrap: anywhere;
+    font: 0.88rem/1.45 Consolas, monospace;
+}
+#custom-byte-input {
+    resize: vertical;
+    min-height: 5.2rem;
+}
+#custom-bytes .byte-help {
+    min-height: 5.2rem;
+    color: #b2c8d4;
+}
+#custom-byte-input[aria-invalid="true"] {
+    border-color: var(--warning-color);
+}
+#custom-byte-hex {
+    max-height: calc(7.25em + 1.1rem + 2px);
+    overflow-y: auto;
+    margin-bottom: 0;
+    scrollbar-color: #4b829a #091925;
+    scrollbar-width: thin;
+}
+#custom-byte-feedback {
+    margin: 0.45rem 0;
+    min-height: 1.4em;
+    font-size: 0.83rem;
+    color: #7de7be;
+}
+#custom-bytes .invalid {
+    color: var(--warning-color);
+}
+#custom-bytes .byte-record {
+    padding-top: 0.55rem;
+    border-top: 1px solid var(--panel-line);
+}
+#custom-byte-last {
+    color: var(--text-color);
+}
+#custom-bytes .byte-stream {
+    padding-top: 0.6rem;
+    border-top: 1px solid var(--panel-line);
+}
+#custom-stream-status {
+    flex: 1 1 8rem;
+    line-height: 1.45;
+}
+#custom-stream-status.running {
+    color: var(--accent-strong);
+}
+.byte-stream-help {
+    color: #a4bac7;
+    font-size: 0.79rem;
+    line-height: 1.45;
+    margin: 0.45rem 0 0.65rem;
+}

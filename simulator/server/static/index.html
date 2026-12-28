@@ -1495,36 +1495,52 @@
                         </div>
                     </div>
 
-                    <div class="score-control-card">
-                        <h4>自定义字节块</h4>
-                        <div class="control-line">
-                            <label>编码方式</label>
-                            <select v-model="customByteBlockForm.encoding"
-                                @focus="isEditingCustomByteBlockForm=true"
-                                @blur="isEditingCustomByteBlockForm=false">
-                                <option value="hex">hex</option>
-                                <option value="utf8">utf8</option>
-                            </select>
+                    <div id="custom-bytes" class="score-control-card">
+                        <div class="byte-bar">
+                            <h4>自定义字节块</h4>
+                            <span id="custom-byte-context" v-if="connected && customByteBlockGeneration != null">第 {{ gameStatus.current_round }} 局 · ID {{ statusRobotId }}</span>
                         </div>
-                        <div class="control-line">
-                            <label>十六进制数据</label>
-                            <input v-model="customByteBlockForm.hex_data" placeholder="例如 01 02 0A FF"
-                                @focus="isEditingCustomByteBlockForm=true"
-                                @blur="isEditingCustomByteBlockForm=false">
+                        <fieldset :disabled="!!customByteUnavailable || !!customByteBusy" aria-label="自定义下行数据">
+                            <div class="byte-modes" role="radiogroup" aria-label="编码方式">
+                                <label v-for="(label, mode) in { hex: '十六进制', utf8: 'UTF-8', absent: '省略字段' }"
+                                    :key="mode" :class="{ selected: customByteBlockForm.encoding === mode }">
+                                    <input type="radio" name="custom-byte-mode" v-model="customByteBlockForm.encoding"
+                                        :value="mode" @change="customByteFeedback = null">{{ label }}
+                                </label>
+                            </div>
+                            <p class="byte-help" v-if="customByteBlockForm.encoding === 'absent'">本次不提供 data 字段。</p>
+                            <textarea v-else id="custom-byte-input" rows="3" autocapitalize="off" spellcheck="false"
+                                :key="customByteBlockForm.encoding"
+                                :aria-label="customByteBlockForm.encoding === 'hex' ? '十六进制数据' : 'UTF-8 文本'"
+                                :aria-invalid="!!customByteMeasure.error" aria-describedby="custom-byte-size custom-byte-feedback"
+                                :placeholder="customByteBlockForm.encoding === 'hex' ? '例如 00 FF 80' : '输入文本，按 UTF-8 计算字节数'"
+                                v-model="customByteBlockForm[customByteBlockForm.encoding === 'hex' ? 'hex_data' : 'text_data']"
+                                @input="customByteFeedback = null"></textarea>
+                            <div class="byte-bar">
+                                <output id="custom-byte-size" :class="{ invalid: customByteMeasure.error }">
+                                    <template v-if="customByteMeasure.size === null">省略 data</template>
+                                    <template v-else-if="customByteMeasure.size === undefined">格式有误</template>
+                                    <template v-else>{{ customByteMeasure.size }} / 300 字节{{ customByteMeasure.size === 0 ? ' · 空数据' : '' }}</template>
+                                </output>
+                                <button id="custom-byte-send" type="button" @click="sendCustomByteBlock()"
+                                    :disabled="!!customByteMeasure.error || customByteStream.active">{{ customByteBusy === 'send_custom_byte_block' ? '提交中…' : '提交字节块' }}</button>
+                            </div>
+                        </fieldset>
+                        <p id="custom-byte-feedback" role="status" :class="{ invalid: customByteStatus.error }">{{ customByteStatus.text }}</p>
+                        <div class="byte-bar byte-stream">
+                            <span id="custom-stream-status" :class="{ running: customByteStream.active }">{{ customByteStreamLabel }}</span>
+                            <button v-if="customByteStream.active" type="button" id="custom-stream-stop" class="danger"
+                                :disabled="customByteBusy === 'stop_custom_byte_stream' || !connected" @click="sendCustomByteBlock('stop_custom_byte_stream')">停止测试</button>
+                            <button v-else type="button" id="custom-stream-start"
+                                :disabled="!!customByteBusy || !!customByteUnavailable || !!customByteMeasure.error"
+                                @click="sendCustomByteBlock('start_custom_byte_stream')">启动 50 Hz</button>
                         </div>
-                        <div class="control-line">
-                            <label>文本数据</label>
-                            <input v-model="customByteBlockForm.text_data" placeholder="UTF-8 文本模式下发送"
-                                @focus="isEditingCustomByteBlockForm=true"
-                                @blur="isEditingCustomByteBlockForm=false">
+                        <p class="byte-stream-help">只重复启动时选定的数据。修改输入不影响当前测试，关闭启动页后停止。</p>
+                        <div class="byte-bar byte-record">
+                            <span>本局上次提交</span>
+                            <strong id="custom-byte-last">{{ customByteLastLabel }}</strong>
                         </div>
-                        <div class="control-line">
-                            <label>最近发送</label>
-                            <strong>{{ customByteBlockHex || '-' }}</strong>
-                        </div>
-                        <div class="actions">
-                            <button @click="sendCustomByteBlock()">发送字节块</button>
-                        </div>
+                        <code v-if="customByteBlockLast && customByteBlockLast.size" id="custom-byte-hex" tabindex="0" aria-label="上次提交的十六进制数据">{{ customByteBlockLast.hex }}</code>
                     </div>
                 </div>
             </section>
