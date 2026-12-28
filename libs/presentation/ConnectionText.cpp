@@ -227,6 +227,20 @@ QString ClientViewModel::logPath() const
     return logPath_;
 }
 
+QString ClientViewModel::logWriteError() const
+{
+    return logWriteError_;
+}
+
+void ClientViewModel::setLogWriteError(const QString &detail)
+{
+    if (detail.isEmpty() || !logWriteError_.isEmpty()) {
+        return;
+    }
+    logWriteError_ = detail;
+    emit logWriteErrorChanged();
+}
+
 void ClientViewModel::start()
 {
     if (canStart()) {

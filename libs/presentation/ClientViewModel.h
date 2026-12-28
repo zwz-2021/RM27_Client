@@ -34,6 +34,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString elapsedText READ elapsedText NOTIFY snapshotChanged)
     Q_PROPERTY(QString startupError READ startupError CONSTANT)
     Q_PROPERTY(QString logPath READ logPath CONSTANT)
+    Q_PROPERTY(QString logWriteError READ logWriteError NOTIFY logWriteErrorChanged)
     Q_PROPERTY(bool snapshotSaving READ snapshotSaving NOTIFY snapshotSaveChanged)
     Q_PROPERTY(QString snapshotSaveFeedback READ snapshotSaveFeedback NOTIFY snapshotSaveChanged)
     Q_PROPERTY(bool preview READ preview CONSTANT)
@@ -261,6 +262,9 @@ public:
     QString elapsedText() const;
     QString startupError() const;
     QString logPath() const;
+    // 主线程记录本次运行的首次写入错误，停启数据源不清除。空串表示尚无运行中错误。
+    QString logWriteError() const;
+    void setLogWriteError(const QString &detail);
     bool snapshotSaving() const
     {
         return snapshotSaving_;
@@ -714,6 +718,7 @@ signals:
     void videoDecodeChanged();
     void videoDecodeRateChanged();
     void videoPresentationRateChanged();
+    void logWriteErrorChanged();
     void identityChanged();
     void heavyControlChanged();
     void commandsChanged();
@@ -790,6 +795,7 @@ private:
     void refreshHeavyResources();
     QString startupError_;
     QString logPath_;
+    QString logWriteError_;
     std::function<void()> saveSnapshot_;
     std::function<QVariantMap()> readVideo_;
     bool snapshotSaving_ = false;

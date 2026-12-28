@@ -99,6 +99,17 @@ ScrollView {
         anchors.fill: parent
         spacing: 12
         Label { text: "本次运行日志"; font.bold: true }
+        Label {
+          objectName: "logWriteError"
+          Accessible.id: objectName
+          Accessible.name: text
+          Layout.fillWidth: true
+          visible: root.viewModel.logWriteError.length > 0
+          text: root.viewModel.logWriteError + "\n请检查磁盘空间和写入权限，修复后重启客户端恢复记录。"
+          textFormat: Text.PlainText
+          wrapMode: Text.WrapAnywhere
+          color: "#b42318"
+        }
         TextArea {
           Layout.fillWidth: true
           text: root.viewModel.logPath

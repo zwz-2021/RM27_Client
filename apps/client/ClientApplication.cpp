@@ -110,30 +110,44 @@ QString clientLogPath(const QCommandLineParser &parser, const config::AppConfig 
     return QDir(logDirectory(parser, settings, configPath)).filePath(fileName);
 }
 
-// 打开失败由启动窗口报告。运行期间写入失败走 Qt 警告，避免递归写日志。
+// 启动错误沿用首屏提示。运行中首次失败后停写，避免每条报文都重试或递归记录。
 class ClientLog {
 public:
     QString start(const QString &path, const config::ConfigResult &result)
     {
-        open_ = logger_.open(path);
         const QString level = result.config ? QStringLiteral("info") : QStringLiteral("error");
-        if (open_ && logger_.write(level, QStringLiteral("client.start"), result.error)
+        open_ = logger_.open(path)
+            && logger_.write(level, QStringLiteral("client.start"), result.error)
             && logger_.write(QStringLiteral("info"), QStringLiteral("client.build"),
-                             QCoreApplication::applicationVersion())) {
+                             QCoreApplication::applicationVersion());
+        if (open_) {
             return result.error;
         }
         return result.error.isEmpty() ? logger_.errorString() : result.error + '\n' + logger_.errorString();
     }
 
+    void bindErrors(ClientViewModel &viewModel)
+    {
+        viewModel_ = &viewModel;
+    }
+
     void write(const QString &level, const QString &event, const QString &detail = {})
     {
-        if (open_ && !logger_.write(level, event, detail)) {
-            qWarning().noquote() << logger_.errorString();
+        if (!open_ || logger_.write(level, event, detail)) {
+            return;
+        }
+        open_ = false;
+        const auto error = logger_.errorString();
+        qWarning().noquote() << error;
+        if (viewModel_) {
+            viewModel_->setLogWriteError(error);
         }
     }
 
 private:
     diagnostics::JsonlLogger logger_;
+    // 退出时会话可能晚于展示模型销毁。
+    QPointer<ClientViewModel> viewModel_;
     bool open_ = false;
 };
 
@@ -343,6 +357,7 @@ int ClientApplication::run(QGuiApplication &app)
     }
     bindSessionLog(session, log);
     ClientViewModel viewModel(session, mode, startupError, logPath, nullptr, settings.video.operatorVideoEnabled());
+    log.bindErrors(viewModel);
     const auto trace = mode == domain::RunMode::Simulation ? videoTrace(parser) : Trace::Off;
     std::unique_ptr<VideoPlayback> decoder;
     // 允许在停机时保存步兵身份后重新绑定。只有 UDP 绑定成功才启动解码线程。

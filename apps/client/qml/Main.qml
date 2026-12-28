@@ -96,6 +96,15 @@ ApplicationWindow {
       }
     }
 
+    Label {
+      objectName: "logWriteWarning"
+      Accessible.id: objectName
+      visible: root.viewModel.logWriteError.length > 0
+      text: "日志已停写，仍可操作。请在运行信息查看原因。"
+      color: "#b42318"
+      font.bold: true
+    }
+
     TabBar {
       id: tabs
       Layout.fillWidth: true
