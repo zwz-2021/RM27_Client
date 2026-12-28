@@ -17,14 +17,18 @@ def _without_param(data, event):
         raise ValueError(f"{event}无参数")
 
 
-def _edit_base(services, cmd, data):
-    _without_param(data, "基地遭到攻击事件")
-    context = {
+def _structure_context(data):
+    return {
         "team": data.get("team"),
         "expected_round": data.get("expected_round"),
         "expected_robot_id": data.get("expected_robot_id"),
         "expected_generation": data.get("expected_generation"),
     }
+
+
+def _edit_base(services, cmd, data):
+    _without_param(data, "基地遭到攻击事件")
+    context = _structure_context(data)
     if cmd == "trigger_base_under_attack":
         publisher = _publisher(services, "发送事件")
         return publisher.notify_base_attacked(**context)
@@ -48,9 +52,10 @@ def _edit_outpost(services, cmd, data):
     publisher = _publisher(services, "提交前哨站血量修改")
     relative = cmd == "adjust_outpost_hp"
     return publisher.update_outpost_health(
-        data.get("team", "red"), data.get("delta" if relative else "hp"),
+        data.get("team"), data.get("delta" if relative else "hp"),
         relative=relative,
         expected_round=data.get("expected_round"),
+        expected_generation=data.get("expected_generation"),
     )
 
 
@@ -73,12 +78,7 @@ def apply_structure_command(services, cmd, data) -> dict | None:
         case "set_base_protocol_state":
             return {"outcome": _edit_armor(services, data)}
         case "set_base_control" | "clear_base_control":
-            context = {
-                "team": data.get("team"),
-                "expected_round": data.get("expected_round"),
-                "expected_robot_id": data.get("expected_robot_id"),
-                "expected_generation": data.get("expected_generation"),
-            }
+            context = _structure_context(data)
             if cmd == "clear_base_control":
                 services.state_manager.clear_base_control(**context)
             else:
@@ -88,4 +88,11 @@ def apply_structure_command(services, cmd, data) -> dict | None:
             return {"destroyed": _edit_outpost(services, cmd, data)}
         case "set_outpost_status" | "trigger_outpost_stopped":
             return {"outcome": _edit_outpost_status(services, cmd, data)}
+        case "set_outpost_control" | "clear_outpost_control":
+            context = _structure_context(data)
+            if cmd == "clear_outpost_control":
+                services.state_manager.clear_outpost_control(**context)
+            else:
+                services.state_manager.set_outpost_control(**context, control=data.get("control"))
+            return {}
     return None

@@ -31,8 +31,24 @@ window.consoleSession = function (socket) {
     }
 
     function clearStructuresAndEvents(vm) {
+        Object.assign(vm.globalUnitStatus, {
+            outpost_max_health: null,
+            red_outpost_health: null,
+            blue_outpost_health: null,
+            red_outpost_control: null,
+            blue_outpost_control: null,
+            red_base_control: null,
+            blue_base_control: null,
+            red_base_status: null,
+            blue_base_status: null,
+            base_max_health: null,
+            red_base_health: null,
+            blue_base_health: null
+        });
         vm.controlEventBusy = false;
+        vm.outpostHealthGeneration = null;
         vm.outpostHealthFeedback = '与模拟器断开，暂不能修改前哨站血量';
+        vm.outpostControlFeedback = '与模拟器断开，暂不能设置前哨阵地';
         vm.outpostStatusFeedback = '与模拟器断开，暂不能设置前哨站状态';
         vm.baseControlFeedback = '与模拟器断开，暂不能设置基地阵地';
         vm.baseAttackFeedback = '与模拟器断开，暂不能提交基地操作';
@@ -48,6 +64,7 @@ window.consoleSession = function (socket) {
         vm.connected = true;
         vm.controlEventFeedback = '';
         vm.outpostStatusFeedback = '';
+        vm.outpostControlFeedback = '';
         vm.baseControlFeedback = '';
         vm.baseAttackFeedback = '';
         vm.baseArmorFeedback = '';

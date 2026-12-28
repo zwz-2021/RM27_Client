@@ -787,32 +787,35 @@
                             <label><input type="radio" value="blue" v-model="outpostTeam" @change="changeOutpostTeam"> 蓝方</label>
                         </div>
                         <div class="hp-bar">
-                            <div class="fill"
+                            <div v-if="outpostHealthAvailable" class="fill"
                                 :style="{ width: (getOutpostHp(outpostTeam) / globalUnitStatus.outpost_max_health * 100) + '%' }"></div>
                         </div>
-                        <div class="hp-text">{{ getOutpostHp(outpostTeam) }} / {{ globalUnitStatus.outpost_max_health }}</div>
+                        <div id="outpost-health-value" class="hp-text">
+                            <template v-if="outpostHealthAvailable">{{ getOutpostHp(outpostTeam) }} / {{ globalUnitStatus.outpost_max_health }}</template>
+                            <template v-else>等待血量数据</template>
+                        </div>
 
                         <div class="actions">
                             <button @click="submitOutpostHp('adjust_outpost_hp', { delta: -50 })"
-                                :disabled="!connected || controlEventBusy">-50</button>
+                                :disabled="!outpostHealthAvailable || controlEventBusy">-50</button>
                             <button @click="submitOutpostHp('adjust_outpost_hp', { delta: -100 })"
-                                :disabled="!connected || controlEventBusy">-100</button>
+                                :disabled="!outpostHealthAvailable || controlEventBusy">-100</button>
                             <button @click="submitOutpostHp('adjust_outpost_hp', { delta: -200 })"
-                                :disabled="!connected || controlEventBusy">-200</button>
+                                :disabled="!outpostHealthAvailable || controlEventBusy">-200</button>
                             <button @click="submitOutpostHp('adjust_outpost_hp', { delta: -300 })"
-                                :disabled="!connected || controlEventBusy">-300</button>
+                                :disabled="!outpostHealthAvailable || controlEventBusy">-300</button>
                         </div>
                         <div class="actions">
                             <button
                                 @click="submitOutpostHp('set_outpost_hp', { hp: globalUnitStatus.outpost_max_health })"
-                                :disabled="!connected || controlEventBusy">满血</button>
+                                :disabled="!outpostHealthAvailable || controlEventBusy">满血</button>
                             <button
                                 @click="submitOutpostHp('set_outpost_hp', { hp: globalUnitStatus.outpost_max_health / 2 })"
-                                :disabled="!connected || controlEventBusy">半血</button>
+                                :disabled="!outpostHealthAvailable || controlEventBusy">半血</button>
                             <button @click="submitOutpostHp('set_outpost_hp', { hp: 0 })"
-                                :disabled="!connected || controlEventBusy">摧毁</button>
+                                :disabled="!outpostHealthAvailable || controlEventBusy">摧毁</button>
                         </div>
-                        <p role="status" class="hint">{{ outpostHealthFeedback }}</p>
+                        <p id="outpost-health-feedback" role="status" class="hint">{{ outpostHealthFeedback }}</p>
                         <div class="control-line">
                             <label for="outpost-status-input">前哨装甲当前 {{ getOutpostStatus(outpostTeam) }}，拟设置为</label>
                             <input id="outpost-status-input" type="number"
@@ -826,6 +829,19 @@
                                 :disabled="!connected || controlEventBusy">设置前哨站状态</button>
                         </div>
                         <p id="outpost-status-feedback" role="status" class="hint">{{ outpostStatusFeedback }}</p>
+                        <div id="outpost-control">
+                            <h4>{{ outpostTeam === 'red' ? 'R 红方' : 'B 蓝方' }}前哨阵地</h4>
+                            <p class="hint">当前控制方　<strong id="outpost-control-value">{{ outpostControlText(outpostTeam) }}</strong></p>
+                            <div class="actions">
+                                <button v-for="(label, key) in outpostControlLabels" :key="key" :id="'outpost-control-' + key"
+                                    @click="setOutpostControl(key)" :disabled="!connected || controlEventBusy || outpostHealthGeneration == null">
+                                    {{ label }}
+                                </button>
+                                <button @click="setOutpostControl(null)" :disabled="!connected || controlEventBusy || outpostHealthGeneration == null">省略状态</button>
+                            </div>
+                            <p class="hint">每秒同步阵地状态。事件 5、6 需单独提交，累计控制度单独设置。</p>
+                            <p id="outpost-control-feedback" role="status" class="hint">{{ outpostControlFeedback }}</p>
+                        </div>
                     </div>
                 </div>
             </section>

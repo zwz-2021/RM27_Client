@@ -971,7 +971,7 @@ class MQTTPublisher:
         ):
             raise ValueError("正在同步新局比赛状态，请稍后重新触发")
 
-    def update_outpost_health(self, team, value, *, relative, expected_round):
+    def update_outpost_health(self, team, value, *, relative, expected_round, expected_generation=None):
         def notify_destroyed(param, current_round):
             self._require_published_round(current_round)
             self._send_event(2, param)
@@ -979,7 +979,7 @@ class MQTTPublisher:
         with self._status_publish_lock:
             return self.state_manager.update_outpost_health(
                 team, value, relative=relative, expected_round=expected_round,
-                notify_destroyed=notify_destroyed)
+                expected_generation=expected_generation, notify_destroyed=notify_destroyed)
 
     def notify_dart_hit(
         self, team, target_id, *, expected_round, expected_robot_id, expected_generation, opened_at_seconds=None,

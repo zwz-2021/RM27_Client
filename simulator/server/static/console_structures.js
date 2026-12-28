@@ -44,10 +44,18 @@ window.consoleStructures = function () {
             return {
                 baseTeam: 'red',
                 baseControlFeedback: '',
+                baseArmorFeedback: '',
                 baseAttackFeedback: '',
                 baseAttackEventGeneration: null,
-                baseArmorFeedback: '',
                 outpostTeam: 'red',
+                outpostHealthGeneration: null,
+                outpostControlLabels: {
+                    red_full: '红方完全控制',
+                    red_temporary: '红方临时控制',
+                    blue_temporary: '蓝方临时控制',
+                    blue_full: '蓝方完全控制'
+                },
+                outpostControlFeedback: '',
                 outpostHealthFeedback: '',
                 outpostStatusFeedback: '',
                 outpostStatusForm: {
@@ -62,7 +70,7 @@ window.consoleStructures = function () {
         },
         methods: {
             getBaseHp(team) {
-                return compatibleValue(this.globalUnitStatus, team, 'base_health');
+                return this.globalUnitStatus[`${team}_base_health`];
             },
             getBaseStatus(team) {
                 const value = teamValue(this.globalUnitStatus, team, 'base_status');
@@ -88,7 +96,14 @@ window.consoleStructures = function () {
                 return Number(compatibleValue(this.globalUnitStatus, team, 'base_shield'));
             },
             getOutpostHp(team) {
-                return compatibleValue(this.globalUnitStatus, team, 'outpost_health');
+                return teamValue(this.globalUnitStatus, team, 'outpost_health') ?? null;
+            },
+            outpostControlText(team) {
+                const value = this.globalUnitStatus[team + '_outpost_control'];
+                if (value == null) {
+                    return '—';
+                }
+                return Object.hasOwn(this.outpostControlLabels, value) ? this.outpostControlLabels[value] : '未知值 ' + value;
             },
             getOutpostStatus(team) {
                 return Number(compatibleValue(this.globalUnitStatus, team, 'outpost_status'));
@@ -127,13 +142,30 @@ window.consoleStructures = function () {
                 }, 'baseArmorFeedback', reply => armorResult[reply.outcome]);
             },
             submitOutpostHp(command, fields) {
-                this.submitEvent({ command, team: this.outpostTeam, ...fields }, 'outpostHealthFeedback',
-                    reply => reply.destroyed ? '血量已归零，已提交事件 2' : '血量已设置，未触发事件');
+                if (!this.outpostHealthAvailable) {
+                    return;
+                }
+                this.submitEvent({ command, team: this.outpostTeam, ...fields,
+                    expected_generation: this.outpostHealthGeneration
+                }, 'outpostHealthFeedback', reply => reply.destroyed
+                    ? '血量已归零，已提交事件 2' : '血量已设置，未触发事件');
             },
             changeOutpostTeam() {
                 this.outpostHealthFeedback = '';
+                this.outpostControlFeedback = '';
                 this.outpostStatusFeedback = '';
                 this.outpostStatusForm.status = this.getOutpostStatus(this.outpostTeam);
+            },
+            setOutpostControl(control) {
+                if (this.outpostHealthGeneration == null) {
+                    return;
+                }
+                this.submitEvent({
+                    command: control === null ? 'clear_outpost_control' : 'set_outpost_control',
+                    team: this.outpostTeam, control,
+                    expected_robot_id: this.currentRobotId,
+                    expected_generation: this.outpostHealthGeneration
+                }, 'outpostControlFeedback', control === null ? '已省略阵地状态' : '前哨阵地已设置，未触发事件');
             },
             setOutpostStatus(command, status) {
                 this.submitEvent({ command, status, team: this.outpostTeam, expected_robot_id: this.currentRobotId },
@@ -141,6 +173,10 @@ window.consoleStructures = function () {
             }
         },
         computed: {
+            outpostHealthAvailable() {
+                return this.connected && this.outpostHealthGeneration != null &&
+                    this.globalUnitStatus.outpost_max_health > 0 && this.getOutpostHp(this.outpostTeam) != null;
+            },
             baseHealthAvailable() {
                 return this.globalUnitStatus.base_max_health > 0 && this.getBaseHp(this.baseTeam) != null;
             }
@@ -148,8 +184,8 @@ window.consoleStructures = function () {
         watch: {
             baseTeam(newTeam) {
                 this.baseControlFeedback = '';
-                this.baseAttackFeedback = '';
                 this.baseArmorFeedback = '';
+                this.baseAttackFeedback = '';
                 syncShield(this, newTeam);
             },
             'globalUnitStatus': {

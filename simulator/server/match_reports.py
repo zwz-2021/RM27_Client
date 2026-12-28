@@ -70,6 +70,22 @@ def _base_fields(report, status, ally, enemy):
             setattr(report, prefix + "base_shield", control)
 
 
+def _outpost_fields(report, status, ally, enemy):
+    # 前哨站按红蓝固定，控制状态以当前席位为准，不能套用事件 5 和 6 的参数。
+    codes = {
+        f"{ally}_full": 1,
+        f"{ally}_temporary": 2,
+        f"{enemy}_temporary": 3,
+        f"{enemy}_full": 4,
+    }
+    for team, prefix in (("red", "outpost_R_"), ("blue", "outpost_B_")):
+        health = status.get(f"{team}_outpost_health")
+        if health is not None:
+            setattr(report, prefix + "health", health)
+        control = status.get(f"{team}_outpost_control")
+        if isinstance(control, str) and control in codes:
+            setattr(report, prefix + "status", codes[control])
+
 
 def global_units(state: dict, ally: str, health: dict, bullets: dict) -> pb.GlobalUnitStatus:
     """基地按己敌，前哨按红蓝。血量先己后敌，累计发弹量只列己方。"""
@@ -79,9 +95,8 @@ def global_units(state: dict, ally: str, health: dict, bullets: dict) -> pb.Glob
     report.base_health = int(status[f"{ally}_base_health"])
     report.enemy_base_health = int(status[f"{enemy}_base_health"])
     _base_fields(report, status, ally, enemy)
-    report.outpost_R_health = int(status["red_outpost_health"])
-    report.outpost_B_health = int(status["blue_outpost_health"])
-    # 未提供的前哨阵地、累计伤害和控制度留空。
+    _outpost_fields(report, status, ally, enemy)
+    # 未提供的累计伤害和控制度留空。
     allies = unit_robot_ids(ally)
     report.robot_health.extend(health[robot_id] for robot_id in allies + unit_robot_ids(enemy))
     report.robot_bullets.extend(bullets[robot_id] for robot_id in allies)

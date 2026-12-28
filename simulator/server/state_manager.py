@@ -397,25 +397,38 @@ class StateManager:
             "blue_base_health": self.BASE_HP_MAX,
         }
 
+    def _create_outpost_opening_state(self):
+        return {
+            "outpost_max_health": self.OUTPOST_HP_MAX,
+            "outpost_health": self.OUTPOST_HP_MAX,
+            "outpost_status": 1,
+            "red_outpost_health": self.OUTPOST_HP_MAX,
+            "blue_outpost_health": self.OUTPOST_HP_MAX,
+            # 按物理位置保存阵营和控制程度，切换席位只影响发送时的编号。
+            "red_outpost_control": "red_full",
+            "blue_outpost_control": "blue_full",
+            "red_outpost_status": 1,
+            "blue_outpost_status": 1,
+            "red_outpost_destroyed": False,
+            "blue_outpost_destroyed": False,
+        }
+
+    def _reset_outposts_locked(self):
+        self.global_unit_status.update(self._create_outpost_opening_state())
+        self.stopped_outposts.clear()
+        self.pending_outpost_stops.clear()
+
     def _create_global_unit_status_state(self):
         opening_hp = [self._opening_hp(robot_id) for robot_id in self.robot_ids]
         return {
             **self._create_base_opening_state(),
             "base_status": 0,
             "base_shield": 1,
-            "outpost_max_health": self.OUTPOST_HP_MAX,
-            "outpost_health": self.OUTPOST_HP_MAX,
-            "outpost_status": 1,
+            **self._create_outpost_opening_state(),
             "red_base_status": 0,
             "blue_base_status": 0,
             "red_base_shield": 1,
             "blue_base_shield": 1,
-            "red_outpost_health": self.OUTPOST_HP_MAX,
-            "blue_outpost_health": self.OUTPOST_HP_MAX,
-            "red_outpost_status": 1,
-            "blue_outpost_status": 1,
-            "red_outpost_destroyed": False,
-            "blue_outpost_destroyed": False,
             **robot_opening.console_columns(opening_hp),
             "total_damage_red": 0,
             "total_damage_blue": 0,
@@ -756,19 +769,9 @@ class StateManager:
             for field, default in defaults.items():
                 units[field][index] = default
         units.update(self._create_base_opening_state())
-        units.update(
-            outpost_health=self.OUTPOST_HP_MAX,
-            outpost_status=1,
-            total_damage_red=0,
-            total_damage_blue=0,
-        )
-        for team in self.TEAM_NAMES:
-            units[f"{team}_outpost_health"] = self.OUTPOST_HP_MAX
-            units[f"{team}_outpost_status"] = 1
-            units[f"{team}_outpost_destroyed"] = False
-        self.stopped_outposts.clear()
+        self._reset_outposts_locked()
+        units.update(total_damage_red=0, total_damage_blue=0)
         self.last_base_attack_by_team.clear()
-        self.pending_outpost_stops.clear()
         units.update(base_status=0, base_shield=1)
         for team in self.TEAM_NAMES:
             units[f"{team}_base_status"] = 0
@@ -1532,6 +1535,19 @@ class StateManager:
         if type(expected_generation) is not int or expected_generation != self.event_context_generation:
             raise ValueError(f"局次或机器人身份已变化，请核对后重新提交{target}操作")
 
+    def clear_outpost_control(self, team, *, expected_round, expected_robot_id, expected_generation):
+        """省略固定位置的阵地状态，不改前哨血量或停转状态。"""
+        with self.lock:
+            self._check_structure_context(team, expected_round, expected_robot_id, expected_generation, "前哨阵地")
+            self.global_unit_status[f"{team}_outpost_control"] = None
+
+    def set_outpost_control(self, team, control, *, expected_round, expected_robot_id, expected_generation):
+        with self.lock:
+            self._check_structure_context(team, expected_round, expected_robot_id, expected_generation, "前哨阵地")
+            if control not in ("red_full", "red_temporary", "blue_temporary", "blue_full"):
+                raise ValueError("请选择红方或蓝方对前哨阵地的完全控制或临时控制")
+            self.global_unit_status[f"{team}_outpost_control"] = control
+
     def clear_base_control(self, team, *, expected_round, expected_robot_id, expected_generation):
         """只省略该阵地的周期字段。显式零仍属于未知编号。"""
         with self.lock:
@@ -1583,12 +1599,16 @@ class StateManager:
             self.log("Referee", f"Base HP ({team}): {previous_hp} -> {hp}")
             return outcome
 
-    def _check_outpost_edit_locked(self, team, expected_round) -> int:
+    def _check_outpost_edit_locked(self, team, expected_round, expected_generation) -> int:
         if team not in self.TEAM_NAMES:
             raise ValueError("请选择红方或蓝方前哨站")
         current_round = self.game_status["current_round"]
         if expected_round is not None and (type(expected_round) is not int or expected_round != current_round):
             raise ValueError("局次已变化，请核对后重新修改前哨站血量")
+        if expected_generation is not None and (
+            type(expected_generation) is not int or expected_generation != self.event_context_generation
+        ):
+            raise ValueError("局次或机器人身份已变化，请重新修改前哨站血量")
         return current_round
 
     def _outpost_hp(self, previous_hp, value, relative) -> int:
@@ -1617,11 +1637,11 @@ class StateManager:
             units["outpost_status"] = units[status_key]
 
     def update_outpost_health(
-        self, team, value, *, relative, expected_round, notify_destroyed,
+        self, team, value, *, relative, expected_round, notify_destroyed, expected_generation=None,
     ) -> bool:
         """返回本次是否从存活转为摧毁。仅在通知成功后写入状态，保留失败时重试的条件。"""
         with self.lock:
-            current_round = self._check_outpost_edit_locked(team, expected_round)
+            current_round = self._check_outpost_edit_locked(team, expected_round, expected_generation)
             previous_hp = self.global_unit_status[f"{team}_outpost_health"]
             hp = self._outpost_hp(previous_hp, value, relative)
             destroyed = previous_hp > 0 and hp == 0
@@ -3107,6 +3127,7 @@ class StateManager:
                 team: self._dart_snapshot(info) for team, info in self.dart_status_by_team.items()
             },
             "dartGateEventGeneration": self.event_context_generation,
+            "outpostHealthGeneration": self.event_context_generation,
             "baseAttackEventGeneration": self.event_context_generation,
             "dartHitEventGeneration": self.event_context_generation,
             "selectedDartTeam": str(self.active_dart_team),

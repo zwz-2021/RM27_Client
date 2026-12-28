@@ -24,6 +24,11 @@ window.consoleSnapshot = function () {
             vm.dartHitEventGeneration = data.dartHitEventGeneration;
             vm.dartHitFeedback = '';
         }
+        if (data.outpostHealthGeneration !== vm.outpostHealthGeneration) {
+            vm.outpostControlFeedback = '';
+            vm.outpostHealthGeneration = data.outpostHealthGeneration;
+            vm.outpostHealthFeedback = '';
+        }
         if (data.baseAttackEventGeneration !== vm.baseAttackEventGeneration) {
             vm.baseAttackEventGeneration = data.baseAttackEventGeneration ?? null;
             vm.baseAttackFeedback = '';

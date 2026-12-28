@@ -14,7 +14,9 @@ window.consoleEvents = function (socket) {
             case 'outpostStatusFeedback':
                 return packet.team === vm.outpostTeam && sameRobot;
             case 'outpostHealthFeedback':
-                return packet.team === vm.outpostTeam;
+                return packet.team === vm.outpostTeam && generation === vm.outpostHealthGeneration;
+            case 'outpostControlFeedback':
+                return packet.team === vm.outpostTeam && sameRobot && generation === vm.outpostHealthGeneration;
             case 'baseControlFeedback':
             case 'baseArmorFeedback':
             case 'baseAttackFeedback':
@@ -30,7 +32,7 @@ window.consoleEvents = function (socket) {
     }
 
     function failureText(feedback, command, error, reply) {
-        if (feedback === 'baseControlFeedback') {
+        if (feedback === 'baseControlFeedback' || feedback === 'outpostControlFeedback') {
             return error ? '回执超时，请核对已保存的阵地状态' : reply?.error || '阵地设置失败';
         }
         if (feedback === 'runeFinishFeedback' && command !== 'finish_activate_rune') {
@@ -129,7 +131,7 @@ window.consoleEvents = function (socket) {
                     return;
                 }
                 const resolvedParam = param === null ? this.eventCommand.param : param;
-                this.eventCommand.event_id = Number(resolvedEventId);
+                this.eventCommand.event_id = resolvedEventId;
                 this.eventCommand.param = String(resolvedParam ?? '');
                 this.sendCommand('send_event', {
                     event_id: this.eventCommand.event_id,
