@@ -8,7 +8,7 @@ window.consoleRobotDynamic = function (socket) {
             return {
                 robotDynamicFields: [
                     { key: 'current_health', label: '当前血量', optional: true },
-                    { key: 'current_heat', label: '当前热量', step: 'any' },
+                    { key: 'current_heat', label: '当前热量', optional: true, float: true },
                     { key: 'last_projectile_fire_rate', label: '上一次弹丸射速', optional: true, float: true },
                     { key: 'current_buffer_energy', label: '当前缓冲能量（J）', optional: true },
                     { key: 'current_experience', label: '当前经验值', optional: true },

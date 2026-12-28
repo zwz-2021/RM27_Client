@@ -81,27 +81,16 @@ def apply_updates(readings: dict, updates: dict) -> None:
             readings[key] = value
 
 
-def _legacy_heat(value) -> float:
-    # 现有演示热量在写入报文时才舍入，保留此处的数值边界。
-    error = "current_heat 必须是有限的非负 float32 数值"
-    try:
-        number = float(value)
-    except (TypeError, ValueError, OverflowError) as exc:
-        raise ValueError(error) from exc
-    if isinstance(value, bool) or not 0 <= number <= 3.4028234663852886e38:
-        raise ValueError(error)
-    return number
-
-
 def dynamic_updates(source: dict) -> dict:
     updates = optional_integers(source, DYNAMIC_INTEGERS)
+    if "current_heat" in source:
+        heat = source["current_heat"]
+        updates["current_heat"] = None if heat is None else checked_float32(heat, "当前热量")
     if "last_projectile_fire_rate" in source:
         speed = source["last_projectile_fire_rate"]
         updates["last_projectile_fire_rate"] = None if speed is None else checked_float32(speed, "上一次弹丸射速")
     if "reserved" in source:
         checked_uint(source["reserved"], "reserved")
-    if "current_heat" in source:
-        updates["current_heat"] = _legacy_heat(source["current_heat"])
     for key, label in DYNAMIC_FLAGS.items():
         if key not in source:
             continue

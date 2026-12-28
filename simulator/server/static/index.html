@@ -176,6 +176,10 @@
                             留空仅省略动态血量，全局血量保持原值。
                             <span v-if="robotDynamicStatus.current_health > 65535">此血量超出兼容 UDP 范围，相关旧报文暂停发送。</span>
                         </p>
+                        <p class="hint">已保存的当前热量　<strong id="robot-current-heat-value">{{ float32Value(robotDynamicStatus.current_heat) ?? '—' }}</strong><br>
+                            留空仅省略动态热量，全队表格保留原值。
+                            <span v-if="globalUnitStatus.robot_heat[robotIds.indexOf(statusRobotId)] > 65535">此热量超出兼容 UDP 范围，暂停发送旧版功率热量报文。</span>
+                        </p>
                         <p class="hint">已保存的上一次弹丸射速　<strong id="robot-last-projectile-fire-rate-value">{{ float32Value(robotDynamicStatus.last_projectile_fire_rate) ?? '—' }}</strong><br>
                             留空只省略动态射速，机器人卡片保留演示值。
                         </p>

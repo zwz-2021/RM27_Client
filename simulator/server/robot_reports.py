@@ -20,13 +20,12 @@ def static_status(source: dict, state_fields) -> pb.RobotStaticStatus:
     return report
 
 
-DYNAMIC_READINGS = (*DYNAMIC_INTEGERS, "last_projectile_fire_rate", *DYNAMIC_FLAGS)
+DYNAMIC_READINGS = (*DYNAMIC_INTEGERS, "current_heat", "last_projectile_fire_rate", *DYNAMIC_FLAGS)
 
 
 def dynamic_status(source: dict) -> pb.RobotDynamicStatus:
     """§2.2.11 第 4 字段为保留位，不能写入旧版底盘能量。"""
     report = pb.RobotDynamicStatus(reserved=0)
-    report.current_heat = max(0.0, float(source.get("current_heat", 0.0)))
     _copy_present_fields(report, source, DYNAMIC_READINGS)
     return report
 

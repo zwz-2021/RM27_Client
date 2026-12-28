@@ -4,7 +4,6 @@
 # Copyright (c) 2025 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
 """RM27 模拟器共享状态。原 RM26 状态管理器由复旦大学星云 EGA 机器人战队提供。"""
 
-import math
 import threading
 import time
 from datetime import datetime
@@ -474,18 +473,6 @@ class StateManager:
         except (TypeError, ValueError, OverflowError):
             normalized = int(default)
         return max(int(minimum), min(int(maximum), normalized))
-
-    @staticmethod
-    def _normalize_robot_status_float(value, default=0.0, minimum=None, maximum=None):
-        try:
-            normalized = float(value)
-        except (TypeError, ValueError, OverflowError):
-            normalized = float(default)
-        if minimum is not None:
-            normalized = max(float(minimum), normalized)
-        if maximum is not None:
-            normalized = min(float(maximum), normalized)
-        return normalized
 
     def can_pay_for_respawn(self, robot_id, cost) -> bool:
         """旧工具只按后勤余额预览能否付费，不在这里扣款。"""
@@ -1238,7 +1225,6 @@ class StateManager:
         self.robot_static_status = self.robot_static_by_id[robot_id]
         self.robot_dynamic_status = self.robot_dynamic_by_id[robot_id]
         self.robot_static_status.update(robot_id=robot_id, robot_type=robot_id % 100)
-        self.robot_dynamic_status["current_heat"] = self.global_unit_status["robot_heat"][index]
         for field, column in robot_readings.DYNAMIC_COLUMNS.items():
             if field in self.robot_dynamic_status:
                 self.robot_dynamic_status[field] = self.global_unit_status[column][index]
@@ -1336,7 +1322,7 @@ class StateManager:
         with self.lock:
             context = {
                 "expected_round": self.game_status["current_round"],
-                "expected_generation": self.life_form_generation,
+                "expected_generation": self.event_context_generation,
                 "robot_id": self.current_robot_id,
             }
             for key, expected in context.items():
@@ -1895,10 +1881,7 @@ class StateManager:
                 raise ValueError("bullets 不在协议整数范围内")
             updates["robot_bullets"] = value
         if "heat" in payload:
-            value = float(payload["heat"])
-            if not math.isfinite(value) or not 0 <= value <= 3.4028234663852886e38:
-                raise ValueError("热量必须是有限、非负的 float 数值")
-            updates["robot_heat"] = value
+            updates["robot_heat"] = self._check_status_float32(payload["heat"], "当前热量")
         if "fire_rate" in payload:
             updates["robot_fire_rate"] = self._check_status_float32(payload["fire_rate"], "上一次弹丸射速")
         return updates
@@ -1916,10 +1899,10 @@ class StateManager:
             raise ValueError("机器人索引不存在")
         updates = self._basic_robot_fields(payload)
         with self.lock:
-            if "fire_rate" in payload:
-                self._check_game_status_round_locked(payload["expected_round"])
-                if payload["expected_generation"] != self.life_form_generation:
-                    raise ValueError("局次或机器人已变化，请重新编辑射速")
+            self._check_game_status_round_locked(payload.get("expected_round"))
+            generation = payload.get("expected_generation", self.event_context_generation)
+            if type(generation) is not int or generation != self.event_context_generation:
+                raise ValueError("局次或机器人已变化，请重新编辑全队数据")
             for key, value in updates.items():
                 self.global_unit_status[key][index] = value
             if "robot_heat" in updates:
@@ -2437,9 +2420,10 @@ class StateManager:
                 fire_rate = self._check_status_float32(fire_rate, "上一次弹丸射速")
             power = int(power)
             bullets = self._clamp(int(bullets), -(1 << 31), (1 << 31) - 1)
+            heat = self._check_status_float32(heat, "当前热量")
             level = self._check_basic_uint(level, "当前等级", self.LEGACY_ROBOT_LEVEL_MAX)
             self._write_detail_level_locked(robot_index, level)
-            units["robot_heat"][robot_index] = self._normalize_robot_status_float(heat, 0.0, 0.0)
+            units["robot_heat"][robot_index] = heat
             if robot_index < len(units["robot_heat_manual_hold"]):
                 units["robot_heat_manual_hold"][robot_index] = bool(hold_heat)
             units["robot_power"][robot_index] = power
@@ -3061,7 +3045,7 @@ class StateManager:
             "robotStaticStatusGeneration": self.event_context_generation,
             "robotStaticStatus": dict(self.robot_static_status),
             "robotDynamicStatus": dict(self.robot_dynamic_status),
-            "robotDynamicStatusGeneration": self.life_form_generation,
+            "robotDynamicStatusGeneration": self.event_context_generation,
             "robotModuleStatus": dict(self.robot_module_status),
             "robotModulePublishing": self.robot_module_publishing,
             "sentryStatusSync": dict(self.sentry_status_sync),

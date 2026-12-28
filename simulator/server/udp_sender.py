@@ -124,7 +124,7 @@ class UDPSender:
 
     def _uint16_fits(self, packet, values, label="血量") -> bool:
         # 旧 UDP 只有 16 位。只跳过超限的报文，不缩小原值，在状态改变时记录一次。
-        if any(not 0 <= value <= self.state_manager.LEGACY_MAX_HP for value in values):
+        if any(not 0 <= value <= 0xFFFF for value in values):
             if packet not in self._skipped_packets:
                 self._skipped_packets.add(packet)
                 self.state_manager.log("UDP", f"{packet} {label}超出 0～65535，暂停该兼容报文", "warning")
@@ -175,6 +175,8 @@ class UDPSender:
             index = 0
         power_w = int(_reading(global_status.get("robot_power", []), index))
         heat = _reading(global_status.get("robot_heat", []), index)
+        if not self._uint16_fits("POWER_HEAT", (heat,), "热量"):
+            return
         # 旧工具的 1/101 号热量放在末列，其他编号放在倒数第二列。
         heavy = not robot_ids or int(robot_ids[index]) % 100 == 1
         heat_fields = (0, int(heat)) if heavy else (int(heat), 0)
