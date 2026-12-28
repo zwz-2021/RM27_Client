@@ -173,6 +173,7 @@ window.consoleSnapshot = function () {
     }
 
     function syncChannels(vm, data) {
+        vm.syncRadar(data);
         vm.syncMapClick(data);
         vm.syncPathSample(data);
         if (!vm.isEditingCustomByteBlockForm && data.customByteBlockForm) {

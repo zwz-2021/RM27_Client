@@ -17,6 +17,7 @@
     <script src="/tech_core_motion_state_sample.js?v=20261222_tech_core" defer></script>
     <script src="/path_sample.js?v=20261216_path" defer></script>
     <script src="/map_click_sample.js?v=20261216_marker" defer></script>
+    <script src="/radar_sample.js?v=20261217_radar" defer></script>
     <script src="/console_session.js?v=20261228_console" defer></script>
     <script src="/console_snapshot.js?v=20261228_console" defer></script>
     <script src="/console_simulation.js?v=20261228_console" defer></script>
@@ -1715,6 +1716,80 @@
                         </dl>
                         <p v-else>暂无已确认的样本</p>
                         <p>确认仅表示本机 MQTT 已收到，各席接收情况需另验。</p>
+                    </div>
+                </div>
+            </section>
+
+            <section id="radar-editor" class="panel score-economy sample-editor" aria-labelledby="radar-title">
+                <h3 id="radar-title">雷达八项样本
+                    <span class="sample-context" id="radar-context" v-if="!radarContextMissing">第 {{ gameStatus.current_round }} 局 · ID {{ statusRobotId }}</span>
+                </h3>
+                <div class="sample-layout radar-layout">
+                    <div>
+                        <h4>编辑草稿 <span>先敌后己 · 不改变地图位置</span></h4>
+                        <p id="radar-help">两格都留空且标识为 0 表示缺位。负数按 0 发送，试算按 X / Y 显示。</p>
+                        <fieldset :key="radarRevision" :disabled="radarBusy || !!radarUnavailable"
+                            aria-label="雷达坐标与标识" @input="radarFeedback = null" @change="radarFeedback = null"
+                            @compositionstart="radarComposing = true" @compositionend="radarComposing = false">
+                            <div class="radar-input-grid radar-head" aria-hidden="true" v-if="radarRows.length">
+                                <span>机器人</span><span>X（米）</span><span>Y（米）</span><span>标识</span><span>试算（厘米）</span>
+                            </div>
+                            <div class="radar-input-grid radar-row" v-for="(row, i) in radarRows" :key="row.robot_id"
+                                :data-robot-id="row.robot_id" :class="{'radar-divider': i === 4}">
+                                <div class="radar-who" :class="row.robot_id >= 100 ? 'radar-blue' : 'radar-red'">
+                                    <span>{{ i < 4 ? '敌' : '己' }}</span>
+                                    <b>{{ row.robot_id >= 100 ? '蓝' : '红' }} {{ row.robot_id }}</b>
+                                    <small>{{ radarRoles[row.robot_id % 100] }}</small>
+                                </div>
+                                <label v-for="axis in ['x', 'y']" :key="axis" :for="'radar-' + axis + '-' + row.robot_id">
+                                    <span>{{ axis.toUpperCase() }}（米）</span>
+                                    <input type="text" inputmode="decimal" autocomplete="off" spellcheck="false"
+                                        :id="'radar-' + axis + '-' + row.robot_id" v-model="row[axis]" placeholder="—"
+                                        :aria-label="row.robot_id + ' 号 ' + axis.toUpperCase() + '（米）'"
+                                        :aria-invalid="radarDraft.invalid === axis + '-' + row.robot_id"
+                                        aria-describedby="radar-help radar-error">
+                                </label>
+                                <select :id="'radar-flag-' + row.robot_id" v-model="row.is_high_light"
+                                    :aria-label="row.robot_id + ' 号标识'" :aria-invalid="radarDraft.invalid === 'flag-' + row.robot_id"
+                                    aria-describedby="radar-help radar-error">
+                                    <option v-for="(text, flag) in radarFlags" :key="flag" :value="String(flag)">{{ flag }} · {{ text }}</option>
+                                </select>
+                                <span class="radar-preview" :id="'radar-preview-' + row.robot_id"
+                                    :class="{muted: radarDraft.previews[i] === '缺位'}">{{ radarDraft.previews[i] }}</span>
+                            </div>
+                        </fieldset>
+                        <div class="sample-actions">
+                            <button type="button" class="primary" id="radar-submit" :disabled="!radarCanSubmit"
+                                @click="sendRadar">{{ radarEmpty ? '提交八个空位' : '提交一次' }}</button>
+                            <button type="button" id="radar-example" :disabled="radarBusy || !!radarUnavailable"
+                                @click="setRadarDraft(true)">填入示例</button>
+                            <button type="button" id="radar-reset" :disabled="radarBusy" @click="setRadarDraft()">清空草稿</button>
+                        </div>
+                        <div class="sample-notice" role="status">
+                            <span class="invalid" id="radar-error">{{ radarContextMissing ? '' : radarDraft.error }}</span>
+                            <span id="radar-feedback"
+                                :class="{invalid: !!radarUnavailable || !!(radarFeedback && radarFeedback.error)}">{{ radarNotice }}</span>
+                        </div>
+                    </div>
+                    <div id="radar-receipt" class="sample-receipt">
+                        <h4>本局最近确认 <span>独立样本 · 厘米</span></h4>
+                        <p>本机 MQTT 确认后更新，各席接收情况需另验。</p>
+                        <div class="radar-records" v-if="radarReceipt">
+                            <div class="radar-output-grid radar-head">
+                                <span>机器人</span><span>X（厘米）</span><span>Y（厘米）</span><span>标识</span>
+                            </div>
+                            <div v-for="(row, i) in radarReceipt" :key="row.robot_id" class="radar-output-grid radar-result"
+                                :class="{'radar-divider': i === 4}" :id="'radar-receipt-' + row.robot_id"
+                                :data-x="row.target_pos_x" :data-y="row.target_pos_y" :data-flag="row.is_high_light">
+                                <b :class="row.robot_id >= 100 ? 'radar-blue' : 'radar-red'">{{ row.robot_id >= 100 ? '蓝' : '红' }} {{ row.robot_id }}</b>
+                                <span class="radar-number" data-axis="X">{{ row.target_pos_x }}</span>
+                                <span class="radar-number" data-axis="Y">{{ row.target_pos_y }}</span>
+                                <span class="radar-flag">{{ row.is_high_light }} · {{ radarFlags[row.is_high_light] }}</span>
+                            </div>
+                        </div>
+                        <p v-else-if="radarReceiptInvalid" id="radar-receipt-error" role="alert">确认记录的编号或数值异常，已隐藏本次记录。</p>
+                        <p v-else class="radar-no-receipt">暂无已确认的样本</p>
+                        <p>缺位和无标识的原点都会收到 0 / 0 / 0。</p>
                     </div>
                 </div>
             </section>
