@@ -174,7 +174,43 @@ QString eventDescription(const domain::EventData &event, int receiverId)
     return positionEventSummary(event);
 }
 
+QVariantMap eventFields(const domain::EventData &event, int receiverId, std::uint32_t sequence)
+{
+    QVariantMap fields{
+        {QStringLiteral("sequence"), sequence},
+        {QStringLiteral("eventId"), event.event_id.value_or(0)},
+        {QStringLiteral("text"), eventDescription(event, receiverId)}
+    };
+    if (event.param) {
+        fields.insert(QStringLiteral("param"), QString::fromStdString(*event.param));
+    }
+    return fields;
+}
+
 } // namespace
+
+QVariantMap ClientViewModel::eventReading() const
+{
+    const auto &state = session_.basicState();
+    const int receiverId = session_.robotId();
+    QVariantMap byId;
+    for (const auto &[kind, last] : state.latestEvents) {
+        auto fields = eventFields(last.report, receiverId, last.sequence);
+        fields.insert(QStringLiteral("receivedAtMs"), static_cast<qlonglong>(last.receivedAtMs));
+        byId.insert(QString::number(static_cast<int>(kind)), fields);
+    }
+
+    QVariantList history;
+    auto sequence = state.eventCount - static_cast<std::uint32_t>(state.eventHistory.size());
+    for (const auto &event : state.eventHistory) {
+        history.append(eventFields(event, receiverId, ++sequence));
+    }
+    return {
+        {QStringLiteral("count"), state.eventCount},
+        {QStringLiteral("byId"), byId},
+        {QStringLiteral("history"), history}
+    };
+}
 
 QString ClientViewModel::penaltyStatusText() const
 {

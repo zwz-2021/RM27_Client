@@ -124,6 +124,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString baseAttackedEventSummary READ baseAttackedEventSummary NOTIFY basicStateChanged)
     Q_PROPERTY(QString baseArmorEventStatus READ baseArmorEventStatus NOTIFY basicStateChanged)
     Q_PROPERTY(QString baseArmorEventSummary READ baseArmorEventSummary NOTIFY basicStateChanged)
+    Q_PROPERTY(QVariantMap eventReading READ eventReading NOTIFY eventReadingChanged)
     Q_PROPERTY(QString eventHistorySummary READ eventHistorySummary NOTIFY basicStateChanged)
     Q_PROPERTY(QString operatorEventHistory READ operatorEventHistory NOTIFY basicStateChanged)
     Q_PROPERTY(QString outpostEventStatus READ outpostEventStatus NOTIFY basicStateChanged)
@@ -468,6 +469,9 @@ public:
 
     // 本局有效事件由旧到新。操作席另需当前身份有效且历史非空才展示。
     QString eventHistorySummary() const;
+    // UI 线程读取有效通知的副本。byId 用编号字符串索引，history 从早到晚最多五条。
+    // sequence 为本地接收次序，换局或身份清理后重新从 1 开始，不用于线上去重。
+    QVariantMap eventReading() const;
     QString operatorEventHistory() const;
     QString outpostEventStatus() const;
     QString outpostEventSummary() const;
@@ -654,6 +658,7 @@ signals:
     void stateChanged();
     void snapshotChanged();
     void basicStateChanged();
+    void eventReadingChanged();
     void customByteSummaryChanged();
     void customByteReadingChanged();
     void fieldViewChanged();

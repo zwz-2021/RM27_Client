@@ -9,8 +9,16 @@
 #include "SeatReadings.h"
 
 #include <deque>
+#include <map>
 
 namespace rm27::domain {
+
+// 接收顺序是本地编号，换局归零。接收时间不能当作裁判系统的效果起点。
+struct EventReceipt {
+    EventData report;
+    std::int64_t receivedAtMs;
+    std::uint32_t sequence;
+};
 
 // 由 ClientSession 在所属线程写入。UI 仅借用当前状态，需要跨线程或跨更新保存时复制读数。
 struct BasicState {
@@ -54,6 +62,8 @@ struct BasicState {
     bool receivedOpponentOutpostStop = false;
     bool receivedOpponentBaseArmorOpen = false;
     std::deque<EventData> eventHistory;
+    std::map<EventKind, EventReceipt> latestEvents;
+    std::uint32_t eventCount = 0;
     std::optional<EventData> lastOutpostEvent;
     std::optional<EventData> lastBaseEvent;
     std::optional<RuneSize> lastActivatedRune;
@@ -90,6 +100,7 @@ struct BasicState {
     void appendEvent(const EventData &notification)
     {
         detail::appendRecent(eventHistory, notification);
+        ++eventCount;
     }
 
     // 地图触发报文可以因身份过期提前失效，不能一并删掉此前的事件历史。
@@ -117,6 +128,8 @@ struct BasicState {
         receivedOpponentOutpostStop = false;
         receivedOpponentBaseArmorOpen = false;
         eventHistory.clear();
+        latestEvents.clear();
+        eventCount = 0;
         lastOutpostEvent.reset();
         lastBaseEvent.reset();
         lastActivatedRune.reset();
