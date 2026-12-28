@@ -1,6 +1,27 @@
 # 接入 UI 数据与视频
 
-从 `apps/client/qml/Main.qml` 接手。`ClientApplication.cpp` 的 `loadWindow` 创建并注入对象，保留根窗口、标题和尺寸绑定即可替换内部页面。新组件要列入 `apps/client/client.qrc`。订阅与操作按席位生效，按页面显示或隐藏按钮不会改变权限。
+正式 UI 有两个根窗口。先看 `apps/client/qml/ConnectionWindow.qml` 的选机交互，再看 `apps/client/qml/Main.qml` 的工作台。应用在 `apps/client/ClientApplication.cpp` 中持有对象，QML 借用。替换页面时保留根属性、标题与尺寸绑定，新增组件列入 `apps/client/client.qrc`。所有调用在 Qt 界面线程进行。
+
+## 选机和重选
+
+选机窗口只接收 `picker`。接口见 `apps/client/ConnectionPicker.h`。启动时预选正式、红方，未选对象。选机页没有可用的工作台、网络或控制器对象。
+
+| 操作 | 接口与返回 | UI 要做什么 |
+| --- | --- | --- |
+| 列出对象 | 枚举 `picker.targets`，由 `libs/domain/ConnectionTarget.h` 提供显示名和映射 | 用列表下标，保留未选择状态。不要另外提供席位或编号输入框。 |
+| 改环境、阵营、对象 | `picker.choose(simulation, blue, index)`，前两项为布尔值，下标从 0 起，-1 清空对象 | 绑定 `picker.selection`，显示 `summary`、`endpoints`、`permissions` 和 `error`。换对象后丢弃旧表单。 |
+| 编辑 | `canEdit` 为真时固定当次 `selection` 副本，编辑 `form`，用当时的 `token` 调用 `picker.saveSettings(token, form)` | 空串表示保存成功，重新读取选择。非空时显示原因，保留输入。遇到外部改动须重新选择和核对。 |
+| 恢复默认 | 用户确认后调用 `picker.resetSettings(token)`，返回值同保存 | 重置当前环境与编号的网络参数并清空许可。坏配置如允许重置也要确认，不能静默覆盖。 |
+| 连接 | 仅在 `selection.ready` 且用户点击时调用 `picker.confirm()` | C++ 再核对设置版本。冲突显示 `selection.error`。成功才创建工作台并启动会话，实际连接进度从工作台读取。 |
+
+编辑字段见 `qml/ConnectionSettings.qml`。传入完整的 `host`、`port`、`timeoutMs`（毫秒）、`bindAddress`、`videoPort`、`videoEnabled` 和 `actions`。端口和超时使用十进制文本。`optionalVideo` 为假时不要提供关闭视频的选项。`actions` 是本次要保留的全部操作键，空列表会清空登记。若非空，展示环境、编号和清单，用户明确确认后才在同一表单设置 `verified` 为真。保存位置和授权边界见[操作许可](../configs/Permissions.md)。
+
+### 工作台对象何时失效
+
+- 每次确认都会创建新的 `Workbench`。`loadWindow` 注入 `viewModel`、`displayMetrics`、`simulationVideo` 和 `controller`。仅重装席提供控制器，视频对象可为空。显示与隐藏组件不改变权限。
+- 同一对象暂停用 `vm.stop()`，`vm.canStart` 为真时用 `vm.start()`。这两个调用保留已选环境、身份和工作台。掉线重连不需要另建窗口。按[操作流程](Operations.md#从核对到提交)清理过期输入。
+- 换环境、阵营或对象用 `vm.disconnectAndReselect()`，等待重连或已经停止时也可调用。收到 `reselectionRequested` 立即放弃旧模型、画面、输入、请求号和确认框。停止页面定时器，解除对旧模型和视频接收端的引用。勿在全局单例中缓存这些对象。
+- `ClientSession::retire()` 同步封住原会话的重启和发送入口。`bindReselection` 等点击回调返回后再销毁该工作台，显示原选机页，只保留环境和阵营。即使重选同一个编号，也须从新模型重新读取。两台步兵共用界面，各自拥有独立会话。
 
 ## 先接一个数据面板
 
@@ -40,7 +61,7 @@ Column {
 
 - 在 Qt 界面线程使用。应用持有会话、展示模型、视频播放对象和控制器。QML 只借用这些对象，创建、销毁和线程调度交给 C++。读数、列表和操作结果均按值读取，更新由 `libs/presentation/ClientViewModel.h` 的 `Q_PROPERTY` 与 `NOTIFY` 驱动。用属性绑定跟随更新，勿把旧对象当成可写业务状态。
 - 数值 0、布尔 false、缺字段和过期分别处理。`ReadingFields.h` 产生的读数包含 `received`、`stale`、`available` 和 `receivedAtMs`。未收到时间为 -1，单位为会话单调时钟毫秒。字段只在样本有效且实际提供时出现。64 位无符号整数按十进制串交付，避免在 JavaScript 中转为浮点后丢精度。
-- 会话从有效配置自动启动。`vm.stop()` 停止，`vm.canStart` 为真时可调用 `vm.start()`。重连、换局、身份切换时清空页面私有草稿，重新读取模型。`vm.startupError` 是启动错误，`vm.logWriteError` 是运行中停写原因，`vm.diagnosticText` 是最近诊断。
+- 顶栏常显 `vm.modeText`、`vm.seatText` 及 `vm.sessionReading` 的 `team`、`target`、`configuredRobotId`。后者来自选机。实收编号看 `reportedRobotId`，错号时它可能是最近拒收的编号，须同时显示 `identity`。启动错误用 `vm.startupError`，运行中停写原因用 `vm.logWriteError`，最近诊断用 `vm.diagnosticText`。
 
 ## 查数据
 

@@ -1,13 +1,23 @@
 # 接入操作与结果
 
-先按[操作许可和工作台步骤](../configs/Permissions.md)核对实际席位、编号和逐项许可。示例里的 `vm` 是根窗口注入的 `viewModel`，见 [UI 接入](UiData.md)。所有调用在 UI 线程进行。步兵保持只读。指挥与重装默认没有任何操作许可。
+先按[操作许可和工作台步骤](../configs/Permissions.md)核对实际席位、编号和逐项许可。示例里的 `vm` 是工作台注入的 `viewModel`，只在当前[工作台生命周期](UiData.md#工作台对象何时失效)内有效。所有调用在 UI 线程进行。
+
+| 按哪个属性展示 | 可接的内容 | 需要防止的误操作 |
+| --- | --- | --- |
+| `vm.infantrySeat` | 两台步兵均只接数据、地图查看与连接管理，性能看 `vm.performanceReading`，机关看 `vm.runeReading` | 不显示操作许可、F6、控车、性能提交或机关激活，准备期也不例外。两种环境业务零发布。 |
+| `vm.heavySeat` | 重装控制、装配、兑换、复活、补弹、回血 | 初次无许可。装配由操作手选本次难度，不使用步兵性能选择。 |
+| `vm.commanderSeat` | 指挥标记、哨兵方式、哨兵干预、飞镖 | 初次无许可。方式选择和赛中干预分开授权，不替其他席位提交。 |
+
+三席均不提交底盘或发射机构性能。正式与模拟共用操作流程，不能按地址、环境或是否能收到下行推断权限。
 
 ## 从核对到提交
 
-1. 枚举 `vm.operationPermissions`。`key` 对应配置名，`configured` 表示本机已登记，`protocolReady` 表示协议入口已实现，`protocolGap` 说明仍缺少的依据。`vm.requestBusinessAction()` 等同于工作台 F6，结果在 `vm.actionFeedback`，不会发布。
-2. 在用户开始填写时保存 `vm.draftContext`。它是本次操作的代次字符串，空串或变化时须丢弃旧草稿。`vm.operationAccessError(key)` 返回公共阻断原因，空串时仍需核对各项业务条件。提交前会话会再次校验。
+1. 枚举 `vm.operationPermissions`，按 `key` 和 `title` 展示本席项目。`configured` 表示本次会话的本机登记，`protocolReady` 表示协议入口已实现，`protocolGap` 说明缺口。步兵列表为空。重装和指挥的 F6 调用 `vm.requestBusinessAction()` 查询许可，结果在 `vm.actionFeedback`，不发布。
+2. 绑定 `vm.sessionReading.accessErrors[key]` 展示公共阻断原因，主动查询可用 `vm.operationAccessError(key)`。空串时仍需核对各项业务条件。开始填写时保存 `vm.draftContext`，只当作不透明字符串使用。空串或变化时丢弃旧输入和确认结果。提交前会话再次校验。
 3. 只有用户核对并主动确认后才调用一次发送方法。**离散操作**返回空串表示已提交，非空为本地拒绝原因。发生拒绝时保留该提示，不能把上次成功的状态当成本次结果。单次控制的返回值另见下表。
 4. 按许可键查 `vm.commandStates` 最新一项，缺键表示当前没有可引用的提交。`requestId` 是本地十进制字符串，仅用于本机关联。每次显示都检查当前代次和请求号。失焦、身份变化、换局、断线重连后重新核实条件，禁止自动补发旧操作。
+
+带许可的会话在定时更新和实际提交前复核本机设置。若文件已修改、被删除或无法读取，清除许可和旧草稿，仍可查看已提交的请求。提示操作手「断开并重选」，重新核对设置。数据源重启、文件改回原样都不能恢复本次会话的发送许可。
 
 ### 两次点击完成一次远程回血申请
 
@@ -37,6 +47,7 @@ Column {
   Button {
     text: "核对远程回血"
     enabled: panel.vm.draftContext.length > 0
+             && panel.vm.sessionReading.accessErrors?.remoteHeal === ""
     onClicked: {
       const q = panel.vm.reviewRemoteHeal()
       panel.quote = q.error ? null : q
@@ -82,6 +93,8 @@ Column {
 
 [装配操作](../configs/Permissions.md#重装装配)的 `checked` 代表本次现场条件已核实，`paired` 仅在核实了四级双核心协作时为真。`timeMs` 为十进制字符串，重试填确认失败时刻，战亡取消填战亡时刻，其他情况传空串。确认和取消用当次难度，不能按可选上限或后勤等级代填。查看[本机请求与无编号结果](UiData.md#重装装配的请求与实收)。
 
+[哨兵方式](../configs/Permissions.md#哨兵控制方式)只在三分钟准备阶段开始后、十五秒自检开始前选择。初始无选择，确认自动要显式写 `sentry_control = 0`，半自动写 1。客户端只编码该字段，未选择、取消、切页以及收到同步都不发。赛中干预单独核对 `vm.sentryReading.interventionError`，没有可归属的实收结果时保持未知。
+
 重装根窗口还注入 `controller`。可调 `controller.open(name, baud, dataBits, parity, stopBits)` 和 `controller.close()`，用 `controller.busy`、`controller.online`、`controller.status` 了解收数。波特率用十进制文本，校验用 N、O、E。串口按原始分段只读。队内的帧长、校验、静默判据和机端保护待定，程序不会将串口分段直接发送给机器人。
 
 ## 回执与限频
@@ -90,4 +103,16 @@ Column {
 - 哨兵各指令按十进制编号字符串查 `vm.sentryCommandStates`。同编号串行。`resultCode` 缺失时保持未知，显式 0 与缺项须区分。
 - `CommonCommand` 下的不同业务共享 10 Hz 上限。`AssemblyCommand`、`RobotPerformanceSelectionCommand`、`DartCommand` 和 `SentryCtrlCommand` 各自按整条 Topic 限制为 10 Hz。当前指挥标记提交按枪手来源保持至少 500 ms 间隔。`CustomControl` 另走重装控制调度。UI 不要另建补发队列。
 - 客户端从最早可能生效的时刻起观察 3 秒，`delayRemainingSeconds` 归零后仍要等实收。超时保留未知结果，请先查询官方记录。不可依据超时推断扣费、复活、开闸或物理发射。
-- 从 `libs/presentation/ClientViewModel.h` 查调用签名，在 `libs/application/SessionActions.cpp` 查许可和提交入口，在 `SessionCommands.cpp` 查限频与回执，在 `libs/protocol` 查编码。重装单次输入见 `HeavyControlInput.cpp`，分席操作参考 `apps/client/qml/components`。
+
+## 改一项操作时从哪里查
+
+先看 `libs/presentation/ClientViewModel.h` 中的参数、单位和返回值。许可定义集中在 `libs/domain/OperationGrants.h`，公共复核与提交在 `libs/application/SessionActions.cpp`。下表按文件名定位，QML 位于 `apps/client/qml/components`，会话位于 `libs/application`。
+
+| 入口 | 页面与会话 | 结果去向 |
+| --- | --- | --- |
+| 装配 | `AssemblyActions.qml` → `SessionAssemblyOrders.cpp`、`SessionAssembly.cpp` | `vm.commandStates.assembly` 和 `vm.techCoreReading`，事件 15 不含本机请求号 |
+| 哨兵 | `SentryModeControl.qml` → `SessionSentryMode.cpp`，`SentryFees.qml` → `SessionCommander.cpp` | 方式查 `vm.sentryReading.modeReport`，干预按编号查 `vm.sentryCommandStates`，另看 `vm.sentryResultReading` |
+| 指挥标记与飞镖 | `MapClickDraft.qml` → `MapClickValidation.cpp`，`DartPanel.qml` → `SessionDart.cpp` | 提交状态查 `vm.commandStates`。收到标记或飞镖状态时单独显示实际数据 |
+| 重装资源与输入 | `HeavyResources.qml` → `SessionAmmo.cpp`、`SessionResources.cpp`，`SessionControls.qml` → `HeavyControlInput.cpp` | 申请和报价分开。单次控制另看 `vm.heavyControlText` 和返回提示 |
+
+编码见 `libs/protocol`。离散请求的限频、回执与超时见 `SessionCommands.cpp`，向 UI 交付的结构见 `libs/presentation/CommandStates.cpp`。
