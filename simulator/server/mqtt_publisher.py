@@ -84,6 +84,9 @@ class MQTTPublisher:
     """负责连接、发布调度和回执。状态由 StateManager 持有，旧工具不参与 RM27 客户端授权。"""
 
     PRESENT_ONLY_LOG_TOPICS = {
+        "Buff",
+        "RobotPathPlanInfo",
+        "MapClickInfo",
         "PenaltyInfo",
         "RobotPosition",
         "RuneStatusSync",
@@ -132,6 +135,7 @@ class MQTTPublisher:
         self.connected = False
         self.running = False
         self._workers = []
+        self._sample_wake = threading.Event()
         self._stop_event = threading.Event()
         self._stopping = False
         # 当前机器人 ID 决定下行视角与“我的机器人”数据来源
@@ -188,8 +192,13 @@ class MQTTPublisher:
             self.state_manager.get_penalty_events()
             with self._connection_lock:
                 self._awaiting_replay = self.connection_generation > 0
+                self._clear_streams_locked("MQTT 连接变化")
                 self.connection_generation += 1
                 self.connected = True
+
+    def _clear_streams_locked(self, reason: str) -> None:
+        self._buff_stream.stop(reason)
+        self._buff_receipt = None
 
     def _on_connect(self, client, userdata, flags, rc):
         if self._stopping:
@@ -220,6 +229,7 @@ class MQTTPublisher:
     def _mark_disconnected(self) -> None:
         with self._connection_lock:
             self.connected = False
+            self._clear_streams_locked("MQTT 断开")
 
     def _on_disconnect(self, client, userdata, rc):
         self._mark_disconnected()
@@ -231,6 +241,7 @@ class MQTTPublisher:
             state = self.state_manager.get_state()
             state["sentryCtrlWait"] = self._request_wait(
                 (state["sentryCtrlGeneration"], state["currentRobotId"], state["gameStatus"]["current_round"]))
+            state["buffStream"] = self.buff_stream_status()
             state.update(mqttConnected=self.connected, mqttGeneration=self.connection_generation)
             return state
 
@@ -435,6 +446,7 @@ class MQTTPublisher:
         self._workers = [
             threading.Thread(target=self._publish_loop_5hz, daemon=True),
             threading.Thread(target=self._publish_loop_1hz, daemon=True),
+            threading.Thread(target=self._publish_loop_samples, name="console-samples", daemon=True),
             threading.Thread(target=self._publish_loop_10hz, daemon=True),
         ]
         for worker in self._workers:
@@ -450,7 +462,9 @@ class MQTTPublisher:
         self.running = False
         with self._connection_lock:
             self._stopping = True
+            self._clear_streams_locked("服务关闭")
         self._stop_event.set()
+        self._sample_wake.set()
         try:
             self.disconnect()
         finally:
@@ -1108,6 +1122,74 @@ class MQTTPublisher:
             stream.stop("MQTT 连接变化")
         elif stream.generation != self.state_manager.event_context_generation:
             stream.stop("局次或机器人已变化")
+
+    def start_buff_stream(self, form: dict, *, owner: str):
+        if not isinstance(owner, str) or not owner or form.get("command") != "start_buff_stream":
+            raise ValueError("请从已连接的网页启动增益定时测试")
+        seconds = form.get("buff_left_time")
+        if type(seconds) is not int or seconds <= 0:
+            raise ValueError("定时测试需要正整数剩余秒数")
+        with self._connection_lock:
+            result = self._submit_buff_locked({**form, "command": "send_buff"}, starting=True)
+            self._buff_stream.begin(owner, result["sample"], form["expected_generation"],
+                                    self.connection_generation, time.monotonic())
+            self._sample_wake.set()
+            return self._buff_stream.status()
+
+    def stop_buff_stream(self, *, stream_id=None, owner=None):
+        with self._connection_lock:
+            self._check_buff_stream_locked()
+            return self._buff_stream.request_stop(stream_id, owner, "增益测试")
+
+    def close_buff_stream(self):
+        with self._connection_lock:
+            self._buff_stream.stop("服务关闭")
+
+    def buff_stream_status(self):
+        with self._connection_lock:
+            self._check_buff_stream_locked()
+            return self._buff_stream.status()
+
+    def _submit_due_buff_locked(self):
+        # 获取状态锁后重新读时钟，避免锁等待让已到期的样本再次发出。
+        stream = self._buff_stream
+        now = time.monotonic()
+        sample = stream.due(now)
+        if sample is None:
+            return None
+        if not self._buff_written_locked():
+            stream.advance(now, waiting=True)
+            return None
+        with self._periodic_publish_log_scope():
+            self._send_buff_locked(base_pb.Buff(**sample))
+        stream.advance(time.monotonic(), waiting=False)
+        return sample
+
+    def publish_buff_tick(self):
+        with self._connection_lock:
+            self._check_buff_stream_locked()
+            stream = self._buff_stream
+            if not stream.active:
+                return
+            try:
+                if not self.state_manager.repeat_buff(stream.generation, self._submit_due_buff_locked):
+                    stream.stop("局次或机器人已变化")
+            except (ValueError, RuntimeError, ConnectionError) as error:
+                stream.stop(str(error))
+
+    def _publish_loop_samples(self) -> None:
+        """无样本时休眠。连接锁内检查到期时刻，锁外等待新任务或退出。"""
+        while True:
+            with self._connection_lock:
+                self._sample_wake.clear()
+                if not self.running or self._stop_event.is_set():
+                    return
+                next_seconds = self._buff_stream.deadline
+                if next_seconds is not None and next_seconds <= time.monotonic():
+                    self.publish_buff_tick()
+                    continue
+            timeout_seconds = None if next_seconds is None else max(0, next_seconds - time.monotonic())
+            self._sample_wake.wait(timeout_seconds)
 
     def publish_custom_byte_block(self, data: Optional[bytes]) -> bool:
         """保留缺项、空字节串和零字节的差异。"""

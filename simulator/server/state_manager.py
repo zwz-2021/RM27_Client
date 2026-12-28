@@ -3032,6 +3032,16 @@ class StateManager:
             self.log("Referee", f"增益样本已提交给本机 MQTT，{fields}")
             return {"sample": dict(fields)}
 
+    def repeat_buff(self, generation, submit_due):
+        """只对当前局次和身份提交到期样本，过期返回 False。"""
+        with self.lock:
+            if self.event_context_generation != generation:
+                return False
+            sample = submit_due()
+            if sample is not None:
+                self.last_buff_status = sample
+            return True
+
     def record_radar_info(self, form, sample):
         with self.lock:
             self._check_sample_context_locked(form, "雷达样本")

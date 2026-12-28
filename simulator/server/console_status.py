@@ -83,7 +83,11 @@ class ConsoleStatus:
             await sio.emit("simulation_status", self._resources.match_simulation_engine.get_status(), to=sid)
 
         @sio.event
-        async def disconnect(sid):
+        async def disconnect(sid, reason=None):
+            # 一个网页断开只结束该页启动的样本。其他控制台仍可继续观察。
+            publisher = self._resources.mqtt_publisher
+            if publisher:
+                publisher.stop_buff_stream(owner=sid)
             print(f"客户端已断开: {sid}")
 
         @app.get("/api/health")
