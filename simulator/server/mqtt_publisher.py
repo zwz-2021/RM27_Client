@@ -61,6 +61,7 @@ from .tech_core_motion_state_sample import HEAVY_IDS, encode_tech_core_motion_st
 
 
 # 通信协议表 2-1。线程只处理当前快照，错过周期时不集中补发。
+GAME_TICKS_PER_UNIT_STATUS = 5
 GAME_PERIOD_SECONDS = 1.0 / 5
 DYNAMIC_PERIOD_SECONDS = 1.0 / 10
 STATUS_PERIOD_SECONDS = 1.0
@@ -69,8 +70,7 @@ WORKER_JOIN_SECONDS = 2
 RUNE_START_SAMPLE = encode_rune_activate_command()
 
 # 重装和指挥席在重置后即使局次与身份编号复用，也要重新确认。
-_EPOCH_CHECKED_IDS = COMMANDER_IDS + HEAVY_IDS
-_SEAT_IDS = INFANTRY_IDS + _EPOCH_CHECKED_IDS
+_SEAT_IDS = INFANTRY_IDS + COMMANDER_IDS + HEAVY_IDS
 
 
 RADAR_SYNC_SECONDS = 2
@@ -494,17 +494,38 @@ class MQTTPublisher:
         return next_seconds
 
     def _publish_loop_5hz(self) -> None:
+        deadline_seconds = time.monotonic()
+        ticks_until_units = 0
         while self.running:
             try:
-                if self.connected:
+                if not self.connected:
+                    ticks_until_units = 0
+                else:
                     with self._status_publish_lock, self._periodic_publish_log_scope():
-                        self._publish_game_status(self.state_manager.get_state())
+                        state = self.state_manager.get_state()
+                        self._publish_game_status(state)
+                        # 换局时两条消息复用同一快照。首轮条件不足则下个比赛周期再试。
+                        if ticks_until_units:
+                            ticks_until_units -= 1
+                        elif self._snapshot_ready(state):
+                            ticks_until_units = GAME_TICKS_PER_UNIT_STATUS - 1
+                            self._publish_global_unit_status(state)
                 # 不依赖网页刷新。判罚由独立队列触发，未连接期间的演示通知及时清除。
                 self.publish_pending_warnings()
             except Exception as error:
-                print(f"MQTTPublisher: 5Hz 发布错误 - {error}")
-            if self._wait_for_period(GAME_PERIOD_SECONDS) is None:
+                print(f"MQTTPublisher: 比赛或全局单位状态发布错误 - {error}")
+            deadline_seconds = self._wait_for_period(GAME_PERIOD_SECONDS, deadline_seconds)
+            if deadline_seconds is None:
                 break
+
+    def _snapshot_ready(self, state: dict) -> bool:
+        """持有发布锁时核对本次取样。即使局号、编号又切回来，旧快照也不能再用。"""
+        context = state["sentryCtrlGeneration"], state["currentRobotId"], state["gameStatus"]["current_round"]
+        return (
+            self._last_game_status_ok
+            and context == self.state_manager.request_context()
+            and not self._request_wait(context)
+        )
 
     def _publish_loop_1hz(self) -> None:
         while self.running:
@@ -520,24 +541,17 @@ class MQTTPublisher:
         with self._status_publish_lock, self._periodic_publish_log_scope():
             state = self.state_manager.get_state(include_rune_action=True)
             self._publish_robot_static_status(state)
-            same_round = state["gameStatus"]["current_round"] == self._published_round
-            if same_round:
-                self._publish_round_reports(state)
-            if state.get("robotModulePublishing", True):
-                self._publish_robot_module_status(state)
-            self._publish_global_unit_status(state)
-            self._publish_global_logistics_status(
-                state.get("globalLogisticsStatus", state["gameStatus"])
-            )
-
-            # 锁内固定本次快照对应的回执，锁外再等待，不能换成下一轮的回执。
+            if state["gameStatus"]["current_round"] != self._published_round:
+                return
+            # 固定这份快照的回执。网络确认在锁外等，回来后还要核对本局版本。
             round_receipt = self._round_status_receipt
             identity_receipt = self._static_identity_receipt
-            ready = same_round and self._last_game_status_ok and identity_receipt is not None
-        if ready:
-            self._publish_seat_sync(state, round_receipt, identity_receipt)
+        self._publish_seat_sync(state, round_receipt, identity_receipt)
 
     def _publish_round_reports(self, state: dict) -> None:
+        self._publish_global_logistics_status(
+            state.get("globalLogisticsStatus", state["gameStatus"])
+        )
         if state["globalSpecialMechanismPublishing"]:
             self._publish_global_special_mechanism(state)
         if state["robotInjuryPublishing"]:
@@ -564,7 +578,7 @@ class MQTTPublisher:
                 # 比赛状态也在同一把锁内提交，清除通知与换局检查之间不会漏掉提交。
                 self._round_submitted.clear()
                 return self._round_submitted.wait
-            if state["currentRobotId"] == self.current_robot_id:
+            if self._snapshot_ready(state):
                 self._publish_robot_dynamic_status(state)
                 self._publish_exchange_buff(state, time.monotonic())
         return None
@@ -678,7 +692,7 @@ class MQTTPublisher:
             if self._last_game_status_ok and status.get("current_round") == report.current_round:
                 generation = state.get("sentryCtrlGeneration")
                 first = self._seat_round.remember(generation, report.current_round, result)
-                if first and self.current_robot_id in _EPOCH_CHECKED_IDS:
+                if first:
                     self._round_status_receipt = result
             else:
                 self._seat_round.clear()
@@ -902,7 +916,7 @@ class MQTTPublisher:
             if matches and source.get("robot_id") == report.robot_id:
                 generation = state.get("sentryCtrlGeneration")
                 first = self._seat_identity.remember(generation, report.robot_id, receipt)
-                if first and report.robot_id in _EPOCH_CHECKED_IDS:
+                if first:
                     self._static_identity_receipt = receipt
             else:
                 self._seat_identity.clear()
@@ -1354,7 +1368,7 @@ class MQTTPublisher:
             return
         try:
             current_round = state["gameStatus"]["current_round"]
-            robot_id = self._seat_snapshot_id(state, _SEAT_IDS)
+            robot_id = self._seat_snapshot_id(state, self.state_manager.robot_ids)
             if type(current_round) is not int or robot_id is None:
                 return
 
@@ -1362,7 +1376,11 @@ class MQTTPublisher:
             with self._status_publish_lock, self._connection_lock, self._periodic_publish_log_scope():
                 if not self._seat_still_current(state, robot_id, current_round, round_receipt, identity_receipt):
                     return
-                self._publish_seat_reports(state, robot_id, current_round)
+                self._publish_round_reports(state)
+                if state.get("robotModulePublishing", True):
+                    self._publish_robot_module_status(state)
+                if robot_id in _SEAT_IDS:
+                    self._publish_seat_reports(state, robot_id, current_round)
         except Exception as error:
             print(f"MQTTPublisher: 跳过本次席位同步 - {error}")
 
@@ -1377,10 +1395,12 @@ class MQTTPublisher:
             and self._published_round == current_round
             and self._round_status_receipt is round_receipt
             and self._static_identity_receipt is identity_receipt
-            and self._seat_snapshot_id(state, _SEAT_IDS) == robot_id
+            and self._snapshot_ready(state)
+            and self._seat_snapshot_id(state, self.state_manager.robot_ids) == robot_id
         )
 
     def _publish_seat_reports(self, state: dict, robot_id: int, current_round: int) -> None:
+        self._publish_seat_position(state)
         if robot_id in INFANTRY_IDS:
             try:
                 self.state_manager.submit_rune_sample(state, lambda: self._publish_rune_status_sync(state))
@@ -1396,13 +1416,6 @@ class MQTTPublisher:
                 encode_sentry_status_sample, self.state_manager.submit_sentry_status_sample,
             )
 
-        # 切回相同编号也会改变共用的席位代次，不能只比较局号和机器人编号。
-        generation = state.get("sentryCtrlGeneration")
-        if not generation or not self._seat_round.ready(generation, current_round):
-            return
-        if not self._seat_identity.ready(generation, robot_id):
-            return
-        self._publish_seat_position(state)
         if robot_id in HEAVY_IDS:
             self._publish_seat_sample(
                 state, "techCoreMotionStateSample", "TechCoreMotionStateSync",

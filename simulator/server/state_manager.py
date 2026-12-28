@@ -39,8 +39,8 @@ _NOT_PROVIDED = object()
 class StateManager:
     """按局次和机器人保存读数。公开读写入口自行加锁，带 locked 的方法仅供持锁或初始化时调用。"""
 
-    # 重装收到自身位置，指挥席 P-007 收到同方哨兵位置。
-    SEAT_POSITION_OWNERS = {1: 1, 101: 101, 6: 7, 106: 107}
+    # 重装、步兵收到自身位置，指挥席按 P-007 收到同方哨兵位置。
+    SEAT_POSITION_OWNERS = {**{robot_id: robot_id for robot_id in INFANTRY_IDS}, 1: 1, 101: 101, 6: 7, 106: 107}
     RESULT_PENDING = match_result.PENDING
     MANUAL_SETTLEMENT = match_result.MANUAL
     CONSOLE_MAX_ROUNDS = 9
