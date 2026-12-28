@@ -35,7 +35,7 @@
 
 按 F6 只查看本机已登记的清单，未接通项会另列原因。UI 的 `operationPermissions` 分别返回 `configured`、`protocolReady`、`protocolGap`。提交时还要通过各自的业务检查。
 
-程序按[操作清单](../libs/domain/OperationGrants.h)逐项核对。配置名区分大小写，未知、重复、跨席和编号错配都阻止启动连接。切换 `official` 与 `simulation` 不改变清单。
+程序按源码中的操作清单 `libs/domain/OperationGrants.h`逐项核对。配置名区分大小写，未知、重复、跨席和编号错配都阻止启动连接。切换 `official` 与 `simulation` 不改变清单。
 
 此处记录的是本机允许发起的操作范围。实际操作还要满足身份、阶段、数据时效和业务条件，结果以裁判系统或设备反馈为准。收到数据或 MQTT 确认都不能证明已获得操作权限。通用键鼠、步兵性能选择和机关激活沿用官方侧入口。
 
@@ -49,7 +49,7 @@ UI 可先调 `inspectHeavyControl(hex)`，再在 `canSendHeavyControl` 有效且
 
 在重装总览填写自备电脑上实际的 COM 号与波特率，按设备选择数据位（7/8）、校验（无/奇/偶）及停止位（1/2），点“只读打开”。选框初值 8N1 仅为编辑起点。程序不启用软硬流控，不向串口写数据。收数时显示累计字节与距上次收数的毫秒数，点“关闭串口”或停止数据源会释放端口。出错后检查 Windows 错误码、占用、驱动和接线，再手动打开。
 
-重装窗口的 `controller` 提供 `open(name, baud, dataBits, parity, stopBits)`、`close()`、`busy`、`online` 和 `status`。串口打开不证明设备在线或控制帧有效。[采集接口](../libs/application/ControllerPort.h)只交付二进制分段。队内确认成帧、校验、静默判据和机端保护后，才能接入完整帧。当前不自动转发串口内容，手动单次输入独立确认。
+重装窗口的 `controller` 提供 `open(name, baud, dataBits, parity, stopBits)`、`close()`、`busy`、`online` 和 `status`。串口打开不证明设备在线或控制帧有效。采集接口 `libs/application/ControllerPort.h`只交付二进制分段。队内确认成帧、校验、静默判据和机端保护后，才能接入完整帧。当前不自动转发串口内容，手动单次输入独立确认。
 
 ## 指挥标记
 
