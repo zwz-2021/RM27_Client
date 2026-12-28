@@ -45,7 +45,7 @@ from .map_click_cmd import decode_map_click_cmd
 from .performance_sync import INFANTRY_IDS, encode_performance_sample
 from .publish_log import format_payload
 from .request_routes import REQUEST_ROUTES, dispatch_request
-from .respawn_tool import apply_respawn_tool
+from .resource_commands import apply_resource_command
 from .robot_position import position_fields
 from .rune_activate_command import encode_rune_activate_command
 from .rune_result import rune_sync_fields
@@ -208,7 +208,7 @@ class MQTTPublisher:
         """Read the demo context and MQTT connection in one console snapshot."""
         with self._connection_lock:
             state = self.state_manager.get_state()
-            state["sentryCtrlWait"] = self._sentry_ctrl_wait(
+            state["sentryCtrlWait"] = self._request_wait(
                 (state["sentryCtrlGeneration"], state["currentRobotId"], state["gameStatus"]["current_round"]))
             state.update(mqttConnected=self.connected, mqttGeneration=self.connection_generation)
             return state
@@ -217,11 +217,11 @@ class MQTTPublisher:
         """断开回调可能晚于套接字关闭，提交时同时核对连接标志和 Paho 状态。"""
         return bool(not self._stopping and self.connected and self.client and self.client.is_connected())
 
-    def _sentry_ctrl_wait(self, context):
+    def _request_wait(self, context):
         # MQTT 网络线程不能阻塞等待自己处理的回执，此处只查询状态。
         generation, robot_id, current_round = context
         if not self._can_publish_now():
-            return "MQTT 未连接，不能提交哨兵演示结果。"
+            return "MQTT 未连接，不能提交本次请求。"
         if self._awaiting_replay or not self._seat_round.ready(generation, current_round):
             return "等待当前局次的 MQTT 确认，确认后请重新提交。"
         if robot_id != self.current_robot_id or not self._seat_identity.ready(generation, robot_id):
@@ -301,13 +301,13 @@ class MQTTPublisher:
             return
         if getattr(msg, "qos", 0) not in (0, 1):
             raise ValueError("QoS 超过协议范围")
-        if reason := self._sentry_ctrl_wait(context):
+        if reason := self._request_wait(context):
             raise ValueError(reason)
         command_id = decode_sentry_ctrl_command(msg.payload)
         with self._request_commit(client, generation) as current:
             if not current:
                 raise ValueError("连接或选席已变化，旧请求已丢弃")
-            if reason := self._sentry_ctrl_wait(context):
+            if reason := self._request_wait(context):
                 raise ValueError(reason)
             effect = self.state_manager.submit_sentry_result(
                 command_id, 0, robot_id=self.current_robot_id, expected_context=context,
@@ -356,19 +356,19 @@ class MQTTPublisher:
         """由 Paho 网络线程调用，解析和状态更新由对应的请求处理函数完成。"""
         dispatch_request(self, client, msg)
 
-    def _receive_common_command(self, payload: bytes) -> None:
-        try:
-            command = decode_common_command(payload)
-        except ValueError as exc:
-            print(f"MQTTPublisher: CommonCommand parse error - {exc}")
-            return
-
-        try:
-            applied = apply_respawn_tool(self.state_manager, command, console=False)
-        except Exception as exc:
-            print(f"MQTTPublisher: CommonCommand cmd_type={command.cmd_type} 执行失败 - {exc}")
-            return
-        detail = "参数已识别，对应兑换业务尚未实现" if applied is None else f"复活工具执行结果 {applied}"
+    def _receive_common_command(self, client, msg) -> None:
+        generation = self._request_generation()
+        context = self.state_manager.request_context()
+        if getattr(msg, "retain", False) or getattr(msg, "qos", 0) not in (0, 1):
+            raise ValueError("不接收留存或超出 QoS 上限的操作")
+        command = decode_common_command(msg.payload)
+        with self._request_commit(client, generation) as current:
+            if not current:
+                raise ValueError("连接或选席已变化，旧请求已丢弃")
+            if reason := self._request_wait(context):
+                raise ValueError(reason)
+            applied = apply_resource_command(self.state_manager, command, context=context)
+        detail = "已更新当前重装状态" if applied else "参数已识别，对应业务尚未接入"
         print(f"MQTTPublisher: CommonCommand cmd_type={command.cmd_type} param={command.param} {detail}")
 
     def connect(self) -> bool:
@@ -1123,14 +1123,14 @@ class MQTTPublisher:
         """手动提交哨兵演示结果。成功返回 submitted，失败抛出 ValueError，不自动重试。"""
         context = self._sentry_result_context(form)
         # 进入时尚未就绪的点击不能因等待锁而补发。拿锁后还要防止席位或连接已切换。
-        waiting_on_entry = self._sentry_ctrl_wait(context)
+        waiting_on_entry = self._request_wait(context)
         with self._status_publish_lock, self._connection_lock:
             if not self._can_publish_now():
                 raise ValueError("MQTT 未连接，未提交哨兵演示结果")
             generation = form["expected_mqtt_generation"]
             if type(generation) is not int or generation != self.connection_generation:
                 raise ValueError("MQTT 已重连，请重新填写哨兵演示结果")
-            if reason := waiting_on_entry or self._sentry_ctrl_wait(context):
+            if reason := waiting_on_entry or self._request_wait(context):
                 raise ValueError(reason)
             self.state_manager.submit_sentry_result(
                 form["command_id"],

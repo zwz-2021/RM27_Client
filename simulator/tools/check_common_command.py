@@ -17,6 +17,7 @@ from simulator.server.common_command import (
     decode_common_command, parse_common_command_data, validate_common_command,
 )
 from simulator.server.mqtt_publisher import MQTTPublisher
+from simulator.server.state_manager import StateManager
 
 
 # 固定字节取自 RM26 客户端调用，独立于待验编码器。
@@ -29,30 +30,19 @@ FIXTURES = (
 )
 
 
-class RecordingState:
-    """只保存复活工具操作的状态，测试在调用线程内完成。"""
-
-    lock = contextlib.nullcontext()
-
-    def __init__(self):
-        self.robot_ids = [1, 3]
-        self.current_robot_id = 3  # 当前席位与旧工具首项不同。
-        self._default_robot_max_hp = 1000
-        self.global_unit_status = {"robot_health": [0, 0]}
-        self.respawn_info = {
-            rid: {"is_pending": True, "is_dead": True,
-                  "current_progress": 10, "total_progress": 10}
-            for rid in self.robot_ids
-        }
-        self.event_queue = []
-        self.pay_calls = []
-
-    def get_state(self):
-        return {"robotIds": self.robot_ids, "respawnInfo": self.respawn_info}
-
-    def exchange_immediate_respawn(self, index):
-        self.pay_calls.append(index)
-        return True
+def respawn_state(*, paid: bool) -> StateManager:
+    """红 1 故意不作为请求对象。蓝 101 只依据本席待复活同步和所属方后勤结算。"""
+    state = StateManager()
+    state.select_robot(101)
+    state.game_status.update(current_stage=4, is_paused=False)
+    state.robot_static_status["alive_state"] = 2
+    state.global_unit_status["robot_health"][state.robot_ids.index(101)] = 0
+    state.set_robot_respawn_status(
+        101, is_pending_respawn=True, current_respawn_progress=3 if paid else 10,
+        total_respawn_progress=10, can_free_respawn=not paid,
+        gold_cost_for_respawn=100, can_pay_for_respawn=paid,
+    )
+    return state
 
 
 class CommonCommandChecks(unittest.TestCase):
@@ -107,40 +97,46 @@ class CommonCommandChecks(unittest.TestCase):
 
     @staticmethod
     def mqtt(state, payload, topic="CommonCommand"):
-        publisher = object.__new__(MQTTPublisher)
-        publisher.state_manager = state
-        publisher.current_robot_id = state.current_robot_id
-        publisher._on_message(None, None, SimpleNamespace(topic=topic, payload=payload))
+        with patch("simulator.server.mqtt_publisher.mqtt.Client"):
+            publisher = MQTTPublisher(state, current_robot_id=state.current_robot_id)
+        publisher.connected = True
+        publisher.client.is_connected.return_value = True
+        generation, robot_id, current_round = state.request_context()
+        receipt = SimpleNamespace(is_published=lambda: True)
+        publisher._seat_round.remember(generation, current_round, receipt)
+        publisher._seat_identity.remember(generation, robot_id, receipt)
+        publisher._on_message(publisher.client, None, SimpleNamespace(topic=topic, payload=payload))
 
     def test_mqtt_rejects_bad_requests_and_does_not_apply_unimplemented_exchange(self):
-        state = RecordingState()
-        before = deepcopy(state.__dict__)
+        state = respawn_state(paid=True)
+        before = deepcopy(state.get_state())
         bad = (b"", b"\x08", bytes.fromhex("0803 1065"), bytes.fromhex("0804 1003"),
                bytes.fromhex("0801 1001"), bytes.fromhex("0806 1065"), bytes.fromhex("0807"))
         for payload in bad:
             with self.subTest(payload=payload):
                 self.mqtt(state, payload)
-                self.assertEqual(state.__dict__, before)
+                self.assertEqual(state.get_state(), before)
         for cmd, _, hex_bytes in FIXTURES:
             if cmd in (3, 4):
                 continue
             self.mqtt(state, bytes.fromhex(hex_bytes))
-            self.assertEqual(state.__dict__, before)
+            self.assertEqual(state.get_state(), before)
         self.mqtt(state, bytes.fromhex("0804"), topic="UnrelatedTopic")
-        self.assertEqual(state.__dict__, before)
+        self.assertEqual(state.get_state(), before)
 
     def test_mqtt_zero_is_preserved_and_never_replaced_by_robot_id(self):
-        for payload in (bytes.fromhex("0804"), bytes.fromhex("08041000")):
-            state = RecordingState()
-            self.mqtt(state, payload)
-            self.assertEqual(state.pay_calls, [0])
-        for payload in (bytes.fromhex("0803"), bytes.fromhex("08031000")):
-            state = RecordingState()
-            self.mqtt(state, payload)
-            self.assertEqual(state.global_unit_status["robot_health"], [100, 0])
-            self.assertFalse(state.respawn_info[1]["is_pending"])
-            self.assertTrue(state.respawn_info[3]["is_pending"])
-            self.assertEqual(state.event_queue[0]["robot_index"], 0)
+        for cmd, paid in ((3, False), (4, True)):
+            for param in ("", "1000"):
+                state = respawn_state(paid=paid)
+                blue = state.robot_ids.index(101)
+                before = state.global_unit_status["robot_health"].copy()
+                self.mqtt(state, bytes.fromhex(f"08{cmd:02x}{param}"))
+                before[blue] = 400 if paid else 40
+                self.assertEqual(state.global_unit_status["robot_health"], before)
+                self.assertEqual(state.global_logistics_status["blue_economy"], 450 if paid else 550)
+                self.assertEqual(state.global_logistics_status["red_economy"], 550)
+                self.assertEqual(state.robot_static_status["alive_state"], 1)
+                self.assertFalse(state.robot_respawn_statuses[101]["is_pending_respawn"])
 
     def test_socketio_rejects_invalid_or_unimplemented_requests_without_mutation(self):
         import socketio

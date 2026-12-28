@@ -68,7 +68,7 @@ REQUEST_ROUTES = {
     "MapClickCmd": lambda owner, client, msg: owner._receive_map_click_cmd(msg),
     "AssemblyCommand": _observe,
     "RobotPerformanceSelectionCommand": _observe,
-    "CommonCommand": lambda owner, client, msg: owner._receive_common_command(msg.payload),
+    "CommonCommand": lambda owner, client, msg: owner._receive_common_command(client, msg),
     "HeroDeployModeEventCommand": _deploy_mode,
     "RuneActivateCommand": lambda owner, client, msg: owner._receive_rune_request(client, msg),
     "DartCommand": _observe,

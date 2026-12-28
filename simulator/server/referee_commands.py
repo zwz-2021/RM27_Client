@@ -8,7 +8,7 @@ from .downlink_commands import apply_downlink_command
 from .legacy_role_commands import apply_legacy_role_command
 from .map_commands import MapCommands
 from .match_commands import apply_match_command
-from .respawn_tool import apply_respawn_tool
+from .resource_commands import apply_resource_command
 from .robot_commands import apply_robot_command
 from .rune_commands import apply_rune_command
 from .seat_commands import apply_seat_command
@@ -69,7 +69,7 @@ def register_console_commands(sio, resources, console, simulation, args) -> None
             return
 
         try:
-            applied = apply_respawn_tool(state, command, console=True)
+            applied = apply_resource_command(state, command)
         except Exception as error:
             state.log("SocketIO", f"common_command 执行失败。{error}")
             applied = False

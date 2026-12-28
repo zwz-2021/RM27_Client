@@ -10,7 +10,7 @@ import time
 from datetime import datetime
 from uuid import uuid4
 
-from . import legacy_role_state, match_result, respawn_tool, robot_opening, robot_readings
+from . import legacy_role_state, match_result, resource_commands, respawn_tool, robot_opening, robot_readings
 from . import simulation_frame, simulation_tick
 from ..protocol.sentry_ctrl import checked_sentry_ctrl_command_id, encode_sentry_ctrl_result
 from .commander_samples import CommanderSamples
@@ -2763,9 +2763,17 @@ class StateManager:
         self.event_queue.append(respawn_tool.progress_event(robot_id, robot_index, pending=True))
 
     def exchange_immediate_respawn(self, robot_index) -> bool:
-        """兼容旧控制台的立即复活。传入机器人数组下标，返回模拟状态是否已改变。"""
+        """兼容控制台数组下标，不能以指定其他下标绕过当前选席。"""
         with self.lock:
-            return respawn_tool.exchange_locked(self, robot_index)
+            if type(robot_index) is not int or not 0 <= robot_index < len(self.robot_ids):
+                return False
+            robot_id = self.robot_ids[robot_index]
+            try:
+                resource_commands.check_heavy_locked(self, robot_id)
+                respawn_tool.respawn_locked(self, robot_id, immediate=True)
+            except ValueError:
+                return False
+            return True
 
     def log(self, source, message, type="info"):
         entry = {
