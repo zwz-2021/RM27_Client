@@ -51,6 +51,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString exchangeBuffText READ exchangeBuffText NOTIFY basicStateChanged)
     Q_PROPERTY(QString heavyBuffText READ heavyBuffText NOTIFY basicStateChanged)
     Q_PROPERTY(QString launcherCondition READ launcherCondition NOTIFY basicStateChanged)
+    Q_PROPERTY(QVariantMap respawnOffer READ respawnOffer NOTIFY respawnOfferChanged)
     Q_PROPERTY(QString freeRespawnText READ freeRespawnText NOTIFY freeRespawnChanged)
     Q_PROPERTY(QString paidRespawnText READ paidRespawnText NOTIFY paidRespawnChanged)
     Q_PROPERTY(QString remoteAmmoText READ remoteAmmoText NOTIFY remoteAmmoChanged)
@@ -305,6 +306,12 @@ public:
     QString heavyBuffText() const;
     // 同时展示许可、测速和本局通知。缺少有效重装身份时返回空串。
     QString launcherCondition() const;
+    // 当前可核对的一项复活，包含许可键、报价文本和未授权原因。没有合格读条时为空。
+    QVariantMap respawnOffer() const
+    {
+        return respawnOffer_;
+    }
+    Q_INVOKABLE QString requestRespawn(const QString &context, const QString &key, const QString &coins);
     QString freeRespawnText() const
     {
         return freeRespawnText_;
@@ -602,6 +609,7 @@ signals:
     void heavyControlChanged();
     void commandsChanged();
     void heavyBalanceChanged();
+    void respawnOfferChanged();
     void freeRespawnChanged();
     void paidRespawnChanged();
     void remoteAmmoChanged();
@@ -659,6 +667,7 @@ private:
     QString heavyControlText_;
     bool canSendHeavyControl_ = false;
     QString heavyBalance_;
+    QVariantMap respawnOffer_;
     QString freeRespawnText_;
     QString paidRespawnText_;
     QString remoteAmmoText_;

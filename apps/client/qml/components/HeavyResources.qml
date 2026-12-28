@@ -9,6 +9,27 @@ ColumnLayout {
   // calibre 只记录上次选择的毫米口径，0 表示尚未核对。界面不据报价判断授权。
   property int calibre: 0
   property string quote: ""
+  readonly property var offer: viewModel.respawnOffer
+  property var approval: null
+  property string refusal: ""
+
+  function clearRespawn()
+  {
+    approval = null
+    refusal = ""
+  }
+
+  function submitRespawn()
+  {
+    const choice = approval
+    clearRespawn()
+    if (choice) {
+      refusal = viewModel.requestRespawn(choice.context, choice.key, choice.price)
+    }
+  }
+
+  onOfferChanged: clearRespawn()
+  onVisibleChanged: if (!visible) clearRespawn()
 
   function calculate(calibreMm)
   {
@@ -34,6 +55,7 @@ ColumnLayout {
 
     function onDraftContextChanged()
     {
+      root.clearRespawn()
       rounds.clear()
       root.clearQuote()
     }
@@ -47,7 +69,7 @@ ColumnLayout {
   }
 
   Label {
-    text: "资源核对  ·  当前金币 " + root.viewModel.heavyBalance + "  ·  仅本地，不发送"
+    text: "资源核对  ·  当前金币 " + root.viewModel.heavyBalance
     color: "#29486b"
     font.weight: Font.DemiBold
     Layout.fillWidth: true
@@ -77,6 +99,48 @@ ColumnLayout {
   ResourceLine {
     objectName: "heavyPaidRespawn"
     text: "付费复活 · " + root.viewModel.paidRespawnText
+  }
+  RowLayout {
+    visible: !!root.offer.key
+    Layout.fillWidth: true
+    Button {
+      objectName: "reviewRespawn"
+      Accessible.id: objectName
+      text: root.offer.title ? "核对" + root.offer.title : ""
+      enabled: !root.offer.error && !root.approval
+      onClicked: {
+        root.refusal = ""
+        root.approval = {context: root.viewModel.draftContext, key: root.offer.key, price: root.offer.price}
+      }
+    }
+    Button {
+      objectName: "confirmRespawn"
+      Accessible.id: objectName
+      text: "确认复活"
+      enabled: !!root.approval
+      onClicked: root.submitRespawn()
+    }
+    ResourceLine {
+      text: root.offer.error || ""
+    }
+  }
+  ResourceLine {
+    objectName: "respawnRefusal"
+    visible: text.length > 0
+    text: root.refusal
+    color: "#8B3B0F"
+  }
+  ResourceLine {
+    objectName: "freeRespawnProgress"
+    Accessible.name: text
+    visible: text.length > 0
+    text: root.viewModel.commandStates.confirmRespawn?.text ?? ""
+  }
+  ResourceLine {
+    objectName: "paidRespawnProgress"
+    Accessible.name: text
+    visible: text.length > 0
+    text: root.viewModel.commandStates.immediateRespawn?.text ?? ""
   }
   ResourceLine {
     objectName: "heavyRemoteAmmo"

@@ -14,7 +14,6 @@ void ClientSession::acceptIdentity(const domain::RobotStaticData &robot, bool pr
     }
 
     rejectedRobotStatic_.reset();
-    observeLife(robot);
     if (!previousReady) {
         clearCommands();
         // 同号身份也可能隔了一个过期窗口。旧草稿和动态数据不能跨过这段空白。
@@ -24,6 +23,9 @@ void ClientSession::acceptIdentity(const domain::RobotStaticData &robot, bool pr
     auto &sample = basicState_.robotStatic;
     sample = {robot, false, receivedAtMs};
     refreshAge(sample, nowMs, slowSampleMs);
+    if (!sample.stale) {
+        observeLife(robot, receivedAtMs);
+    }
     staticFromCurrentRound_ = true;
 
     const auto generation = dataGeneration_;
@@ -39,18 +41,32 @@ void ClientSession::acceptIdentity(const domain::RobotStaticData &robot, bool pr
     }
 }
 
-void ClientSession::observeLife(const domain::RobotStaticData &robot)
+void ClientSession::observeLife(const domain::RobotStaticData &robot, qint64 receivedAtMs)
 {
     if (!robot.activeOnField()) {
         dynamicLifeGeneration_ = 0;
     }
     // 只有明确战亡后又确认存活，才进入下一次生命。进度完成或状态缺失都不代表复活。
-    if (robot.reportsDeath()) {
+    if (robot.reportsDeath() && !observedDead_) {
         observedDead_ = true;
+        if (domain::isHeavySeat(seat_, robotId_)) {
+            ++draftGeneration_;
+            heavyControlInput_.clear();
+        }
     } else if (observedDead_ && robot.reportsAlive()) {
         basicState_.robotInjury = {};
         basicState_.robotRespawn = {};
         observedDead_ = false;
+        if (domain::isHeavySeat(seat_, robotId_)) {
+            ++lifeGeneration_;
+            ++draftGeneration_;
+            basicState_.robotDynamic = {};
+            if (robot.activeOnField()) {
+                const auto detail = QStringLiteral("已同步本机在场存活，金币变化请核对后勤读数。");
+                observeCommand(domain::Operation::ConfirmRespawn, receivedAtMs, detail);
+                observeCommand(domain::Operation::ImmediateRespawn, receivedAtMs, detail);
+            }
+        }
     }
 }
 

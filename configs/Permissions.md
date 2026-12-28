@@ -58,3 +58,9 @@ UI 可先调 `inspectHeavyControl(hex)`，再在 `canSendHeavyControl` 有效且
 指挥席登记 `sentryControl` 后，在总览展开“核对干预费用”。选择 1、3～12 号指令，逐项核对本局的控制方式、金币、存活、补给条件、复活资格或姿态冷却。1、3、6 号需填写现场原价（整金币，不含干预附加费）。按实际方式确认条件，再点“确认干预”。手动核对不会替哨兵选择方式。
 
 `sendSentryControl(draftContext, commandId, verifiedMode, baseCoins, conditionsChecked)` 的方式填 `automatic` 或 `semiAutomatic`，其他指令的原价填空字符串。每次确认只使用一次，非空返回值说明拒绝原因。`sentryCommandStates[指令号]` 分开保留不同指令的提交、传输和观察状态。实收 `resultCode` 显式 0 表示该指令成功，非零表示失败。缺码或超时保持未知，不能凭同号反馈推断发起席。
+
+## 重装复活
+
+免费复活使用 `confirmRespawn`，立即复活使用 `immediateRespawn`。总览按实收读条、许可和余额显示可核对的一项，先核对价格或免费条件，再点“确认复活”。条件变化、换局或失焦会撤回本地确认。付费只认服务器当前报价，即便本地规则估算不同。
+
+UI 读取 `respawnOffer` 后冻结当次 `draftContext`、`key` 和 `price`，确认时调用 `requestRespawn(context, key, price)`。免费报价为空字符串，付费传十进制整金币字符串。非空返回值是拒绝原因。通过 `commandStates[key]` 分开查看传输与存活同步，进度读满和 MQTT 回执都不能认定已存活。

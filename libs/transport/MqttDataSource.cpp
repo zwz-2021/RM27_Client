@@ -3,6 +3,7 @@
 #include "MqttConnection.h"
 #include "application/HeavyControlWriteClock.h"
 #include "protocol/BasicCodec.h"
+#include "protocol/CommonCommandCodec.h"
 
 #include <QHostAddress>
 #include <QHostInfo>
@@ -23,6 +24,8 @@ bool matchesCommand(domain::Operation action, const QString &topic)
 {
     using Action = domain::Operation;
     switch (action) {
+    case Action::ConfirmRespawn:
+    case Action::ImmediateRespawn: return topic == QLatin1String(protocol::commonCommandContract.name);
     case Action::MapClick: return topic == QLatin1String(protocol::mapClickCmdContract.name);
     case Action::SentryControl: return topic == QLatin1String(protocol::sentryCtrlCommandContract.name);
     default: return false;

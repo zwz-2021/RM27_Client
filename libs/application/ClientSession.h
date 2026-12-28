@@ -197,6 +197,10 @@ public:
     std::optional<domain::BaseLogistics> baseLogistics() const;
     // 重装的金币、复活和动态信息逐项保留未知与过期，不以估价替代服务器报价。
     std::optional<domain::HeavyResources> heavyResources() const;
+    // 会话线程。免费时不传报价，立即复活须传操作手确认的实收整金币（可为零）。
+    // 空串表示提交成功，仍须等本机静态状态从战亡转为存活。
+    QString requestRespawn(quint64 generation, domain::Operation action,
+                           std::optional<quint32> confirmedCoins);
 
     using AssemblyProgress = domain::AssemblyProgress;
     using AssemblyPrerequisites = AssemblyProgress::Prerequisites;
@@ -317,7 +321,7 @@ private:
     void acceptIdentity(const domain::RobotStaticData &robot, bool previousReady,
                         qint64 receivedAtMs, qint64 nowMs);
     void rejectIdentity(const domain::RobotStaticData &robot);
-    void observeLife(const domain::RobotStaticData &robot);
+    void observeLife(const domain::RobotStaticData &robot, qint64 receivedAtMs);
     void clearAttributedReadings();
     void acceptGame(const domain::GameData &game, qint64 receivedAtMs, qint64 nowMs);
     void updateControlCountdown(const domain::GameData &game, bool roundChanged);

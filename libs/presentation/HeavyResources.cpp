@@ -106,7 +106,7 @@ QString paidRespawn(const domain::HeavyResources &resources)
     }
     // 报价与规则复核值不同时，仍按实收金币数判断余额。
     const auto cost = *resources.respawn->gold_cost_for_respawn;
-    const auto status = block == Block::None ? QStringLiteral("余额足够，未发送，仍待静态存活确认")
+    const auto status = block == Block::None ? QStringLiteral("余额足够，复活以静态存活为准")
                                              : funding(resources, cost);
     auto text = QStringLiteral("需 %1 金币，%2").arg(cost).arg(status);
     const auto expected = resources.expectedRespawnPrice;
@@ -122,7 +122,7 @@ QString freeRespawn(const domain::HeavyResources &resources)
 {
     const auto block = resources.freeRespawnBlock();
     auto text = block == domain::ResourceBlock::None
-        ? QStringLiteral("同步条件满足，未发送，仍待静态存活确认")
+        ? QStringLiteral("同步条件满足，复活以静态存活为准")
         : blockReason(block);
     const auto left = resources.remainingProgress();
     if (!left || !*left) {
@@ -143,7 +143,45 @@ QString freeRespawn(const domain::HeavyResources &resources)
     return text + QStringLiteral("基地血量与补给区状态待核对，加速情况未知。");
 }
 
+QVariantMap currentRespawn(const application::ClientSession &session,
+                           const std::optional<domain::HeavyResources> &resources)
+{
+    using Action = domain::Operation;
+    using Block = domain::ResourceBlock;
+    if (!resources) {
+        return {};
+    }
+    const bool paid = resources->paidRespawnBlock() == Block::None;
+    if (!paid && resources->freeRespawnBlock() != Block::None) {
+        return {};
+    }
+    const auto action = paid ? Action::ImmediateRespawn : Action::ConfirmRespawn;
+    const auto coins = paid ? QString::number(*resources->respawn->gold_cost_for_respawn) : QString{};
+    return {{QStringLiteral("key"), QString::fromLatin1(domain::operationSpec(action)->key)},
+            {QStringLiteral("price"), coins},
+            {QStringLiteral("title"), paid ? QStringLiteral("立即复活 · %1 金币").arg(coins)
+                                            : QStringLiteral("免费复活")},
+            {QStringLiteral("error"), session.operationAccessError(action)}};
+}
+
 } // namespace
+
+QString ClientViewModel::requestRespawn(const QString &context, const QString &key, const QString &coins)
+{
+    const auto *spec = domain::operationForKey(key.toStdString());
+    if (!spec) {
+        return QStringLiteral("未知复活操作。");
+    }
+    std::optional<quint32> price;
+    if (!coins.isEmpty()) {
+        bool ok = false;
+        price = coins.toUInt(&ok);
+        if (!ok || QString::number(*price) != coins) {
+            return QStringLiteral("请重新核对本次实收报价。");
+        }
+    }
+    return session_.requestRespawn(context.toULongLong(), spec->action, price);
+}
 
 void ClientViewModel::refreshHeavyResources()
 {
@@ -155,6 +193,11 @@ void ClientViewModel::refreshHeavyResources()
             (this->*changed)();
         }
     };
+    const auto offer = currentRespawn(session_, resources);
+    if (respawnOffer_ != offer) {
+        respawnOffer_ = offer;
+        emit respawnOfferChanged();
+    }
     update(freeRespawnText_, resources ? freeRespawn(*resources) : QString{}, &ClientViewModel::freeRespawnChanged);
     update(paidRespawnText_, resources ? paidRespawn(*resources) : QString{}, &ClientViewModel::paidRespawnChanged);
     update(remoteAmmoText_, resources ? remoteAmmo(*resources) : QString{}, &ClientViewModel::remoteAmmoChanged);

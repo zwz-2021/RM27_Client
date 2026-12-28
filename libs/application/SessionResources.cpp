@@ -1,6 +1,7 @@
 #include "ClientSession.h"
 
 #include "SampleFreshness.h"
+#include "protocol/CommonCommandCodec.h"
 
 namespace rm27::application {
 
@@ -103,6 +104,38 @@ std::optional<domain::HeavyResources> ClientSession::heavyResources() const
         resources.staleRespawn = respawn.value.has_value();
     }
     return resources;
+}
+
+QString ClientSession::requestRespawn(quint64 generation, domain::Operation action,
+                                      std::optional<quint32> confirmedCoins)
+{
+    using Action = domain::Operation;
+    const bool paid = action == Action::ImmediateRespawn;
+    if ((!paid && action != Action::ConfirmRespawn) || paid != confirmedCoins.has_value()) {
+        return QStringLiteral("请选择免费复活或确认本次立即复活报价。");
+    }
+    if (const auto error = commandPrerequisiteError(action, generation); !error.isEmpty()) {
+        return error;
+    }
+    // 等待付费结果时读条可能刚好走完。两条指令共用一次复活机会，不能交叠提交。
+    for (const auto request : {Action::ImmediateRespawn, Action::ConfirmRespawn}) {
+        if (commandStatus(request).observation == CommandObservation::Waiting) {
+            return QStringLiteral("已提交复活，正在等待本机存活状态。");
+        }
+    }
+    const auto resources = heavyResources();
+    if (!resources) {
+        return QStringLiteral("请等待当前重装身份。");
+    }
+    const auto block = paid ? resources->paidRespawnBlock() : resources->freeRespawnBlock();
+    if (block != domain::ResourceBlock::None) {
+        return QStringLiteral("当前复活条件不满足，请核对读条、许可和余额。");
+    }
+    if (paid && resources->respawn->gold_cost_for_respawn != confirmedCoins) {
+        return QStringLiteral("立即复活报价已变化，请重新核对金币。");
+    }
+    // P-006。两种复活的零参数均省略，不用本机编号填充。
+    return submitCommand(action, paid ? protocol::encodeImmediateRespawn() : protocol::encodeConfirmRespawn());
 }
 
 std::optional<unsigned> ClientSession::assemblyDifficultyTimeLimit() const
