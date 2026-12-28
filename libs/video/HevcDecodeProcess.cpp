@@ -2,10 +2,12 @@
 
 #include <QCoreApplication>
 #include <QDeadlineTimer>
+#include <QDir>
 #include <QFileInfo>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QProcess>
+#include <QStandardPaths>
 #include <QUuid>
 #include <array>
 #include <exception>
@@ -187,6 +189,28 @@ void deliverFrames(QLocalSocket &socket, const std::atomic_bool &stopRequested, 
     }
 }
 
+QString decoderExecutable()
+{
+#ifdef Q_OS_WIN
+    // 独立包只用随包的解码器。换工作目录或 PATH 不能改变已交付版本。
+    const QDir root(QCoreApplication::applicationDirPath());
+    const auto bundled = root.absoluteFilePath(QStringLiteral("runtime/ffmpeg/ffmpeg.exe"));
+    if (QFileInfo(bundled).isFile() || root.exists(QStringLiteral("release-manifest.json"))
+        || root.exists(QStringLiteral("runtime/ffmpeg"))) {
+        return bundled;
+    }
+#endif
+    // 源码构建没有发行目录，沿用开发工具链。避免让子进程从当前工作目录查找程序。
+    QStringList directories;
+    const auto paths = qEnvironmentVariable("PATH").split(QDir::listSeparator(), Qt::SkipEmptyParts);
+    for (const auto &path : paths) {
+        if (QDir::isAbsolutePath(path)) {
+            directories.append(path);
+        }
+    }
+    return directories.isEmpty() ? QString{} : QStandardPaths::findExecutable(QStringLiteral("ffmpeg"), directories);
+}
+
 QStringList decoderArguments(const QFileInfo &input, const QString &destination, bool streaming)
 {
     QStringList arguments{"-hide_banner", "-nostdin", "-y", "-loglevel", "error",
@@ -250,6 +274,16 @@ HevcDecodeResult detail::decodeHevc(const QString &file, const std::atomic_bool 
         return result;
     }
 
+    const auto executable = decoderExecutable();
+    if (executable.isEmpty()) {
+        result.error = QStringLiteral("未找到 FFmpeg，请检查开发环境 PATH 或重新解压完整发行包。");
+        return result;
+    }
+    if (!QFileInfo(executable).isFile()) {
+        result.error = QStringLiteral("发行包缺少 runtime/ffmpeg/ffmpeg.exe，请重新解压完整发行包。");
+        return result;
+    }
+
     // Windows 标准输出可能提前读完整个文件，改用有限读缓冲的本机像素管道。
     QLocalServer server;
     server.setSocketOptions(QLocalServer::UserAccessOption);
@@ -277,7 +311,7 @@ HevcDecodeResult detail::decodeHevc(const QString &file, const std::atomic_bool 
     QObject::connect(&decoder, &QProcess::readyReadStandardError, drainDiagnostics);
     decoder.setStandardOutputFile(QProcess::nullDevice());
     const auto arguments = decoderArguments(input, destination, bool(pumpInput));
-    decoder.start("ffmpeg", arguments, pumpInput ? QIODevice::ReadWrite : QIODevice::ReadOnly);
+    decoder.start(executable, arguments, pumpInput ? QIODevice::ReadWrite : QIODevice::ReadOnly);
     const QDeadlineTimer deadline = pumpInput ? QDeadlineTimer(QDeadlineTimer::Forever)
                                                : QDeadlineTimer(ShortClipTimeoutMs);
     const int pollMs = pumpInput ? StreamPollMs : StopPollMs;
@@ -286,7 +320,7 @@ HevcDecodeResult detail::decodeHevc(const QString &file, const std::atomic_bool 
         pump = [&] { pumpInput(decoder); };
     }
     if (!decoder.waitForStarted()) {
-        result.error = QStringLiteral("无法启动 FFmpeg，请检查 PATH：%1").arg(decoder.errorString());
+        result.error = QStringLiteral("无法启动 FFmpeg，请检查解码器及其运行依赖：%1").arg(decoder.errorString());
     } else {
         readDecoderOutput(server, decoder, stopRequested, deadline, onFrame, result, pollMs, pump);
         while (!stopRequested && result.error.isEmpty() && !deadline.hasExpired()
