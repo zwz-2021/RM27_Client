@@ -71,10 +71,8 @@ constexpr AssemblyChangeLimits assemblyChangeLimits(const TechCoreMotionStateSyn
     if (maximum && validAssemblyDifficulty(*maximum)) {
         limits.maximum = *maximum;
     }
-    if (core.putin_state == 1u) {
-        limits.lock = AssemblyChangeLimits::Lock::Locked;
-    } else if (core.putin_state == 0u) {
-        limits.lock = AssemblyChangeLimits::Lock::NoUnit;
+    if (const auto inserted = core.unitInserted()) {
+        limits.lock = *inserted ? AssemblyChangeLimits::Lock::Locked : AssemblyChangeLimits::Lock::NoUnit;
     }
     return limits;
 }

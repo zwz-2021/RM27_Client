@@ -54,16 +54,16 @@ QString applyAssemblyForm(application::ClientSession &session, const AssemblyFor
 } // namespace
 
 QString ClientViewModel::checkAssemblyOrder(const QString &context, const QString &previousId, const QString &action,
-                                       int difficulty, bool verified, bool cooperationVerified,
-                                       const QString &timeMs) const
+                                            int difficulty, bool verified, bool cooperationVerified,
+                                            const QString &timeMs) const
 {
     const AssemblyForm form{context, previousId, action, difficulty, verified, cooperationVerified, timeMs};
     return applyAssemblyForm(session_, form, Intent::Check);
 }
 
 QString ClientViewModel::submitAssemblyOrder(const QString &context, const QString &previousId, const QString &action,
-                                        int difficulty, bool verified, bool cooperationVerified,
-                                        const QString &timeMs)
+                                             int difficulty, bool verified, bool cooperationVerified,
+                                             const QString &timeMs)
 {
     const AssemblyForm form{context, previousId, action, difficulty, verified, cooperationVerified, timeMs};
     return applyAssemblyForm(session_, form, Intent::Submit);

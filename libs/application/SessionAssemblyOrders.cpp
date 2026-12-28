@@ -113,7 +113,8 @@ QString ClientSession::checkAssemblyStart(quint64 generation, quint64 previousRe
         return QStringLiteral("请等待本席装配数据。");
     }
     const auto *core = freshSample(basicState_.techCoreMotionState, receiveClock_.elapsed(), slowSampleMs);
-    if (lastAssembly_ && lastAssembly_->action != domain::AssemblyAction::Start && (!core || core->basic_state != 1)) {
+    const bool awaitingReturn = lastAssembly_ && lastAssembly_->action != domain::AssemblyAction::Start;
+    if (awaitingReturn && (!core || core->position() != domain::TechCorePosition::Initial)) {
         return QStringLiteral("已提交确认或取消，请勿干预，等待核心回到初始位置。");
     }
     return startError(domain::assemblyStartBlock(order, *progress, core));
@@ -149,18 +150,17 @@ QString ClientSession::checkAssemblyConfirmation(quint64 generation, quint64 pre
         return error;
     }
     const auto *game = freshGameForIdentity();
-    const auto elapsedSeconds = domain::matchElapsedSeconds(game);
+    const auto elapsedMs = domain::matchElapsedMs(game);
     const auto &sample = basicState_.techCoreMotionState;
     const auto *core = freshSample(sample, receiveClock_.elapsed(), slowSampleMs);
     const auto previous = commandStatus(domain::Operation::Assembly);
-    if (!elapsedSeconds || !core || (previousRequestId && sample.receivedAtMs <= previous.submittedAtMs)) {
+    if (!elapsedMs || !core || (previousRequestId && sample.receivedAtMs <= previous.submittedAtMs)) {
         return QStringLiteral("请等待本次装配的科技核心状态和比赛时间。");
     }
     if (order.difficulty > domain::assemblyDifficultyTimeLimit(game).value_or(0)) {
         return QStringLiteral("本次核实的难度尚未按比赛时间解锁。");
     }
-    return confirmationError(domain::assemblyConfirmBlock(order, *core, *elapsedSeconds * 1000u,
-                                                         lastAssemblyConfirmMs_));
+    return confirmationError(domain::assemblyConfirmBlock(order, *core, *elapsedMs, lastAssemblyConfirmMs_));
 }
 
 QString ClientSession::confirmAssembly(quint64 generation, quint64 previousRequestId,
@@ -206,10 +206,10 @@ void ClientSession::observeAssemblyCore(const domain::TechCoreMotionStateSync &c
     // 运动或到位允许操作手核实后继续，不能证明本机选档已生效。三项操作共用一个本地请求槽。
     constexpr auto action = domain::Operation::Assembly;
     if (lastAssembly_->action == domain::AssemblyAction::Start) {
-        if (core.basic_state == 2 || core.basic_state == 3) {
+        if (core.movingOrInPosition()) {
             observeCommand(action, receivedAtMs, QStringLiteral("已观察到核心运动或到位，请核实当前装配难度。"));
         }
-    } else if (core.basic_state == 1 && core.putin_state == 0) {
+    } else if (core.position() == domain::TechCorePosition::Initial && core.unitInserted() == false) {
         markResultUnknown(action, receivedAtMs, QStringLiteral("核心已回初始位置，未放入单元。本次结果未知。"));
     }
 }
@@ -221,8 +221,9 @@ QString ClientSession::submitAssembly(domain::AssemblyRequest request)
     if (error.isEmpty()) {
         lastAssembly_ = request;
         lastAssemblyConfirmMs_.reset();
-        if (request.action == domain::AssemblyAction::Confirm) {
-            lastAssemblyConfirmMs_ = *basicState_.game.value->stage_elapsed_sec * 1000u;
+        const auto &game = basicState_.game.value;
+        if (request.action == domain::AssemblyAction::Confirm && game) {
+            lastAssemblyConfirmMs_ = domain::matchElapsedMs(&*game);
         }
     }
     return error;

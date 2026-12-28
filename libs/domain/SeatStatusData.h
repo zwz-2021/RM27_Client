@@ -5,6 +5,8 @@
 
 namespace rm27::domain {
 
+enum class TechCorePosition : std::uint32_t { Initial = 1, Moving = 2, InPosition = 3 };
+
 // §2.2.22 出现字段不等于该条件成立。两个剩余时间独立，按各自适用条件解释。
 struct TechCoreMotionStateSync {
     std::optional<std::uint32_t> maximum_difficulty_level;
@@ -15,6 +17,41 @@ struct TechCoreMotionStateSync {
     std::optional<std::uint32_t> enemy_core_status;
     std::optional<std::uint32_t> remain_time_all;  // 四级装配总剩余秒数
     std::optional<std::uint32_t> remain_time_step; // 四级装配或战亡临时激活缓冲期的步骤剩余秒数
+
+    // 保留原码供界面显示。业务层只接受协议已定义的位置和步骤标志。
+    constexpr std::optional<TechCorePosition> position() const
+    {
+        if (!basic_state) {
+            return std::nullopt;
+        }
+        const auto value = static_cast<TechCorePosition>(*basic_state);
+        switch (value) {
+        case TechCorePosition::Initial:
+        case TechCorePosition::Moving:
+        case TechCorePosition::InPosition:
+            return value;
+        }
+        return std::nullopt;
+    }
+
+    constexpr bool movingOrInPosition() const
+    {
+        const auto current = position();
+        return current == TechCorePosition::Moving || current == TechCorePosition::InPosition;
+    }
+
+    static constexpr std::optional<bool> stepReported(std::optional<std::uint32_t> code)
+    {
+        if (!code || *code > 1) {
+            return std::nullopt;
+        }
+        return *code == 1;
+    }
+
+    constexpr std::optional<bool> unitInserted() const
+    {
+        return stepReported(putin_state);
+    }
 };
 
 // §2.2.24 独立保留三项同步值，不能用单机静态状态补齐。

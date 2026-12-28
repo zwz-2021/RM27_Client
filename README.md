@@ -8,7 +8,7 @@
 | --- | --- |
 | 第一次连接、切席位、查日志、回退 | [快速开始](handbook/Start.md) |
 | 选用官方配置 | [步兵](configs/infantry.official.example.json) · [重装](configs/heavy.official.example.json) · [指挥](configs/commander.official.example.json) |
-| 逐项核实操作权限 | [许可配置与手动操作](configs/Permissions.md) |
+| 逐项核实操作权限 | [许可配置与手动操作](configs/Permissions.md) · [重装装配](configs/Permissions.md#重装装配) · [哨兵控制方式](configs/Permissions.md#哨兵控制方式) |
 | 接正式 UI | [接收清单](handbook/Subscriptions.md) · [读数和图传](handbook/UiData.md) · [请求与结果](handbook/Operations.md) |
 | 修改源码、干净构建、重新打包 | [构建说明](handbook/Build.md) · [组件来源](handbook/ThirdParty.md) |
 
@@ -33,6 +33,15 @@
 打开[本机控制台](http://127.0.0.1:8000/)，核对当前机器人编号和发布状态。在客户端查看工作台的订阅、实收身份、比赛状态和数据时效。未启用视频源时无画面属于预期。开发机已有 FFmpeg 和可用视频时，可以在启动模拟器时附加 `-VideoFile 'D:\samples\field.mp4'`。视频文件由开发者另备。
 
 换席位先退出客户端并运行 `.\simulator\scripts\stop.ps1` 停止本次模拟服务。重装改用 `-CurrentRobotId 1` 和 `configs/heavy.example.json`，指挥用 `-CurrentRobotId 6` 和 `configs/commander.example.json`。需要图传时改选对应的 `*.video.example.json`。模拟器只在开发时替代服务器，输入和发布与正式设备隔离。
+
+### 本地复现两项操作
+
+在隔离的开发环境使用对应的模拟配置副本。保持 `mqtt.robotId` 与模拟器选席一致。在副本根对象添加下表的 `permissions`，通过 `--config` 打开该文件。模拟器的“MQTT 下行补充控制”独立编辑下行，发送请求不会代填结果。切回正式设备时务必重新核对实际授权。
+
+| 任务 | 模拟配置副本中的许可示例 | 最短复现路径 |
+| --- | --- | --- |
+| 重装红 1 | `"permissions": {"robotId": 1, "actions": ["assembly"]}` | 本局比赛中，未暂停，本机在线、在场且存活。保存最高可选难度 1、核心初始位置、能量单元未放入。核实现场条件后开始一级。随后按[装配说明](configs/Permissions.md#重装装配)设置运动、到位及放入状态，核对确认或取消。 |
+| 指挥红 6 | `"permissions": {"robotId": 6, "actions": ["sentryMode"]}` | 本局准备阶段且未暂停，主动选择半自动并确认。网页另存哨兵控制方式 1，查看“本机选择”和“实收”。实际来源、锁定与扣费仍须现场核实。 |
 
 ## 维护入口
 

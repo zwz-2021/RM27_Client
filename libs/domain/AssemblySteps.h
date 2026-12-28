@@ -43,17 +43,17 @@ inline std::optional<AssemblySteps> assemblySteps(unsigned difficulty, const Tec
     }
     using State = AssemblyStepState;
     const auto flag = [core](auto field) {
-        const auto value = core ? core->*field : std::nullopt;
-        if (!value || *value > 1) {
+        const auto value = core ? TechCoreMotionStateSync::stepReported(core->*field) : std::nullopt;
+        if (!value) {
             return State::Unknown;
         }
-        return *value == 1 ? State::Reported : State::Pending;
+        return *value ? State::Reported : State::Pending;
     };
 
     State pose = State::Unknown;
-    const auto position = core ? core->basic_state : std::nullopt;
-    if (position && *position >= 1 && *position <= 3) {
-        pose = *position == 3 ? State::Reported : State::Pending;
+    const auto position = core ? core->position() : std::nullopt;
+    if (position) {
+        pose = *position == TechCorePosition::InPosition ? State::Reported : State::Pending;
     }
     return AssemblySteps{
         pose,

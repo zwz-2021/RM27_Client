@@ -15,6 +15,7 @@ inline constexpr std::uint32_t countdownStage = 3;
 inline constexpr std::uint32_t competitionStage = 4;
 inline constexpr std::uint32_t finalStage = 5;
 inline constexpr std::int32_t secondsPerMinute = 60;
+inline constexpr std::uint32_t millisecondsPerSecond = 1000;
 inline constexpr std::int32_t matchDurationSeconds = 7 * secondsPerMinute;
 
 // §2.2.3、规则 §6.6。传入新鲜比赛报文或空指针。暂停时保留实收时钟，不按本机时间外推。
@@ -28,6 +29,16 @@ inline std::optional<std::int32_t> matchElapsedSeconds(const GameData *freshGame
         return std::nullopt;
     }
     return elapsed;
+}
+
+// 装配的核实时刻以毫秒输入。秒级比赛时钟只换单位，不在两包之间推算进度。
+inline std::optional<std::uint32_t> matchElapsedMs(const GameData *freshGame)
+{
+    const auto seconds = matchElapsedSeconds(freshGame);
+    if (!seconds) {
+        return std::nullopt;
+    }
+    return *seconds * millisecondsPerSecond;
 }
 
 // 表 5-7 的价格公式明确使用比赛剩余秒数。允许倒计时为零，不能用阶段已用时间补缺。

@@ -523,11 +523,11 @@ public:
     // 四级确认另核实双核心协作。timeMs 仅重试或战亡取消时填实际失败或战亡的比赛已用毫秒。
     // 空串表示核对通过或已提交，非空为拒绝原因。提交须再核对，结果查 commandStates.assembly。
     Q_INVOKABLE QString checkAssemblyOrder(const QString &context, const QString &previousId, const QString &action,
-                                      int difficulty, bool verified, bool cooperationVerified,
-                                      const QString &timeMs) const;
+                                           int difficulty, bool verified, bool cooperationVerified,
+                                           const QString &timeMs) const;
     Q_INVOKABLE QString submitAssemblyOrder(const QString &context, const QString &previousId, const QString &action,
-                                       int difficulty, bool verified, bool cooperationVerified,
-                                       const QString &timeMs);
+                                            int difficulty, bool verified, bool cooperationVerified,
+                                            const QString &timeMs);
 
     // QML 线程使用核对开始时的 draftContext，仅本地保存。空串成功，否则返回拒绝原因。
     // elapsedMs 是比赛已用毫秒，最高已成功难度 0 仅限已核实尚未成功。首条填基准毫秒，续记留空。

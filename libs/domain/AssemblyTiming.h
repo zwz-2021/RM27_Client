@@ -33,7 +33,7 @@ constexpr std::optional<AssemblyTiming> assemblyTiming(AssemblyInterval rule, st
     constexpr std::uint32_t retryMs = 1000;
     constexpr std::uint32_t missingCardMs = 15'000;
     constexpr std::uint32_t withdrawalMs = 15'000;
-    constexpr std::uint32_t matchMs = matchDurationSeconds * 1000;
+    constexpr std::uint32_t matchMs = matchDurationSeconds * millisecondsPerSecond;
     if (firstMs > matchMs || secondMs > matchMs || (rule != Rule::PairedStep && firstMs > secondMs)) {
         return std::nullopt;
     }
@@ -58,7 +58,8 @@ constexpr std::optional<AssemblyTiming> assemblyTiming(AssemblyInterval rule, st
             }
         }
         // 双核心各步骤单独比较，恰好 5 秒仍满足间隔要求。总窗从核心到位起计算。
-        const auto limitMs = (rule == Rule::PairedStep ? pairedStepWindowSeconds : dualCoreWindowSeconds) * 1000;
+        const auto limitMs = (rule == Rule::PairedStep ? pairedStepWindowSeconds : dualCoreWindowSeconds)
+            * millisecondsPerSecond;
         return AssemblyTiming{elapsedMs <= limitMs ? State::InTime : State::Late, elapsedMs, limitMs};
     }
     }

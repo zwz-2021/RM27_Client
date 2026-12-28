@@ -52,7 +52,7 @@ Frame {
     const draft = { context: viewModel.draftContext, previous: previousId, action: action,
                     level: difficulty, pair: pairCheck.checked, time: timeField.text }
     refusal = viewModel.checkAssemblyOrder(draft.context, draft.previous, draft.action, draft.level,
-                                      true, draft.pair, draft.time)
+                                           true, draft.pair, draft.time)
     if (!refusal) review = draft
   }
 
@@ -62,7 +62,7 @@ Frame {
     clearReview()
     if (!draft) return
     refusal = viewModel.submitAssemblyOrder(draft.context, draft.previous, draft.action, draft.level,
-                                       true, draft.pair, draft.time)
+                                            true, draft.pair, draft.time)
     if (!refusal) selectOperation(null)
   }
 

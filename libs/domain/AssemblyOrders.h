@@ -38,20 +38,28 @@ enum class AssemblyCancelBlock {
 };
 
 inline AssemblyCancelBlock assemblyCancelBlock(const AssemblyCancellation &order, bool dead,
-                                              const TechCoreMotionStateSync *core, const GameData *game)
+                                               const TechCoreMotionStateSync *core, const GameData *game)
 {
     using Block = AssemblyCancelBlock;
-    if (!core || (core->basic_state != 2 && core->basic_state != 3)) {
+    if (!core || !core->movingOrInPosition()) {
         return Block::NoActiveCore;
     }
-    if (!order.verified) return Block::NotVerified;
-    if (!dead) return order.deathAtMs ? Block::CheckLife : Block::None;
+    if (!order.verified) {
+        return Block::NotVerified;
+    }
+    if (!dead) {
+        return order.deathAtMs ? Block::CheckLife : Block::None;
+    }
 
     // §5.4.3 截止时核心执行回收。事件 14 只有通知，事件 15 也没有战亡时刻。
-    const auto elapsedSeconds = matchElapsedSeconds(game);
-    if (!order.deathAtMs || !elapsedSeconds) return Block::NeedDeathTime;
-    const auto window = assemblyTiming(AssemblyInterval::Withdrawal, *order.deathAtMs, *elapsedSeconds * 1000u);
-    if (!window) return Block::NeedDeathTime;
+    const auto elapsedMs = matchElapsedMs(game);
+    if (!order.deathAtMs || !elapsedMs) {
+        return Block::NeedDeathTime;
+    }
+    const auto window = assemblyTiming(AssemblyInterval::Withdrawal, *order.deathAtMs, *elapsedMs);
+    if (!window) {
+        return Block::NeedDeathTime;
+    }
     return window->state == AssemblyTimingState::BeforeDeadline ? Block::None : Block::WithdrawalExpired;
 }
 
@@ -59,6 +67,39 @@ enum class AssemblyConfirmBlock {
     None, InvalidDifficulty, NotInPosition, NoUnit, NoTranslation, NoRotation, VerifyConditions,
     TotalWindow, StepWindow, VerifyCooperation, VerifyFailure, RetryTooSoon
 };
+
+inline AssemblyConfirmBlock assemblyRetryBlock(const AssemblyConfirmation &order, std::uint32_t elapsedMs,
+                                               std::optional<std::uint32_t> previousConfirmMs)
+{
+    using Block = AssemblyConfirmBlock;
+    // §5.4.3 仅有选手端核实的失败才可重试。不能把事件到达、PUBACK 或本地超时当作失败时刻。
+    if (previousConfirmMs && (!order.failedAtMs || *order.failedAtMs < *previousConfirmMs)) {
+        return Block::VerifyFailure;
+    }
+    if (order.failedAtMs) {
+        const auto retry = assemblyTiming(AssemblyInterval::Retry, *order.failedAtMs, elapsedMs);
+        if (!retry) {
+            return Block::VerifyFailure;
+        }
+        if (retry->state == AssemblyTimingState::Waiting) {
+            return Block::RetryTooSoon;
+        }
+    }
+    return Block::None;
+}
+
+inline AssemblyConfirmBlock assemblyCooperationBlock(const TechCoreMotionStateSync &core, bool verified)
+{
+    using Block = AssemblyConfirmBlock;
+    // §2.2.22 未下发的时间不能按本地秒表倒推。四级总窗与双核心同一步间隔分别核实。
+    if (core.remain_time_all && (!*core.remain_time_all || *core.remain_time_all > dualCoreWindowSeconds)) {
+        return Block::TotalWindow;
+    }
+    if (core.remain_time_step && *core.remain_time_step > pairedStepWindowSeconds) {
+        return Block::StepWindow;
+    }
+    return verified ? Block::None : Block::VerifyCooperation;
+}
 
 inline AssemblyConfirmBlock assemblyConfirmBlock(const AssemblyConfirmation &order,
                                                  const TechCoreMotionStateSync &core,
@@ -68,38 +109,30 @@ inline AssemblyConfirmBlock assemblyConfirmBlock(const AssemblyConfirmation &ord
     using Block = AssemblyConfirmBlock;
     using Step = AssemblyStepState;
     const auto steps = assemblySteps(order.difficulty, &core);
-    if (!steps) return Block::InvalidDifficulty;
-    if (steps->pose != Step::Reported) return Block::NotInPosition;
-    if (steps->insertion != Step::Reported) return Block::NoUnit;
+    if (!steps) {
+        return Block::InvalidDifficulty;
+    }
+    if (steps->pose != Step::Reported) {
+        return Block::NotInPosition;
+    }
+    if (steps->insertion != Step::Reported) {
+        return Block::NoUnit;
+    }
     if (steps->translation != Step::NotRequired && steps->translation != Step::Reported) {
         return Block::NoTranslation;
     }
     if (steps->rotation != Step::NotRequired && steps->rotation != Step::Reported) {
         return Block::NoRotation;
     }
-    if (!order.verified) return Block::VerifyConditions;
-
-    // §5.4.3 仅有选手端核实的失败才可重试。不能把事件到达、PUBACK 或本地超时当作失败时刻。
-    if (previousConfirmMs && (!order.failedAtMs || *order.failedAtMs < *previousConfirmMs)) {
-        return Block::VerifyFailure;
-    }
-    if (order.failedAtMs) {
-        const auto retry = assemblyTiming(AssemblyInterval::Retry, *order.failedAtMs, elapsedMs);
-        if (!retry) return Block::VerifyFailure;
-        if (retry->state == AssemblyTimingState::Waiting) return Block::RetryTooSoon;
+    if (!order.verified) {
+        return Block::VerifyConditions;
     }
 
-    // §2.2.22 未下发的时间不能按本地秒表倒推。四级总窗与双核心同一步间隔分别核实。
-    if (steps->dualCore) {
-        if (core.remain_time_all && (!*core.remain_time_all || *core.remain_time_all > dualCoreWindowSeconds)) {
-            return Block::TotalWindow;
-        }
-        if (core.remain_time_step && *core.remain_time_step > pairedStepWindowSeconds) {
-            return Block::StepWindow;
-        }
-        if (!order.cooperationVerified) return Block::VerifyCooperation;
+    const auto retry = assemblyRetryBlock(order, elapsedMs, previousConfirmMs);
+    if (retry != Block::None || !steps->dualCore) {
+        return retry;
     }
-    return Block::None;
+    return assemblyCooperationBlock(core, order.cooperationVerified);
 }
 
 enum class AssemblyStartBlock {
@@ -114,32 +147,57 @@ inline AssemblyStartBlock assemblyStartBlock(const AssemblyStart &order, const A
 {
     using Block = AssemblyStartBlock;
     const auto limits = progress.restrictionsFor(order.difficulty);
-    if (!limits) return Block::InvalidDifficulty;
-    if (limits->timeUnknown) return Block::NoClock;
-    if (limits->tooEarly) return Block::TooEarly;
-    if (limits->historyUnknown) return Block::MissingHistory;
-    if (limits->needsPrevious) return Block::NeedsPrevious;
-    if (limits->alreadyCompleted) return Block::AlreadyCompleted;
+    if (!limits) {
+        return Block::InvalidDifficulty;
+    }
+    if (limits->timeUnknown) {
+        return Block::NoClock;
+    }
+    if (limits->tooEarly) {
+        return Block::TooEarly;
+    }
+    if (limits->historyUnknown) {
+        return Block::MissingHistory;
+    }
+    if (limits->needsPrevious) {
+        return Block::NeedsPrevious;
+    }
+    if (limits->alreadyCompleted) {
+        return Block::AlreadyCompleted;
+    }
 
     using Lock = AssemblyChangeLimits::Lock;
     const auto &change = progress.change;
     if (!core || !change || !change->maximum || change->lock == Lock::Unknown) {
         return Block::MissingCore;
     }
-    if (change->lock == Lock::Locked) return Block::UnitInserted;
-    if (order.difficulty > *change->maximum) return Block::AboveMaximum;
-    if (core->basic_state == 2) return Block::Moving;
-    if (core->basic_state != 1 && core->basic_state != 3) return Block::MissingCore;
+    if (change->lock == Lock::Locked) {
+        return Block::UnitInserted;
+    }
+    if (order.difficulty > *change->maximum) {
+        return Block::AboveMaximum;
+    }
+    const auto position = core->position();
+    if (!position) {
+        return Block::MissingCore;
+    }
+    if (*position == TechCorePosition::Moving) {
+        return Block::Moving;
+    }
 
     // §2.2.22 字段 6 仅在己方四级可用时有效。其他时候不能把沿用的 0 当作对方空闲。
     using Limit = OpponentAssemblyLimit;
     const auto opponent = *change->maximum == maxAssemblyDifficulty
         ? opponentLimitIfApplicable(core) : Limit::Unknown;
-    if (opponent == Limit::AllLevels) return Block::OpponentLevelFour;
+    if (opponent == Limit::AllLevels) {
+        return Block::OpponentLevelFour;
+    }
     if (opponent == Limit::LevelFourOnly && order.difficulty == maxAssemblyDifficulty) {
         return Block::OpponentBusy;
     }
-    if (opponent == Limit::Unknown && !order.opponentChecked) return Block::VerifyOpponent;
+    if (opponent == Limit::Unknown && !order.opponentChecked) {
+        return Block::VerifyOpponent;
+    }
     return order.zoneActive ? Block::None : Block::VerifyZone;
 }
 
