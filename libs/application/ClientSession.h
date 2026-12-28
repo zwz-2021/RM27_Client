@@ -19,7 +19,8 @@
 #include <QElapsedTimer>
 #include <QTimer>
 
-#include <array>
+#include <chrono>
+#include <map>
 #include <variant>
 #include <vector>
 
@@ -209,6 +210,8 @@ public:
     // 指挥席在会话线程查询。时段和条件独立判读，失去有效身份时返回未知或空，不代表授权。
     domain::SentrySelectionWindow sentrySelectionWindow() const;
     std::optional<domain::SentryIntervention> sentryIntervention() const;
+    // 仅使用操作手当次核对的方式与条件。返回空串表示已提交，同号反馈仍需核对来源。
+    QString sendSentryControl(quint64 generation, const domain::SentryOrder &order);
     // 返回按比赛时间已产生的开闸次数（0～2），无法由此得出剩余次数。
     std::optional<unsigned> dartOpportunitiesGenerated() const;
     // target 为协议目标编号 1～5。非法编号或缺少当前同步时返回 Unknown。
@@ -239,7 +242,8 @@ public:
     QString sendMapClick(quint64 generation, domain::MapClickCmd draft,
                          const std::vector<std::uint32_t> &recipients);
     // 会话线程取最近一次已提交操作的值副本。换身份、换局、重连后返回空闲状态。
-    CommandStatus commandStatus(domain::Operation action) const;
+    CommandStatus commandStatus(domain::Operation action,
+                                std::optional<quint32> commandId = std::nullopt) const;
 
 signals:
     void commandsChanged();
@@ -259,12 +263,16 @@ private:
     QString submitOperation(domain::Operation action, const protocol::EncodeResult &packet,
                             quint64 requestId = 0);
     QString commandPrerequisiteError(domain::Operation action, quint64 generation) const;
-    QString submitCommand(domain::Operation action, const protocol::EncodeResult &packet);
+    QString submitCommand(domain::Operation action, const protocol::EncodeResult &packet,
+                          quint32 commandId = 0);
+    void finishCommandTransport(domain::Operation action, const CommandStatus &command);
     void acceptCommandReceipt(quint64 requestId, const QString &error);
     void expireCommands(qint64 nowMs);
     void clearCommands();
     void notifyCommands();
-    void observeCommand(domain::Operation action, qint64 receivedAtMs, const QString &detail);
+    void observeCommand(domain::Operation action, qint64 receivedAtMs, const QString &detail,
+                        quint32 commandId = 0, std::optional<quint32> resultCode = std::nullopt);
+    void observeSentryResult(const domain::SentryCtrlResult &result, qint64 receivedAtMs);
     void finishMapClickInterval();
     void observeMapClick(const domain::MapClickInfo &report, qint64 receivedAtMs);
     void submitHeavyControl(const QByteArray &data);
@@ -326,7 +334,12 @@ private:
     HeavyControlInput heavyControlInput_{*this};
     MapClickInterval mapClickInterval_{MapClickSource::Gunner};
     quint64 lastRequestId_ = 0;
-    std::array<CommandStatus, domain::operationCount> commands_{};
+    using CommandKey = std::pair<domain::Operation, quint32>;
+    using CommandClock = std::chrono::steady_clock;
+    std::map<CommandKey, CommandStatus> commands_;
+    // 按协议主题共享频率预算。重连接续计时，不使用可被系统校时改变的墙钟。
+    std::map<QString, CommandClock::time_point> lastSubmission_;
+    std::optional<CommandClock::time_point> lastPostureRequest_;
     std::optional<domain::MapClickCmd> lastMapClick_;
     domain::ConnectionState connectionState_ = domain::ConnectionState::Disconnected;
     QString connectionDetail_ = QStringLiteral("数据源尚未启动。");

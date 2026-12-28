@@ -32,6 +32,7 @@ bool ClientSession::dispatchSeatMessage(const domain::BasicMessage &message, con
         // §2.2.32 是触发反馈，逐条留存。它不刷新姿态，也不能证明是本机发起的操作。
         if (reception.identityReady && receivesSentryCtrlResult()) {
             basicState_.sentryResults.append(*result, reception.receivedAtMs);
+            observeSentryResult(*result, reception.receivedAtMs);
             changed = true;
         }
     } else {

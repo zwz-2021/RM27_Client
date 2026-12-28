@@ -32,12 +32,19 @@ QString ClientSession::commandPrerequisiteError(domain::Operation action, quint6
     return {};
 }
 
-CommandStatus ClientSession::commandStatus(domain::Operation action) const
+CommandStatus ClientSession::commandStatus(domain::Operation action, std::optional<quint32> commandId) const
 {
     if (!domain::operationSpec(action) || !confirmedReadTimeMs()) {
         return {};
     }
-    return commands_[static_cast<std::size_t>(action)];
+    CommandStatus latest;
+    for (const auto &[key, command] : commands_) {
+        if (key.first == action && (!commandId || *commandId == key.second)
+            && command.requestId > latest.requestId) {
+            latest = command;
+        }
+    }
+    return latest;
 }
 
 void ClientSession::notifyCommands()
@@ -46,31 +53,53 @@ void ClientSession::notifyCommands()
     QMetaObject::invokeMethod(this, &ClientSession::commandsChanged, Qt::QueuedConnection);
 }
 
-QString ClientSession::submitCommand(domain::Operation action, const protocol::EncodeResult &packet)
+QString ClientSession::submitCommand(domain::Operation action, const protocol::EncodeResult &packet,
+                                     quint32 commandId)
 {
+    if (!packet.error.isEmpty()) {
+        return packet.error;
+    }
+    const auto *contract = protocol::uplinkContractFor(packet.topic);
+    const auto last = lastSubmission_.find(packet.topic);
+    if (contract && contract->frequencyHz > 0 && last != lastSubmission_.end()) {
+        constexpr auto secondNs = std::chrono::nanoseconds(std::chrono::seconds(1)).count();
+        const auto hz = contract->frequencyHz;
+        const auto interval = std::chrono::nanoseconds((secondNs + hz - 1) / hz);
+        if (CommandClock::now() - last->second < interval) {
+            return QStringLiteral("%1 最高 %2 Hz，请稍后重新确认。").arg(packet.topic).arg(hz);
+        }
+    }
+
     // 请求号只在本地关联 PUBACK，换连接也不复用。同步失败不覆盖上一次有效提交。
     const auto requestId = ++lastRequestId_;
     const auto error = submitOperation(action, packet, requestId);
     if (!error.isEmpty()) {
         return error;
     }
-    auto &command = commands_[static_cast<std::size_t>(action)];
+    lastSubmission_[packet.topic] = CommandClock::now();
+    auto &command = commands_[{action, commandId}];
     command = {requestId, receiveClock_.elapsed(), CommandDelivery::Submitted,
-               CommandObservation::Waiting, {}};
+               CommandObservation::Waiting, {}, packet.topic, commandId, {}};
     notifyCommands();
     return {};
 }
 
+void ClientSession::finishCommandTransport(domain::Operation action, const CommandStatus &command)
+{
+    // 等待回执或清理旧连接的时间也计入占用，不能借重连或切换参数抢发下一包。
+    lastSubmission_[command.topic] = CommandClock::now();
+    if (action == domain::Operation::MapClick) {
+        finishMapClickInterval();
+    }
+}
+
 void ClientSession::acceptCommandReceipt(quint64 requestId, const QString &error)
 {
-    for (const auto &spec : domain::operationSpecs) {
-        auto &command = commands_[static_cast<std::size_t>(spec.action)];
+    for (auto &[key, command] : commands_) {
         if (command.requestId != requestId || command.delivery != CommandDelivery::Submitted) {
             continue;
         }
-        if (spec.action == domain::Operation::MapClick) {
-            finishMapClickInterval();
-        }
+        finishCommandTransport(key.first, command);
         if (error.isEmpty()) {
             command.delivery = CommandDelivery::Acknowledged;
         } else {
@@ -83,14 +112,20 @@ void ClientSession::acceptCommandReceipt(quint64 requestId, const QString &error
     }
 }
 
-void ClientSession::observeCommand(domain::Operation action, qint64 receivedAtMs, const QString &detail)
+void ClientSession::observeCommand(domain::Operation action, qint64 receivedAtMs, const QString &detail,
+                                   quint32 commandId, std::optional<quint32> resultCode)
 {
-    auto &command = commands_[static_cast<std::size_t>(action)];
+    const auto found = commands_.find({action, commandId});
+    if (found == commands_.end()) {
+        return;
+    }
+    auto &command = found->second;
     if (command.observation != CommandObservation::Waiting || receivedAtMs < command.submittedAtMs
         || sampleExpired(command.submittedAtMs, receivedAtMs, observationTimeoutMs)) {
         return;
     }
     command.observation = CommandObservation::Observed;
+    command.resultCode = resultCode;
     command.detail = detail;
     notifyCommands();
 }
@@ -98,7 +133,7 @@ void ClientSession::observeCommand(domain::Operation action, qint64 receivedAtMs
 void ClientSession::expireCommands(qint64 nowMs)
 {
     bool changed = false;
-    for (auto &command : commands_) {
+    for (auto &[key, command] : commands_) {
         if (command.observation == CommandObservation::Waiting
             && sampleExpired(command.submittedAtMs, nowMs, observationTimeoutMs)) {
             command.observation = CommandObservation::Unknown;
@@ -113,22 +148,17 @@ void ClientSession::expireCommands(qint64 nowMs)
 
 void ClientSession::clearCommands()
 {
-    bool changed = false;
-    for (const auto &spec : domain::operationSpecs) {
-        auto &command = commands_[static_cast<std::size_t>(spec.action)];
-        if (!command.requestId) {
-            continue;
-        }
-        if (spec.action == domain::Operation::MapClick && command.delivery == CommandDelivery::Submitted) {
-            finishMapClickInterval();
-        }
-        command = {};
-        changed = true;
+    if (commands_.empty()) {
+        return;
     }
+    for (const auto &[key, command] : commands_) {
+        if (command.delivery == CommandDelivery::Submitted) {
+            finishCommandTransport(key.first, command);
+        }
+    }
+    commands_.clear();
     lastMapClick_.reset();
-    if (changed) {
-        notifyCommands();
-    }
+    notifyCommands();
 }
 
 } // namespace rm27::application

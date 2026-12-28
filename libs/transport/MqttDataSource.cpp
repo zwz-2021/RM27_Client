@@ -19,6 +19,16 @@ constexpr int mailboxPollMs = 20;
 constexpr int initialRetryMs = 500;
 constexpr int maxRetryMs = 4000;
 
+bool matchesCommand(domain::Operation action, const QString &topic)
+{
+    using Action = domain::Operation;
+    switch (action) {
+    case Action::MapClick: return topic == QLatin1String(protocol::mapClickCmdContract.name);
+    case Action::SentryControl: return topic == QLatin1String(protocol::sentryCtrlCommandContract.name);
+    default: return false;
+    }
+}
+
 } // namespace
 
 MqttDataSource::MqttDataSource(QString host, int port, int robotId, int connectTimeoutMs,
@@ -223,8 +233,7 @@ QString MqttDataSource::submitUplink(const application::UplinkSubmission &reques
         && request.topic == QLatin1String(protocol::customControlContract.name)) {
         return connection_->submitControl(request.topic.toUtf8(), request.payload);
     }
-    if (request.action != domain::Operation::MapClick || !request.requestId
-        || request.topic != QLatin1String(protocol::mapClickCmdContract.name)) {
+    if (!request.requestId || !matchesCommand(request.action, request.topic)) {
         return QStringLiteral("操作与可用的 MQTT 上行主题不符。");
     }
     const auto error = connection_->submitCommand(request.requestId, request.topic.toUtf8(), request.payload);

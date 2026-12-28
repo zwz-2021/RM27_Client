@@ -43,6 +43,21 @@ constexpr bool validSentryCommand(std::int64_t id)
     return false;
 }
 
+// 由指挥手核对当局实际方式和官方侧条件，只参与本地判断，不增加线上字段。
+struct SentryOrder {
+    enum class Mode { Unverified, Automatic, SemiAutomatic };
+    std::uint32_t commandId = 0;
+    Mode verifiedMode = Mode::Unverified;
+    bool externalConditionsChecked = false;
+    // 1、3 未指定数量，6 缺本机可用的哨兵计价。填现场核对的操作原价，不含干预附加费。
+    std::optional<std::uint32_t> verifiedBaseCoins;
+};
+
+enum class SentryBlock {
+    None, UnknownCommand, NotVerified, MissingHealth, StillAlive, NoHealth,
+    MissingPosture, AlreadyMatches, MissingCost, MissingBalance, InsufficientCoins
+};
+
 // §5.7.2 干预附加费与操作本身的金币费用分开。实收方式不明时同时报价，不从结果倒推方式。
 struct SentryIntervention {
     static constexpr unsigned automaticFee = 50;
@@ -156,6 +171,70 @@ struct SentryIntervention {
         }
         const bool currentlyPowered = *strength == SentryStrength::Powered;
         return currentlyPowered == powered ? Comparison::Matches : Comparison::DifferentPower;
+    }
+
+    SentryBlock check(const SentryOrder &order) const
+    {
+        using Block = SentryBlock;
+        using Mode = SentryOrder::Mode;
+        const auto id = order.commandId;
+        if (!validSentryCommand(id)) {
+            return Block::UnknownCommand;
+        }
+        if (!order.externalConditionsChecked
+            || (order.verifiedMode != Mode::Automatic && order.verifiedMode != Mode::SemiAutomatic)) {
+            return Block::NotVerified;
+        }
+        if (!stock || !stock->health) {
+            return Block::MissingHealth;
+        }
+
+        // 血量只能排除明显冲突。零血量不能单独证明已部署、可复活或进度已满。
+        const bool reviving = id == sentryCommand::respawn || id == sentryCommand::paidRespawn;
+        if (reviving && *stock->health > 0) {
+            return Block::StillAlive;
+        }
+        if (!reviving && *stock->health == 0) {
+            return Block::NoHealth;
+        }
+        if (switchesPosture(id)) {
+            if (!postureReport || !postureReport->strength() || !postureReport->posture()) {
+                return Block::MissingPosture;
+            }
+            if (comparePosture(id) == Comparison::Matches) {
+                return Block::AlreadyMatches;
+            }
+        }
+
+        const auto base = interventionBaseCost(order);
+        if (!base) {
+            return Block::MissingCost;
+        }
+        const auto fee = order.verifiedMode == Mode::Automatic ? automaticFee : semiAutomaticFee;
+        const auto total = static_cast<std::uint64_t>(*base) + fee;
+        if (total && !balance) {
+            return Block::MissingBalance;
+        }
+        return total > balance.value_or(0) ? Block::InsufficientCoins : Block::None;
+    }
+
+private:
+    std::optional<std::uint32_t> interventionBaseCost(const SentryOrder &order) const
+    {
+        const auto id = order.commandId;
+        if (id == sentryCommand::remoteHeal) {
+            return heal.price();
+        }
+        if (const auto quote = minimumAmmo(id)) {
+            if (order.verifiedBaseCoins.value_or(0) < quote->cost.base) {
+                return std::nullopt;
+            }
+            return order.verifiedBaseCoins;
+        }
+        if (id == sentryCommand::paidRespawn) {
+            return order.verifiedBaseCoins;
+        }
+        return 0u;
     }
 };
 
