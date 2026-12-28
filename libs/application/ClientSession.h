@@ -94,6 +94,9 @@ public:
         return basicState_;
     }
 
+    // 会话线程读取最近动态数据的生命归属。时效仍以 robotDynamic 样本为准。
+    bool hasCurrentLifeDynamic() const;
+
     const std::optional<domain::RobotStaticData> &rejectedRobotStatic() const
     {
         return rejectedRobotStatic_;
@@ -316,7 +319,6 @@ private:
     void submitHeavyControl(const QByteArray &data);
     void acceptConnectionState(domain::ConnectionState state, const QString &detail);
     void acceptSnapshot(const domain::ClientSnapshot &snapshot);
-    bool hasCurrentLifeDynamic() const;
     bool hasCurrentExchangeBuff() const;
     bool awaitingAmmo() const;
     void observeAmmo(const domain::RobotDynamicData &report, qint64 receivedAtMs);

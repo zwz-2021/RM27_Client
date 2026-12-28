@@ -82,6 +82,10 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString videoDecodeText READ videoDecodeText NOTIFY videoDecodeChanged)
     Q_PROPERTY(QString videoDecodeRateText READ videoDecodeRateText NOTIFY videoDecodeRateChanged)
     Q_PROPERTY(QString videoPresentationRateText READ videoPresentationRateText NOTIFY videoPresentationRateChanged)
+    Q_PROPERTY(QVariantMap staticReading READ staticReading NOTIFY basicStateChanged)
+    Q_PROPERTY(QVariantMap dynamicReading READ dynamicReading NOTIFY basicStateChanged)
+    Q_PROPERTY(QVariantMap injuryReading READ injuryReading NOTIFY basicStateChanged)
+    Q_PROPERTY(QVariantMap respawnReading READ respawnReading NOTIFY basicStateChanged)
     Q_PROPERTY(QString healthText READ healthText NOTIFY basicStateChanged)
     Q_PROPERTY(QString dynamicStatusText READ dynamicStatusText NOTIFY basicStateChanged)
     Q_PROPERTY(QString dynamicSummary READ dynamicSummary NOTIFY basicStateChanged)
@@ -406,6 +410,13 @@ public:
     }
 
     void setVideoPresentationRateText(const QString &text);
+
+    // UI 线程读取本机报告副本，未填项不创建键。状态码原样保留，模块适用性见 moduleRows。
+    // currentLife 表示动态报告归属于当前存活期，不能用进度或血量推断是否已经复活。
+    QVariantMap staticReading() const;
+    QVariantMap dynamicReading() const;
+    QVariantMap injuryReading() const;
+    QVariantMap respawnReading() const;
 
     // 以下文本只读实收报文。零值正常显示，未提供的字段显示占位，身份和动态数据独立刷新。
     QString healthText() const;
