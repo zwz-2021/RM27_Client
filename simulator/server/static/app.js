@@ -95,18 +95,17 @@ const consoleOptions = socket && {
             blue_economy: 550
         },
         isEditingControlValues: false,
-        editingRobotPoseIndices: Array(8).fill(false),
         logs: [],
         logFilters: Object.fromEntries([...logTypes].map(type => [type, true])),
         minimapLegend: [
             { team: 'red', role: '重装', robotId: 1, icon: 'R' },
-            { team: 'red', role: 'Infantry', robotId: 3, icon: 'I' },
-            { team: 'red', role: '空中', robotId: 6, icon: 'S' },
-            { team: 'red', role: 'Sentry', robotId: 7, icon: 'T' },
+            { team: 'red', role: '步兵', robotId: 3, icon: 'I' },
+            { team: 'red', role: '空中', robotId: 6, icon: 'A' },
+            { team: 'red', role: '哨兵', robotId: 7, icon: 'T' },
             { team: 'blue', role: '重装', robotId: 101, icon: 'R' },
-            { team: 'blue', role: 'Infantry', robotId: 103, icon: 'I' },
-            { team: 'blue', role: '空中', robotId: 106, icon: 'S' },
-            { team: 'blue', role: 'Sentry', robotId: 107, icon: 'T' }
+            { team: 'blue', role: '步兵', robotId: 103, icon: 'I' },
+            { team: 'blue', role: '空中', robotId: 106, icon: 'A' },
+            { team: 'blue', role: '哨兵', robotId: 107, icon: 'T' }
         ]
     },
     methods: {
@@ -116,27 +115,6 @@ const consoleOptions = socket && {
                 if (reply?.ok === false) {
                     this.baseInputError = reply.error || '基础输入未应用';
                 }
-            });
-        },
-        startEditRobotPose(index) {
-            this.$set(this.editingRobotPoseIndices, index, true);
-        },
-        finishEditRobotPose(index) {
-            this.$set(this.editingRobotPoseIndices, index, false);
-        },
-        mergePositionsPreservingEdits(incomingPositions) {
-            if (!Array.isArray(incomingPositions)) {
-                return this.positions;
-            }
-
-            return incomingPositions.map((incomingPose, index) => {
-                const currentPose = this.positions[index] || { x: 0, y: 0, angle: 0 };
-                if (this.editingRobotPoseIndices[index]) {
-                    return Object.assign({}, incomingPose, {
-                        angle: currentPose.angle
-                    });
-                }
-                return incomingPose;
             });
         },
         parseNumberList(text) {

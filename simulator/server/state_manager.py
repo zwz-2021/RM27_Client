@@ -3075,6 +3075,7 @@ class StateManager:
     def _map_snapshot_locked(self) -> dict:
         return {
             "radarRobotIds": list(radar_order(self.current_robot_id)),
+            "positionGeneration": self.event_context_generation,
             "radarInfoGeneration": self.event_context_generation,
             "radarInfo": copy_radar(self.radar_info),
             "mapClickGeneration": self.event_context_generation,

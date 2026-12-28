@@ -576,12 +576,13 @@
                             </button>
                         </div>
                         <div class="minimap-container">
-                            <canvas id="minimapCanvas" class="simulation-map-canvas" width="800" height="450"
-                                @mousedown="startDrag" @mousemove="onDrag" @mouseup="stopDrag" @mouseleave="stopDrag"></canvas>
+                            <canvas id="minimapCanvas" class="simulation-map-canvas" width="840" height="450"
+                                @mousedown="startDrag" @mousemove="onDrag" @mouseup="finishDrag" @mouseleave="stopDrag"></canvas>
                         </div>
                         <div class="minimap-hint-row">
-                            <span class="minimap-hint">左下角为场地坐标原点</span>
-                            <span class="minimap-hint">支持窗口与全屏精确拖拽</span>
+                            <span id="map-coordinate-origin" class="minimap-hint">{{ blueMapView ? '蓝方视角 · 场地原点在右上' : '红方视角 · 场地原点在左下' }}</span>
+                            <span class="minimap-hint">拖动后松开保存，移出画布取消</span>
+                            <span v-if="mapPositionError" class="team-count-error" role="alert">{{ mapPositionError }}</span>
                             <span v-if="simulationManualOverride" class="minimap-hint manual-override">已手动接管，点击“继续”恢复演示</span>
                         </div>
                     </div>
@@ -1223,10 +1224,15 @@
                                         @focus="startEditRobotDetail(card.index)"
                                         @blur="finishEditRobotDetail(card.index)"
                                         @input="setDetail(card.index)"></label>
-                                <label>朝向: <input type="number" v-model.number="positions[card.index].angle"
-                                        @focus="startEditRobotPose(card.index)"
-                                        @blur="finishEditRobotPose(card.index)"
-                                        @input="syncRobotPose(card.index)"></label>
+                                <label>朝向（度）<input type="text" inputmode="decimal" :disabled="!canEditPositions"
+                                        :aria-label="getRobotLabel(card.robotId) + '朝向（度）'" :data-pose-angle="card.robotId"
+                                        :value="poseAngleDrafts[card.index] ?? positions[card.index]?.angle ?? ''"
+                                        :aria-invalid="Boolean(poseAngleErrors[card.index])"
+                                        @input="editPoseAngle(card.index, $event.target.value)"
+                                        @keydown.enter.prevent="$event.target.blur()"
+                                        @keydown.esc.prevent="editPoseAngle(card.index, null)"
+                                        @blur="savePoseAngle(card.index)"></label>
+                                <span v-if="poseAngleErrors[card.index]" class="team-count-error" role="alert">{{ poseAngleErrors[card.index] }}</span>
                             </div>
                         </div>
                     </div>
@@ -1288,10 +1294,15 @@
                                         @focus="startEditRobotDetail(card.index)"
                                         @blur="finishEditRobotDetail(card.index)"
                                         @input="setDetail(card.index)"></label>
-                                <label>朝向: <input type="number" v-model.number="positions[card.index].angle"
-                                        @focus="startEditRobotPose(card.index)"
-                                        @blur="finishEditRobotPose(card.index)"
-                                        @input="syncRobotPose(card.index)"></label>
+                                <label>朝向（度）<input type="text" inputmode="decimal" :disabled="!canEditPositions"
+                                        :aria-label="getRobotLabel(card.robotId) + '朝向（度）'" :data-pose-angle="card.robotId"
+                                        :value="poseAngleDrafts[card.index] ?? positions[card.index]?.angle ?? ''"
+                                        :aria-invalid="Boolean(poseAngleErrors[card.index])"
+                                        @input="editPoseAngle(card.index, $event.target.value)"
+                                        @keydown.enter.prevent="$event.target.blur()"
+                                        @keydown.esc.prevent="editPoseAngle(card.index, null)"
+                                        @blur="savePoseAngle(card.index)"></label>
+                                <span v-if="poseAngleErrors[card.index]" class="team-count-error" role="alert">{{ poseAngleErrors[card.index] }}</span>
                             </div>
                         </div>
                     </div>

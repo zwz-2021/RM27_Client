@@ -5,6 +5,7 @@ window.consoleSession = function (socket) {
     const listeners = new Map();
 
     function resetSeatEditors(vm) {
+        vm.resetPositionEdits();
         vm.seatEditors.forEach(editor => editor.reset());
         vm.sentryStatusDirty = false;
         vm.resetMapClick();
@@ -87,6 +88,12 @@ window.consoleSession = function (socket) {
                 this.currentRobotId = savedSeat;
             }
             this.syncRobotPathPlanEditorFromInfo(this.robotPathPreview);
+            this.mapBackground = new Image();
+            this.mapBackground.onload = () => {
+                this.drawMinimap();
+                this.drawRobotPathPlanCanvas();
+            };
+            this.mapBackground.src = '/minimap_bg.png';
             this.$nextTick(() => {
                 this.initCanvas();
                 this.initPathPlanCanvas();
@@ -111,6 +118,9 @@ window.consoleSession = function (socket) {
             listeners.forEach((handler, event) => socket.on(event, handler));
         },
         beforeDestroy() {
+            if (this.mapBackground) {
+                this.mapBackground.onload = null;
+            }
             listeners.forEach((handler, event) => socket.off(event, handler));
             listeners.clear();
             if (this.windowResizeHandler) {

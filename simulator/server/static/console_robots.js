@@ -83,7 +83,7 @@ window.consoleRobots = function () {
         methods: {
             applySimulationRobotFrame(source) {
                 if (Array.isArray(source.positions)) {
-                    this.positions = this.mergePositionsPreservingEdits(source.positions);
+                    this.positions = source.positions;
                 }
                 const robots = source.robots ?? source.robot_states ?? source.robotStates;
                 if (!robots || typeof robots !== 'object') {

@@ -187,7 +187,7 @@ window.consoleSnapshot = function () {
 
     function syncDisplay(vm, data) {
         vm.lastGameResult = data.lastGameResult || vm.lastGameResult;
-        vm.positions = vm.mergePositionsPreservingEdits(data.positions);
+        vm.syncPositions(data);
         if (data.videos) {
             vm.videos = data.videos;
             if (!vm.selectedVideo && vm.videos.length > 0) {

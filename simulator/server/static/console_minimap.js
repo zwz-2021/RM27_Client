@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2025-2026 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
-window.consoleMinimap = function () {
+window.consoleMinimap = function (socket) {
     const referenceWidthPx = 800;
     const referenceHeightPx = 450;
     const hitRadiusPx = 18;
@@ -30,13 +30,7 @@ window.consoleMinimap = function () {
         ctx.restore();
     }
 
-    // 场地以左下角为原点，画布以左上角为原点。绘图和点击始终使用同一次转换。
-    function canvasPoint(vm, pose) {
-        return {
-            x: pose.x / vm.mapWidth * vm.canvas.width,
-            y: (1 - pose.y / vm.mapHeight) * vm.canvas.height
-        };
-    }
+    const positionTimeoutMs = 5000;
 
     function drawMarker(ctx, x, y, visual, scale) {
         const radius = 11 * scale;
@@ -75,17 +69,37 @@ window.consoleMinimap = function () {
     return {
         data() {
             return {
+                positionGeneration: null,
+                poseAngleDrafts: {},
+                poseAngleErrors: {},
+                poseRequests: {},
+                mapPositionError: '',
+                dragPreview: null,
                 isMapFullscreen: false,
                 fullscreenChangeHandler: null,
                 windowResizeHandler: null,
                 draggingRobot: -1,
                 canvas: null,
                 ctx: null,
-                mapWidth: 28.0,
-                mapHeight: 15.0
+                mapBackground: null
             };
         },
+        computed: {
+            canEditPositions() {
+                return this.connected && this.gameStatusReady && this.positionGeneration != null
+                    && this.currentRobotId === this.statusRobotId;
+            }
+        },
         methods: {
+            syncPositions(data) {
+                if (this.positionGeneration !== data.positionGeneration) {
+                    this.resetPositionEdits();
+                    this.positionGeneration = data.positionGeneration ?? null;
+                }
+                if (Array.isArray(data.positions)) {
+                    this.positions = data.positions;
+                }
+            },
             async toggleMapFullscreen() {
                 const stage = document.getElementById('simulationStage');
                 if (!stage) {
@@ -111,17 +125,73 @@ window.consoleMinimap = function () {
                     this.simulationUiMessage = `无法切换全屏：${error && error.message ? error.message : '浏览器拒绝了请求'}`;
                 }
             },
-            syncRobotPose(index) {
-                const pose = this.positions[index];
-                if (!pose) {
+            resetPositionEdits() {
+                this.stopDrag();
+                this.positionGeneration = null;
+                this.poseAngleDrafts = {};
+                this.poseAngleErrors = {};
+                this.poseRequests = {};
+                this.mapPositionError = '';
+            },
+            editPoseAngle(index, text) {
+                this.$delete(this.poseRequests, index);
+                this.$delete(this.poseAngleErrors, index);
+                if (text == null) {
+                    this.$delete(this.poseAngleDrafts, index);
+                } else {
+                    this.$set(this.poseAngleDrafts, index, text);
+                }
+            },
+            savePoseAngle(index) {
+                const draft = this.poseAngleDrafts[index];
+                if (draft == null) {
                     return;
                 }
-
-                this.sendCommand('set_position', {
-                    robot_id: index,
-                    x: Number(pose.x),
-                    y: Number(pose.y),
-                    angle: Number(pose.angle || 0)
+                const text = draft.trim();
+                const digits = /^[+-]?(\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.exec(text);
+                const angle = Number(text);
+                const sample = Math.fround(angle);
+                if (!digits || !Number.isFinite(sample) || (sample === 0 && /[1-9]/.test(digits[1]))) {
+                    this.$set(this.poseAngleErrors, index, digits
+                        ? '角度太大或太小，无法保存'
+                        : '请输入有效的角度，例如 -90 或 0');
+                    return;
+                }
+                this.submitPosition(index, { angle }, error => {
+                    if (error) {
+                        this.$set(this.poseAngleErrors, index, error);
+                    } else {
+                        this.editPoseAngle(index, null);
+                    }
+                });
+            },
+            submitPosition(index, changes, done) {
+                if (!this.canEditPositions || !socket.connected) {
+                    done('尚未同步当前席位，请稍后重试');
+                    return;
+                }
+                const key = 'angle' in changes ? index : 'map';
+                const request = {};
+                this.$set(this.poseRequests, key, request);
+                const connection = socket.id;
+                // 旧接口的 robot_id 指数组下标，同时带上目标编号、席位和局次校验。
+                const payload = {
+                    command: 'set_position', robot_id: index, target_robot_id: this.robotIds[index],
+                    expected_robot_id: this.statusRobotId, expected_round: this.gameStatus.current_round,
+                    expected_generation: this.positionGeneration, ...changes
+                };
+                socket.volatile.timeout(positionTimeoutMs).emit('referee_command', payload, (error, reply) => {
+                    if (connection !== socket.id || this.poseRequests[key] !== request) {
+                        return;
+                    }
+                    this.$delete(this.poseRequests, key);
+                    if (error) {
+                        done('保存超时，请核对当前位置后重试');
+                    } else if (!reply?.ok) {
+                        done(reply?.error || '位置未保存');
+                    } else {
+                        done('');
+                    }
                 });
             },
             getMinimapRobotVisual(index) {
@@ -130,11 +200,12 @@ window.consoleMinimap = function () {
                 const isActive = index === this.draggingRobot;
                 const roleMap = {
                     1: { icon: 'R', label: '重装' },
-                    3: { icon: 'I', label: 'Infantry' },
+                    3: { icon: 'I', label: '步兵' },
                     6: { icon: 'A', label: '空中' },
-                    7: { icon: 'T', label: 'Sentry' }
+                    7: { icon: 'T', label: '哨兵' }
                 };
-                const role = roleMap[robotId % 100] || { icon: 'R', label: 'Robot' };
+                const roleId = robotId % 100;
+                const role = roleMap[roleId === 4 || roleId === 5 ? 3 : roleId] || { icon: '?', label: '未知' };
                 return {
                     fill: isBlue ? '#2f7bff' : '#ff4d4d',
                     ring: isBlue ? 'rgba(115, 172, 255, 0.9)' : 'rgba(255, 166, 166, 0.9)',
@@ -154,7 +225,7 @@ window.consoleMinimap = function () {
                 const scale = markerScale(this.canvas);
                 ctx.save();
                 drawMarker(ctx, x, y, visual, scale);
-                const radians = (Number(angle || 0) - 90) * Math.PI / 180;
+                const radians = mapGeometry.yawToCanvasRadians(angle, this.blueMapView);
                 const noseX = x + Math.cos(radians) * 18 * scale;
                 const noseY = y + Math.sin(radians) * 18 * scale;
                 ctx.strokeStyle = visual.activeStroke;
@@ -171,6 +242,21 @@ window.consoleMinimap = function () {
                 ctx.restore();
             },
 
+            drawFieldBackground(ctx, field) {
+                if (!this.mapBackground?.naturalWidth) {
+                    return;
+                }
+
+                ctx.save();
+                if (this.blueMapView) {
+                    ctx.translate(field.x + field.width, field.y + field.height);
+                    ctx.rotate(Math.PI);
+                } else {
+                    ctx.translate(field.x, field.y);
+                }
+                ctx.drawImage(this.mapBackground, 0, 0, field.width, field.height);
+                ctx.restore();
+            },
             initCanvas() {
                 this.canvas = document.getElementById('minimapCanvas');
                 if (!this.canvas) {
@@ -189,8 +275,8 @@ window.consoleMinimap = function () {
                     return;
                 }
                 const pixelRatio = Math.max(1, Math.min(2, Number(window.devicePixelRatio) || 1));
-                const targetWidth = Math.max(referenceWidthPx, Math.round(rect.width * pixelRatio));
-                const targetHeight = Math.max(referenceHeightPx, Math.round(rect.height * pixelRatio));
+                const targetWidth = Math.max(1, Math.round(rect.width * pixelRatio));
+                const targetHeight = Math.max(1, Math.round(rect.height * pixelRatio));
                 if (this.canvas.width !== targetWidth || this.canvas.height !== targetHeight) {
                     this.canvas.width = targetWidth;
                     this.canvas.height = targetHeight;
@@ -203,57 +289,82 @@ window.consoleMinimap = function () {
                 }
                 const w = this.canvas.width;
                 const h = this.canvas.height;
+                const field = mapGeometry.fieldRect(w, h);
                 const ctx = this.ctx;
 
                 ctx.clearRect(0, 0, w, h);
-                drawGrid(ctx, this.canvas, { x: 0, y: 0, width: w, height: h });
+                this.drawFieldBackground(ctx, field);
+                drawGrid(ctx, this.canvas, field);
                 this.positions.forEach((pos, index) => {
-                    const { x, y } = canvasPoint(this, pos);
+                    const location = index === this.draggingRobot && this.dragPreview ? this.dragPreview : pos;
+                    if (!Number.isFinite(location.x) || !Number.isFinite(location.y)) {
+                        return;
+                    }
+                    const point = mapGeometry.fieldToCanvas(location.x, location.y, field, this.blueMapView);
                     const robotId = Number(this.robotIds[index] ?? index + 1);
                     const visual = this.getMinimapRobotVisual(index);
-                    this.drawMinimapRobot(x, y, Number(pos.angle || 0), visual, robotId);
+                    this.drawMinimapRobot(point.x, point.y, Number(pos.angle || 0), visual, robotId);
                 });
             },
-            getMousePos(evt) {
-                const rect = this.canvas.getBoundingClientRect();
-                return mapGeometry.clientPointToCanvas(
-                    evt.clientX,
-                    evt.clientY,
-                    rect,
-                    this.canvas.width,
-                    this.canvas.height
-                );
-            },
             startDrag(evt) {
-                const pointer = this.getMousePos(evt);
-                const radiusPx = hitRadiusPx * markerScale(this.canvas);
+                if (!this.canEditPositions || !socket.connected) {
+                    return;
+                }
+                this.dragPreview = null;
+                const pos = this.getCanvasMousePos(this.canvas, evt);
+                const w = this.canvas.width;
+                const h = this.canvas.height;
+                const field = mapGeometry.fieldRect(w, h);
+                const drawingScale = markerScale(this.canvas);
+
+                // 优先选距离最近的标记，等距时选最后绘制的标记。
                 this.draggingRobot = -1;
-                // 后绘制的标记覆盖先绘制的标记。
-                this.positions.forEach((pose, index) => {
-                    const point = canvasPoint(this, pose);
-                    if (Math.hypot(pointer.x - point.x, pointer.y - point.y) < radiusPx) {
+                let nearest = Infinity;
+                this.positions.forEach((p, index) => {
+                    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) {
+                        return;
+                    }
+                    const point = mapGeometry.fieldToCanvas(p.x, p.y, field, this.blueMapView);
+                    const dist = Math.hypot(pos.x - point.x, pos.y - point.y);
+                    if (dist < hitRadiusPx * drawingScale && dist <= nearest) {
+                        nearest = dist;
                         this.draggingRobot = index;
                     }
                 });
-                if (this.draggingRobot !== -1 && this.simulationState === 'running') {
-                    this.simulationManualOverride = true;
-                }
             },
             onDrag(evt) {
-                const index = this.draggingRobot;
-                if (index === -1) {
+                if (this.draggingRobot === -1) {
                     return;
                 }
-                const pointer = this.getMousePos(evt);
-                const x = pointer.x / this.canvas.width * this.mapWidth;
-                const y = (1 - pointer.y / this.canvas.height) * this.mapHeight;
-                this.positions[index].x = Math.max(0, Math.min(this.mapWidth, x));
-                this.positions[index].y = Math.max(0, Math.min(this.mapHeight, y));
+                const pos = this.getCanvasMousePos(this.canvas, evt);
+                const field = mapGeometry.fieldRect(this.canvas.width, this.canvas.height);
+                const location = mapGeometry.canvasToField(pos.x, pos.y, field, this.blueMapView);
+                if (!Number.isFinite(location.x) || !Number.isFinite(location.y)) {
+                    return;
+                }
+                this.dragPreview = {
+                    x: Math.max(0, Math.min(mapGeometry.fieldWidth, location.x)),
+                    y: Math.max(0, Math.min(mapGeometry.fieldHeight, location.y))
+                };
                 this.drawMinimap();
-                this.syncRobotPose(index);
+            },
+            finishDrag() {
+                // 鼠标移动只改预览。只有正常松开才发一次，切席、换局或离开画布时取消。
+                const index = this.draggingRobot;
+                const pose = this.dragPreview;
+                this.stopDrag();
+                if (index < 0 || !pose) {
+                    return;
+                }
+                this.submitPosition(index, pose, error => {
+                    this.mapPositionError = error;
+                    this.drawMinimap();
+                });
             },
             stopDrag() {
                 this.draggingRobot = -1;
+                this.dragPreview = null;
+                this.drawMinimap();
             }
         }
     };
