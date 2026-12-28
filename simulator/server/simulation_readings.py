@@ -92,12 +92,17 @@ def robot_health(progress, paths, limits, operator_team) -> list[int]:
     return health
 
 
+def _base_hp(progress: float, max_hp: int, *, start: float, loss_per_progress: int, max_loss_hp: int) -> int:
+    """进度为整段比赛的 0～1 比例。沿用演示损失量，血量上限取本季数值。"""
+    loss_hp = int(max(0.0, progress - start) * loss_per_progress)
+    return max(0, max_hp - min(max_loss_hp, loss_hp))
+
+
 def structure_health(progress, own, max_outpost_hp, max_base_hp) -> dict:
     """由操作视角驱动曲线，结果始终按绝对红蓝阵营返回。"""
     enemy = "red" if own == "blue" else "blue"
     outposts = dict.fromkeys(("red", "blue"), max_outpost_hp)
     status = dict.fromkeys(("red", "blue"), frame.OUTPOST_ACTIVE)
-    bases = dict.fromkeys(("red", "blue"), max_base_hp)
     hit = EVENT_PROGRESS["dart_hit"]
     if progress > hit:
         damage = int((progress - hit) * (max_outpost_hp / 0.28))
@@ -111,10 +116,11 @@ def structure_health(progress, own, max_outpost_hp, max_base_hp) -> dict:
     if progress > 0.70:
         damage = int((progress - 0.70) * max_outpost_hp * (4 / 3))
         outposts[own] = max(int(max_outpost_hp * 0.6), max_outpost_hp - damage)
-    if progress > 0.82:
-        bases[own] = max(3400, max_base_hp - int((progress - 0.82) * 9000))
-    if progress > 0.88:
-        bases[enemy] = max(2600, max_base_hp - int((progress - 0.88) * 12000))
+    # 两条曲线从 82% 和 88% 开始。事件 11 是独立通知，不额外扣血。
+    bases = {
+        own: _base_hp(progress, max_base_hp, start=0.82, loss_per_progress=9000, max_loss_hp=1600),
+        enemy: _base_hp(progress, max_base_hp, start=0.88, loss_per_progress=12000, max_loss_hp=2400),
+    }
 
     return {
         "red_outpost_health": outposts["red"],
