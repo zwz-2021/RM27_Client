@@ -98,7 +98,7 @@ QVariantList ClientViewModel::sentryCommands() const
     QVariantList commands;
     for (const auto id : domain::sentryCommands) {
         const auto detail = Policy::switchesPosture(id)
-            ? QStringLiteral("姿态切换冷却 %1 秒，剩余时间未知。").arg(Policy::postureCooldownSeconds)
+            ? QStringLiteral("姿态切换冷却 %1 秒，实际生效时间须另核。").arg(Policy::postureCooldownSeconds)
             : QStringLiteral("操作本身的费用和条件需另核。");
         const bool needsCost = id == command::ordinaryAmmo || id == command::remoteAmmo
             || id == command::paidRespawn;

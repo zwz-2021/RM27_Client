@@ -10,6 +10,12 @@ ColumnLayout {
   readonly property string accessError: viewModel.operationAccessError("sentryControl")
   readonly property bool needsCost: command.currentIndex >= 0 && command.model[command.currentIndex].needsCost
   readonly property var selectedState: viewModel.sentryCommandStates[command.currentValue]
+  readonly property bool posture: command.currentIndex >= 0 && command.model[command.currentIndex].posture
+  readonly property var timing: posture && compare.checked && viewModel.draftContext
+                                ? viewModel.reviewSentryTiming(command.currentValue, postureMs.text,
+                                                             poweredMs.text, sinceSwitchMs.text)
+                                : ({})
+  readonly property bool timingBlocked: !!timing.error || !!timing.blocked
   property string verifiedMode: ""
   property string refusal: ""
 
@@ -39,20 +45,37 @@ ColumnLayout {
     refusal = ""
   }
 
+  function clearTiming()
+  {
+    postureMs.clear()
+    poweredMs.clear()
+    sinceSwitchMs.clear()
+  }
+
   function submit()
   {
     const mode = verifiedMode
     const amount = needsCost ? cost.text : ""
     clearConfirmation()
     cost.clear()
-    refusal = viewModel.sendSentryControl(viewModel.draftContext, command.currentValue,
-                                          mode, amount, mode.length > 0)
+    if (posture) {
+      // 读数仅对应本次核对的目标，切换姿态后不能沿用另一种强化累计。
+      refusal = viewModel.sendSentryPosture(viewModel.draftContext, command.currentValue, mode,
+                                            mode.length > 0, postureMs.text, poweredMs.text, sinceSwitchMs.text)
+      if (!refusal) {
+        clearTiming()
+      }
+    } else {
+      refusal = viewModel.sendSentryControl(viewModel.draftContext, command.currentValue,
+                                            mode, amount, mode.length > 0)
+    }
   }
 
   function resetDraft()
   {
     clearConfirmation()
     cost.clear()
+    clearTiming()
     compare.checked = false
     command.currentIndex = command.indexOfValue(ClientViewModel.SentryAttack)
   }
@@ -87,6 +110,7 @@ ColumnLayout {
       onCheckedChanged: {
         if (!checked) {
           cost.clear()
+          root.clearTiming()
           root.clearConfirmation()
         }
       }
@@ -103,6 +127,7 @@ ColumnLayout {
       implicitContentWidthPolicy: ComboBox.WidestText
       onActivated: {
         cost.clear()
+        root.clearTiming()
         root.clearConfirmation()
       }
     }
@@ -123,6 +148,48 @@ ColumnLayout {
     visible: compare.checked
     text: root.accessError || "请在官方端核对实际方式、增益点、脱战、复活资格或姿态冷却等适用条件。以下确认不改变哨兵方式。"
   }
+  component TimingInput: TextField {
+    width: 216
+    inputMethodHints: Qt.ImhDigitsOnly
+    Accessible.id: objectName
+    Accessible.name: placeholderText
+  }
+
+  FeeLabel {
+    visible: compare.checked && root.posture
+    text: "填写本局已核实的目标姿态时长，未知项留空。每种强化单独累计，实际效果以裁判同步为准。"
+  }
+  Flow {
+    visible: compare.checked && root.posture
+    Layout.fillWidth: true
+    Layout.minimumWidth: 0
+    spacing: 8
+    TimingInput {
+      id: postureMs
+      objectName: "sentryPostureMs"
+      placeholderText: "该姿态累计（毫秒）"
+      onTextChanged: root.clearConfirmation()
+    }
+    TimingInput {
+      id: poweredMs
+      objectName: "sentryPoweredMs"
+      placeholderText: "该姿态强化累计（毫秒）"
+      onTextChanged: root.clearConfirmation()
+    }
+    TimingInput {
+      id: sinceSwitchMs
+      objectName: "sentrySinceSwitchMs"
+      placeholderText: "距上次切换生效（毫秒）"
+      onTextChanged: root.clearConfirmation()
+    }
+  }
+  FeeLabel {
+    objectName: "sentryTimingReview"
+    visible: compare.checked && root.posture && text.length > 0
+    Accessible.name: text
+    color: root.timingBlocked ? "#8b3b0f" : "#29486b"
+    text: root.timing.error || ((root.timing.text ?? "") + (root.timing.blocked ? "。当前时限不允许切换。" : ""))
+  }
   TextField {
     id: cost
     Layout.fillWidth: true
@@ -136,6 +203,7 @@ ColumnLayout {
   Flow {
     Layout.fillWidth: true
     visible: compare.checked && !root.accessError
+    enabled: !root.timingBlocked
     spacing: 8
     Button {
       objectName: "verifyAutomatic"
@@ -170,6 +238,11 @@ ColumnLayout {
     text: root.selectedState ? command.currentText + " · " + root.selectedState.text : "此指令尚未提交"
   }
 
-  onVisibleChanged: if (!visible) clearConfirmation()
+  onVisibleChanged: {
+    if (!visible) {
+      clearConfirmation()
+      clearTiming()
+    }
+  }
   Component.onCompleted: resetDraft()
 }
