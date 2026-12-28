@@ -52,38 +52,15 @@ def _send_block(services, data) -> None:
         services.mqtt_publisher.publish_custom_byte_block(payload)
 
 
-def _send_buff(services, data, default_robot_id) -> None:
-    state = services.state_manager
-    robot_id = int(data.get("robot_id", default_robot_id))
-    if robot_id <= 0:
-        robot_id = int(getattr(state, "current_robot_id", None) or default_robot_id)
-    remaining_sec = int(data.get("buff_left_time", 0))
-    fields = (
-        robot_id,
-        int(data.get("buff_type", 0)),
-        int(data.get("buff_level", 1)),
-        int(data.get("buff_max_time", 0)),
-        remaining_sec,
-    )
-    state.set_buff_status(*fields)
-    state.log_buff_publish(*fields)
-    # 旧面板以剩余 0 秒表示停止发送，仍保留此次编辑。
-    if services.mqtt_publisher and remaining_sec != 0:
-        services.mqtt_publisher.publish_buff(*fields)
-
-
-def apply_downlink_command(services: SimulatorServices, cmd, data: dict, *, default_robot_id) -> dict | None:
-    """返回应答附加字段，未知命令返回 None。旧面板的两类发送失败仍写入裁判日志。"""
+def apply_downlink_command(services: SimulatorServices, cmd, data: dict, *, sio, sid) -> dict | None:
+    """增益按本局上下文提交，失败交给网页显示，绝不以本地草稿冒充已发送。"""
     if cmd == "send_event":
         return _send_event(services, data)
-    if cmd not in ("send_custom_byte_block", "send_buff"):
-        return None
-    try:
-        if cmd == "send_buff":
-            _send_buff(services, data, default_robot_id)
-        else:
-            _send_block(services, data)
-    except Exception as error:
-        topic = "Buff" if cmd == "send_buff" else "CustomByteBlock"
-        services.state_manager.log("Referee", f"Publish {topic} failed: {error}", "error")
-    return {}
+    if cmd in ("send_buff", "clear_buff_record"):
+        if not services.mqtt_publisher:
+            raise ValueError("模拟器发布器不可用，请检查连接")
+        return services.mqtt_publisher.submit_buff(data)
+    if cmd == "send_custom_byte_block":
+        _send_block(services, data)
+        return {}
+    return None

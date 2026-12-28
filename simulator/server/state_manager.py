@@ -254,7 +254,6 @@ class StateManager:
         self.dart_status_by_team = {team: self._create_dart_status() for team in self.TEAM_NAMES}
         self.active_dart_team = "red"
         self.dart_status = dict(self.dart_status_by_team[self.active_dart_team])
-        self.last_buff_status = self._create_buff_status_state()
         self.last_event_command = self._create_event_command_state()
         self.custom_byte_block_form = self._create_custom_byte_block_form_state()
         self.custom_byte_block_hex = ""
@@ -334,16 +333,6 @@ class StateManager:
             "encoding": "hex",
             "hex_data": "01 02 03 04",
             "text_data": "SIM",
-        }
-
-    @staticmethod
-    def _create_buff_status_state():
-        return {
-            "robot_id": 0,
-            "buff_type": 1,
-            "buff_level": 1,
-            "buff_max_time": 30,
-            "buff_left_time": 30,
         }
 
     @classmethod
@@ -580,19 +569,6 @@ class StateManager:
         finished_team = simulation_tick.advance_air_support(self.air_support)
         if finished_team:
             self.log("Referee", f"Air support finished automatically for {finished_team}")
-        self._advance_demo_buff_locked()
-
-    def _advance_demo_buff_locked(self) -> None:
-        sample = self.last_buff_status
-        remaining_seconds = int(sample.get("buff_left_time", 0))
-        if remaining_seconds <= 0:
-            return
-        sample["buff_left_time"] = remaining_seconds - 1
-        if remaining_seconds == 1:
-            self.log(
-                "Referee",
-                f"Buff expired: robot_id={sample.get('robot_id', 0)} type={sample.get('buff_type', 0)}",
-            )
 
     def _pause_respawn_locked(self, now_seconds: float) -> None:
         self._last_respawn_tick = now_seconds
@@ -816,7 +792,6 @@ class StateManager:
         }
         self.active_dart_team = "red"
         self.dart_status = dict(self.dart_status_by_team[self.active_dart_team])
-        self.last_buff_status = self._create_buff_status_state()
         self.last_event_command = self._create_event_command_state()
         self.custom_byte_block_form = self._create_custom_byte_block_form_state()
         self.custom_byte_block_hex = ""
@@ -1057,6 +1032,7 @@ class StateManager:
     def _reset_console_samples_locked(self):
         # 回执属于当时的局次和机器人，切席后不能继续标作当前确认。
         self.map_click_info = None
+        self.last_buff_status = None
         self.radar_info = None
         self.robot_path_plan_info = None
 
@@ -1448,27 +1424,6 @@ class StateManager:
             message += f"-> posture_id={posture_id}, is_weakened=False, is_powered=False"
         self.log("Referee", message)
         return effect
-
-    @staticmethod
-    def _buff_details(fields) -> str:
-        return ", ".join(f"{key}={value}" for key, value in fields.items())
-
-    def set_buff_status(self, robot_id=0, buff_type=1, buff_level=1, buff_max_time=0, buff_left_time=0) -> None:
-        """旧工具按秒设置增益时间，防御等级可为负。"""
-        with self.lock:
-            fields = {
-                "robot_id": max(0, int(robot_id or 0)),
-                "buff_type": max(0, int(buff_type or 0)),
-                "buff_level": int(buff_level or 0),
-                "buff_max_time": max(0, int(buff_max_time or 0)),
-                "buff_left_time": max(0, int(buff_left_time or 0)),
-            }
-            self.last_buff_status = fields
-            self.log("Referee", f"Set Buff status: {self._buff_details(fields)}")
-
-    def get_buff_status(self):
-        with self.lock:
-            return dict(self.last_buff_status)
 
     def set_last_event_command(self, event_id=0, param="") -> None:
         """只保存事件草稿，发布结果由对应的通道记录。"""
@@ -2465,16 +2420,6 @@ class StateManager:
             f"Publish Event: event_id={int(event_id)}, param={str(param)}",
         )
 
-    def log_buff_publish(self, robot_id, buff_type, buff_level=1, buff_max_time=0, buff_left_time=0) -> None:
-        fields = {
-            "robot_id": int(robot_id),
-            "buff_type": int(buff_type),
-            "buff_level": int(buff_level),
-            "buff_max_time": int(buff_max_time),
-            "buff_left_time": int(buff_left_time),
-        }
-        self.log("Referee", f"Publish Buff: {self._buff_details(fields)}")
-
     def get_deploy_mode_status(self, team=None):
         with self.lock:
             team_name = self._normalize_team(team or self._current_team_name())
@@ -3053,6 +2998,40 @@ class StateManager:
             if expected != current:
                 raise ValueError(f"局次或机器人已变化，请重新输入{label}")
 
+    @staticmethod
+    def _buff_edit(form: dict):
+        context = {"command", "expected_round", "expected_robot_id", "expected_generation", "expected_mqtt_generation"}
+        keys = {"robot_id", "buff_type", "buff_level", "buff_max_time", "buff_left_time"}
+        if form.get("command") not in ("send_buff", "clear_buff_record"):
+            raise ValueError("未知的增益操作")
+        clear = form["command"] == "clear_buff_record"
+        allowed = context if clear else context | keys
+        if form.keys() - allowed:
+            raise ValueError("增益样本包含不支持的字段")
+        fields = {key: value for key, value in form.items() if key in keys}
+        if any(value is None for value in fields.values()):
+            raise ValueError("增益样本字段应为整数，留空时请省略字段")
+        return clear, fields
+
+    def submit_buff(self, form, publish):
+        """上次提交是本机接收记录，不是实时倒计时。清除记录不触发网络发送。"""
+        clear, fields = self._buff_edit(form)
+        with self.lock:
+            self._check_sample_context_locked(form, "增益样本")
+            if clear:
+                self.last_buff_status = None
+                self.log("Referee", "已清除本地增益提交记录，未发送报文")
+                return {"cleared": True}
+            try:
+                accepted = publish(**fields)
+            except (ConnectionError, RuntimeError) as exc:
+                raise ValueError(str(exc)) from exc
+            if accepted is not True:
+                raise ValueError("MQTT 未接受增益样本，请检查连接")
+            self.last_buff_status = fields
+            self.log("Referee", f"增益样本已提交给本机 MQTT，{fields}")
+            return {"sample": dict(fields)}
+
     def record_radar_info(self, form, sample):
         with self.lock:
             self._check_sample_context_locked(form, "雷达样本")
@@ -3106,7 +3085,8 @@ class StateManager:
             "dartGateEventGeneration": self.event_context_generation,
             "dartHitEventGeneration": self.event_context_generation,
             "selectedDartTeam": str(self.active_dart_team),
-            "lastBuffStatus": dict(self.last_buff_status),
+            "buffGeneration": self.event_context_generation,
+            "lastBuffStatus": dict(self.last_buff_status) if self.last_buff_status is not None else None,
             "lastEventCommand": dict(self.last_event_command),
             "customByteBlockForm": dict(self.custom_byte_block_form),
             "customByteBlockHex": str(self.custom_byte_block_hex),

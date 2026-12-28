@@ -44,6 +44,7 @@ from .event_reports import (
 from .legacy_role_reports import air_support_report, deploy_report, log_air_support
 from .robot_path_plan import path_fields
 from .radar_info import RADAR_SUBMIT_SECONDS, radar_message, radar_receipt, radar_sample
+from .buff_stream import BuffStream
 from .map_click_info import MIN_INTERVAL_SECONDS as MAP_CLICK_INTERVAL, map_click_fields
 from .map_click_cmd import decode_map_click_cmd
 from .performance_sync import INFANTRY_IDS, encode_performance_sample
@@ -140,6 +141,8 @@ class MQTTPublisher:
         self._seat_generation = 0
         self._path_submit_lock = threading.Lock()
         self._radar_submit_lock = threading.Lock()
+        self._buff_stream = BuffStream()
+        self._buff_receipt = None
         self._map_submit_lock = threading.Lock()
         self._next_map_sample_at = None
         self._connection_lock = threading.RLock()
@@ -1021,29 +1024,90 @@ class MQTTPublisher:
 
     def publish_buff(
         self,
-        robot_id: int,
-        buff_type: int,
-        buff_level: int = 1,
-        buff_max_time: int = 0,
-        buff_left_time: int = 0,
+        robot_id: Optional[int] = None,
+        buff_type: Optional[int] = None,
+        buff_level: Optional[int] = None,
+        buff_max_time: Optional[int] = None,
+        buff_left_time: Optional[int] = None,
     ) -> bool:
-        """旧工具单次增益，持续和剩余时间单位为秒。返回调用是否无异常结束。"""
-        if pb is None:
-            return False
+        """增益时间按秒填写。True 只表示本机已接受，未提供的字段保留缺失。"""
+        message = base_pb.Buff()
+        for name, value in (
+            ("robot_id", robot_id),
+            ("buff_type", buff_type),
+            ("buff_level", buff_level),
+            ("buff_max_time", buff_max_time),
+            ("buff_left_time", buff_left_time),
+        ):
+            if value is None:
+                continue
+            lower, upper = (-(1 << 31), (1 << 31) - 1) if name == "buff_level" else (0, (1 << 32) - 1)
+            if type(value) is not int or not lower <= value <= upper:
+                raise ValueError(f"{name} 必须是 {lower} 至 {upper} 的整数")
+            setattr(message, name, value)
+
+        # 连接锁内提交单次样本，用 QoS 0 避免重连后重放。
+        with self._connection_lock:
+            self._check_buff_stream_locked()
+            if self._buff_stream.active:
+                raise RuntimeError("请先停止增益定时测试")
+            return self._send_buff_locked(message)
+
+    def _send_buff_locked(self, message):
+        if self._stopping or self.client is None or not self.connected:
+            raise ConnectionError("MQTT 未连接，未提交增益样本")
         try:
-            # 防御增益等级可为负，不能套用其余无符号字段的处理。
-            message = pb.Buff(
-                robot_id=max(0, int(robot_id)),
-                buff_type=max(0, int(buff_type)),
-                buff_level=int(buff_level),
-                buff_max_time=max(0, int(buff_max_time)),
-                buff_left_time=max(0, int(buff_left_time)),
-            )
-            self._publish("Buff", message.SerializeToString())
+            result = self._publish("Buff", message.SerializeToString(), qos=0)
+        except ConnectionError as exc:
+            raise ConnectionError("提交增益样本时 MQTT 连接中断") from exc
+        except Exception as exc:
+            raise RuntimeError("增益样本提交失败，请检查 MQTT 连接") from exc
+        # 连接丢失可能早于断开回调。
+        if getattr(result, "rc", None) in (mqtt.MQTT_ERR_NO_CONN, mqtt.MQTT_ERR_CONN_LOST):
+            raise ConnectionError("提交增益样本时 MQTT 连接中断")
+        if not self._publish_accepted(result):
+            raise RuntimeError("MQTT 未接受增益样本，请检查连接")
+        self._buff_receipt = result
+        return True
+
+    def _submit_buff_locked(self, form: dict, *, starting=False):
+        self._check_buff_stream_locked()
+        if self._buff_stream.active:
+            raise ValueError("请先停止增益定时测试")
+        generation = form.get("expected_mqtt_generation")
+        if type(generation) is not int or generation != self.connection_generation:
+            raise ValueError("MQTT 连接已变化，请重新输入增益样本")
+        # 先核对代次，避免失败的启动请求取走当前样本回执。
+        if starting and not self._buff_written_locked():
+            raise ValueError("上次增益样本仍在等待本机写出，请稍后再启动")
+        return self.state_manager.submit_buff(form, self.publish_buff)
+
+    def submit_buff(self, form: dict):
+        with self._connection_lock:
+            return self._submit_buff_locked(form)
+
+    def _check_buff_stream_locked(self) -> None:
+        stream = self._buff_stream
+        self._check_stream_context_locked(stream)
+        if stream.active and time.monotonic() >= stream.expires:
+            stream.stop("已到期")
+
+    def _buff_written_locked(self):
+        if self._buff_receipt is None:
             return True
-        except Exception as error:
-            print(f"MQTTPublisher: publish Buff failed - {error}")
-            return False
+        try:
+            return self._buff_receipt.is_published()
+        except (AttributeError, ValueError, RuntimeError, OSError):
+            self._buff_receipt = None
+            raise ValueError("MQTT 写出失败") from None
+
+    def _check_stream_context_locked(self, stream) -> None:
+        if not stream.active:
+            return
+        if self._stopping or not self.connected or stream.connection != self.connection_generation:
+            stream.stop("MQTT 连接变化")
+        elif stream.generation != self.state_manager.event_context_generation:
+            stream.stop("局次或机器人已变化")
 
     def publish_custom_byte_block(self, data: Optional[bytes]) -> bool:
         """保留缺项、空字节串和零字节的差异。"""

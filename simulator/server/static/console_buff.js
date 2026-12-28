@@ -25,6 +25,7 @@ window.consoleBuff = function () {
                     { buff_type: 6, label: '可兑换允许发弹量' },
                     { buff_type: 7, label: '地形跨越增益' }
                 ],
+                buffContext: null,
                 isEditingBuffCommand: false
             };
         },
@@ -45,7 +46,9 @@ window.consoleBuff = function () {
                     buff_left_time: Math.max(0, Number(form.buff_left_time ?? 0))
                 };
                 this.buffCommand = { ...payload };
-                this.sendCommand('send_buff', payload);
+                if (this.buffContext) {
+                    this.sendCommand('send_buff', { ...payload, ...this.buffContext });
+                }
             },
             sendBuffPreset(buffType) {
                 this.sendBuff(presetFields(Number(buffType)));

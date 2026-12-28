@@ -43,7 +43,7 @@ def register_console_commands(sio, resources, console, simulation, args) -> None
         result = await map_commands.apply(cmd, data)
         if result is not None:
             return result
-        result = apply_downlink_command(resources, cmd, data, default_robot_id=args.current_robot_id)
+        result = apply_downlink_command(resources, cmd, data, sio=sio, sid=sid)
         if result is not None:
             return result
 
