@@ -8,6 +8,7 @@ add_library(rm27_presentation STATIC
     FieldReadings.h
     DiagnosticSnapshot.cpp
     TopicRows.cpp
+    ReadingFields.h
     PositionText.cpp
     DartReading.cpp
     DecimalInput.h

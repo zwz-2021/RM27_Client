@@ -34,7 +34,9 @@ void ClientViewModel::bindSessionSignals()
     refreshOverviewRows();
     connect(this, &ClientViewModel::identityChanged, this, &ClientViewModel::topicStatesChanged);
     connect(this, &ClientViewModel::basicStateChanged, this, &ClientViewModel::topicStatesChanged);
-    // 等长报文仍替换会话原值。状态或摘要改变时才通知对应的 QML 绑定。
+    // 原始流逐包通知，等长的内容也可能变化。长度摘要和主题列表仍仅在变化时更新。
+    connect(&session_, &application::ClientSession::customByteBlockChanged,
+            this, &ClientViewModel::customByteReadingChanged);
     connect(&session_, &application::ClientSession::customByteBlockChanged, this,
             [this, previous = status(session_.basicState().customByteBlock),
              lastSummary = customByteSummary()]() mutable {

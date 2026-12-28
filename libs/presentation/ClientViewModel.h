@@ -158,6 +158,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString moduleSummary READ moduleSummary NOTIFY basicStateChanged)
     Q_PROPERTY(QVariantList moduleRows READ moduleRows NOTIFY moduleRowsChanged)
     Q_PROPERTY(QVariantList visibleTopicRows READ visibleTopicRows NOTIFY visibleTopicRowsChanged)
+    Q_PROPERTY(QVariantMap customByteReading READ customByteReading NOTIFY customByteReadingChanged)
     Q_PROPERTY(QString customByteSummary READ customByteSummary NOTIFY customByteSummaryChanged)
     Q_PROPERTY(QVariantList buffRows READ buffRows NOTIFY buffRowsChanged)
     Q_PROPERTY(QVariantList topicStates READ topicStates NOTIFY topicStatesChanged)
@@ -592,6 +593,9 @@ public:
 
     // 只描述 data 字段的字节数，保留未提供、显式空块和过期状态的区别。
     QString customByteSummary() const;
+    // UI 线程按需读取，每包及失效时通知。available 时检查 hasData，再取 data 的二进制副本。
+    // dataBytes 不含协议开销。上一次返回值不会随换局清零，调用方须随通知丢弃。
+    QVariantMap customByteReading() const;
 
     // UI 线程取步兵增益副本。type、levelValue 为原值，三个 Seconds 字段分别为最大、上报和估算秒数。
     // 过期保留上次读数并标 stale，身份失效或换局清空。
@@ -629,6 +633,7 @@ signals:
     void snapshotChanged();
     void basicStateChanged();
     void customByteSummaryChanged();
+    void customByteReadingChanged();
     void fieldViewChanged();
     void fieldRadarChanged();
     void fieldMapClickChanged();

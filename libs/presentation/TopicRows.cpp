@@ -1,11 +1,26 @@
 #include "ClientViewModel.h"
 
 #include "DisplayText.h"
+#include "ReadingFields.h"
 #include "application/SessionTopics.h"
 
+#include <QByteArray>
 #include <utility>
 
 namespace rm27::presentation {
+
+QVariantMap ClientViewModel::customByteReading() const
+{
+    return readingFields(session_.basicState().customByteBlock, [](QVariantMap &fields, const auto &block) {
+        fields.insert(QStringLiteral("hasData"), block.data.has_value());
+        if (block.data) {
+            // 只在读取这个属性时复制载荷，不能把队内二进制内容写进诊断快照。
+            const auto bytes = QByteArray::fromStdString(*block.data);
+            fields.insert(QStringLiteral("dataBytes"), bytes.size());
+            fields.insert(QStringLiteral("data"), bytes);
+        }
+    });
+}
 
 QString ClientViewModel::customByteSummary() const
 {
