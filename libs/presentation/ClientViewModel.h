@@ -518,6 +518,8 @@ public:
     Q_INVOKABLE QString checkDartTarget(int target) const;
     // QML 线程提交试选时保存的 draftContext 和目标编号。空串表示已提交，否则显示拒绝原因。
     Q_INVOKABLE QString selectDartTarget(const QString &context, int target);
+    // 只用本次从官方端核实的剩余次数和冷却结论。空串表示提交成功，执行情况看后续同步。
+    Q_INVOKABLE QString openDartGate(const QString &context, int target, int remaining, bool cooldownClear);
     // 结果按收到顺序倒排列出，缺失的字段和明确的 0 分开显示。
     QVariantMap sentryResultReading() const
     {

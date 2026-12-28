@@ -22,6 +22,7 @@
     <file alias="components/SentryPanel.qml">qml/components/SentryPanel.qml</file>
     <file alias="components/DartPanel.qml">qml/components/DartPanel.qml</file>
     <file alias="components/DartCheck.qml">qml/components/DartCheck.qml</file>
+    <file alias="components/DartGateControl.qml">qml/components/DartGateControl.qml</file>
     <file alias="components/RemoteSupply.qml">qml/components/RemoteSupply.qml</file>
     <file alias="components/AmmoExchange.qml">qml/components/AmmoExchange.qml</file>
     <file alias="components/HeavyResources.qml">qml/components/HeavyResources.qml</file>

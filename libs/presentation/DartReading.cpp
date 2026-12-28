@@ -108,6 +108,17 @@ QString ClientViewModel::selectDartTarget(const QString &context, int target)
     return session_.selectDartTarget(context.toULongLong(), static_cast<quint32>(target));
 }
 
+QString ClientViewModel::openDartGate(const QString &context, int target, int remaining, bool cooldownClear)
+{
+    domain::DartGateOrder order;
+    order.expectedTarget = static_cast<quint32>(target);
+    if (remaining >= 0) {
+        order.verifiedRemaining = static_cast<unsigned>(remaining);
+    }
+    order.verifiedCooldownClear = cooldownClear;
+    return session_.openDartGate(context.toULongLong(), order);
+}
+
 QString ClientViewModel::checkDartTarget(int target) const
 {
     using Change = domain::DartTargetChange;
@@ -125,7 +136,8 @@ QString ClientViewModel::checkDartTarget(int target) const
 
 void ClientViewModel::refreshDartReading()
 {
-    const auto limits = commanderSeat() ? describeDartLimits(session_.dartLimits()) : QString{};
+    const auto rules = session_.dartLimits();
+    const auto limits = commanderSeat() ? describeDartLimits(rules) : QString{};
     if (limits != dartLimitsText_) {
         dartLimitsText_ = limits;
         emit dartLimitsChanged();
@@ -145,8 +157,19 @@ void ClientViewModel::refreshDartReading()
             {QStringLiteral("attention"), !issue.isEmpty() || sample.stale},
             {QStringLiteral("target"), raw ? reportedName(raw->target_id, dartTargetLabels()) : missing},
             {QStringLiteral("gate"), raw ? reportedName(raw->open, gates) : missing},
-            {QStringLiteral("generated"), count}
+            {QStringLiteral("generated"), count},
+            {QStringLiteral("reviewOpening"), rules.phase == Limits::Phase::GrantReached
+                                                && rules.gate == Limits::Gate::Closed}
         };
+        if (raw && domain::dartTarget(raw->target_id)) {
+            next.insert(QStringLiteral("targetId"), *raw->target_id);
+        }
+        if (raw && domain::dartGate(raw) != Limits::Gate::Unknown) {
+            next.insert(QStringLiteral("gateCode"), *raw->open);
+        }
+        if (generated) {
+            next.insert(QStringLiteral("generatedCount"), *generated);
+        }
     }
     if (next != dartReading_) {
         dartReading_ = std::move(next);

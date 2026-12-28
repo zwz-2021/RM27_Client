@@ -136,4 +136,8 @@ ColumnLayout {
     text: root.targetState ? root.viewModel.dartTargets[root.targetState.commandId - 1]
                               + " · " + root.targetState.text : ""
   }
+  DartGateControl {
+    Layout.fillWidth: true
+    viewModel: root.viewModel
+  }
 }
