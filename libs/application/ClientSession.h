@@ -270,6 +270,8 @@ public:
     QString selectSentryMode(quint64 generation, quint64 previousRequestId, domain::SentryControlMode mode);
     // 只读最近一次本机提交。未提交、失去身份、断线或换局返回 Unverified，不是实际控制方式。
     domain::SentryControlMode requestedSentryMode() const;
+    // 会话线程按值读取指挥席字段 3。三秒到期或身份失效后不返回旧码，实收不证明本机生效。
+    domain::SentryModeReport sentryModeReport() const;
     std::optional<domain::SentryIntervention> sentryIntervention() const;
     // 仅使用操作手当次核对的方式与条件。返回空串表示已提交，同号反馈仍需核对来源。
     QString sendSentryControl(quint64 generation, const domain::SentryOrder &order);

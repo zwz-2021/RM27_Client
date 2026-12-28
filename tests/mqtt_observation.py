@@ -26,7 +26,10 @@ PERIODIC_TOPICS = {
 }
 TOPICS = PERIODIC_TOPICS | {"Event"}
 HEAVY_TOPICS = TOPICS | {"CustomByteBlock", "PenaltyInfo", "RobotPosition", "Buff", "TechCoreMotionStateSync"}
+PERFORMANCE_TOPIC = "RobotPerformanceSelectionSync"
 COMMANDER_TOPICS = TOPICS | {
+    PERFORMANCE_TOPIC,
+    "Buff",
     "MapClickInfo",
     "CustomByteBlock",
     "PenaltyInfo",
@@ -35,7 +38,6 @@ COMMANDER_TOPICS = TOPICS | {
     "SentryCtrlResult",
     "DartSelectTargetStatusSync",
 }
-PERFORMANCE_TOPIC = "RobotPerformanceSelectionSync"
 INFANTRY_PERIODIC_TOPICS = PERIODIC_TOPICS | {"RuneStatusSync", PERFORMANCE_TOPIC}
 INFANTRY_TOPICS = TOPICS | {"RuneStatusSync", PERFORMANCE_TOPIC}
 

@@ -36,6 +36,7 @@ struct BasicState {
     // 当前重装席的本局人工核对记录，独立于裁判系统的增益与科技核心读数。
     std::optional<AssemblyProtection> assemblyProtection;
     BasicSample<RobotPerformanceSelectionSync> performanceSelection;
+    std::optional<std::uint32_t> performanceSelectionRound; // 到达时可核实的局号，报文本身不含局号。
     PositionReading sentryPosition;
     BasicSample<SentryStatusSync> sentryStatus;
     SentryResultReadings sentryResults;
@@ -83,6 +84,7 @@ struct BasicState {
         changed |= assemblyProtection.has_value();
         assemblyProtection.reset();
         changed |= performanceSelection.clear();
+        performanceSelectionRound.reset();
         changed |= rune.clear();
         changed |= sentryPosition.clear();
         changed |= sentryStatus.clear();

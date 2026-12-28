@@ -25,6 +25,10 @@ bool ClientSession::dispatchSeatMessage(const domain::BasicMessage &message, con
         }
     } else if (const auto *selection = std::get_if<domain::RobotPerformanceSelectionSync>(&message)) {
         changed = replace(basicState_.performanceSelection, *selection, receivesPerformanceSelection());
+        if (changed) {
+            const auto *game = freshGame(basicState_, reception.nowMs);
+            basicState_.performanceSelectionRound = game ? game->current_round : std::nullopt;
+        }
     } else if (const auto *posture = std::get_if<domain::SentryStatusSync>(&message)) {
         changed = replace(basicState_.sentryStatus, *posture, receivesSentryStatus());
     } else if (const auto *dart = std::get_if<domain::DartSelectTargetStatusSync>(&message)) {

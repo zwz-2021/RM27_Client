@@ -21,4 +21,24 @@ constexpr std::optional<std::uint32_t> sentryControlCode(SentryControlMode mode)
     return std::nullopt;
 }
 
+// §2.2.24 每条同步独立解读。Received 时 code 为空表示缺项，未知码保留原数值。
+struct SentryModeReport {
+    enum class State { Unavailable, Denied, Waiting, Expired, Received };
+    State state = State::Unavailable;
+    std::optional<std::uint32_t> code;
+    bool sameRound = false;
+    bool includesPerformance = false;
+
+    SentryControlMode mode() const
+    {
+        if (code == automaticControlCode) {
+            return SentryControlMode::Automatic;
+        }
+        if (code == semiAutomaticControlCode) {
+            return SentryControlMode::SemiAutomatic;
+        }
+        return SentryControlMode::Unverified;
+    }
+};
+
 } // namespace rm27::domain

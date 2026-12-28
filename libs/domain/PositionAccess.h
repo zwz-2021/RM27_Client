@@ -44,9 +44,10 @@ inline bool receivesRadar(OperatorSeat seat, int robotId)
     return isInfantryFieldSeat(seat, robotId);
 }
 
+// §2.2.24 步兵读本机性能，指挥席只判读同一主题中的哨兵方式。订阅不授予发送许可。
 inline bool receivesPerformanceSelection(OperatorSeat seat, int robotId)
 {
-    return isInfantryFieldSeat(seat, robotId);
+    return isInfantryFieldSeat(seat, robotId) || isCommanderSeat(seat, robotId);
 }
 
 inline bool receivesRuneStatus(OperatorSeat seat, int robotId)

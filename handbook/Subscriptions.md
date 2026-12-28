@@ -4,7 +4,7 @@
 
 下表适用于 `official` 和 `simulation`。客户端向服务器申请 QoS 1，按每项 SUBACK 记录实际结果。表中“收”表示客户端申请订阅，服务器实际分发与席位授权须在现场核实。步兵全程只读。重装和指挥的发送条件另见[操作许可](../configs/Permissions.md)。
 
-| MQTT Topic | 步兵 19 | 重装 15 | 指挥 18 | 本机时效 | 用途与 ClientViewModel 入口 |
+| MQTT Topic | 步兵 19 | 重装 15 | 指挥 19 | 本机时效 | 用途与 ClientViewModel 入口 |
 | --- | --- | --- | --- | --- | --- |
 | `GameStatus` | 收 | 收 | 收 | 1 秒 | 局次、阶段与比赛时间 `gameReading` |
 | `GlobalUnitStatus` | 收 | 收 | 收 | 3 秒 | 全局单位 `unitsReading` |
@@ -24,7 +24,7 @@
 | `MapClickInfo` | 收 | — | 收 | 触发 | 实收标记 `fieldMapClick`，单独保留本地草稿 |
 | `RadarInfoToClient` | 收 | — | — | 触发 | 雷达目标 `fieldRadar` |
 | `RuneStatusSync` | 收 | — | — | 3 秒 | 能量机关 `runeReading` |
-| `RobotPerformanceSelectionSync` | 收 | — | — | 3 秒 | 性能选择同步 `performanceReading` |
+| `RobotPerformanceSelectionSync` | 收 | — | 收 | 3 秒 | 步兵只读性能 `performanceReading`，指挥只读哨兵方式 `ClientSession::sentryModeReport()` |
 | `TechCoreMotionStateSync` | — | 收 | — | 3 秒 | 科技核心运动 `techCoreReading` |
 | `SentryStatusSync` | — | — | 收 | 3 秒 | 哨兵姿态与状态 `sentryReading` |
 | `SentryCtrlResult` | — | — | 收 | 触发 | 干预结果 `sentryResultReading` |

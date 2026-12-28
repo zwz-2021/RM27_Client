@@ -9,6 +9,39 @@ domain::SentryControlMode ClientSession::requestedSentryMode() const
     return confirmedReadTimeMs() ? requestedSentryMode_ : domain::SentryControlMode::Unverified;
 }
 
+domain::SentryModeReport ClientSession::sentryModeReport() const
+{
+    using State = domain::SentryModeReport::State;
+    domain::SentryModeReport report;
+    if (!domain::isCommanderSeat(seat_, robotId_)) {
+        return report;
+    }
+    if (subscriptionReply(QStringLiteral("RobotPerformanceSelectionSync")).state == SubscriptionReply::State::Denied) {
+        report.state = State::Denied;
+        return report;
+    }
+    const auto nowMs = confirmedReadTimeMs();
+    if (!nowMs) {
+        return report;
+    }
+
+    const auto &sample = basicState_.performanceSelection;
+    const auto *selection = freshSample(sample, *nowMs, slowSampleMs);
+    if (!selection) {
+        report.state = sample.value ? State::Expired : State::Waiting;
+        return report;
+    }
+
+    // 收到时无法核实局号的样本不能因稍后补到的 GameStatus 自动变成本局反馈。
+    const auto *game = freshGame(basicState_, *nowMs);
+    report.state = State::Received;
+    report.code = selection->sentry_control;
+    report.sameRound = game && game->current_round.value_or(0)
+        && game->current_round == basicState_.performanceSelectionRound;
+    report.includesPerformance = selection->shooter || selection->chassis;
+    return report;
+}
+
 QString ClientSession::checkSentryMode(quint64 generation, quint64 previousRequestId,
                                        domain::SentryControlMode mode) const
 {
