@@ -195,7 +195,7 @@ class StateManager:
         self.respawn_info = {robot_id: self._new_respawn_info() for robot_id in self.robot_ids}
         self._last_respawn_tick = time.monotonic()
         self.respawn_ticks: dict[int, float] = {}
-        self.heavy_supply_ids: set[int] = set()
+        self.heavy_field_points: dict[int, str] = {}
 
     def _restore_robot_readings_locked(self) -> None:
         # 逐个编号生成独立字典，换局时无须临时切换当前席位。
@@ -903,7 +903,7 @@ class StateManager:
     def _reset_life_fixtures_locked(self, robot_id=None):
         if robot_id is None:
             self.respawn_ticks.clear()
-            self.heavy_supply_ids.clear()
+            self.heavy_field_points.clear()
             for info in self.respawn_info.values():
                 info.update(self._new_respawn_info())
             self.robot_respawn_statuses.clear()
@@ -2888,6 +2888,7 @@ class StateManager:
             },
             "robotInjuryPublishing": self.robot_injury_publishing,
             "injuryFormGeneration": self.life_form_generation,
+            "heavyFieldPoint": self.heavy_field_points.get(self.current_robot_id, "none"),
             "robotInjuryStats": {
                 rid: dict(stats) for rid, stats in self.robot_injury_stats.items()
             },

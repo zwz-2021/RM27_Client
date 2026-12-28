@@ -256,6 +256,24 @@
                         </div>
                         <p id="injury-feedback" role="status" class="hint">{{ robotInjuryFeedback }}</p>
                     </div>
+                    <div v-if="statusRobotId === 1 || statusRobotId === 101" class="score-control-card robot-status-card">
+                        <h4>重装场地条件</h4>
+                        <p class="hint">当前重装 {{ statusRobotId }}。选择已确认的己方增益点，换局后清空。此项不改变客户端授权。</p>
+                        <div class="control-line">
+                            <label for="heavy-field-point">当前增益点</label>
+                            <select id="heavy-field-point" :value="heavyFieldPoint" @change="setHeavyFieldPoint"
+                                :disabled="!connected || heavyFieldBusy || injuryFormGeneration == null">
+                                <option value="none">未激活</option>
+                                <option value="supply">补给区</option>
+                                <option value="base">基地</option>
+                                <option value="high_ground">制高点</option>
+                                <option value="controlled_outpost">前哨站（己方完全控制）</option>
+                                <option value="assembly">装配区</option>
+                            </select>
+                        </div>
+                        <p class="hint">比赛中将重装血量从正值降至零，补给区每秒读条 4 点。手填复活状态会接管本次读条。</p>
+                        <p id="heavy-field-feedback" role="status" class="hint">{{ heavyFieldFeedback }}</p>
+                    </div>
                     <div id="robot-respawn-status" class="score-control-card robot-status-card">
                         <h4>复活状态（RobotRespawnStatus）</h4>
                         <p class="hint">当前机器人 {{ statusRobotId }}。每次保存整组替换，留空表示未提供。读条填满后，可在静态状态中单独设置存活结果。</p>

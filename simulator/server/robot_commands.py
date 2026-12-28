@@ -2,6 +2,8 @@
 # Copyright (c) 2025 Fudan University EGA Team (复旦大学星云 EGA 机器人战队).
 """机器人面板命令。旧详情工具传下标，裁判警告与单次存活样本传场上编号。"""
 
+from . import heavy_field
+
 
 def _edit_detail(state, index, data) -> None:
     # 缺少射速时保留读数，显式 0 仍须提交。
@@ -56,6 +58,11 @@ def _edit_periodic_readings(state, cmd, data) -> bool:
             state.set_robot_module_publishing(data.get("enabled"))
         case "set_robot_injury_stat":
             _save_life_sample(state.set_robot_injury_stat, data)
+        case "set_heavy_field_point":
+            heavy_field.set_point(
+                state, robot_id=data.get("robot_id"), generation=data.get("expected_generation"),
+                point=data.get("point"),
+            )
         case "set_robot_respawn_status":
             _save_life_sample(state.set_robot_respawn_status, data)
         case "set_robot_respawn_publishing":

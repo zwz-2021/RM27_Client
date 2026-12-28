@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import time
 
+from .heavy_field import SUPPLY
 from .roster import team_for_robot
 from .rune_opportunities import BATTLE_DURATION_SECONDS
 from .tech_core_motion_state_sample import HEAVY_IDS
@@ -90,7 +91,7 @@ def start_heavy_locked(state, robot_id: int, index: int) -> None:
 def progress_per_second(state, robot_id: int) -> int:
     """§5.3.2 两种加速条件不叠加。补给区由模拟场地明确提供，不从坐标猜测。"""
     base_health = state.global_unit_status[f"{team_for_robot(robot_id)}_base_health"]
-    if base_health < _BASE_ACCELERATION_HEALTH or robot_id in state.heavy_supply_ids:
+    if base_health < _BASE_ACCELERATION_HEALTH or state.heavy_field_points.get(robot_id) == SUPPLY:
         return _ACCELERATED_PROGRESS
     return 1
 

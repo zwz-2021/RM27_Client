@@ -67,6 +67,10 @@ window.consoleInjury = function (socket) {
                 robotInjuryBusy: false,
                 robotInjuryPublishing: true,
                 injuryFormGeneration: null,
+                heavyFieldPoint: 'none',
+                heavyFieldBusy: false,
+                heavyFieldFeedback: '',
+                heavyFieldRequestId: 0,
                 robotInjuryFeedback: '',
                 respawnFields: [
                     { key: 'is_pending_respawn', label: '待复活', boolean: true },
@@ -87,6 +91,10 @@ window.consoleInjury = function (socket) {
         },
         methods: {
             resetRespawnForm(feedback) {
+                this.heavyFieldRequestId++;
+                this.heavyFieldBusy = false;
+                this.heavyFieldFeedback = '';
+                this.heavyFieldPoint = 'none';
                 this.respawnRequestId++;
                 this.respawnBusy = false;
                 this.respawnDirty = false;
@@ -99,6 +107,7 @@ window.consoleInjury = function (socket) {
                 this.respawnFeedback = '复活状态尚未保存';
             },
             syncInjurySamples(data) {
+                this.heavyFieldPoint = data.heavyFieldPoint ?? 'none';
                 this.robotInjuryPublishing = data.robotInjuryPublishing;
                 this.respawnPublishing = data.robotRespawnPublishing;
                 if (!this.respawnDirty) {
@@ -107,6 +116,30 @@ window.consoleInjury = function (socket) {
                 if (!this.robotInjuryDirty) {
                     this.robotInjuryForm = fromSample(data.robotInjuryStats, this.statusRobotId, this.robotInjuryFields);
                 }
+            },
+            setHeavyFieldPoint(event) {
+                const point = event.target.value;
+                // 显示服务端已提交的值，超时或切席时不能留下未确认的选择。
+                event.target.value = this.heavyFieldPoint;
+                if (!this.connected || this.heavyFieldBusy || this.injuryFormGeneration == null) {
+                    return;
+                }
+                const requestId = ++this.heavyFieldRequestId;
+                this.heavyFieldBusy = true;
+                this.heavyFieldFeedback = '正在设置场地条件…';
+                const payload = {
+                    command: 'set_heavy_field_point',
+                    robot_id: this.statusRobotId,
+                    expected_generation: this.injuryFormGeneration,
+                    point
+                };
+                socket.timeout(saveTimeoutMs).emit('referee_command', payload, (timeout, reply) => {
+                    if (requestId !== this.heavyFieldRequestId) {
+                        return;
+                    }
+                    this.heavyFieldBusy = false;
+                    this.heavyFieldFeedback = saveError(timeout, reply) || '场地条件已保存';
+                });
             },
             saveRespawnStatus() {
                 const { payload, error } = parseSample(this, this.respawnFields, this.respawnForm);
