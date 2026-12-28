@@ -322,6 +322,10 @@ public:
         return paidRespawnText_;
     }
 
+    // 核实本局全队剩余额度（十进制发数）。核对返回 error 或本次固定发数、费用和上下文。
+    // 同一 UI 线程确认后提交原参数。空串表示已提交，结果见 commandStates。
+    Q_INVOKABLE QVariantMap reviewRemoteAmmo(int calibreMm, const QString &teamRoundsLeft) const;
+    Q_INVOKABLE QString requestRemoteAmmo(const QString &context, int calibreMm, const QString &teamRoundsLeft);
     QString remoteAmmoText() const
     {
         return remoteAmmoText_;

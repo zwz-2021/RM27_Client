@@ -70,3 +70,9 @@ UI 读取 `respawnOffer` 后冻结当次 `draftContext`、`key` 和 `price`，�
 重装按实际获准的口径登记 `exchange17mm` 或 `exchange42mm`。在总览填写**本次发数**，点对应口径核对报价。17 mm 每 10 发 10 金币，42 mm 每 1 发 10 金币。按官方记录填写本局该口径**全队还能兑换的发数**，包括本次。不能用自己的余弹、增益数值或全队上限代填。核实已在允许兑换的增益点且当前口径有资格，点“已核实增益点和额度”，再确认兑换。缺少依据时保留报价即可。
 
 UI 线程先用 `checkAmmoExchange(calibreMm, rounds)` 核价，确认后调用 `requestAmmoExchange(draftContext, calibreMm, rounds, teamRoundsLeft, fieldConfirmed)`。口径传整数 17 或 42，两个发数传十进制文本，最后一项仅在现场已核实时传真。空串表示已提交，其他文字为本地拒绝原因。通过 `commandStates.exchange17mm` 或 `commandStates.exchange42mm` 观察后续同步。当前允许发弹量没有口径和请求号，数值吻合也要核对官方账目。两种口径共用等待状态，未知结果不自动重发。
+
+## 远程补弹
+
+重装按授权口径登记 `remoteAmmo17mm` 或 `remoteAmmo42mm`。在总览确认本机脱战、允许远程补弹、单机余量与本方金币均已同步。填写本局对应口径**全队剩余额度**，选择口径核对，再确认显示的发数和金币。17 mm 一次 100 发、42 mm 一次 10 发，每次 150 金币。全队额度按官方记录核实，模拟联调可查模拟器重装场地卡。
+
+UI 调 `reviewRemoteAmmo(calibreMm, teamRoundsLeft)`，输入口径整数和额度文本。返回 `error` 时不提交。核实 `rounds`、`coins` 后用返回的 `context`、`calibreMm`、`teamRoundsLeft` 原样调用 `requestRemoteAmmo`。空串表示已提交。查 `commandStates.remoteAmmo17mm` 或 `commandStates.remoteAmmo42mm`，`delayRemainingSeconds` 是距最早可能生效的估计秒数。归零仍要等实收，未知结果请先核对官方记录，程序不自动补发。

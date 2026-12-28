@@ -38,11 +38,15 @@ QVariantMap commandRow(const application::CommandStatus &command)
 {
     const auto delivery = describeDelivery(command.delivery);
     const auto observation = describeObservation(command.observation);
-    const auto detail = command.detail.isEmpty() ? observation.text : command.detail;
+    auto detail = command.detail.isEmpty() ? observation.text : command.detail;
+    if (command.delayRemainingSeconds > 0) {
+        detail = QStringLiteral("距最早生效约 %1 秒，仍须等待同步").arg(command.delayRemainingSeconds);
+    }
     QVariantMap row{
         {QStringLiteral("requestId"), QString::number(command.requestId)},
         {QStringLiteral("delivery"), delivery.code},
         {QStringLiteral("observation"), observation.code},
+        {QStringLiteral("delayRemainingSeconds"), command.delayRemainingSeconds},
         {QStringLiteral("detail"), command.detail},
         {QStringLiteral("text"), QStringLiteral("%1 · %2").arg(delivery.text, detail)}
     };

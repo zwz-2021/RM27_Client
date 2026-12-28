@@ -178,7 +178,32 @@ std::optional<quint32> decimalRounds(const QString &input)
     return ok ? std::optional<quint32>{rounds} : std::nullopt;
 }
 
+domain::AmmoOrder remoteOrder(int calibreMm, const QString &teamRoundsLeft)
+{
+    return {calibreMm, domain::RemoteAmmo::roundsFor(calibreMm).value_or(0),
+            decimalRounds(teamRoundsLeft), false, domain::AmmoOrder::Method::Remote};
+}
+
 } // namespace
+
+QVariantMap ClientViewModel::reviewRemoteAmmo(int calibreMm, const QString &teamRoundsLeft) const
+{
+    const auto order = remoteOrder(calibreMm, teamRoundsLeft);
+    const auto error = session_.checkAmmoExchange(draftContext_.toULongLong(), order);
+    if (!error.isEmpty()) {
+        return {{QStringLiteral("error"), error}};
+    }
+    return {{QStringLiteral("context"), draftContext_},
+            {QStringLiteral("calibreMm"), calibreMm},
+            {QStringLiteral("teamRoundsLeft"), teamRoundsLeft},
+            {QStringLiteral("rounds"), order.rounds},
+            {QStringLiteral("coins"), domain::RemoteAmmo::price}};
+}
+
+QString ClientViewModel::requestRemoteAmmo(const QString &context, int calibreMm, const QString &teamRoundsLeft)
+{
+    return session_.exchangeAmmo(context.toULongLong(), remoteOrder(calibreMm, teamRoundsLeft));
+}
 
 QString ClientViewModel::requestRespawn(const QString &context, const QString &key, const QString &coins)
 {

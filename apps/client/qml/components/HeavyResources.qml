@@ -117,13 +117,10 @@ ColumnLayout {
     visible: text.length > 0
     text: root.viewModel.commandStates.immediateRespawn?.text ?? ""
   }
-  ResourceLine {
-    objectName: "heavyRemoteAmmo"
-    text: "远程补弹 · " + root.viewModel.remoteAmmoText
-  }
-  ResourceLine {
-    objectName: "heavyRemoteHeal"
-    text: "远程回血 · " + root.viewModel.remoteHealText
+  RemoteSupply {
+    viewModel: root.viewModel
+    Layout.fillWidth: true
+    Layout.minimumWidth: 0
   }
 
   AmmoExchange {
