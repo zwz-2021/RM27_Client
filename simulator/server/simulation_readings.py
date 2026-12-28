@@ -18,6 +18,7 @@ _MARGIN_M = 0.5
 _WAVE_PERIOD_SEC = 90.0
 _LATERAL_RATE = 0.73
 _RECOVERY_FRACTION = 0.05
+_STILL_SPEED_MPS = 1e-6
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,14 @@ def make_paths(seed: int) -> list[PathProfile]:
     ]
 
 
+def _heading_degrees(vx_mps: float, vy_mps: float) -> float:
+    # P-004 正北为 +Y，顺时针转向 +X。只在显示时翻转蓝方视角。
+    if abs(vx_mps) + abs(vy_mps) <= _STILL_SPEED_MPS:
+        return 0.0
+    yaw_deg = math.degrees(math.atan2(vx_mps, vy_mps))
+    return round(yaw_deg, 2) % 360.0
+
+
 def position(index: int, path: PathProfile, elapsed_sec: float) -> dict:
     """elapsed_sec 使用比赛段秒数。返回场地坐标（米）和朝向（度）。"""
     direction = 1.0 if index < _TEAM_SIZE else -1.0
@@ -56,14 +65,10 @@ def position(index: int, path: PathProfile, elapsed_sec: float) -> dict:
 
     vx_mps = direction * path.x_range_m * 0.5 * rate_rad_sec * math.cos(phase_x)
     vy_mps = path.y_amplitude_m * rate_rad_sec * _LATERAL_RATE * math.cos(phase_y)
-    moving = abs(vx_mps) + abs(vy_mps) > 1e-6
-    # 保留旧网页演示的速度方向，正式席位的 yaw 另按 P-004 核对。
-    yaw_deg = math.degrees(math.atan2(vy_mps, vx_mps)) if moving else 0.0
-    angle_deg = round(yaw_deg % 360.0, 2)
     return {
         "x": round(max(_MARGIN_M, min(frame.DEMO_LENGTH_METERS - _MARGIN_M, x_m)), 3),
         "y": round(max(_MARGIN_M, min(frame.DEMO_WIDTH_METERS - _MARGIN_M, y_m)), 3),
-        "angle": angle_deg,
+        "angle": _heading_degrees(vx_mps, vy_mps),
     }
 
 
