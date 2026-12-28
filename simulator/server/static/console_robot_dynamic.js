@@ -31,6 +31,9 @@ window.consoleRobotDynamic = function (socket) {
             resetDynamicEdits(feedback = '') {
                 this.robotDynamicEdits = {};
                 this.teamFireRateEdits = {};
+                this.teamCountErrorIndex = null;
+                this.teamCountEdits = {};
+                this.teamHeatEdits = {};
                 this.robotDynamicBusy = false;
                 this.robotDynamicFeedback = feedback;
             },

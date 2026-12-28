@@ -1870,16 +1870,19 @@ class StateManager:
                 self._restart_game_clock_locked()
             self.log("Referee", "Set RM27 base GameStatus fixture")
 
+    @staticmethod
+    def _check_team_count(value):
+        if type(value) is not int or not -2147483648 <= value <= 2147483647:
+            raise ValueError("全局剩余累计发弹量必须是 -2147483648 到 2147483647 的整数")
+        return value
+
     def _basic_robot_fields(self, payload) -> dict:
         # 全队累计弹量是 int32，和机器人动态读数中的 uint32 剩余允许发弹量分开。
         updates = {}
         if "health" in payload:
             updates["robot_health"] = self._check_basic_uint(payload["health"], "当前血量")
         if "bullets" in payload:
-            value = int(payload["bullets"])
-            if value != payload["bullets"] or not -2147483648 <= value <= 2147483647:
-                raise ValueError("bullets 不在协议整数范围内")
-            updates["robot_bullets"] = value
+            updates["robot_bullets"] = self._check_team_count(payload["bullets"])
         if "heat" in payload:
             updates["robot_heat"] = self._check_status_float32(payload["heat"], "当前热量")
         if "fire_rate" in payload:
@@ -2407,7 +2410,7 @@ class StateManager:
             self.robot_static_by_id[self.robot_ids[index]]["level"] = level
 
     def set_robot_detail(
-        self, robot_index, level, heat, power, fire_rate=_NOT_PROVIDED, bullets=0, hold_heat=False,
+        self, robot_index, level, heat, power, fire_rate=_NOT_PROVIDED, bullets=_NOT_PROVIDED, hold_heat=False,
     ) -> None:
         """按工具下标编辑详情。功率单位 W，最近一次弹丸射速单位 m/s，未传射速保留原值。"""
         with self.lock:
@@ -2419,16 +2422,19 @@ class StateManager:
             else:
                 fire_rate = self._check_status_float32(fire_rate, "上一次弹丸射速")
             power = int(power)
-            bullets = self._clamp(int(bullets), -(1 << 31), (1 << 31) - 1)
-            heat = self._check_status_float32(heat, "当前热量")
             level = self._check_basic_uint(level, "当前等级", self.LEGACY_ROBOT_LEVEL_MAX)
+            heat = self._check_status_float32(heat, "当前热量")
+            if bullets is not _NOT_PROVIDED:
+                self._check_team_count(bullets)
             self._write_detail_level_locked(robot_index, level)
             units["robot_heat"][robot_index] = heat
             if robot_index < len(units["robot_heat_manual_hold"]):
                 units["robot_heat_manual_hold"][robot_index] = bool(hold_heat)
             units["robot_power"][robot_index] = power
             units["robot_fire_rate"][robot_index] = fire_rate
-            units["robot_bullets"][robot_index] = bullets
+            # P-002 全队读数未传时保留原值。
+            if bullets is not _NOT_PROVIDED:
+                units["robot_bullets"][robot_index] = bullets
             self.log(
                 "Referee",
                 f"Set Robot {robot_index} Detail: Lvl{level} Heat{heat} HoldHeat{bool(hold_heat)} "

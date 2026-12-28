@@ -2501,6 +2501,18 @@ button.primary:disabled,
     width: 90px;
     min-width: 65px;
 }
+.base-input-table .team-count-input,
+.details-control .detail-count-input {
+    width: calc(11ch + 1.25em);
+    min-width: calc(11ch + 1.25em);
+}
+.team-count-error {
+    display: block;
+    max-width: 16em;
+    color: #ffb4aa;
+    font-size: 0.85rem;
+    overflow-wrap: anywhere;
+}
 .legacy-notice {
     grid-column: 1 / -1;
     border-color: #bc9352;

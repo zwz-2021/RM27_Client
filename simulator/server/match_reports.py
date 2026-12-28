@@ -54,7 +54,8 @@ def robot_values(status: dict, robot_ids, default_hp: int) -> tuple[dict, dict]:
         except (TypeError, ValueError, OverflowError):
             continue
         health_by_id[robot_id] = int(health[index]) if index < len(health) else default_hp
-        bullets_by_id[robot_id] = int(bullets[index]) if index < len(bullets) else 0
+        if index < len(bullets) and bullets[index] is not None:
+            bullets_by_id[robot_id] = int(bullets[index])
     return health_by_id, bullets_by_id
 
 
@@ -109,7 +110,9 @@ def global_units(state: dict, ally: str, health: dict, bullets: dict) -> pb.Glob
     _team_totals(report, status, state.get("globalLogisticsStatus", {}), ally, enemy)
     allies = unit_robot_ids(ally)
     report.robot_health.extend(health[robot_id] for robot_id in allies + unit_robot_ids(enemy))
-    report.robot_bullets.extend(bullets[robot_id] for robot_id in allies)
+    # P-002 用四项位置表达己方名单。缺项时整列留空，不能错位或把缺失补成零。
+    if all(robot_id in bullets for robot_id in allies):
+        report.robot_bullets.extend(bullets[robot_id] for robot_id in allies)
     return report
 
 

@@ -14,7 +14,6 @@ window.consoleRobotDetails = function (socket) {
             level: Number(status.robot_level[index] ?? 1),
             heat: Number(status.robot_heat[index] ?? 0),
             power: Number(status.robot_power[index] ?? 0),
-            bullets: Number(status.robot_bullets[index] ?? 0),
             ...change
         });
     }
@@ -35,13 +34,22 @@ window.consoleRobotDetails = function (socket) {
         merged[key] = values;
     }
 
-    const detailKeys = ['robot_health', 'robot_bullets', 'robot_level', 'robot_heat', 'robot_power'];
+    const detailKeys = ['robot_health', 'robot_level', 'robot_power'];
+    const structureKeys = [
+        'outpost_max_health', 'red_outpost_control', 'blue_outpost_control',
+        'red_outpost_health', 'blue_outpost_health', 'red_base_control',
+        'blue_base_control', 'red_base_status', 'blue_base_status',
+        'base_max_health', 'red_base_health', 'blue_base_health'
+    ];
 
     return {
         data() {
             return {
-                editingRobotDetailIndices: Array(8).fill(false),
-                teamFireRateEdits: {}
+                editingRobotDetailIndices: [],
+                teamFireRateEdits: {},
+                teamCountErrorIndex: null,
+                teamCountEdits: {},
+                teamHeatEdits: {}
             };
         },
         methods: {
@@ -53,17 +61,74 @@ window.consoleRobotDetails = function (socket) {
             },
             mergeGlobalUnitStatusPreservingEdits(incomingStatus = {}) {
                 const merged = { ...this.globalUnitStatus, ...incomingStatus };
+                // 结构字段缺项表示当前未知，不延续上一帧。
+                for (const key of structureKeys) {
+                    merged[key] = incomingStatus[key] ?? null;
+                }
                 for (const key of detailKeys) {
                     preserveEdits(this, merged, key);
                 }
                 return merged;
+            },
+            isGlobalBulletRobot(robotId) {
+                return [1, 3, 4, 7, 101, 103, 104, 107].includes(Number(robotId));
             },
             setBasicRobotField(index, key, input) {
                 // 只提交当前单元格，避免覆盖其他网页在本行修改的值。
                 if (!input.value || !input.reportValidity()) {
                     return;
                 }
-                this.sendCommand('set_basic_robot_values', { robot_index: index, [key]: input.valueAsNumber });
+                this.saveTeamValue(index, key, input.valueAsNumber);
+            },
+            teamCountValue(index) {
+                if (!this.connected || this.robotDynamicGeneration == null) {
+                    return '';
+                }
+                return this.teamCountEdits[index] ?? this.globalUnitStatus.robot_bullets[index];
+            },
+            editTeamCount(index, text) {
+                this.teamCountErrorIndex = null;
+                this.$set(this.teamCountEdits, index, text);
+            },
+            saveTeamCount(index) {
+                const text = this.teamCountEdits[index];
+                if (text === undefined) {
+                    return;
+                }
+                this.$delete(this.teamCountEdits, index);
+                if (!this.connected || this.robotDynamicGeneration == null) {
+                    return;
+                }
+                const value = Number(text);
+                if (!/^-?[0-9]+$/.test(text) || value < -2147483648 || value > 2147483647) {
+                    this.teamCountErrorIndex = index;
+                    return;
+                }
+                this.saveTeamValue(index, 'bullets', value);
+            },
+            saveTeamValue(index, key, value) {
+                if (!this.connected || this.robotDynamicGeneration == null) {
+                    return;
+                }
+                // 每次只发本格。切席或换局后由同一版本校验拒绝旧页面和旧回执。
+                this.sendGameStatusCommand('set_basic_robot_values', {
+                    robot_index: index, [key]: value, expected_generation: this.robotDynamicGeneration
+                });
+            },
+            saveTeamHeat(index) {
+                const heat = this.teamHeatEdits[index];
+                if (heat === undefined) {
+                    return;
+                }
+                this.$delete(this.teamHeatEdits, index);
+                if (!this.connected || this.robotDynamicGeneration == null) {
+                    return;
+                }
+                if (heat === '') {
+                    this.baseInputError = '全队热量需要数值。要省略当前热量，请在动态状态中留空。';
+                    return;
+                }
+                this.saveTeamValue(index, 'heat', heat);
             },
             setHp(index, hp) {
                 this.sendCommand('set_hp', { robot_id: index, hp });
@@ -139,8 +204,7 @@ window.consoleRobotDetails = function (socket) {
                     level: this.globalUnitStatus.robot_level[index],
                     heat: this.globalUnitStatus.robot_heat[index],
                     hold_heat: Boolean(options.holdHeat),
-                    power: this.globalUnitStatus.robot_power[index],
-                    bullets: this.globalUnitStatus.robot_bullets[index]
+                    power: this.globalUnitStatus.robot_power[index]
                 });
             }
         }

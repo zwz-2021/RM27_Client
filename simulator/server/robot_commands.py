@@ -7,9 +7,7 @@ from . import heavy_field
 
 def _edit_detail(state, index, data) -> None:
     # 缺少射速时保留读数，显式 0 仍须提交。
-    optional = {"bullets": data.get("bullets", 0)}
-    if "fire_rate" in data:
-        optional["fire_rate"] = data["fire_rate"]
+    optional = {name: data[name] for name in ("fire_rate", "bullets") if name in data}
     state.set_robot_detail(
         index,
         data.get("level"),
