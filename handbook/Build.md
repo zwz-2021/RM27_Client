@@ -34,3 +34,16 @@ if ($LASTEXITCODE) { throw 'Client build failed' }
 - 工程入口 `apps/client/ClientApplication.cpp` 负责组合会话。配置在 `libs/config`，MQTT 和 UDP 在 `libs/transport`，组帧解码在 `libs/video`，业务规则在 `libs/domain`，操作流程在 `libs/application`，[UI 数据和视频](UiData.md)与[操作接口](Operations.md)在 `libs/presentation`。应用资源从 `apps/client/client.qrc` 进入可执行文件。
 
 原开发脚本仍按 `local-debug`、`local-release` 读取 `CMakeUserPresets.json`。需要这些脚本时再从 `CMakeUserPresets.json.example` 复制并填写个人路径，使用 `.\scripts\build.ps1 -Configuration Release` 和 `.\scripts\run.ps1 -Configuration Release -ConfigFile configs/heavy.example.json`。该开发目录与公共预设分开。
+
+## 从提交制作独立发行包
+
+在 Git 工作区使用上面的工具链环境。先完成一次公共预设配置以准备 `build/dependency-downloads`，已有缓存则直接使用。准备与[组件清单](ThirdParty.md)相符的完整 FFmpeg 解压目录，须含 `bin/ffmpeg.exe`、`README.txt`、`LICENSE`。在仓库根目录运行下列命令，输出位置要使用新的目录名。
+
+```powershell
+.\scripts\package.ps1 -Revision HEAD -CMake $cmake -FfmpegRoot 'D:\ffmpeg' -OutputDirectory '.\build\handoff-01' -Jobs 6
+```
+
+- `-Revision` 可换成本仓库已确认的提交号。脚本用 `git archive` 取指定提交，解压源码与依赖后再构建。工作区未提交改动和个人预设不会进入客户端。默认的三个缓存都按所选版本中的 SHA-256 核对，也可用 `-DependencyCache` 指定其他目录。
+- 构建中间文件在 `build/pkg-*`。构建或交付失败会停止并保留现场，确认原因后另选输出目录。只有三个 ZIP 和 `SHA256SUMS.txt` 均已生成才视为完成。
+- `*-win64.zip` 用于直接运行，解压后看 `handbook/Start.md`。`*-source.zip` 是完整源码。`*-dependencies.zip` 解压到源码的 `build` 目录会生成 `dependency-downloads`。`source-manifest.json` 给出源码提交与缓存校验依据。`SHA256SUMS.txt` 记录三个 ZIP 和源码清单的摘要，可用 `Get-FileHash -Algorithm SHA256` 比对。
+- 发行包内的 `release-manifest.json` 含真实提交号、版本和除清单本身外的文件摘要。显示版本为工程版本加提交号前 12 位。普通源码构建显示 `+local`。离线回退保留完整目录与对应配置，不要将不同包解压到同一目录。
