@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from . import legacy_role_state, match_result, resource_commands, respawn_tool, robot_opening, robot_readings
 from . import simulation_frame, simulation_tick
+from .ammo_exchange import AmmoLedger
 from ..protocol.sentry_ctrl import checked_sentry_ctrl_command_id, encode_sentry_ctrl_result
 from .commander_samples import CommanderSamples
 from .dart_status_sample import checked_dart_status_sample
@@ -196,6 +197,7 @@ class StateManager:
         self._last_respawn_tick = time.monotonic()
         self.respawn_ticks: dict[int, float] = {}
         self.heavy_field_points: dict[int, str] = {}
+        self.ammo_ledger = AmmoLedger()
 
     def _restore_robot_readings_locked(self) -> None:
         # 逐个编号生成独立字典，换局时无须临时切换当前席位。
@@ -904,6 +906,7 @@ class StateManager:
         if robot_id is None:
             self.respawn_ticks.clear()
             self.heavy_field_points.clear()
+            self.ammo_ledger = AmmoLedger()
             for info in self.respawn_info.values():
                 info.update(self._new_respawn_info())
             self.robot_respawn_statuses.clear()
@@ -2888,6 +2891,7 @@ class StateManager:
             },
             "robotInjuryPublishing": self.robot_injury_publishing,
             "injuryFormGeneration": self.life_form_generation,
+            "heavyAmmoQuota": self.ammo_ledger.snapshot(self.current_robot_id),
             "heavyFieldPoint": self.heavy_field_points.get(self.current_robot_id, "none"),
             "robotInjuryStats": {
                 rid: dict(stats) for rid, stats in self.robot_injury_stats.items()

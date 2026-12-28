@@ -61,7 +61,7 @@ def register_console_commands(sio, resources, console, simulation, args) -> None
 
     @sio.event
     async def common_command(sid, data):
-        """只向发起的网页返回工具结果，复活处理完再广播状态。"""
+        """只向发起的网页返回工具结果，资源处理完再广播状态。"""
         try:
             command = parse_common_command_data(data)
         except ValueError:
@@ -70,6 +70,9 @@ def register_console_commands(sio, resources, console, simulation, args) -> None
 
         try:
             applied = apply_resource_command(state, command)
+        except ValueError as error:
+            await sio.emit("common_command_response", {"success": False, "error": str(error)}, to=sid)
+            return
         except Exception as error:
             state.log("SocketIO", f"common_command 执行失败。{error}")
             applied = False

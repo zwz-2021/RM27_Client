@@ -67,6 +67,7 @@ window.consoleInjury = function (socket) {
                 robotInjuryBusy: false,
                 robotInjuryPublishing: true,
                 injuryFormGeneration: null,
+                heavyAmmoQuota: {},
                 heavyFieldPoint: 'none',
                 heavyFieldBusy: false,
                 heavyFieldFeedback: '',
@@ -94,6 +95,7 @@ window.consoleInjury = function (socket) {
                 this.heavyFieldRequestId++;
                 this.heavyFieldBusy = false;
                 this.heavyFieldFeedback = '';
+                this.heavyAmmoQuota = {};
                 this.heavyFieldPoint = 'none';
                 this.respawnRequestId++;
                 this.respawnBusy = false;
@@ -107,6 +109,7 @@ window.consoleInjury = function (socket) {
                 this.respawnFeedback = '复活状态尚未保存';
             },
             syncInjurySamples(data) {
+                this.heavyAmmoQuota = data.heavyAmmoQuota ?? {};
                 this.heavyFieldPoint = data.heavyFieldPoint ?? 'none';
                 this.robotInjuryPublishing = data.robotInjuryPublishing;
                 this.respawnPublishing = data.robotRespawnPublishing;

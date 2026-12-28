@@ -107,7 +107,7 @@ class CommonCommandChecks(unittest.TestCase):
         publisher._seat_identity.remember(generation, robot_id, receipt)
         publisher._on_message(publisher.client, None, SimpleNamespace(topic=topic, payload=payload))
 
-    def test_mqtt_rejects_bad_requests_and_does_not_apply_unimplemented_exchange(self):
+    def test_mqtt_rejects_bad_requests_and_supply_while_dead(self):
         state = respawn_state(paid=True)
         before = deepcopy(state.get_state())
         bad = (b"", b"\x08", bytes.fromhex("0803 1065"), bytes.fromhex("0804 1003"),
@@ -138,7 +138,7 @@ class CommonCommandChecks(unittest.TestCase):
                 self.assertEqual(state.robot_static_status["alive_state"], 1)
                 self.assertFalse(state.robot_respawn_statuses[101]["is_pending_respawn"])
 
-    def test_socketio_rejects_invalid_or_unimplemented_requests_without_mutation(self):
+    def test_socketio_rejects_invalid_or_outside_battle_requests_without_mutation(self):
         import socketio
         from simulator.server.app import create_app
         from simulator.server.main import build_parser
@@ -164,8 +164,12 @@ class CommonCommandChecks(unittest.TestCase):
             if cmd in (3, 4):
                 continue
             asyncio.run(handler("test", {"cmd_type": cmd, "param": param}))
-            self.assertEqual(sio.emit.call_args.args[1],
-                             {"success": False, "error": "not_implemented"})
+            response = sio.emit.call_args.args[1]
+            self.assertFalse(response["success"])
+            if cmd in (1, 2):
+                self.assertIn("比赛阶段", response["error"])
+            else:
+                self.assertEqual(response["error"], "not_implemented")
             self.assertEqual(state.get_state(), before)
 
 
