@@ -57,6 +57,5 @@
     <file alias="components/BasicReadings.qml">qml/components/BasicReadings.qml</file>
     <file alias="pages/OverviewPage.qml">qml/pages/OverviewPage.qml</file>
     <file alias="pages/DiagnosticsPage.qml">qml/pages/DiagnosticsPage.qml</file>
-    <file alias="defaults.json">../../configs/defaults.json</file>
   </qresource>
 </RCC>

@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$BuildDirectory,
@@ -55,38 +55,18 @@ function Get-Rm27SourceRecord($Settings, [string]$Descriptor) {
     }
 }
 
-function Assert-Rm27Defaults([string]$Source, [string]$Directory) {
-    $seats = [ordered]@{ infantry = 3; heavy = 1; commander = 6 }
-    foreach ($seat in $seats.Keys) {
-        $relative = "configs\$seat.official.example.json"
-        $file = Join-Path $Directory $relative
-        $config = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
-        if ($config.mode -cne 'official' -or $config.seat -cne $seat -or
-            $config.mqtt.robotId -ne $seats[$seat] -or $null -ne $config.permissions -or
-            (Get-Rm27Digest $file) -ne (Get-Rm27Digest (Join-Path $Source $relative))) {
-            throw "Invalid official seat configuration: $seat"
-        }
-        if (!(Test-Path -LiteralPath "$Directory\Start-$seat.cmd" -PathType Leaf)) {
-            throw "Missing seat launcher: $seat"
-        }
-    }
-    $defaults = Get-Content -LiteralPath "$Source\configs\defaults.json" -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($defaults.mode -cne 'official' -or $defaults.seat -cne 'infantry' -or
-        $defaults.mqtt.robotId -ne 3 -or $null -ne $defaults.permissions) {
-        throw 'Embedded defaults must be official, red infantry 3, read-only.'
-    }
-}
-
 function Get-Rm27RuntimeFiles([string]$Directory) {
-    # Keep local configs, diagnostic exports and helper programs out of the package.
+    # 主程序以外仅保留独立解码器。JSON 只允许随许可证分发的组件清单与素材来源。
     foreach ($file in Get-ChildItem -LiteralPath $Directory -Force -Recurse | Sort-Object FullName) {
         $path = $file.FullName.Substring($Directory.Length + 1).Replace('\', '/')
         if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked path: $path" }
         if ($file.PSIsContainer) { continue }
-        if ($path -match '^configs/' -and $path -notmatch '^configs/((infantry|heavy|commander)\.official\.example\.json|Permissions\.md)$') {
+        if (($path -match '^configs/' -and $path -cne 'configs/Permissions.md') -or
+            ($path -match '\.json$' -and $path -notmatch '^licenses/(Qt/[^/]+\.spdx|FieldMap/upstream-public-assets)\.json$')) {
             throw "Unexpected configuration: $path"
         }
-        if ($path -match '(^|/)(logs|simulator|\.venv|build|qmltooling)/|(^|/)link-(snapshot|series)\.json$|\.(log|jsonl|py|ps1|pdb|pem|key|pfx)$' -or
+        if ($path -match '(^|/)(connections|logs|simulator|\.venv|build|qmltooling)/' -or
+            $path -match '\.(cmd|bat|lnk|vbs|log|jsonl|py|ps1|pdb|pem|key|pfx)$' -or
             ($path -match '\.exe$' -and $path -notin 'RM27_Client.exe', 'runtime/ffmpeg/ffmpeg.exe')) {
             throw "Unexpected runtime file: $path"
         }
@@ -109,14 +89,14 @@ function Write-Rm27RuntimeZip([string]$Path, [string]$Directory, [string[]]$Name
 
 $settings = Read-Rm27Settings $build
 $source = Get-Rm27SourceRecord $settings $SourceManifest
-Assert-Rm27Defaults $settings.CMAKE_HOME_DIRECTORY $runtime
 if ((Get-Rm27Digest "$build\bin\RM27_Client.exe") -ne (Get-Rm27Digest "$runtime\RM27_Client.exe")) {
     throw 'The executable was not produced by this build.'
 }
 $files = @(Get-Rm27RuntimeFiles $runtime)
 $names = @($files | ForEach-Object { $_.path })
 foreach ($name in 'qt.conf', 'platforms/qwindows.dll', 'qml/QtQuick/qmldir', 'Qt6Multimedia.dll',
-    'runtime/ffmpeg/ffmpeg.exe', 'handbook/Start.md', 'licenses/ThirdParty.md') {
+    'runtime/ffmpeg/ffmpeg.exe', 'configs/Permissions.md', 'handbook/Start.md', 'handbook/Subscriptions.md',
+    'handbook/UiData.md', 'handbook/Operations.md', 'handbook/Handoff.md', 'licenses/ThirdParty.md') {
     if ($names -notcontains $name) { throw "Missing file: $name" }
 }
 $qt = (Get-Item -LiteralPath "$runtime\Qt6Core.dll").VersionInfo.ProductVersion
@@ -127,14 +107,15 @@ if ($ffmpeg -notmatch '(?m)^Version:\s+([^\s]+)') { throw 'Missing FFmpeg build 
 $decoder = $Matches[1]
 $version = $settings.CMAKE_PROJECT_VERSION + '+' + $settings.RM27_SOURCE_REVISION
 $record = [ordered]@{
-    schema = 1
+    schema = 2
     application = 'RM27_Client'
     version = $version
     configuration = 'Release'
     target = 'windows-x86_64'
     source = $source
     createdUtc = [DateTime]::UtcNow.ToString('o')
-    defaults = [ordered]@{ mode = 'official'; seat = 'infantry'; robotId = 3 }
+    entryPoint = 'RM27_Client.exe'
+    defaults = [ordered]@{ mode = 'official'; team = 'red'; autoConnect = $false; seat = $null; robotId = $null }
     tools = [ordered]@{
         qt = $qt
         mingw = $compiler

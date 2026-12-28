@@ -1,5 +1,0 @@
-@echo off
-setlocal DisableDelayedExpansion
-set "config=%~dp0configs\local-@SEAT@.json"
-if not exist "%config%" set "config=%~dp0configs\@SEAT@.official.example.json"
-start "" /D "%~dp0." "%~dp0RM27_Client.exe" --config "%config%"

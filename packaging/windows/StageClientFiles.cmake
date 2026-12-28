@@ -6,11 +6,7 @@ if(NOT IS_ABSOLUTE "${OUTPUT_DIR}" OR EXISTS "${OUTPUT_DIR}")
 endif()
 get_filename_component(root "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 file(MAKE_DIRECTORY "${OUTPUT_DIR}/configs" "${OUTPUT_DIR}/handbook")
-foreach(SEAT IN ITEMS infantry heavy commander)
-    configure_file("${CMAKE_CURRENT_LIST_DIR}/Start-seat.cmd.in"
-        "${OUTPUT_DIR}/Start-${SEAT}.cmd" @ONLY NEWLINE_STYLE CRLF)
-    file(COPY "${root}/configs/${SEAT}.official.example.json" DESTINATION "${OUTPUT_DIR}/configs")
-endforeach()
+# 发行包只通过 RM27_Client.exe 选机。样例留在源码包，运行时按环境与编号读取本机设置。
 file(COPY "${root}/configs/Permissions.md" DESTINATION "${OUTPUT_DIR}/configs")
 foreach(guide IN ITEMS Start Subscriptions UiData Operations Handoff)
     file(COPY "${root}/handbook/${guide}.md" DESTINATION "${OUTPUT_DIR}/handbook")

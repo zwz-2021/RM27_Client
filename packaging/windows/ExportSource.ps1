@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
@@ -70,12 +70,16 @@ $cache = (Resolve-Path -LiteralPath $DependencyCache).Path
 $records = @(Get-Rm27DependencyRecords $commit $cache)
 if ($records.Count -ne 3) { throw 'Review the dependency set before exporting this revision.' }
 
-# Even a tracked personal configuration must stay out of the source archive.
+# 即使有人误把本机设置加入 Git，也不能把本机许可交给接手的人。
 $files = @(Read-Rm27Revision @('ls-tree', '-r', '--name-only', $commit))
 foreach ($path in $files) {
-    if ($path -match '(^|/)(build|logs|\.venv)/|(^|/)(CMakeUserPresets\.json|\.env)$|\.(exe|dll|log|jsonl|pem|key|pfx)$' -or
+    if ($path -match '(^|/)(build|logs|\.venv|connections)/|(^|/)(CMakeUserPresets\.json|\.env)$|\.(exe|dll|log|jsonl|pem|key|pfx)$' -or
         ($path -match '^configs/.*\.json$' -and $path -notmatch '^configs/(defaults|[\w.-]+\.example)\.json$')) {
         throw "Unexpected source archive entry: $path"
+    }
+    if ($path -match '^configs/.*\.json$') {
+        $config = (Read-Rm27Revision @('show', "$commit`:$path")) -join "`n" | ConvertFrom-Json
+        if ($null -ne $config.permissions) { throw "Remove local permissions from example: $path" }
     }
 }
 $destination = [IO.Path]::GetFullPath($OutputDirectory)
