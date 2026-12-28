@@ -1,6 +1,6 @@
 #pragma once
 
-#include "AssemblyLevels.h"
+#include "AssemblyRewards.h"
 #include "BasicData.h"
 #include "MatchClock.h"
 
@@ -140,6 +140,11 @@ struct AssemblyProgress {
     std::optional<AssemblyChangeLimits> change;
     LauncherCheck launcher;
     std::optional<AssemblyUpgrade> upgrade;
+
+    constexpr NextAssemblyReward rewardFor(unsigned target) const
+    {
+        return nextAssemblyReward(target, upgrade ? std::optional<unsigned>{upgrade->completed} : std::nullopt);
+    }
 
     // 一项输入缺失时仍保留其他明确限制。放入锁定和下发的可选上限由 change 单列。
     constexpr std::optional<AssemblyRestrictions> restrictionsFor(unsigned target) const

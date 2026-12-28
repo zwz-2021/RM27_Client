@@ -43,16 +43,72 @@ QString restrictionLabel(const domain::AssemblyRestrictions &limits)
     return reasons.isEmpty() ? QStringLiteral("已满足") : reasons.join(QStringLiteral("、"));
 }
 
+QVariantMap rewardRow(unsigned level, domain::NextAssemblyReward next)
+{
+    using Next = domain::NextAssemblyReward;
+    const auto &rule = domain::assemblyRewards[level - 1];
+    const auto repeat = rule.repeatCoinsPer10s;
+    const auto levelAfter = domain::heavyLevelByDifficulty[level];
+    QString code;
+    QString branch;
+    switch (next) {
+    case Next::Unknown:
+        code = QStringLiteral("unknown");
+        branch = QStringLiteral("记录未知");
+        break;
+    case Next::First:
+        code = QStringLiteral("first");
+        branch = QStringLiteral("尚未完成");
+        break;
+    case Next::Repeat:
+        code = QStringLiteral("repeat");
+        branch = QStringLiteral("已完成，可重复计收益");
+        break;
+    case Next::Exhausted:
+        code = QStringLiteral("exhausted");
+        branch = QStringLiteral("本局已完成，不能再选");
+        break;
+    }
+
+    auto effects = QStringLiteral("首次 +%1").arg(rule.firstCoinsPer10s);
+    effects += repeat ? QStringLiteral("，重复 +%1").arg(*repeat) : QStringLiteral("，仅一次");
+    if (levelAfter != domain::heavyLevelByDifficulty[level - 1]) {
+        effects += QStringLiteral(" · 重装升至 %1 级").arg(levelAfter);
+    }
+    if (rule.defensePercent) {
+        effects += QStringLiteral(" · 防御 %1%").arg(rule.defensePercent);
+    }
+    if (rule.unlocksLauncher) {
+        effects += QStringLiteral(" · 解锁 42 mm");
+    }
+
+    QVariantMap row{
+        {QStringLiteral("difficulty"), level}, {QStringLiteral("next"), code},
+        {QStringLiteral("firstCoinsPer10s"), rule.firstCoinsPer10s},
+        {QStringLiteral("heavyLevel"), levelAfter}, {QStringLiteral("teamLevelCap"), levelAfter},
+        {QStringLiteral("defensePercent"), rule.defensePercent},
+        {QStringLiteral("unlocksLauncher"), rule.unlocksLauncher},
+        {QStringLiteral("text"), QStringLiteral("%1 级 · %2 · %3").arg(level).arg(branch, effects)}
+    };
+    if (repeat) {
+        row.insert(QStringLiteral("repeatCoinsPer10s"), *repeat);
+    }
+    return row;
+}
+
 void addDifficultyChecks(QVariantMap &reading, const std::optional<AssemblyProgress> &progress)
 {
     // 无身份时保留各档占位，便于界面按难度编号取值。限时、前置和本局限次各自独立。
     QStringList prerequisites;
     QStringList restrictions;
+    QVariantList rewards;
     for (unsigned level = 1; level <= domain::maxAssemblyDifficulty; ++level) {
+        rewards.append(rewardRow(level, progress ? progress->rewardFor(level) : domain::NextAssemblyReward::Unknown));
         prerequisites << (progress ? prerequisiteLabel(progress->prerequisites[level - 1]) : missing);
         const auto limits = progress ? progress->restrictionsFor(level) : std::nullopt;
         restrictions << (limits ? restrictionLabel(*limits) : missing);
     }
+    reading.insert(QStringLiteral("rewards"), rewards);
     reading.insert(QStringLiteral("prerequisites"), prerequisites);
     reading.insert(QStringLiteral("limits"), restrictions);
 }

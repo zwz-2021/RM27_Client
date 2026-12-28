@@ -179,5 +179,30 @@ Frame {
         wrapMode: Text.Wrap
       }
     }
+    Caption {
+      text: "装配收益 · 本方每 10 秒新增金币"
+      font.bold: true
+    }
+    Repeater {
+      model: root.reading.rewards ?? []
+      Label {
+        required property var modelData
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        objectName: "assemblyReward" + modelData.difficulty
+        Accessible.id: objectName
+        Accessible.name: text
+        text: modelData.text
+        color: "#153f6b"
+        font.pixelSize: 14
+        wrapMode: Text.Wrap
+      }
+    }
+    Caption {
+      Layout.fillWidth: true
+      Layout.minimumWidth: 0
+      wrapMode: Text.Wrap
+      text: "升级、解锁和防御只在首次完成时获得。地面机器人、前哨站和基地的同类防御取最高值。实际收益须核对后勤记录。"
+    }
   }
 }
