@@ -132,6 +132,16 @@ class MatchSimulationEngine:
                 self._pause_reason = str(reason or "user")
             return self._sync_status_to_state()
 
+    def edit_robot_position(self, form):
+        """与演示推进共用一把锁，位置写入排在暂停可能产生的末帧之后。"""
+        with self._lock:
+            was_running = self._status == "running"
+            if was_running:
+                self.state_manager.edit_robot_position(form, validate_only=True)
+                self.pause(reason="manual_position")
+            snapshot = self.state_manager.edit_robot_position(form, snapshot=True)
+            return snapshot, was_running
+
     def pause_for_manual_override(self):
         """应用手动拖拽位置前暂停正在运行的演示。"""
         with self._lock:

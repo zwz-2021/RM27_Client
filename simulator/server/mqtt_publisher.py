@@ -43,6 +43,7 @@ from .event_reports import (
 )
 from .legacy_role_reports import air_support_report, deploy_report, log_air_support
 from .robot_path_plan import path_fields
+from .radar_info import RADAR_SUBMIT_SECONDS, radar_message, radar_receipt, radar_sample
 from .map_click_info import MIN_INTERVAL_SECONDS as MAP_CLICK_INTERVAL, map_click_fields
 from .map_click_cmd import decode_map_click_cmd
 from .performance_sync import INFANTRY_IDS, encode_performance_sample
@@ -71,6 +72,8 @@ _EPOCH_CHECKED_IDS = COMMANDER_IDS + HEAVY_IDS
 _SEAT_IDS = INFANTRY_IDS + _EPOCH_CHECKED_IDS
 
 
+RADAR_SYNC_SECONDS = 2
+RADAR_POLL_SECONDS = 0.02
 SAMPLE_CONNECT_SECONDS = 1.5
 SAMPLE_PUBLISH_SECONDS = 3
 SAMPLE_IO_POLL_SECONDS = 0.05
@@ -136,6 +139,7 @@ class MQTTPublisher:
         self.connection_generation = 0
         self._seat_generation = 0
         self._path_submit_lock = threading.Lock()
+        self._radar_submit_lock = threading.Lock()
         self._map_submit_lock = threading.Lock()
         self._next_map_sample_at = None
         self._connection_lock = threading.RLock()
@@ -448,7 +452,7 @@ class MQTTPublisher:
             self.disconnect()
         finally:
             # 等待正在提交的一次性连接退出，避免关闭模拟器时仍有样本在发送。
-            with self._path_submit_lock, self._map_submit_lock:
+            with self._path_submit_lock, self._map_submit_lock, self._radar_submit_lock:
                 pass
             for worker in self._workers:
                 if worker is not threading.current_thread():
@@ -728,6 +732,8 @@ class MQTTPublisher:
         if not lock.acquire(blocking=False):
             raise ValueError(f"上次{label}仍在等待确认，请稍后再试")
         try:
+            if kind == "radar":
+                self._wait_for_radar_context(form, expires)
             with self._connection_lock:
                 self._check_sample_connection_locked(form, label)
                 self.state_manager.check_sample_context(form, label)
@@ -823,12 +829,6 @@ class MQTTPublisher:
             raise ConnectionError
         self._wait_for_sample_io(client, client.is_connected, deadline_seconds)
         return deadline_seconds
-
-    def _radar_robot_order(self):
-        # 仅供旧版雷达工具使用。RM27 的八项名单由 P-001 另行规定。
-        red = [1, 2, 3, 4, 6, 7]
-        blue = [robot_id + 100 for robot_id in red]
-        return red + blue if self._current_team_name() == "blue" else blue + red
 
     def _current_team_name(self) -> str:
         return "blue" if int(self.current_robot_id or 1) >= 100 else "red"
@@ -1321,58 +1321,42 @@ class MQTTPublisher:
                     self.state_manager.log("MQTT", "本次判罚未被 MQTT 接受，不跨连接补发", "warning")
 
 
-    def publish_radar_info_to_client(
-        self,
-        robot_index,
-        x,
-        y,
-        angle=0.0,
-        is_high_light=0,
-        periodic=False,
-    ):
-        """旧雷达工具使用已保存的位置。x、y、angle 仅保留调用签名。"""
-        if pb is None or not self.client or not self.connected:
-            return False
-        try:
-            index = int(robot_index)
-            highlight = int(is_high_light)
-        except (TypeError, ValueError, OverflowError) as error:
-            print(f"MQTTPublisher: invalid radar payload - {error}")
-            return False
+    def publish_radar_info_to_client(self, edit, connection_generation, is_high_light=0, *, expires=None):
+        """一次性发送已保存坐标，不随周期连接重放。"""
+        message = radar_message(edit["robot_ids"], edit["positions"], edit["expected_robot_id"],
+                                edit["robot_index"], is_high_light)
+        form = dict(edit, expected_mqtt_generation=connection_generation)
+        self._submit_sample(form, message, "radar", "雷达位置", self._radar_submit_lock, expires=expires)
 
-        robot_ids = list(getattr(self.state_manager, "robot_ids", []))
-        positions = self.state_manager.get_positions()
-        poses = {int(robot_id): pose for robot_id, pose in zip(robot_ids, positions)}
-        focus = int(robot_ids[index]) if 0 <= index < len(robot_ids) else index
-        message = self._legacy_radar_report(poses, focus, highlight)
-        payload = message.SerializeToString()
-        if periodic:
-            with self._periodic_publish_log_scope():
-                self._publish("RadarInfoToClient", payload)
-        else:
-            self._publish("RadarInfoToClient", payload)
-            print(
-                "MQTTPublisher: publish RadarInfoToClient "
-                f"focus_robot_id={focus} entries={len(message.robot_info)}"
-            )
-        return True
+    def submit_radar_info(self, form):
+        expires = time.monotonic() + RADAR_SUBMIT_SECONDS
+        form = dict(form)
+        message = radar_sample(form)
 
-    def _legacy_radar_report(self, poses: dict, focus: int, highlight: int):
-        message = pb.RadarInfoToClient()
-        for robot_id in self._radar_robot_order():
-            entry = message.robot_info.add()
-            pose = poses.get(robot_id)
-            if pose is None:
-                entry.target_pos_x = 0
-                entry.target_pos_y = 0
-                entry.is_high_light = 0
-                continue
-            # 地图以米保存，雷达字段单位为厘米。
-            entry.target_pos_x = max(0, int(round(float(pose.get("x", 0.0)) * 100)))
-            entry.target_pos_y = max(0, int(round(float(pose.get("y", 0.0)) * 100)))
-            entry.is_high_light = highlight if robot_id == focus else 0
-        return message
+        def record(context, fields):
+            receipt = radar_receipt(context["expected_robot_id"], fields["robot_info"])
+            return self.state_manager.record_radar_info(context, receipt)
 
+        return self._submit_sample(form, message, "radar", "雷达样本", self._radar_submit_lock,
+                                   record, expires=expires)
+
+    def _wait_for_radar_context(self, form, expires):
+        # 雷达报文没有接收阵营和局次，先等周期报文通告这两项变化。
+        deadline_seconds = time.monotonic() + RADAR_SYNC_SECONDS
+        if expires is not None:
+            deadline_seconds = min(deadline_seconds, expires)
+        while time.monotonic() < deadline_seconds:
+            with self._status_publish_lock, self._connection_lock:
+                self._check_sample_connection_locked(form, "雷达位置")
+                self.state_manager.check_sample_context(form, "雷达位置")
+                if (self.current_robot_id == form["expected_robot_id"]
+                        and self._published_round == form["expected_round"]
+                        and self._round_status_receipt is not None and self._round_status_receipt.is_published()
+                        and self._static_identity_receipt is not None and self._static_identity_receipt.is_published()):
+                    return
+            if self._stop_event.wait(RADAR_POLL_SECONDS):
+                break
+        raise ValueError("雷达位置等待局次或席位同步超时，已跳过本次发布")
 
 if __name__ == "__main__":
     # 独立调试入口。完整模拟器由 server.main 管理启动和退出。

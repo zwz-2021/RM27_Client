@@ -19,6 +19,8 @@ from .commander_samples import COMMANDER_IDS, CommanderSamples
 from .dart_clock import DartClock, battle_seconds
 from .dart_orders import advance_gate_locked
 from .robot_path_plan import copy_path, empty_preview, path_fields
+from .radar_info import copy_radar, radar_order
+from .robot_position import check_position_value
 from .map_click_info import copy_map_click
 from .dart_status_sample import checked_dart_status_sample
 from .performance_sync import INFANTRY_IDS, checked_performance_sample
@@ -1055,6 +1057,7 @@ class StateManager:
     def _reset_console_samples_locked(self):
         # 回执属于当时的局次和机器人，切席后不能继续标作当前确认。
         self.map_click_info = None
+        self.radar_info = None
         self.robot_path_plan_info = None
 
     def _reset_seat_samples_locked(self):
@@ -2699,15 +2702,55 @@ class StateManager:
         self._match_simulation_clock_active = engine_state in ("running", "paused")
         self.game_status["is_paused"] = engine_state == "paused"
 
-    def set_robot_position(self, robot_index, x, y, angle=None) -> None:
-        """按工具下标编辑场地位置，单位米。省略朝向时保留原角度，正北为 0 度。"""
+    def set_robot_position(self, robot_index, x, y, angle=None):
+        return self.edit_robot_position(dict(robot_id=robot_index, x=x, y=y, angle=angle))
+
+    @staticmethod
+    def _position_changes(form: dict) -> dict:
+        changes = {}
+        if "x" in form or "y" in form:
+            for name in ("x", "y"):
+                changes[name] = check_position_value(form.get(name), name)
+        if form.get("angle") is not None:
+            changes["angle"] = check_position_value(form["angle"], "朝向")
+        if not changes:
+            raise ValueError("请提供坐标或朝向")
+        return changes
+
+    def _check_position_target_locked(self, form, index) -> None:
+        if type(index) is not int or not 0 <= index < min(len(self.positions), len(self.robot_ids)):
+            raise ValueError("机器人位置索引无效，请刷新页面后重试")
+        # 兼容只传下标的旧工具。新版表单须同时核对操作席位与编辑目标。
+        context = ("expected_round", "expected_robot_id", "expected_generation", "target_robot_id")
+        if not any(key in form for key in context):
+            return
+        self._check_sample_context_locked(form, "位置")
+        target = form.get("target_robot_id")
+        if type(target) is not int or target != self.robot_ids[index]:
+            raise ValueError("编辑的机器人编号已变化，请刷新页面后重试")
+
+    def _position_edit_snapshot_locked(self, index: int) -> dict:
+        return {
+            "robot_index": index,
+            "robot_ids": tuple(self.robot_ids),
+            "positions": [pose.copy() if isinstance(pose, dict) else pose for pose in self.positions],
+            "expected_round": self.game_status["current_round"],
+            "expected_generation": self.event_context_generation,
+            "expected_robot_id": self.current_robot_id,
+        }
+
+    def edit_robot_position(self, form, *, validate_only=False, snapshot=False):
+        """位置单位米，朝向单位度。只校验时返回 None，否则返回单点副本或同一时刻的整图副本。"""
+        index = form.get("robot_id")  # 旧表单字段实际是下标。
+        changes = self._position_changes(form)
         with self.lock:
-            if not 0 <= robot_index < len(self.positions):
-                return
-            pose = self.positions[robot_index]
-            pose.update(x=x, y=y)
-            if angle is not None:
-                pose["angle"] = float(angle)
+            self._check_position_target_locked(form, index)
+            if validate_only:
+                return None
+            self.positions[index].update(changes)
+            if snapshot:
+                return self._position_edit_snapshot_locked(index)
+            return dict(self.positions[index])
 
     def _record_yellow_locked(self, robot_id) -> int:
         now_seconds = time.time()
@@ -3010,6 +3053,13 @@ class StateManager:
             if expected != current:
                 raise ValueError(f"局次或机器人已变化，请重新输入{label}")
 
+    def record_radar_info(self, form, sample):
+        with self.lock:
+            self._check_sample_context_locked(form, "雷达样本")
+            self.radar_info = copy_radar(sample)
+            self.log("Referee", "MQTT 服务器已确认接收八项雷达样本")
+            return {"sample": copy_radar(sample)}
+
     def record_map_click_info(self, form, sample) -> dict:
         """保存已确认的标记。单独复制接收者列表，避免编辑草稿覆盖历史。"""
         with self.lock:
@@ -3024,6 +3074,9 @@ class StateManager:
 
     def _map_snapshot_locked(self) -> dict:
         return {
+            "radarRobotIds": list(radar_order(self.current_robot_id)),
+            "radarInfoGeneration": self.event_context_generation,
+            "radarInfo": copy_radar(self.radar_info),
             "mapClickGeneration": self.event_context_generation,
             "mapClickInfo": copy_map_click(self.map_click_info),
             "robotPathPreview": copy_path(self.robot_path_preview),
