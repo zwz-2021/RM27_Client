@@ -53,7 +53,8 @@ struct AppConfig {
     domain::OperationGrants permissions;
 };
 
-// 成功时 config 与 revision 对应同一次读取或保存，失败时 error 带文件路径。
+// 成功时 config 与 revision 对应同一次读取或保存。出错时 error 说明原因。
+// 默认值没有版本。文件损坏时可用已读字节的 revision 确认恢复，读取失败则不可替换。
 struct ConfigResult {
     std::optional<AppConfig> config;
     QString error;
@@ -67,8 +68,11 @@ ConfigResult loadConfig(const QString &path);
 ConfigResult connectionConfig(domain::RunMode mode, int robotId);
 
 // 本机设置按环境和编号隔离。未保存时返回选机默认值，坏文件或身份不符时拒绝连接。
-QString connectionProfilePath(domain::RunMode mode, int robotId);
 ConfigResult loadConnectionProfile(domain::RunMode mode, int robotId);
+
+// 仅在选机页同步保存。席位须和编号一致，端口与超时（毫秒）复用 JSON 读入校验。
+// expectedRevision 来自本次选机，成功后使用返回的新版本。失败时旧文件不变。
+ConfigResult saveConnectionProfile(const AppConfig &settings, const QByteArray &expectedRevision);
 
 // 过滤资源和模板。实际写入能力由保存时的文件锁与原子替换决定。
 bool isEditableConfigPath(const QString &path);

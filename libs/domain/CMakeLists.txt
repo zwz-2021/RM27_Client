@@ -15,6 +15,7 @@ add_library(rm27_domain STATIC
     EventData.h
     RobotIdentity.h
     ConnectionTarget.h
+    ConnectionKeys.h
     RobotStaticData.h
     RobotStatusData.h
     ModuleApplicability.h

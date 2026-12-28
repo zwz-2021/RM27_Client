@@ -28,6 +28,21 @@ QString endpointText(const config::AppConfig &settings)
     return QStringLiteral("MQTT %1:%2    ·    %3").arg(settings.mqtt.host).arg(settings.mqtt.port).arg(udp);
 }
 
+QVariantMap settingsForm(const config::AppConfig &settings)
+{
+    return {
+        {"host", settings.mqtt.host}, {"port", settings.mqtt.port},
+        {"timeoutMs", settings.mqtt.connectTimeoutMs}, {"bindAddress", settings.video.bindAddress},
+        {"videoPort", settings.video.port}, {"optionalVideo", domain::hasOptionalVideo(settings.seat)},
+        {"videoEnabled", domain::receivesVideo(settings.seat, settings.mode, settings.video.operatorVideoEnabled())}
+    };
+}
+
+QString staleFormError()
+{
+    return QStringLiteral("所选对象或设置已变化，请重开设置后再试。");
+}
+
 } // namespace
 
 ConnectionPicker::ConnectionPicker(std::optional<config::ConfigResult> sample)
@@ -47,47 +62,115 @@ QStringList ConnectionPicker::targets() const
 
 void ConnectionPicker::choose(bool simulation, bool blue, int index)
 {
-    settings_.reset();
+    if (connected_) {
+        return;
+    }
+    profile_ = {};
     const bool valid = index >= 0 && index < static_cast<int>(domain::connectionTargets.size());
     selection_ = {{"simulation", simulation}, {"blue", blue}, {"index", valid ? index : -1},
-                  {"ready", false}, {"error", QString{}}, {"summary", QString{}}, {"endpoints", QString{}}};
+                  {"ready", false}, {"canEdit", false}, {"error", QString{}}, {"summary", QString{}},
+                  {"endpoints", QString{}}, {"token", QString::number(++generation_)}};
     if (sample_ && !sample_->config) {
         selection_["error"] = sample_->error;
     } else if (valid) {
         const auto &target = domain::connectionTargets[index];
         const auto id = target.robotId(blue ? domain::Team::Blue : domain::Team::Red);
-        const auto mode = simulation ? domain::RunMode::Simulation : domain::RunMode::Official;
-        const auto result = config::loadConnectionProfile(mode, id);
-        settings_ = result.config;
-        selection_["error"] = result.error;
-        if (settings_) {
-            // 开发样例只对同环境、同编号提供网络和窗口参数。旧许可不随文件导入。
-            if (sample_ && sample_->config->mode == mode && sample_->config->mqtt.robotId == id
-                && sample_->config->seat == target.seat) {
-                settings_->mqtt = sample_->config->mqtt;
-                settings_->video = sample_->config->video;
-                settings_->window = sample_->config->window;
-            }
-            selection_["ready"] = true;
-            selection_["robotId"] = id;
-            selection_["summary"] = QStringLiteral("%1 · %2    /    %3    /    编号 %4")
-                .arg(blue ? QStringLiteral("蓝方") : QStringLiteral("红方"),
-                     QString::fromUtf8(target.title), seatTitle(target.seat)).arg(id);
-            selection_["endpoints"] = endpointText(*settings_);
-        }
+        selection_["robotId"] = id;
+        selection_["summary"] = QStringLiteral("%1 · %2    /    %3    /    编号 %4")
+            .arg(blue ? QStringLiteral("蓝方") : QStringLiteral("红方"),
+                 QString::fromUtf8(target.title), seatTitle(target.seat)).arg(id);
+        readTarget(simulation ? domain::RunMode::Simulation : domain::RunMode::Official, id);
     }
     emit selectionChanged();
 }
 
+void ConnectionPicker::readTarget(domain::RunMode mode, int robotId)
+{
+    profile_ = config::loadConnectionProfile(mode, robotId);
+    selection_["canEdit"] = profile_.config.has_value() || !profile_.revision.isEmpty();
+    if (!profile_.config) {
+        selection_["error"] = profile_.error;
+        return;
+    }
+    auto &settings = *profile_.config;
+    // 开发样例只为尚未保存的同一身份提供参数，不能替换本机设置或授予许可。
+    if (profile_.revision.isEmpty() && sample_ && sample_->config && sample_->config->mode == mode
+        && sample_->config->mqtt.robotId == robotId && sample_->config->seat == settings.seat) {
+        settings.mqtt = sample_->config->mqtt;
+        settings.video = sample_->config->video;
+        settings.window = sample_->config->window;
+    }
+    selection_["ready"] = true;
+    selection_["endpoints"] = endpointText(settings);
+    selection_["form"] = settingsForm(settings);
+}
+
+bool ConnectionPicker::canEdit(const QString &token) const
+{
+    return !connected_ && selection_.value("canEdit").toBool() && token == selection_.value("token").toString();
+}
+
+QString ConnectionPicker::storeSettings(const config::AppConfig &settings)
+{
+    const auto saved = config::saveConnectionProfile(settings, profile_.revision);
+    if (!saved.config) {
+        return saved.error;
+    }
+    choose(selection_.value("simulation").toBool(), selection_.value("blue").toBool(), selection_.value("index").toInt());
+    return profile_.error;
+}
+
+QString ConnectionPicker::saveSettings(const QString &token, const QVariantMap &form)
+{
+    if (!canEdit(token) || !profile_.config) {
+        return staleFormError();
+    }
+    // 只转换表单文本，所有数值范围、地址语法及身份校验集中在 config。
+    auto settings = *profile_.config;
+    settings.mqtt.host = form.value("host").toString().trimmed();
+    settings.mqtt.port = form.value("port").toString().toInt();
+    settings.mqtt.connectTimeoutMs = form.value("timeoutMs").toString().toInt();
+    settings.video.bindAddress = form.value("bindAddress").toString().trimmed();
+    settings.video.port = form.value("videoPort").toString().toInt();
+    if (domain::hasOptionalVideo(settings.seat)) {
+        settings.video.simulationPreview = form.value("videoEnabled").toBool();
+    }
+    return storeSettings(settings);
+}
+
+QString ConnectionPicker::resetSettings(const QString &token)
+{
+    if (!canEdit(token)) {
+        return staleFormError();
+    }
+    const auto mode = selection_.value("simulation").toBool() ? domain::RunMode::Simulation : domain::RunMode::Official;
+    const auto defaults = config::connectionConfig(mode, selection_.value("robotId").toInt());
+    return defaults.config ? storeSettings(*defaults.config) : defaults.error;
+}
+
 void ConnectionPicker::confirm()
 {
-    if (settings_) {
-        emit connectionRequested();
+    if (connected_ || !profile_.config) {
+        return;
     }
+    // 其他窗口可能已经修改端点或撤销许可。不能拿旧表单连接，也不能静默改用新设置。
+    const auto &settings = *profile_.config;
+    const auto latest = config::loadConnectionProfile(settings.mode, settings.mqtt.robotId);
+    if (!latest.config || latest.revision != profile_.revision) {
+        profile_ = {};
+        selection_["ready"] = false;
+        selection_["canEdit"] = false;
+        selection_["error"] = QStringLiteral("本机设置已经变化，请重新选择连接对象并核对。");
+        emit selectionChanged();
+        return;
+    }
+    connected_ = true;
+    emit connectionRequested();
 }
 
 void ConnectionPicker::clearTarget()
 {
+    connected_ = false;
     choose(selection_.value("simulation").toBool(), selection_.value("blue").toBool(), -1);
 }
 

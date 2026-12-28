@@ -2,6 +2,7 @@
   <qresource prefix="/RM27/Client">
     <file alias="Main.qml">qml/Main.qml</file>
     <file alias="ConnectionWindow.qml">qml/ConnectionWindow.qml</file>
+    <file alias="ConnectionSettings.qml">qml/ConnectionSettings.qml</file>
     <file alias="components/DisplayControls.qml">qml/components/DisplayControls.qml</file>
     <file alias="components/ControllerPanel.qml">qml/components/ControllerPanel.qml</file>
     <file alias="components/FieldRadar.qml">qml/components/FieldRadar.qml</file>

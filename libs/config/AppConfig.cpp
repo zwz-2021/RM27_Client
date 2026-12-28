@@ -1,4 +1,5 @@
 #include "AppConfig.h"
+#include "ConfigFile.h"
 #include "domain/ConnectionTarget.h"
 #include "domain/OperatorSeat.h"
 #include "domain/RobotIdentity.h"
@@ -16,7 +17,6 @@
 #include <QLockFile>
 #include <QRegularExpression>
 #include <QSaveFile>
-#include <QStandardPaths>
 #include <QStringList>
 #include <QUrl>
 
@@ -346,7 +346,23 @@ QByteArray configRevision(const QByteArray &contents)
     return QCryptographicHash::hash(contents, QCryptographicHash::Sha256);
 }
 
-ConfigResult readConfig(const QString &source, QJsonObject &object)
+ConfigResult validateConfig(const QString &source, const QJsonObject &object)
+{
+    // 先确定席位和默认端点。保持校验顺序，错误只报告第一个无效字段。
+    AppConfig config;
+    for (const auto parse : {readProfile, readVideo, readMqtt, readPermissions,
+                             readWindow, readSimulation, readLogging}) {
+        const auto error = parse(object, config);
+        if (!error.isEmpty()) {
+            return configError(source, error);
+        }
+    }
+    return {config, {}, {}};
+}
+
+} // namespace
+
+ConfigResult detail::readConfig(const QString &source, QJsonObject &object)
 {
     QFile file(source);
     if (!file.open(QIODevice::ReadOnly)) {
@@ -359,26 +375,62 @@ ConfigResult readConfig(const QString &source, QJsonObject &object)
 
     QJsonParseError parseError;
     const QJsonDocument document = QJsonDocument::fromJson(contents, &parseError);
+    ConfigResult result;
     if (parseError.error != QJsonParseError::NoError) {
-        return configError(source, QStringLiteral("JSON 字节偏移 %1：%2")
-                           .arg(parseError.offset).arg(parseError.errorString()));
+        result = configError(source, QStringLiteral("JSON 字节偏移 %1：%2")
+                             .arg(parseError.offset).arg(parseError.errorString()));
+    } else if (!document.isObject()) {
+        result = configError(source, QStringLiteral("配置根节点必须是 JSON 对象。"));
+    } else {
+        object = document.object();
+        result = validateConfig(source, object);
     }
-    if (!document.isObject()) {
-        return configError(source, QStringLiteral("配置根节点必须是 JSON 对象。"));
-    }
+    // 即使解析失败也保留已读文件的版本，修复时不覆盖他人刚保存的副本。
+    result.revision = configRevision(contents);
+    return result;
+}
 
-    object = document.object();
-    // 先确定席位和默认端点。保持校验顺序，错误只报告第一个无效字段。
-    AppConfig config;
-    for (const auto parse : {readProfile, readVideo, readMqtt, readPermissions,
-                             readWindow, readSimulation, readLogging}) {
-        const auto error = parse(object, config);
-        if (!error.isEmpty()) {
-            return configError(source, error);
+ConfigResult detail::saveConfig(const QString &path, const QJsonObject &object, const QByteArray &expectedRevision)
+{
+    auto result = validateConfig(path, object);
+    if (!result.config) {
+        return result;
+    }
+    if (!QDir().mkpath(QFileInfo(path).absolutePath())) {
+        return configError(path, QStringLiteral("无法创建本机设置目录，请检查写入权限。"));
+    }
+    QLockFile lock(path + QStringLiteral(".lock"));
+    if (!lock.tryLock(0)) {
+        return configError(path, lock.error() == QLockFile::LockFailedError
+            ? QStringLiteral("其他客户端正在保存此配置，请稍后重试。")
+            : QStringLiteral("无法在个人配置目录建立写锁，请检查目录写入权限。"));
+    }
+    // 空版本仅允许首次创建。拿到写锁后再核对全部内容，防止旧表单覆盖新设置。
+    QByteArray currentRevision;
+    if (QFileInfo::exists(path)) {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly)) {
+            return configError(path, QStringLiteral("无法核对原配置：%1").arg(file.errorString()));
+        }
+        currentRevision = configRevision(file.readAll());
+        if (file.error() != QFileDevice::NoError) {
+            return configError(path, QStringLiteral("读取原配置失败：%1").arg(file.errorString()));
         }
     }
-    return {config, {}, configRevision(contents)};
+    if (currentRevision != expectedRevision) {
+        return configError(path, QStringLiteral("个人配置已被修改，请重开设置载入最新配置。"));
+    }
+    const auto contents = QJsonDocument(object).toJson();
+    QSaveFile file(path);
+    file.setDirectWriteFallback(false);
+    if (!file.open(QIODevice::WriteOnly) || file.write(contents) != contents.size() || !file.commit()) {
+        return configError(path, QStringLiteral("无法保存个人配置：%1").arg(file.errorString()));
+    }
+    result.revision = configRevision(contents);
+    return result;
 }
+
+namespace {
 
 bool isTemplate(const QString &fileName)
 {
@@ -405,7 +457,7 @@ QString editableTarget(const QString &path)
 ConfigResult loadConfig(const QString &path)
 {
     QJsonObject object;
-    return readConfig(path.startsWith(":/") ? path : QFileInfo(path).absoluteFilePath(), object);
+    return detail::readConfig(path.startsWith(":/") ? path : QFileInfo(path).absoluteFilePath(), object);
 }
 
 ConfigResult connectionConfig(domain::RunMode mode, int robotId)
@@ -421,34 +473,6 @@ ConfigResult connectionConfig(domain::RunMode mode, int robotId)
     // 沿用正式样例，重装和指挥默认启用主图传。步兵始终接收。
     config.video.simulationPreview = domain::hasOptionalVideo(config.seat);
     return {config, {}, {}};
-}
-
-QString connectionProfilePath(domain::RunMode mode, int robotId)
-{
-    if (!connectionConfig(mode, robotId).config) {
-        return {};
-    }
-    const auto directory = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
-    const auto environment = mode == domain::RunMode::Official ? QStringLiteral("official") : QStringLiteral("simulation");
-    return QDir(directory).filePath(QStringLiteral("connections/%1/%2.json").arg(environment).arg(robotId));
-}
-
-ConfigResult loadConnectionProfile(domain::RunMode mode, int robotId)
-{
-    const auto path = connectionProfilePath(mode, robotId);
-    if (path.isEmpty() || !QFileInfo::exists(path)) {
-        return connectionConfig(mode, robotId);
-    }
-    auto result = loadConfig(path);
-    if (result.config) {
-        auto &settings = *result.config;
-        if (settings.mode != mode || settings.mqtt.robotId != robotId
-            || settings.seat != domain::connectionTargetFor(robotId)->seat) {
-            return configError(path, QStringLiteral("本机设置与所选环境、编号或席位不一致。"));
-        }
-        settings.permissions = {};
-    }
-    return result;
 }
 
 bool isEditableConfigPath(const QString &path)
@@ -467,15 +491,8 @@ ConfigResult saveInfantryConfig(const QString &path, int robotId, const QByteArr
         return configError(path, error);
     }
 
-    // 拿到写锁后再读当前文件，避免两个客户端用同一版本先后覆盖对方。
-    QLockFile lock(target + QStringLiteral(".lock"));
-    if (!lock.tryLock(0)) {
-        return configError(path, lock.error() == QLockFile::LockFailedError
-            ? QStringLiteral("其他客户端正在保存此配置，请稍后重试。")
-            : QStringLiteral("无法在个人配置目录建立写锁，请检查目录写入权限。"));
-    }
     QJsonObject object;
-    auto result = readConfig(target, object);
+    const auto result = detail::readConfig(target, object);
     if (!result.config) {
         return result;
     }
@@ -496,16 +513,7 @@ ConfigResult saveInfantryConfig(const QString &path, int robotId, const QByteArr
     auto mqtt = object.value(QStringLiteral("mqtt")).toObject();
     mqtt.insert(QStringLiteral("robotId"), robotId);
     object.insert(QStringLiteral("mqtt"), mqtt);
-    const auto contents = QJsonDocument(object).toJson();
-    QSaveFile file(target);
-    file.setDirectWriteFallback(false);
-    if (!file.open(QIODevice::WriteOnly) || file.write(contents) != contents.size() || !file.commit()) {
-        return configError(path, QStringLiteral("无法保存个人配置：%1").arg(file.errorString()));
-    }
-    result.config->seat = domain::OperatorSeat::Infantry;
-    result.config->mqtt.robotId = robotId;
-    result.revision = configRevision(contents);
-    return result;
+    return detail::saveConfig(target, object, expectedRevision);
 }
 
 } // namespace rm27::config

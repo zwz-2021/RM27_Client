@@ -1,8 +1,7 @@
 #pragma once
 
 #include "domain/ConnectionState.h"
-#include "domain/OperatorSeat.h"
-#include "domain/RunMode.h"
+#include "domain/ConnectionKeys.h"
 
 #include <QString>
 
@@ -24,26 +23,12 @@ inline QString connectionName(domain::ConnectionState state)
 
 inline QString seatName(domain::OperatorSeat seat)
 {
-    switch (seat) {
-    case domain::OperatorSeat::Heavy: return QStringLiteral("heavy");
-    case domain::OperatorSeat::Commander: return QStringLiteral("commander");
-    case domain::OperatorSeat::Infantry: return QStringLiteral("infantry");
-    case domain::OperatorSeat::Unspecified: break;
-    }
-    return QStringLiteral("unspecified");
+    return QString::fromLatin1(domain::seatKey(seat));
 }
 
 inline QString modeName(std::optional<domain::RunMode> mode)
 {
-    if (!mode) {
-        return QStringLiteral("unavailable");
-    }
-    switch (*mode) {
-    case domain::RunMode::Official: return QStringLiteral("official");
-    case domain::RunMode::Simulation: return QStringLiteral("simulation");
-    case domain::RunMode::Preview: return QStringLiteral("preview");
-    }
-    return QStringLiteral("unavailable");
+    return mode ? QString::fromLatin1(domain::modeKey(*mode)) : QStringLiteral("unavailable");
 }
 
 } // namespace rm27::presentation

@@ -46,6 +46,7 @@ ApplicationWindow {
 
   ScrollView {
     id: scroll
+    visible: !editor.active
     anchors.fill: parent
     contentWidth: availableWidth
     contentHeight: Math.max(availableHeight, panel.height + 36)
@@ -166,7 +167,7 @@ ApplicationWindow {
               Layout.fillWidth: true
               objectName: "selectionSummary"
               Accessible.id: objectName
-              text: root.choice.ready ? root.choice.summary : "请选择连接对象"
+              text: root.choice.summary || "请选择连接对象"
               font.bold: true
               font.pixelSize: 17
               wrapMode: Text.Wrap
@@ -192,6 +193,18 @@ ApplicationWindow {
             wrapMode: Text.Wrap
           }
           Button {
+            objectName: "openConnectionSettings"
+            Accessible.id: objectName
+            text: "高级设置"
+            enabled: root.choice.canEdit
+            implicitHeight: 44
+            onClicked: {
+              // 其他窗口可能已保存新副本。重开表单时重新读取所选身份。
+              root.picker.choose(root.choice.simulation, root.choice.blue, root.choice.index)
+              editor.active = root.choice.canEdit
+            }
+          }
+          Button {
             objectName: "connectSelection"
             Accessible.id: objectName
             text: "连接"
@@ -204,6 +217,16 @@ ApplicationWindow {
           }
         }
       }
+    }
+  }
+
+  Loader {
+    id: editor
+    anchors.fill: parent
+    active: false
+    sourceComponent: ConnectionSettings {
+      picker: root.picker
+      onFinished: editor.active = false
     }
   }
 }
