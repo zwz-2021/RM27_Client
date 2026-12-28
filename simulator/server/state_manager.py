@@ -2779,10 +2779,16 @@ class StateManager:
             return
         remaining_seconds = int(self.game_status.get("stage_countdown_sec", 0))
         paid_count = int(info.get("immediate_exchange_count", 0))
-        if robot_id in HEAVY_IDS and not 0 <= remaining_seconds <= BATTLE_DURATION_SECONDS:
-            self.log("Referee", "比赛剩余时间无效，无法计算重装复活进度")
-            return
-        total = respawn_tool.demo_progress(remaining_seconds, paid_count)
+        if robot_id in HEAVY_IDS:
+            # 手动编辑可能使倒计时或基地读数无效。仍同步战亡，不生成虚构的读条。
+            respawn_tool.mark_heavy_dead_locked(self, robot_id, robot_index)
+            try:
+                total = respawn_tool.heavy_progress(self, robot_id, remaining_seconds, paid_count)
+            except ValueError as error:
+                self.log("Referee", str(error), "error")
+                return
+        else:
+            total = respawn_tool.demo_progress(remaining_seconds, paid_count)
         cost = info.get("gold_cost", self._default_respawn_gold_cost)
         info.update(
             is_pending=True,
@@ -2796,7 +2802,7 @@ class StateManager:
             notified_complete=False,
         )
         if robot_id in HEAVY_IDS:
-            respawn_tool.start_heavy_locked(self, robot_id, robot_index)
+            respawn_tool.begin_progress_locked(self, robot_id)
         self.log("Referee", f"Robot {robot_id} entered respawn: total={total} start_ts={now_seconds}")
         self.event_queue.append(respawn_tool.progress_event(robot_id, robot_index, pending=True))
 

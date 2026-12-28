@@ -9,7 +9,7 @@ import time
 from .heavy_field import SUPPLY
 from .roster import team_for_robot
 from .rune_opportunities import BATTLE_DURATION_SECONDS
-from .team_logistics import economy_key, pay_locked
+from .team_logistics import base_weight, economy_key, pay_locked
 from .tech_core_motion_state_sample import HEAVY_IDS
 
 
@@ -26,10 +26,20 @@ _SECONDS_PER_MINUTE = 60
 
 
 def demo_progress(remaining_seconds: int, paid_count: int) -> int:
-    """规则 §5.3.2，战亡时锁定总进度。用整数四舍五入，避免偶数舍入。"""
+    """规则 §5.3.2 的基础值。用整数四舍五入，避免偶数舍入。"""
     elapsed_seconds = BATTLE_DURATION_SECONDS - remaining_seconds
     rounded = (elapsed_seconds + _SECONDS_PER_PROGRESS // 2) // _SECONDS_PER_PROGRESS
     return max(1, _INITIAL_PROGRESS + rounded + _EXTRA_PROGRESS * paid_count)
+
+
+def heavy_progress(state, robot_id: int, remaining_seconds: int, paid_count: int) -> int:
+    """表 5-19 的 x 为基础读条。战亡时按本方基地折算总量，之后只更新速度。"""
+    if not 0 <= remaining_seconds <= BATTLE_DURATION_SECONDS:
+        raise ValueError("比赛剩余时间无效，无法计算重装复活进度")
+    base = demo_progress(remaining_seconds, paid_count)
+    weight, scale = base_weight(state, robot_id)
+    # 总量用 x / λ，增长速度另见 §5.3.2。模拟器按读条规则将点数四舍五入。
+    return (base * scale + weight // 2) // weight
 
 
 def _current_price(remaining_seconds: int, level: int) -> int | None:
@@ -63,7 +73,7 @@ def refresh_locked(state, robot_id: int) -> None:
     state.robot_respawn_statuses[robot_id] = report
 
 
-def start_heavy_locked(state, robot_id: int, index: int) -> None:
+def mark_heavy_dead_locked(state, robot_id: int, index: int) -> None:
     """按真实编号更新战亡读数。缺少缓冲能量上限时保留未知。"""
     static = state.robot_static_by_id[robot_id]
     dynamic = state.robot_dynamic_by_id[robot_id]
@@ -77,6 +87,11 @@ def start_heavy_locked(state, robot_id: int, index: int) -> None:
         dynamic["current_buffer_energy"] = static["max_buffer_energy"]
     else:
         dynamic.pop("current_buffer_energy", None)
+    state.robot_respawn_statuses.pop(robot_id, None)
+
+
+def begin_progress_locked(state, robot_id: int) -> None:
+    """只对已算出总量的重装开始计时。"""
     # 从本次战亡而非全局计时线程的上个整秒开始算。
     state.respawn_ticks[robot_id] = time.monotonic()
     refresh_locked(state, robot_id)
