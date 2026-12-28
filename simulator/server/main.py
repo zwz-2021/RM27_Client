@@ -68,6 +68,10 @@ CHECK_ASSETS = (
     "server/static/tech_core_motion_state_sample.js",
     "server/static/minimap_bg.png",
     "server/static/map_geometry.js",
+    # 地图编辑器须在 app.js 之前注册，缺文件时在监听端口前报告。
+    "server/static/path_sample.js",
+    "server/static/map_click_sample.js",
+    "server/static/radar_sample.js",
     "server/static/vendor/vue.min.js",
     "server/static/vendor/socket.io.min.js",
 )
