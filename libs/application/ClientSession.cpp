@@ -1,8 +1,17 @@
 #include "ClientSession.h"
 
 #include <algorithm>
+#include <atomic>
+#include <utility>
 
 namespace rm27::application {
+
+quint64 ClientSession::nextLocalId()
+{
+    // 草稿和回执会传给 UI。进程内统一分配，避免重新选同一台机器后旧编号碰巧命中。
+    static std::atomic<quint64> next{1};
+    return next.fetch_add(1, std::memory_order_relaxed);
+}
 
 ClientSession::ClientSession(IDataSource &source, QObject *parent)
     : QObject(parent), source_(source)
@@ -118,6 +127,7 @@ void ClientSession::retire()
     // stop 会同步通知多个观察者。先封住重入和旧许可，再清输入、回执和网络。
     retired_ = true;
     permissions_ = {};
+    permissionCheck_ = {};
     stop();
     discardOperatorDrafts();
     emit identityChanged();
@@ -205,12 +215,13 @@ void ClientSession::configureIdentity(int robotId, const QString &description, d
 }
 
 void ClientSession::configureAccess(int robotId, const QString &description, domain::OperatorSeat seat,
-                                    const domain::OperationGrants &permissions)
+                                    const domain::OperationGrants &permissions, std::function<bool()> permissionCheck)
 {
     if (active_ || retired_) {
         return;
     }
-    if (robotId_ == robotId && sourceDescription_ == description && seat_ == seat && permissions_ == permissions) {
+    if (!permissionCheck_ && !permissionCheck && !permissionsExpired_ && robotId_ == robotId
+        && sourceDescription_ == description && seat_ == seat && permissions_ == permissions) {
         return;
     }
     heavyControlInput_.clear();
@@ -218,8 +229,26 @@ void ClientSession::configureAccess(int robotId, const QString &description, dom
     sourceDescription_ = description;
     seat_ = seat;
     permissions_ = permissions;
+    permissionCheck_ = std::move(permissionCheck);
+    permissionsExpired_ = false;
     setActionFeedback({});
     emit identityChanged();
+}
+
+void ClientSession::refreshPermissions()
+{
+    if (!permissionCheck_ || permissionCheck_()) {
+        return;
+    }
+    // 失效只撤销后续发送，不删除已提交请求的回执，也不热加载新增许可。
+    permissionsExpired_ = true;
+    permissions_ = {};
+    permissionCheck_ = {};
+    heavyControlInput_.clear();
+    draftGeneration_ = nextLocalId();
+    // 提交过程中不重入界面。排队通知只要求界面重新读取当前会话。
+    QMetaObject::invokeMethod(this, &ClientSession::identityChanged, Qt::QueuedConnection);
+    QMetaObject::invokeMethod(this, &ClientSession::operatorDraftsDiscarded, Qt::QueuedConnection);
 }
 
 void ClientSession::setDiagnostic(const QString &detail)

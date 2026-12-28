@@ -5,6 +5,7 @@
 #include <QByteArray>
 #include <QString>
 #include <QStringList>
+#include <functional>
 #include <optional>
 
 namespace rm27::config {
@@ -70,6 +71,10 @@ ConfigResult connectionConfig(domain::RunMode mode, int robotId);
 
 // 本机设置按环境和编号隔离。未保存时返回选机默认值，坏文件或身份不符时拒绝连接。
 ConfigResult loadConnectionProfile(domain::RunMode mode, int robotId);
+
+// 只用于已登记许可的文件。返回的函数持有路径和版本副本，调用时同步核对，不解析或更新参数。
+// 文件缺失、不可读或内容改变均返回 false。空版本不能作为许可凭据。
+std::function<bool()> connectionProfileCheck(domain::RunMode mode, int robotId, const QByteArray &revision);
 
 // 仅在选机页同步保存。席位须和编号一致，端口与超时（毫秒）复用 JSON 读入校验。
 // expectedRevision 来自本次选机，成功后使用返回的新版本。失败时旧文件不变。

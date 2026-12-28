@@ -30,7 +30,7 @@ public:
     void clearTarget();
 
     // 连接请求发出时读取值副本。参数无效时没有配置，原因见 selection.error。
-    std::optional<config::AppConfig> settings() const { return profile_.config; }
+    config::ConfigResult profile() const { return profile_; }
 
 signals:
     void selectionChanged();

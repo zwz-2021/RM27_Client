@@ -46,7 +46,7 @@ void ClientSession::updateControlCountdown(const domain::GameData &game, bool ro
     // 规则 §6.5。进入和离开五秒倒计时都作废试操作。换局已作废一次，无需再推进代次。
     const bool countdown = *game.current_stage == domain::countdownStage;
     if (!roundChanged && countdown != inControlCountdown_ && domain::isOperatorSeat(seat_, robotId_)) {
-        ++draftGeneration_;
+        draftGeneration_ = nextLocalId();
     }
     inControlCountdown_ = countdown;
 }
@@ -58,7 +58,7 @@ void ClientSession::clearPreviousRound()
     if (domain::isHeavySeat(seat_, robotId_)) {
         basicState_.robotModule.clear();
     }
-    ++draftGeneration_;
+    draftGeneration_ = nextLocalId();
     ++lifeGeneration_;
     clearAttributedReadings();
 }

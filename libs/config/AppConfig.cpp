@@ -383,6 +383,20 @@ ConfigResult detail::readConfig(const QString &source, QJsonObject &object)
     return result;
 }
 
+QString detail::readRevision(const QString &path, QByteArray &revision)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return QStringLiteral("无法核对原配置：%1").arg(file.errorString());
+    }
+    const auto contents = file.readAll();
+    if (file.error() != QFileDevice::NoError) {
+        return QStringLiteral("读取原配置失败：%1").arg(file.errorString());
+    }
+    revision = configRevision(contents);
+    return {};
+}
+
 ConfigResult detail::saveConfig(const QString &path, const QJsonObject &object, const QByteArray &expectedRevision)
 {
     auto result = validateConfig(path, object);
@@ -401,13 +415,8 @@ ConfigResult detail::saveConfig(const QString &path, const QJsonObject &object, 
     // 空版本仅允许首次创建。拿到写锁后再核对全部内容，防止旧表单覆盖新设置。
     QByteArray currentRevision;
     if (QFileInfo::exists(path)) {
-        QFile file(path);
-        if (!file.open(QIODevice::ReadOnly)) {
-            return configError(path, QStringLiteral("无法核对原配置：%1").arg(file.errorString()));
-        }
-        currentRevision = configRevision(file.readAll());
-        if (file.error() != QFileDevice::NoError) {
-            return configError(path, QStringLiteral("读取原配置失败：%1").arg(file.errorString()));
+        if (const auto error = readRevision(path, currentRevision); !error.isEmpty()) {
+            return configError(path, error);
         }
     }
     if (currentRevision != expectedRevision) {

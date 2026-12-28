@@ -20,6 +20,7 @@
 #include <QTimer>
 
 #include <chrono>
+#include <functional>
 #include <map>
 #include <variant>
 #include <vector>
@@ -50,9 +51,10 @@ public:
     // 只有停止后才能更换配置身份。连接中断等待重试时仍属活动会话。
     void configureIdentity(int robotId, const QString &sourceDescription,
                            domain::OperatorSeat seat = domain::OperatorSeat::Unspecified);
-    // 仅在停止时一次性复制身份与许可。单独调用 configureIdentity 将清空已配置的许可。
+    // 仅在停止时复制身份与许可。文件登记由应用传入同线程、无副作用的版本核对函数。
+    // 返回 false 后本次会话不再接受任何操作。单独调用 configureIdentity 清空许可。
     void configureAccess(int robotId, const QString &sourceDescription, domain::OperatorSeat seat,
-                         const domain::OperationGrants &permissions);
+                         const domain::OperationGrants &permissions, std::function<bool()> permissionCheck = {});
     bool hasOperationGrant(domain::Operation action) const
     {
         return permissions_.allows(action, seat_, robotId_);
@@ -338,6 +340,8 @@ signals:
     void actionFeedbackChanged();
 
 private:
+    static quint64 nextLocalId();
+    void refreshPermissions();
     QString submitOperation(domain::Operation action, const protocol::EncodeResult &packet,
                             quint64 requestId = 0);
     QString commandPrerequisiteError(domain::Operation action, quint64 generation) const;
@@ -425,7 +429,6 @@ private:
     IDataSource &source_;
     HeavyControlInput heavyControlInput_{*this};
     MapClickInterval mapClickInterval_{MapClickSource::Gunner};
-    quint64 lastRequestId_ = 0;
     using CommandKey = std::pair<domain::Operation, quint32>;
     using CommandClock = std::chrono::steady_clock;
     std::map<CommandKey, CommandStatus> commands_;
@@ -466,6 +469,8 @@ private:
     std::optional<domain::RobotStaticData> rejectedRobotStatic_;
     int robotId_ = 1;
     domain::OperationGrants permissions_;
+    std::function<bool()> permissionCheck_;
+    bool permissionsExpired_ = false;
     domain::OperatorSeat seat_ = domain::OperatorSeat::Unspecified;
     QString actionFeedback_;
     QString sourceDescription_;

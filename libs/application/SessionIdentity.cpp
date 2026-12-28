@@ -17,7 +17,7 @@ void ClientSession::acceptIdentity(const domain::RobotStaticData &robot, bool pr
     if (!previousReady) {
         clearCommands();
         // 同号身份也可能隔了一个过期窗口。旧草稿和动态数据不能跨过这段空白。
-        ++draftGeneration_;
+        draftGeneration_ = nextLocalId();
         ++lifeGeneration_;
     }
     auto &sample = basicState_.robotStatic;
@@ -50,7 +50,7 @@ void ClientSession::observeLife(const domain::RobotStaticData &robot, qint64 rec
     if (robot.reportsDeath() && !observedDead_) {
         observedDead_ = true;
         if (domain::isHeavySeat(seat_, robotId_)) {
-            ++draftGeneration_;
+            draftGeneration_ = nextLocalId();
             stopHealOnDeath(receivedAtMs);
             heavyControlInput_.clear();
         }
@@ -60,7 +60,7 @@ void ClientSession::observeLife(const domain::RobotStaticData &robot, qint64 rec
         observedDead_ = false;
         if (domain::isHeavySeat(seat_, robotId_)) {
             ++lifeGeneration_;
-            ++draftGeneration_;
+            draftGeneration_ = nextLocalId();
             basicState_.robotDynamic = {};
             if (robot.activeOnField()) {
                 const auto detail = QStringLiteral("已同步本机在场存活，金币变化请核对后勤读数。");

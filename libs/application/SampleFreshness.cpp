@@ -61,6 +61,7 @@ void ClientSession::refreshFreshness()
         return;
     }
 
+    refreshPermissions();
     const auto generation = dataGeneration_;
     const auto nowMs = receiveClock_.elapsed();
     auto &state = basicState_;

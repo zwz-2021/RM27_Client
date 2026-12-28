@@ -82,6 +82,9 @@ QString ClientSession::businessActionPrerequisiteError() const
     if (!domain::isOperatorSeat(seat_, robotId_)) {
         return seat + QStringLiteral("与配置的机器人编号不符，无法操作。");
     }
+    if (permissionsExpired_) {
+        return QStringLiteral("本机设置已更改或无法读取，已停发。请断开并重选后核对许可。");
+    }
     if (active_ && connectionState_ == domain::ConnectionState::Subscribing) {
         return seat + QStringLiteral("正在订阅，请等订阅就绪后再操作。");
     }
@@ -104,6 +107,8 @@ QString ClientSession::businessActionPrerequisiteError() const
 QString ClientSession::submitOperation(domain::Operation action, const protocol::EncodeResult &packet,
                                        quint64 requestId)
 {
+    // 不依赖定时刷新。确认到实际交付间登记也可能被其他实例撤销。
+    refreshPermissions();
     if (const auto error = operationAccessError(action); !error.isEmpty()) {
         return error;
     }
@@ -166,7 +171,7 @@ void ClientSession::discardOperatorDrafts()
     if (!domain::isOperatorSeat(seat_, robotId_)) {
         return;
     }
-    ++draftGeneration_;
+    draftGeneration_ = nextLocalId();
     emit operatorDraftsDiscarded();
 }
 

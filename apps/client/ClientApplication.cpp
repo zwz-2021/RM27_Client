@@ -165,14 +165,20 @@ std::unique_ptr<application::IDataSource> createSource(const config::AppConfig &
         mqtt.host, mqtt.port, mqtt.robotId, mqtt.connectTimeoutMs, settings.seat);
 }
 
-ClientSession &configureIdentity(ClientSession &session, const config::AppConfig &settings)
+ClientSession &configureIdentity(ClientSession &session, const config::AppConfig &settings,
+                                 const QByteArray &revision)
 {
     const auto &mqtt = settings.mqtt;
     const QString source = settings.mode == domain::RunMode::Preview
         ? QStringLiteral("内置演示心跳（不连接 MQTT）")
         : QStringLiteral("MQTT %1:%2 · 连接机器人 clientID %3 · 终端 IP 由系统配置")
               .arg(mqtt.host).arg(mqtt.port).arg(mqtt.robotId);
-    session.configureAccess(mqtt.robotId, source, settings.seat, settings.permissions);
+    if (settings.mode == domain::RunMode::Preview || settings.permissions == domain::OperationGrants{}) {
+        session.configureIdentity(mqtt.robotId, source, settings.seat);
+    } else {
+        session.configureAccess(mqtt.robotId, source, settings.seat, settings.permissions,
+                                config::connectionProfileCheck(settings.mode, mqtt.robotId, revision));
+    }
     return session;
 }
 
@@ -305,10 +311,10 @@ void bindWindowFocus(QGuiApplication &app, QObject *root, ClientSession &session
 // 每次确认创建一组独立对象。各回调只引用本组成员，不读取之后的选机状态。
 class Workbench final {
 public:
-    Workbench(config::AppConfig settings, ClientLog &log, const QString &logPath,
+    Workbench(config::AppConfig settings, const QByteArray &revision, ClientLog &log, const QString &logPath,
               const QString &startupError, Trace trace)
         : settings_(std::move(settings)), source_(createSource(settings_)), session_(*source_),
-          viewModel_(configureIdentity(session_, settings_), settings_.mode, startupError,
+          viewModel_(configureIdentity(session_, settings_, revision), settings_.mode, startupError,
                      logPath, nullptr, settings_.video.operatorVideoEnabled()),
           recorder_(viewModel_, [this] {
               return captureLinkDiagnostics(session_, settings_.mode, udp_.diagnosticStatus(),
@@ -405,9 +411,10 @@ int ClientApplication::run(QGuiApplication &app)
     ConnectionPicker picker(sample);
     QQmlApplicationEngine launcher;
     std::unique_ptr<Workbench> workbench;
-    const auto open = [&](const config::AppConfig &settings) {
+    const auto open = [&](const config::ConfigResult &profile) {
+        const auto &settings = *profile.config;
         const auto trace = settings.mode == domain::RunMode::Simulation ? videoTrace(parser) : Trace::Off;
-        workbench = std::make_unique<Workbench>(settings, log, logPath, startupError, trace);
+        workbench = std::make_unique<Workbench>(settings, profile.revision, log, logPath, startupError, trace);
         if (!workbench->open(app)) {
             log.write(QStringLiteral("error"), QStringLiteral("client.qml_failed"));
             return false;
@@ -417,7 +424,7 @@ int ClientApplication::run(QGuiApplication &app)
 
     // 只有显式开发预览可以直接打开工作台，预览没有网络和外设。
     if (sample && sample->config && sample->config->mode == domain::RunMode::Preview) {
-        if (!open(*sample->config)) {
+        if (!open(*sample)) {
             return 1;
         }
     } else {
@@ -430,11 +437,11 @@ int ClientApplication::run(QGuiApplication &app)
             return 1;
         }
         QObject::connect(&picker, &ConnectionPicker::connectionRequested, window, [&, window] {
-            const auto settings = picker.settings();
-            if (workbench || !settings) {
+            const auto profile = picker.profile();
+            if (workbench || !profile.config) {
                 return;
             }
-            if (!open(*settings)) {
+            if (!open(profile)) {
                 app.exit(1);
                 return;
             }

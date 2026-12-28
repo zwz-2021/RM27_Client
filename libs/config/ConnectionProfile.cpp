@@ -89,6 +89,15 @@ ConfigResult loadConnectionProfile(domain::RunMode mode, int robotId)
     return result;
 }
 
+std::function<bool()> connectionProfileCheck(domain::RunMode mode, int robotId, const QByteArray &revision)
+{
+    return [path = profilePath(mode, robotId), revision] {
+        QByteArray current;
+        return !path.isEmpty() && !revision.isEmpty()
+            && detail::readRevision(path, current).isEmpty() && current == revision;
+    };
+}
+
 ConfigResult saveConnectionProfile(const AppConfig &settings, const QByteArray &expectedRevision)
 {
     const int robotId = settings.mqtt.robotId;

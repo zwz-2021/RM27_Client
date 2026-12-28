@@ -98,7 +98,7 @@ QString ClientSession::submitCommand(domain::Operation action, const protocol::E
     }
 
     // 请求号只在本地关联 PUBACK，换连接也不复用。同步失败不覆盖上一次有效提交。
-    const auto requestId = ++lastRequestId_;
+    const auto requestId = nextLocalId();
     const auto error = submitOperation(action, packet, requestId);
     if (!error.isEmpty()) {
         return error;
