@@ -34,6 +34,27 @@ Label describeObservation(application::CommandObservation observation)
     return {};
 }
 
+QVariantMap commandRow(const application::CommandStatus &command)
+{
+    const auto delivery = describeDelivery(command.delivery);
+    const auto observation = describeObservation(command.observation);
+    const auto detail = command.detail.isEmpty() ? observation.text : command.detail;
+    QVariantMap row{
+        {QStringLiteral("requestId"), QString::number(command.requestId)},
+        {QStringLiteral("delivery"), delivery.code},
+        {QStringLiteral("observation"), observation.code},
+        {QStringLiteral("detail"), command.detail},
+        {QStringLiteral("text"), QStringLiteral("%1 · %2").arg(delivery.text, detail)}
+    };
+    if (command.commandId) {
+        row.insert(QStringLiteral("commandId"), command.commandId);
+    }
+    if (command.resultCode) {
+        row.insert(QStringLiteral("resultCode"), *command.resultCode);
+    }
+    return row;
+}
+
 } // namespace
 
 QVariantMap ClientViewModel::commandStates() const
@@ -41,19 +62,21 @@ QVariantMap ClientViewModel::commandStates() const
     QVariantMap states;
     for (const auto &spec : domain::operationSpecs) {
         const auto command = session_.commandStatus(spec.action);
-        if (!command.requestId) {
-            continue;
+        if (command.requestId) {
+            states.insert(QString::fromLatin1(spec.key), commandRow(command));
         }
-        const auto delivery = describeDelivery(command.delivery);
-        const auto observation = describeObservation(command.observation);
-        const auto detail = command.detail.isEmpty() ? observation.text : command.detail;
-        states.insert(QString::fromLatin1(spec.key), QVariantMap{
-            {QStringLiteral("requestId"), QString::number(command.requestId)},
-            {QStringLiteral("delivery"), delivery.code},
-            {QStringLiteral("observation"), observation.code},
-            {QStringLiteral("detail"), command.detail},
-            {QStringLiteral("text"), QStringLiteral("%1 · %2").arg(delivery.text, detail)}
-        });
+    }
+    return states;
+}
+
+QVariantMap ClientViewModel::sentryCommandStates() const
+{
+    QVariantMap states;
+    for (const auto id : domain::sentryCommands) {
+        const auto command = session_.commandStatus(domain::Operation::SentryControl, id);
+        if (command.requestId) {
+            states.insert(QString::number(id), commandRow(command));
+        }
     }
     return states;
 }

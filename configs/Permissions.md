@@ -52,3 +52,9 @@ UI 可先调 `inspectHeavyControl(hex)`，再在 `canSendHeavyControl` 有效且
 指挥席已获准后登记 `mapClick`，在总览点“标记草稿”。指定己方地面编号用逗号分隔，亦可选两种广播。选类型和地图米值或对方地面编号，核对后点“确认发送标记”。当前指定列表限同方 1、3、4、7（蓝方加 100）且不重复，实际目标资格与投递需现场核对。广播及未选模式的可选字段省略，待确认官方兼容性。
 
 先调用 `checkMapDraft` 核对，操作手确认后把相同参数交给 `sendMapClick`（范围 0–2，类型 1–4，目标 1/2）。非空返回值是本地拒绝原因，空串表示已提交。`commandStates.mapClick` 含本地请求号 `requestId`、传输 `delivery`、业务观察 `observation`、`detail` 和显示文本 `text`。收 MQTT 回执仅代表传输确认，3 秒观察期限内收到相同内容只标 `observed`。不同内容仍显示在场地页，未知结果不自动重试。
+
+## 哨兵干预
+
+指挥席登记 `sentryControl` 后，在总览展开“核对干预费用”。选择 1、3～12 号指令，逐项核对本局的控制方式、金币、存活、补给条件、复活资格或姿态冷却。1、3、6 号需填写现场原价（整金币，不含干预附加费）。按实际方式确认条件，再点“确认干预”。手动核对不会替哨兵选择方式。
+
+`sendSentryControl(draftContext, commandId, verifiedMode, baseCoins, conditionsChecked)` 的方式填 `automatic` 或 `semiAutomatic`，其他指令的原价填空字符串。每次确认只使用一次，非空返回值说明拒绝原因。`sentryCommandStates[指令号]` 分开保留不同指令的提交、传输和观察状态。实收 `resultCode` 显式 0 表示该指令成功，非零表示失败。缺码或超时保持未知，不能凭同号反馈推断发起席。

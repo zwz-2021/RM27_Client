@@ -3,6 +3,7 @@
 #include "DisplayText.h"
 #include "domain/SentryIntervention.h"
 
+#include <QRegularExpression>
 #include <utility>
 
 namespace rm27::presentation {
@@ -73,10 +74,36 @@ QVariantList ClientViewModel::sentryCommands() const
         const auto detail = Policy::switchesPosture(id)
             ? QStringLiteral("姿态切换冷却 %1 秒，剩余时间未知。").arg(Policy::postureCooldownSeconds)
             : QStringLiteral("操作本身的费用和条件需另核。");
+        const bool needsCost = id == command::ordinaryAmmo || id == command::remoteAmmo
+            || id == command::paidRespawn;
         commands.append(QVariantMap{{QStringLiteral("label"), sentryCommandLabel(id)},
-                                    {QStringLiteral("id"), id}, {QStringLiteral("detail"), detail}});
+                                    {QStringLiteral("id"), id}, {QStringLiteral("detail"), detail},
+                                    {QStringLiteral("needsCost"), needsCost}});
     }
     return commands;
+}
+
+QString ClientViewModel::sendSentryControl(const QString &context, int commandId, const QString &verifiedMode,
+                                           const QString &baseCoins, bool conditionsChecked)
+{
+    domain::SentryOrder order;
+    order.commandId = static_cast<std::uint32_t>(commandId);
+    order.externalConditionsChecked = conditionsChecked;
+    if (verifiedMode == QStringLiteral("automatic")) {
+        order.verifiedMode = domain::SentryOrder::Mode::Automatic;
+    } else if (verifiedMode == QStringLiteral("semiAutomatic")) {
+        order.verifiedMode = domain::SentryOrder::Mode::SemiAutomatic;
+    }
+    if (!baseCoins.isEmpty()) {
+        static const QRegularExpression digits(QStringLiteral("^[0-9]+$"));
+        bool ok = false;
+        const auto amount = baseCoins.toUInt(&ok);
+        if (!ok || !digits.match(baseCoins).hasMatch()) {
+            return QStringLiteral("请输入核对后的实际原价，单位为整金币。");
+        }
+        order.verifiedBaseCoins = amount;
+    }
+    return session_.sendSentryControl(context.toULongLong(), order);
 }
 
 QVariantMap ClientViewModel::sentryPostureChecks() const

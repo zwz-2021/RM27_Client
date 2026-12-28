@@ -130,6 +130,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString sentryEffectText READ sentryEffectText NOTIFY sentryReadingChanged)
     Q_PROPERTY(QVariantMap sentryPostureChecks READ sentryPostureChecks NOTIFY sentryReadingChanged)
     Q_PROPERTY(QVariantMap sentryReading READ sentryReading NOTIFY sentryReadingChanged)
+    Q_PROPERTY(QVariantMap sentryCommandStates READ sentryCommandStates NOTIFY commandsChanged)
     Q_PROPERTY(QVariantList sentryCommands READ sentryCommands CONSTANT)
     Q_PROPERTY(QString sentryStockText READ sentryStockText NOTIFY basicStateChanged)
     Q_PROPERTY(QString baseDefenseText READ baseDefenseText NOTIFY basicStateChanged)
@@ -462,6 +463,12 @@ public:
     }
 
     QVariantList sentryCommands() const;
+    // 按十进制指令号查最近一次提交，缺失的结果码不填零。
+    QVariantMap sentryCommandStates() const;
+    // 仅当次确认后调用。方式 automatic/semiAutomatic，原价为不含附加费的金币文本。
+    // 返回非空表示本地拒绝，空串表示已提交。确认信息不写入协议。
+    Q_INVOKABLE QString sendSentryControl(const QString &context, int commandId, const QString &verifiedMode,
+                                          const QString &baseCoins, bool conditionsChecked);
     QString sentryStockText() const;
     QString baseDefenseText() const;
     // 费用以金币计。自动与半自动分别报价，余额取当前有效后勤同步。

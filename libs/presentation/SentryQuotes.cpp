@@ -83,7 +83,7 @@ QVariantMap ClientViewModel::sentryAmmoTotals() const
         } else {
             text += QStringLiteral("须激活可兑换的增益点。");
         }
-        result.insert(QString::number(command), text + QStringLiteral("实际发数、方式与资格未知，不发送指令。"));
+        result.insert(QString::number(command), text + QStringLiteral("实际发数、控制方式和资格请核对官方端。"));
     }
     return result;
 }
