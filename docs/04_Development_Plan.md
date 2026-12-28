@@ -46,20 +46,13 @@
 
 ## 下一小步
 
-### T-069/074/075 交付单入口 Windows x64 Release
+### 暂无可执行项
 
-- **目标** 从已推送版本导出源码和固定依赖，解压后构建 Release，同步交付三个 ZIP、来源清单、校验值和包内手册。
-- **依赖** 对应 REQ/AT-069、074、075。使用[发行脚本](../scripts/package.ps1)和[构建说明](../handbook/Build.md)。保留旧版交付，执行前核对工作区与远端。
-- **验收** 核对来源、摘要与运行目录清单。在含中文与空格的新目录，去除开发工具路径，无参数启动主程序 1 次。确认默认正式、未选对象、未联网、运行库来自包内、正常退出。
-- **边界** 不上传二进制，不重测已通过的选机、业务或模拟器项，不自动开启专项。更新交付版本与实机待核范围。
+- **原因** 本次单入口 Windows 联调版、源码、UI 接口、手册和固定依赖已完成本地交付，见[当前单入口版本](#当前单入口版本)。代码已实现，实机待验证。正式 UI、官方设备与现场适配由队友接手。取得队内控制器及自定义载荷约定、现场差异或新需求后再处理相应功能，不自动开启[专项验收](#延后处理的专项验收)。
 
 ## 底层和业务功能顺序
 
-按下列顺序改造正常客户端，每轮只取一项能独立验收的变化。T 与 [REQ 和 AT](01_Requirements.md) 同号。第 346 轮交付的 [T-046 装配](../configs/Permissions.md#重装装配)和 [T-049 哨兵方式](../configs/Permissions.md#哨兵控制方式)直接复用，已有实测范围见[当前状态](05_Current_State.md)。从第一项起始终执行[席位权限](#单入口选机与席位权限)，后续核查不作为暂时放开权限的理由。
-
-| 顺序 | 待办 | 通过条件 |
-| --- | --- | --- |
-| 6 | T-069/074/075 更新交付 | 从已推送提交导出源码与固定依赖，重建 Windows x64 Release，核对清单，在含中文与空格的独立目录无参数打开选机页。保留旧包回退与未验范围。 |
+本次范围内的选机、重选、分席许可、操作和结果、模拟器分路、接手说明与独立打包已完成。T 与 [REQ 和 AT](01_Requirements.md) 同号。沿用 [T-046 装配](../configs/Permissions.md#重装装配)和 [T-049 哨兵方式](../configs/Permissions.md#哨兵控制方式)。后续变更仍须遵守[席位权限](#单入口选机与席位权限)，已验证范围见[当前状态](05_Current_State.md)。
 
 ### 两项操作的兼容约定
 
@@ -89,7 +82,24 @@ RM26 的 `src/ui/MainWindow.cpp` 按选中身份连接，`src/qml/SettingsPanel.
 
 ### 已有发行版本
 
-已交付的联调版本 `0.1.0+d71203228d7d` 包含上述两项操作和[单项 MQTT 拒订隔离](../handbook/Subscriptions.md#从工作台判断数据有没有到)，尚无统一选机页。按[构建说明](../handbook/Build.md)从 [GitHub 源码提交](https://github.com/zwz-2021/RM27_Client/commit/d71203228d7dffbba230b3cf45e995c0ce0e2e89)导出源码和固定依赖，解压后构建 Windows x64 Release。交接保留三个 ZIP、`source-manifest.json` 和 `SHA256SUMS.txt`，构建产物不入库。
+#### 当前单入口版本
+
+联调版本 `0.1.0+b67295f40aee` 来自 [GitHub 源码提交](https://github.com/zwz-2021/RM27_Client/commit/b67295f40aee401ad574614f30e62acb23d07efc)。按[构建说明](../handbook/Build.md)解压源码和固定依赖后编译 Windows x64 Release。完整交接目录包括以下文件和 `SHA256SUMS.txt`。程序、归档、日志及个人许可不提交 Git。
+
+| 交付文件 | SHA-256 |
+| --- | --- |
+| `RM27_Client-0.1.0-b67295f40aee-win64.zip` | `c2b6fe06940f94da1d93a06a2e7ea074419f85659075d6858951fd993c6d5eb7` |
+| `RM27_Client-0.1.0-b67295f40aee-source.zip` | `12636eab20cb837bb93e8254208ca2a7c614894cf5c284d61f923560690db4b4` |
+| `RM27_Client-0.1.0-b67295f40aee-dependencies.zip` | `ed685cef83963e4de834509932c18b3e49fb269676bfd90ae679fdda4803c48b` |
+| `source-manifest.json` | `931ac561c4d5abc2d6b92ddfad624f9a25d155c0ee83f1f04b72ea8fa1801b7d` |
+
+本机导出 842 个源码仓库文件及 3 份固定依赖，核对 4 项交付摘要和 1417 项运行文件。新建含中文和空格的目录，解压后清除子进程开发环境，无参数启动 1 次。默认正式、红方、未选对象，展示四种选择，未连接，TCP 和 UDP 套接字为零。加载的 20 个 Qt 与编译器模块都来自包内，正常退出。**代码已实现，实机待验证。**
+
+连接、许可与重选见[快速开始](../handbook/Start.md)。本地复现见[模拟器说明](../simulator/README.md)及[两项操作](../README.md#本地复现两项操作)。官方设备、外设、报文归属和专项边界见[交接说明](../handbook/Handoff.md)。
+
+#### 旧版回退参考
+
+较早的联调版本 `0.1.0+d71203228d7d` 包含上述两项操作和[单项 MQTT 拒订隔离](../handbook/Subscriptions.md#从工作台判断数据有没有到)，尚无统一选机页。按[构建说明](../handbook/Build.md)从 [GitHub 源码提交](https://github.com/zwz-2021/RM27_Client/commit/d71203228d7dffbba230b3cf45e995c0ce0e2e89)导出源码和固定依赖，解压后构建 Windows x64 Release。交接保留三个 ZIP、`source-manifest.json` 和 `SHA256SUMS.txt`，构建产物不入库。
 
 | 交付文件 | SHA-256 |
 | --- | --- |
@@ -97,7 +107,7 @@ RM26 的 `src/ui/MainWindow.cpp` 按选中身份连接，`src/qml/SettingsPanel.
 | `RM27_Client-0.1.0-d71203228d7d-source.zip` | `75351a7cdf401c93d8adcee299b34f01e21bee2fce59fdc5d025155288b2ccd8` |
 | `RM27_Client-0.1.0-d71203228d7d-dependencies.zip` | `0aab183bbaca2989d2e6309b9e83064b6af8c82097558cfeca464b8556598dba` |
 
-本机已核对交付摘要和包内清单，从含中文与空格的新目录无参数启动一次。使用内嵌正式配置，只读红 3，Qt 和编译器运行库均来自包内，正常退出。代码已实现，实机待验证。请按[快速开始](../handbook/Start.md)配置本机网口和席位，按[交接说明](../handbook/Handoff.md)核对现场权限、报文与结果。开发时按[本地复现](../README.md#本地复现两项操作)单独下发样本。
+本机已核对交付摘要和包内清单，从含中文与空格的新目录无参数启动一次。使用内嵌正式配置，只读红 3，Qt 和编译器运行库均来自包内，正常退出。代码已实现，实机待验证。该版本无参数会尝试连正式红 3。恢复前先隔离网络，按[离线回退](../handbook/Start.md#离线回退)及旧包内手册核对版本和设置。
 
 ### 移交前的代码整理
 
