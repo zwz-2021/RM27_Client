@@ -25,6 +25,16 @@ struct DartLimits {
     static constexpr unsigned detectionWindow = 40;
 };
 
+// §2.2.30 不含机会余额与冷却。仅接收本次从官方端核实的条件，不能存成下一次的默认值。
+struct DartGateOrder {
+    std::uint32_t expectedTarget = 0;
+    std::optional<unsigned> verifiedRemaining;
+    bool verifiedCooldownClear = false;
+};
+
+enum class DartGateBlock { None, UnknownGate, NotClosed, TargetChanged, UnknownClock, NoGrant,
+                           MissingBalance, Exhausted, ExcessBalance, CooldownUnverified };
+
 inline DartLimits::Gate dartGate(const DartSelectTargetStatusSync *status)
 {
     using Gate = DartLimits::Gate;
@@ -37,6 +47,39 @@ inline DartLimits::Gate dartGate(const DartSelectTargetStatusSync *status)
     case 2: return Gate::Open;
     default: return Gate::Unknown;
     }
+}
+
+// 调用方另核对席位、身份、比赛阶段和暂停。产生次数仅用作上界，不按本地发送次数扣减。
+inline DartGateBlock checkDartOpening(const DartGateOrder &order, const DartSelectTargetStatusSync *status,
+                                      std::optional<unsigned> generated)
+{
+    using Block = DartGateBlock;
+    const auto gate = dartGate(status);
+    if (gate == DartLimits::Gate::Unknown) {
+        return Block::UnknownGate;
+    }
+    if (gate != DartLimits::Gate::Closed) {
+        return Block::NotClosed;
+    }
+    if (!dartTarget(order.expectedTarget) || status->target_id != order.expectedTarget) {
+        return Block::TargetChanged;
+    }
+    if (!generated) {
+        return Block::UnknownClock;
+    }
+    if (!*generated) {
+        return Block::NoGrant;
+    }
+    if (!order.verifiedRemaining) {
+        return Block::MissingBalance;
+    }
+    if (!*order.verifiedRemaining) {
+        return Block::Exhausted;
+    }
+    if (*order.verifiedRemaining > *generated) {
+        return Block::ExcessBalance;
+    }
+    return order.verifiedCooldownClear ? Block::None : Block::CooldownUnverified;
 }
 
 // 同一次开闸期间只有命中前哨后才可改选一次基地。事件 9 缺开闸序号，不能仅凭最近命中放行。

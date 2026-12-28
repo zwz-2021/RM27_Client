@@ -73,12 +73,48 @@ QString ClientSession::selectDartTarget(quint64 generation, quint32 target)
     return submitCommand(action, protocol::encodeDartCommand(request), target);
 }
 
+QString ClientSession::openDartGate(quint64 generation, const domain::DartGateOrder &order)
+{
+    constexpr auto action = domain::Operation::DartGate;
+    const auto error = dartPrerequisiteError(action, generation);
+    if (!error.isEmpty()) {
+        return error;
+    }
+    const auto nowMs = confirmedReadTimeMs();
+    const auto *status = nowMs ? freshSample(basicState_.dartStatus, *nowMs, slowSampleMs) : nullptr;
+    using Block = domain::DartGateBlock;
+    switch (domain::checkDartOpening(order, status, dartOpportunitiesGenerated())) {
+    case Block::None: break;
+    case Block::UnknownGate: return QStringLiteral("请等待有效的闸门状态。");
+    case Block::NotClosed: return QStringLiteral("闸门已开启或开启中，不能重复开闸。");
+    case Block::TargetChanged: return QStringLiteral("飞镖目标未知或已变化，请重新核对。");
+    case Block::UnknownClock: return QStringLiteral("比赛时间未知，请等待同步。");
+    case Block::NoGrant: return QStringLiteral("尚未产生开闸机会。");
+    case Block::MissingBalance: return QStringLiteral("请从官方端核实当前实际剩余机会。");
+    case Block::Exhausted: return QStringLiteral("开闸机会已用尽。");
+    case Block::ExcessBalance: return QStringLiteral("剩余机会超过已经产生的次数，请核对。");
+    case Block::CooldownUnverified: return QStringLiteral("请核实本次开闸不受冷却限制。");
+    }
+
+    // 仅设置开关。目标用于防止核对期间换靶，不借本项许可改写目标或确认发射。
+    domain::DartCommand request;
+    request.open = true;
+    return submitCommand(action, protocol::encodeDartCommand(request), order.expectedTarget);
+}
+
 void ClientSession::observeDartStatus(const domain::DartSelectTargetStatusSync &report, qint64 receivedAtMs)
 {
     // §2.2.30 没有请求编号，只有后续实收目标相符才记作观察到，不能认定归属。
     if (domain::dartTarget(report.target_id)) {
         const auto detail = QStringLiteral("已同步飞镖目标 %1，归属待核。").arg(*report.target_id);
         observeCommand(domain::Operation::DartTarget, receivedAtMs, detail, *report.target_id);
+        using Gate = domain::DartLimits::Gate;
+        const auto gate = domain::dartGate(&report);
+        if (gate == Gate::Opening || gate == Gate::Open) {
+            const auto label = gate == Gate::Opening ? QStringLiteral("开启中") : QStringLiteral("已开启");
+            const auto notice = QStringLiteral("观察到闸门%1，机会扣减和窗口须另核。").arg(label);
+            observeCommand(domain::Operation::DartGate, receivedAtMs, notice, *report.target_id);
+        }
     }
 }
 

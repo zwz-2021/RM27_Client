@@ -235,6 +235,8 @@ public:
     domain::DartLimits dartLimits() const;
     // 在会话线程按当前输入代次申请选目标。空串仅表示已提交，目标以周期实收为准。
     QString selectDartTarget(quint64 generation, quint32 target);
+    // 每次提交需重新从官方端核对机会和冷却。返回值与 selectDartTarget 相同，不推定扣次成功。
+    QString openDartGate(quint64 generation, const domain::DartGateOrder &order);
 
     // 只读当前控制前提，不缓存授权。正式发送前还要复核焦点、输入和连接。
     HeavyControlState heavyControlState() const;
