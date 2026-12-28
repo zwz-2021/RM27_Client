@@ -13,6 +13,7 @@ from uuid import uuid4
 from . import legacy_role_state, match_result, resource_commands, respawn_tool, robot_opening, robot_readings
 from . import simulation_frame, simulation_tick
 from .ammo_exchange import AmmoLedger
+from .remote_supply import RemoteSupply
 from ..protocol.sentry_ctrl import checked_sentry_ctrl_command_id, encode_sentry_ctrl_result
 from .commander_samples import CommanderSamples
 from .dart_status_sample import checked_dart_status_sample
@@ -198,6 +199,7 @@ class StateManager:
         self.respawn_ticks: dict[int, float] = {}
         self.heavy_field_points: dict[int, str] = {}
         self.ammo_ledger = AmmoLedger()
+        self.remote_supply = RemoteSupply()
 
     def _restore_robot_readings_locked(self) -> None:
         # 逐个编号生成独立字典，换局时无须临时切换当前席位。
@@ -564,6 +566,7 @@ class StateManager:
         self._sync_rune_clock_locked()
 
     def _maintain_state_locked(self, now_seconds: float) -> None:
+        self.remote_supply.advance(self, now_seconds)
         if self.game_status["is_paused"]:
             self._pause_respawn_locked(now_seconds)
             return
@@ -907,6 +910,7 @@ class StateManager:
             self.respawn_ticks.clear()
             self.heavy_field_points.clear()
             self.ammo_ledger = AmmoLedger()
+            self.remote_supply = RemoteSupply()
             for info in self.respawn_info.values():
                 info.update(self._new_respawn_info())
             self.robot_respawn_statuses.clear()
@@ -2826,6 +2830,7 @@ class StateManager:
         网页和 Socket.IO 保持默认关闭。
         """
         with self.lock:
+            self.remote_supply.advance(self, time.monotonic())
             self._sync_basic_robot_locked()
             snapshot = self._match_snapshot_locked()
             snapshot.update(self._rune_snapshot_locked(include_rune_action))

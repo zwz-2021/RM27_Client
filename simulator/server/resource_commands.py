@@ -22,7 +22,8 @@ def check_heavy_locked(state, robot_id: int) -> None:
 def apply_resource_command(state, command: CommonCommand, *, context=None) -> bool | None:
     """调用前已验证 P-006 线格式。拒绝抛出 ValueError，未接入的请求返回 None。"""
     ordinary = command.cmd_type in ammo_exchange.ORDINARY_RULES
-    if not ordinary and command.cmd_type not in RESPAWN_COMMANDS:
+    remote_ammo = command.cmd_type == CommandType.REMOTE_AMMO
+    if not ordinary and not remote_ammo and command.cmd_type not in RESPAWN_COMMANDS:
         return None
     with state.lock:
         robot_id = state.current_robot_id
@@ -31,6 +32,8 @@ def apply_resource_command(state, command: CommonCommand, *, context=None) -> bo
         check_heavy_locked(state, robot_id)
         if ordinary:
             ammo_exchange.exchange_locked(state, robot_id, command)
+        elif remote_ammo:
+            state.remote_supply.order_ammo(state, robot_id, command.param)
         else:
             respawn_locked(state, robot_id, immediate=command.cmd_type == CommandType.IMMEDIATE_RESPAWN)
     return True

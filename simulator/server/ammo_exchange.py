@@ -4,7 +4,9 @@
 from dataclasses import dataclass
 
 from . import heavy_field
-from .common_command import CommandType, CommonCommand, EXCHANGE_STEP_17MM
+from .common_command import (
+    CommandType, CommonCommand, EXCHANGE_STEP_17MM, REMOTE_ROUNDS_17MM, REMOTE_ROUNDS_42MM,
+)
 from .respawn_tool import economy_key
 from .roster import team_for_robot
 
@@ -21,6 +23,11 @@ ORDINARY_RULES = {
     CommandType.EXCHANGE_17MM: ExchangeRule(17, EXCHANGE_STEP_17MM, 1000),
     CommandType.EXCHANGE_42MM: ExchangeRule(42, 1, 100),
 }
+REMOTE_RULES = {
+    REMOTE_ROUNDS_17MM: ORDINARY_RULES[CommandType.EXCHANGE_17MM],
+    REMOTE_ROUNDS_42MM: ORDINARY_RULES[CommandType.EXCHANGE_42MM],
+}
+REMOTE_COINS = 150
 _COINS_PER_STEP = 10
 _MAX_ROUNDS = (1 << 32) - 1
 _MAX_TEAM_READING = (1 << 31) - 1
@@ -71,6 +78,8 @@ def deliver(state, robot_id: int, rounds: int) -> None:
 
 def exchange_locked(state, robot_id: int, command: CommonCommand) -> None:
     """只处理已通过 P-006 步长校验的普通兑换。扣款前完成全部校验。"""
+    if robot_id in state.remote_supply.ammo:
+        raise ValueError("该机器人还有待到账的远程补弹")
     point = state.heavy_field_points.get(robot_id)
     if not heavy_field.exchange_available(robot_id, state.game_status, state.robot_static_status, point):
         raise ValueError("当前重装未激活可兑换的场地增益点")
