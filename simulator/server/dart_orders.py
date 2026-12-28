@@ -51,18 +51,20 @@ def apply_dart_request(state, fields: dict, context) -> None:
         clock = state.dart_clocks[robot_id]
         elapsed = battle_seconds(state.game_status)
         if fields == {"launch_confirm": True}:
-            clock.confirm_launch(sample["open"], elapsed)
+            clock.confirm_launch(sample["open"], sample["target_id"], elapsed)
             state.log("Referee", f"指挥席 {robot_id} 确认发射，目标 {sample['target_id']}，本局余 {clock.darts_left} 枚")
             return
-        if sample["open"] != 0:
-            raise ValueError("当前闸门未关闭，不能开闸或按开闸前规则改选")
         if fields.keys() == {"target_id"} and fields["target_id"] in range(1, 6):
             target = fields["target_id"]
             if sample["target_id"] == target:
                 return
+            if sample["open"] != 0:
+                clock.retarget(sample, target)
             sample["target_id"] = target
             action = f"已选择飞镖目标 {target}"
         elif fields == {"open": True}:
+            if sample["open"] != 0:
+                raise ValueError("闸门未关闭，不能重复开闸")
             if elapsed is None:
                 raise ValueError("比赛时间无效，不能开闸")
             clock.start_opening(elapsed)

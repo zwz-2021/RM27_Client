@@ -42,6 +42,11 @@ def apply_dart_command(services: SimulatorServices, cmd, data: dict) -> dict | N
     if cmd == "trigger_dart_hit":
         if "param" in data:
             raise ValueError("请分别提交命中方和命中目标")
+        if "opened_at_seconds" in data:
+            opened = data["opened_at_seconds"]
+            if type(opened) is not int:
+                raise ValueError("关联开闸时刻应为比赛已过秒数")
+            context["opened_at_seconds"] = opened
         outcome = publisher.notify_dart_hit(data.get("team"), data.get("target_id"), **context)
     else:
         if data.get("param", "") != "":

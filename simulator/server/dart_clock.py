@@ -27,6 +27,9 @@ class DartClock:
     cooldown_until: int = 0
     active: bool = False
     darts_left: int = DARTS_PER_ROUND
+    outpost_shot_at: int | None = None
+    outpost_hit: bool = False
+    retargeted: bool = False
 
     def remaining(self, elapsed: int) -> int:
         granted = sum(elapsed >= at for at in GRANT_SECONDS)
@@ -37,6 +40,9 @@ class DartClock:
             raise ValueError("闸门使用中、机会不足或首次关闸仍在冷却")
         self.used += 1
         self.active = True
+        self.outpost_shot_at = None
+        self.outpost_hit = False
+        self.retargeted = False
         self.opened_at = None
         self.opening_until = elapsed + OPENING_SECONDS
 
@@ -67,13 +73,28 @@ class DartClock:
     def launch_seconds(self, elapsed: int) -> int:
         return self.window_left(elapsed, LAUNCH_SECONDS) if self.active else 0
 
-    def confirm_launch(self, gate: int, elapsed: int | None) -> None:
+    def confirm_launch(self, gate: int, target: int, elapsed: int | None) -> None:
         # 闭闸或发射窗到期都不能再发射。检测窗可继续，不据此续时。
         if gate != 2 or elapsed is None or not self.launch_seconds(elapsed):
             raise ValueError("闸门未完全开启或不在本次发射窗")
         if not self.darts_left:
             raise ValueError("本局飞镖已用尽")
         self.darts_left -= 1
+        if target == 1:
+            self.outpost_shot_at = elapsed
+
+    def can_record_hit(self, elapsed: int | None) -> bool:
+        return (
+            self.active and not self.retargeted and not self.outpost_hit
+            and elapsed is not None and self.outpost_shot_at is not None and elapsed >= self.outpost_shot_at
+            and self.window_left(elapsed, DETECTION_SECONDS) > 0
+        )
+
+    def retarget(self, sample: dict, target: int) -> None:
+        if (sample["open"] != 2 or sample["target_id"] != 1 or target not in range(2, 6)
+                or not self.active or not self.outpost_hit or self.retargeted):
+            raise ValueError("需在本次开启期间命中前哨，且只可改选一次基地目标")
+        self.retargeted = True
 
     def snapshot(self, elapsed: int | None) -> dict | None:
         if elapsed is None:
@@ -81,6 +102,9 @@ class DartClock:
         return {
             "openedAtSeconds": self.opened_at if self.active else None,
             "remainingDarts": self.darts_left,
+            "canRecordOutpostHit": self.can_record_hit(elapsed),
+            "outpostHit": self.outpost_hit,
+            "retargeted": self.retargeted,
             "remaining": self.remaining(elapsed),
             "used": self.used,
             "cooldownSeconds": max(0, self.cooldown_until - elapsed),

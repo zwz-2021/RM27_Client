@@ -59,17 +59,21 @@ window.consoleDart = function () {
                 }, 'dartGateOpenedFeedback', reply => reply.outcome === 'own_team'
                     ? '己方飞镖闸门开启，本席无开启通知' : '已提交事件 10');
             },
-            triggerDartHit() {
+            triggerDartHit(bindOpening = false) {
                 if (this.dartHitEventGeneration == null) {
                     return;
                 }
-                this.submitEvent({
+                const packet = {
                     command: 'trigger_dart_hit',
                     team: this.dartHitTeam,
                     target_id: this.dartHitTarget,
                     expected_robot_id: this.currentRobotId,
                     expected_generation: this.dartHitEventGeneration
-                }, 'dartHitFeedback', '已提交飞镖命中通知（事件 9）');
+                };
+                if (bindOpening === true) {
+                    packet.opened_at_seconds = this.dartClock?.openedAtSeconds;
+                }
+                this.submitEvent(packet, 'dartHitFeedback', '已提交飞镖命中通知（事件 9）');
             }
         }
     };

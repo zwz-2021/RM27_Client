@@ -1085,7 +1085,12 @@
                                     </select>
                                 </div>
                                 <div class="actions air-support-actions">
-                                    <button id="trigger-dart-hit" @click="triggerDartHit"
+                                    <button v-if="dartClock?.canRecordOutpostHit && dartHitTarget === 1"
+                                        id="record-outpost-hit" @click="triggerDartHit(true)"
+                                        :disabled="!connected || controlEventBusy || dartHitEventGeneration === null">
+                                        登记本次开闸的己方前哨命中并通知
+                                    </button>
+                                    <button id="trigger-dart-hit" @click="triggerDartHit()"
                                         :disabled="!connected || controlEventBusy || dartHitEventGeneration === null">提交通知</button>
                                 </div>
                                 <p id="dart-hit-feedback" role="status" class="hint">{{ dartHitFeedback }}</p>
@@ -1350,6 +1355,8 @@
                                     模拟发射站 · 剩余 {{ dartClock.remaining }} 次，冷却 {{ dartClock.cooldownSeconds }} 秒，
                                     发射窗剩余 {{ dartClock.launchSeconds }} 秒，检测窗剩余 {{ dartClock.detectionSeconds }} 秒。
                                     余镖 {{ dartClock.remainingDarts }} 枚。
+                                    <span v-if="dartClock.retargeted">本次开闸已改选。</span>
+                                    <span v-else-if="dartClock.outpostHit">本次已登记前哨命中。</span>
                                     <span v-if="dartClock.openedAtSeconds != null">本次完全开启时比赛已过 {{ dartClock.openedAtSeconds }} 秒。</span>
                                     模拟开闸约 7 秒。关闸时请把闸门设为 0 并保存，首次关闸后冷却 15 秒。
                                 </span>

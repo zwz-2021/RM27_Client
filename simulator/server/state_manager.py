@@ -864,14 +864,27 @@ class StateManager:
             if type(supplied) is not int or supplied != current:
                 raise ValueError("飞镖通知的局次或席位已变化，请重新核对")
 
-    def notify_dart_hit(self, team, target_id, *, expected_round, expected_robot_id, expected_generation, notify_hit):
+    def notify_dart_hit(
+        self, team, target_id, *, expected_round, expected_robot_id, expected_generation, notify_hit,
+        opened_at_seconds=None,
+    ):
         """§2.2.7 事件 9 的阵营是命中方。提交期间保持局次和接收席位不变。"""
         if type(target_id) is not int or target_id not in range(1, 6):
             raise ValueError("命中目标应为 1～5 的整数")
         with self.lock:
             self._check_dart_notice_locked(team, expected_round, expected_robot_id, expected_generation)
+            # 普通事件和演示帧没有关联时刻，不能据此把命中算到当前开闸。
+            clock = self.dart_clocks.get(expected_robot_id)
+            if opened_at_seconds is not None:
+                elapsed = battle_seconds(self.game_status)
+                if (team != self._current_team_name() or target_id != 1 or not clock
+                        or type(opened_at_seconds) is not int or opened_at_seconds != clock.opened_at
+                        or not clock.can_record_hit(elapsed)):
+                    raise ValueError("请核对本次开闸的己方前哨发射记录和检测窗口")
             team_id = 1 if team == "red" else 2
             notify_hit(expected_round, f"{team_id},{target_id}")
+            if opened_at_seconds is not None:
+                clock.outpost_hit = True
             return "published"
 
     def notify_dart_gate_opened(

@@ -845,11 +845,14 @@ class MQTTPublisher:
                 team, value, relative=relative, expected_round=expected_round,
                 notify_destroyed=notify_destroyed)
 
-    def notify_dart_hit(self, team, target_id, *, expected_round, expected_robot_id, expected_generation):
+    def notify_dart_hit(
+        self, team, target_id, *, expected_round, expected_robot_id, expected_generation, opened_at_seconds=None,
+    ):
         with self._status_publish_lock:
             return self.state_manager.notify_dart_hit(
                 team, target_id, expected_round=expected_round, expected_robot_id=expected_robot_id,
                 expected_generation=expected_generation,
+                opened_at_seconds=opened_at_seconds,
                 notify_hit=lambda current_round, param: self._send_receiving_team_notice(9, current_round, param))
 
     def notify_dart_gate_opened(self, team, *, expected_round, expected_robot_id, expected_generation):
