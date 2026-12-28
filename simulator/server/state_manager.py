@@ -624,6 +624,10 @@ class StateManager:
                 self.event_queue.append(respawn_tool.progress_event(robot_id, index, pending=True))
                 info["notified_complete"] = True
 
+    DEMO_OVER_POWER = 4
+    DEMO_OVER_HEAT = 5
+    DEMO_OVER_SPEED = 6
+
     def _update_demo_limits_locked(self) -> None:
         units = self.global_unit_status
         heat = units.get("robot_heat", [])
@@ -640,21 +644,21 @@ class StateManager:
                 # 旧演示中热量持续超限每秒提示，射速和功率只在首次超限时提示。
                 if heat[index] > simulation_tick.DEMO_HEAT_LIMIT:
                     self._queue_demo_limit_locked(
-                        robot_id, 5, f"overheated! Heat: {heat[index]} > {simulation_tick.DEMO_HEAT_LIMIT}"
+                        robot_id, self.DEMO_OVER_HEAT, f"热量 {heat[index]} > {simulation_tick.DEMO_HEAT_LIMIT}"
                     )
-                self._check_demo_limit_locked(index, robot_id, "robot_fire_rate", "robot_speed_over_limit", 6)
-                self._check_demo_limit_locked(index, robot_id, "robot_power", "robot_power_over_limit", 4)
+                self._check_demo_limit_locked(index, robot_id, "robot_fire_rate", "robot_speed_over_limit", self.DEMO_OVER_SPEED)
+                self._check_demo_limit_locked(index, robot_id, "robot_power", "robot_power_over_limit", self.DEMO_OVER_POWER)
         except (IndexError, KeyError, TypeError, ValueError, OverflowError) as error:
             self.log("Referee", f"Heat cooldown error: {error}")
 
     def _check_demo_limit_locked(self, index, robot_id, value_key, flag_key, penalty_type) -> None:
         try:
-            if penalty_type == 6:
+            if penalty_type == self.DEMO_OVER_SPEED:
                 limit = self._get_robot_fire_rate_limit(robot_id)
-                label = "fire rate over limit! FireRate"
+                label = "弹丸初速（m/s）"
             else:
                 limit = self._get_robot_power_limit(robot_id)
-                label = "power over limit! Power"
+                label = "功率（W）"
             units = self.global_unit_status
             value = simulation_tick.first_over_limit(units.get(value_key, []), units.get(flag_key, []), index, limit)
             if value is not None:
@@ -663,13 +667,9 @@ class StateManager:
             self.log("Referee", f"跳过机器人 {robot_id} 的 {value_key} 演示判定，{error}")
 
     def _queue_demo_limit_locked(self, robot_id: int, penalty_type: int, detail: str) -> None:
-        self.warning_queue.append({
-            "type": "referee_warning",
-            "level": penalty_type,
-            "offending_robot_id": robot_id,
-            "count": 1,
-        })
-        self.log("Referee", f"Robot {robot_id} {detail}. Issuing level {penalty_type} penalty.")
+        # 演示越界只知道判罚类型，不捏造次数或持续时间，也不写兼容 UDP 裁判警告。
+        self.penalty_events.append({"penalty_type": penalty_type})
+        self.log("Referee", f"机器人 {robot_id} 演示超限，判罚类型 {penalty_type}，{detail}")
 
     def start_match(self) -> None:
         """控制台推进一个阶段。比赛中忽略，结算时另按总局数处理。"""

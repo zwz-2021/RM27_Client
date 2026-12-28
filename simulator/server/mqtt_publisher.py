@@ -459,6 +459,8 @@ class MQTTPublisher:
                 if self.connected:
                     with self._status_publish_lock, self._periodic_publish_log_scope():
                         self._publish_game_status(self.state_manager.get_state())
+                # 不依赖网页刷新。判罚由独立队列触发，未连接期间的演示通知及时清除。
+                self.publish_pending_warnings()
             except Exception as error:
                 print(f"MQTTPublisher: 5Hz 发布错误 - {error}")
             if self._wait_for_period(GAME_PERIOD_SECONDS) is None:
