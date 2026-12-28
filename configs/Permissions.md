@@ -89,6 +89,12 @@ UI 在同一线程调用 `reviewRemoteHeal()`。有 `error` 就显示原因，�
 
 UI 线程用 `dartTargets` 的下标加一得到目标编号，试选时保存 `draftContext`，用 `checkDartTarget(target)` 读条件。确认时调用 `selectDartTarget(context, target)`，返回空串表示已提交。查看 `commandStates.dartTarget` 的传输状态和后续同步，实际目标仍看 `dartReading.target`。换局、重连或身份失效后重新试选。
 
+## 同次开闸命中后改选
+
+目标仍是前哨站且闸门已开启时，试选一个基地目标。取得本次完全开启的比赛已过秒数，核实己方在本次开闸期间已命中前哨站，且尚未改选，再确认。此项也需要 `dartTarget`。每次开启只允许一次改选。上次提交结果不明时，先核对官方记录。
+
+UI 用 `dartTargetAction(target)` 区分普通选择 `select` 和本项 `retarget`，空串表示暂不提供入口。确认时用 `retargetDartAfterHit(context, target, openedAtSeconds, verifiedOutpostHit, verifiedUnused)`，时刻传十进制文本，最后两项分别为当次命中与未用改选机会的核实结论。结果仍看 `commandStates.dartTarget`。
+
 ## 申请开闸
 
 指挥席获准后登记 `dartGate`。先看总览的实收目标和闸门，向官方端核实实际剩余机会和冷却。仅选择核实过的剩余次数，确认无冷却后点开闸。首次关闸后冷却 15 秒。没有可靠依据时不要提交，限时及机会由官方系统判定。

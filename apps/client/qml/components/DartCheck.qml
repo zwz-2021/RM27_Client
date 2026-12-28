@@ -8,6 +8,8 @@ ColumnLayout {
   required property ClientViewModel viewModel
   property int target: 0
   property string result: ""
+  property string action: ""
+  property bool hitVerified: false
   property string context: ""
   property string refusal: ""
   readonly property var targetState: viewModel.commandStates.dartTarget
@@ -17,6 +19,7 @@ ColumnLayout {
   // 0 表示还未选择。目标编号从 1 开始，界面下标从 0 开始。
   function refresh()
   {
+    action = target ? viewModel.dartTargetAction(target) : ""
     if (target === 0) {
       result = ""
       return
@@ -27,6 +30,8 @@ ColumnLayout {
 
   function selectTarget(targetId)
   {
+    hitVerified = false
+    opened.clear()
     context = targetId ? viewModel.draftContext : ""
     refusal = ""
     target = targetId
@@ -39,6 +44,16 @@ ColumnLayout {
     const draft = context
     selectTarget(0)
     refusal = viewModel.selectDartTarget(draft, candidate)
+  }
+
+  function submitRetarget()
+  {
+    const draft = context
+    const candidate = target
+    const seconds = opened.text
+    const verified = hitVerified
+    selectTarget(0)
+    refusal = viewModel.retargetDartAfterHit(draft, candidate, seconds, verified, verified)
   }
 
   onVisibleChanged: if (!visible) selectTarget(0)
@@ -111,10 +126,45 @@ ColumnLayout {
   Button {
     objectName: "sendDartTarget"
     Accessible.id: objectName
-    visible: root.target > 0 && !root.accessError
+    visible: root.action === "select" && !root.accessError
     enabled: visible && root.targetState?.observation !== "waiting"
     text: root.target ? "确认选择 · " + root.viewModel.dartTargets[root.target - 1] : ""
     onClicked: root.submitTarget()
+  }
+  Flow {
+    Layout.fillWidth: true
+    visible: root.action === "retarget" && !root.accessError
+    spacing: 6
+    onVisibleChanged: {
+      if (!visible) {
+        root.hitVerified = false
+        opened.clear()
+      }
+    }
+    TextField {
+      id: opened
+      objectName: "retargetOpenedSeconds"
+      Accessible.id: objectName
+      Accessible.name: "本次完全开启时比赛已过秒数"
+      placeholderText: "完全开启时比赛已过秒数"
+      inputMethodHints: Qt.ImhDigitsOnly
+      onTextChanged: root.hitVerified = false
+    }
+    Button {
+      objectName: "verifyDartHit"
+      Accessible.id: objectName
+      text: "已核实本次开闸命中前哨且未改选"
+      enabled: opened.text.length > 0
+      highlighted: root.hitVerified
+      onClicked: root.hitVerified = true
+    }
+    Button {
+      objectName: "confirmDartRetarget"
+      Accessible.id: objectName
+      text: root.target ? "确认改选 · " + root.viewModel.dartTargets[root.target - 1] : ""
+      enabled: root.hitVerified && root.targetState?.observation !== "waiting"
+      onClicked: root.submitRetarget()
+    }
   }
   Label {
     objectName: "dartTargetRefusal"

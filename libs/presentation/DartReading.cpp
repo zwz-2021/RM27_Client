@@ -12,6 +12,15 @@ namespace {
 
 using Limits = domain::DartLimits;
 
+std::optional<std::int32_t> openingSeconds(const QString &input)
+{
+    const auto value = decimalInput(input);
+    if (value && *value < domain::matchDurationSeconds) {
+        return static_cast<std::int32_t>(*value);
+    }
+    return std::nullopt;
+}
+
 QString phaseNotice(Limits::Phase phase)
 {
     using Phase = Limits::Phase;
@@ -104,6 +113,31 @@ QString ClientViewModel::dartNotices() const
     return lines.join(QLatin1Char('\n'));
 }
 
+QString ClientViewModel::dartTargetAction(int target) const
+{
+    using Change = domain::DartTargetChange;
+    switch (session_.dartTargetChange(target)) {
+    case Change::BeforeOpening: return QStringLiteral("select");
+    case Change::OutpostHitRequired:
+        if (session_.dartLimits().phase == Limits::Phase::GrantReached) {
+            return QStringLiteral("retarget");
+        }
+        return {};
+    default: return {};
+    }
+}
+
+QString ClientViewModel::retargetDartAfterHit(const QString &context, int target, const QString &openedAtSeconds,
+                                             bool verifiedOutpostHit, bool verifiedUnused)
+{
+    domain::DartRetargetOrder order;
+    order.target = static_cast<quint32>(target);
+    order.fullyOpenedAtSeconds = openingSeconds(openedAtSeconds);
+    order.verifiedOutpostHit = verifiedOutpostHit;
+    order.verifiedUnused = verifiedUnused;
+    return session_.retargetDartAfterHit(context.toULongLong(), order);
+}
+
 QString ClientViewModel::selectDartTarget(const QString &context, int target)
 {
     return session_.selectDartTarget(context.toULongLong(), static_cast<quint32>(target));
@@ -131,10 +165,7 @@ QString ClientViewModel::confirmDartLaunch(const QString &context, const QString
     }
     domain::DartLaunchOrder order;
     order.expectedTarget = static_cast<quint32>(target);
-    const auto opened = decimalInput(openedAtSeconds);
-    if (opened && *opened < domain::matchDurationSeconds) {
-        order.fullyOpenedAtSeconds = static_cast<std::int32_t>(*opened);
-    }
+    order.fullyOpenedAtSeconds = openingSeconds(openedAtSeconds);
     order.verifiedRemainingDarts = decimalInput(remainingDarts);
     order.confirmed = confirmed;
     return session_.confirmDartLaunch(context.toULongLong(), previous, order);
