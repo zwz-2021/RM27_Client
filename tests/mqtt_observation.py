@@ -27,6 +27,7 @@ PERIODIC_TOPICS = {
 TOPICS = PERIODIC_TOPICS | {"Event"}
 HEAVY_TOPICS = TOPICS | {"CustomByteBlock", "PenaltyInfo", "RobotPosition", "Buff", "TechCoreMotionStateSync"}
 COMMANDER_TOPICS = TOPICS | {
+    "MapClickInfo",
     "CustomByteBlock",
     "PenaltyInfo",
     "RobotPosition",

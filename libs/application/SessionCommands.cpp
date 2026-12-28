@@ -69,7 +69,7 @@ void ClientSession::acceptCommandReceipt(quint64 requestId, const QString &error
             continue;
         }
         if (spec.action == domain::Operation::MapClick) {
-            mapClickInterval_.finish(MapClickInterval::Clock::now());
+            finishMapClickInterval();
         }
         if (error.isEmpty()) {
             command.delivery = CommandDelivery::Acknowledged;
@@ -81,6 +81,18 @@ void ClientSession::acceptCommandReceipt(quint64 requestId, const QString &error
         notifyCommands();
         return;
     }
+}
+
+void ClientSession::observeCommand(domain::Operation action, qint64 receivedAtMs, const QString &detail)
+{
+    auto &command = commands_[static_cast<std::size_t>(action)];
+    if (command.observation != CommandObservation::Waiting || receivedAtMs < command.submittedAtMs
+        || sampleExpired(command.submittedAtMs, receivedAtMs, observationTimeoutMs)) {
+        return;
+    }
+    command.observation = CommandObservation::Observed;
+    command.detail = detail;
+    notifyCommands();
 }
 
 void ClientSession::expireCommands(qint64 nowMs)
@@ -108,7 +120,7 @@ void ClientSession::clearCommands()
             continue;
         }
         if (spec.action == domain::Operation::MapClick && command.delivery == CommandDelivery::Submitted) {
-            mapClickInterval_.finish(MapClickInterval::Clock::now());
+            finishMapClickInterval();
         }
         command = {};
         changed = true;

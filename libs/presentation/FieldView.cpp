@@ -33,7 +33,8 @@ bool replaceIfChanged(T &current, T next)
 
 ClientViewModel::FieldView ClientViewModel::resolvedFieldView() const
 {
-    if (!infantrySeat() || !session_.active() || session_.connectionState() != domain::ConnectionState::Connected) {
+    if ((!infantrySeat() && !commanderSeat()) || !session_.active()
+        || session_.connectionState() != domain::ConnectionState::Connected) {
         return FieldWaiting;
     }
     if (session_.identityRejected()) {

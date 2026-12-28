@@ -5,6 +5,7 @@
 #include "protocol/BasicCodec.h"
 
 #include <algorithm>
+#include <tuple>
 #include <utility>
 
 namespace rm27::application {
@@ -96,6 +97,14 @@ QString prepareMark(domain::MapClickCmd &mark)
     return {};
 }
 
+// §2.2.17–18 字段同序。保留省略与显式零的区别，不按屏幕四舍五入后的坐标比对。
+template<class Mark>
+auto markFields(const Mark &mark)
+{
+    return std::tie(mark.is_send_all, mark.robot_id, mark.mode, mark.enemy_id, mark.ascii,
+                    mark.type, mark.map_x, mark.map_y);
+}
+
 } // namespace
 
 ClientSession::MapDraft ClientSession::checkMapDraft(
@@ -153,11 +162,29 @@ QString ClientSession::sendMapClick(quint64 generation, domain::MapClickCmd draf
     }
     const auto error = submitCommand(action, protocol::encodeMapClickCmd(mark));
     if (!error.isEmpty()) {
-        mapClickInterval_.finish(Clock::now());
+        finishMapClickInterval();
         return error;
     }
     lastMapClick_ = std::move(mark);
     return {};
+}
+
+void ClientSession::observeMapClick(const domain::MapClickInfo &report, qint64 receivedAtMs)
+{
+    if (lastMapClick_ && markFields(report) == markFields(*lastMapClick_)) {
+        observeCommand(domain::Operation::MapClick, receivedAtMs,
+                       QStringLiteral("收到同内容标记，来源和队友是否已读未知。"));
+    }
+}
+
+void ClientSession::finishMapClickInterval()
+{
+    if (!mapClickInterval_.finish(MapClickInterval::Clock::now())) {
+        // 计时回退时保留占用。等清理当前批次后再报告，避免同步槽切换连接。
+        QMetaObject::invokeMethod(this, [this] {
+            setDiagnostic(QStringLiteral("标记交接计时异常，后续发送已受限，请检查系统时钟。"));
+        }, Qt::QueuedConnection);
+    }
 }
 
 } // namespace rm27::application

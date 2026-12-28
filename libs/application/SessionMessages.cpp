@@ -169,6 +169,7 @@ bool ClientSession::acceptMapClick(const domain::MapClickInfo &report, const Rec
         return false;
     }
     basicState_.mapClick = {domain::MapClickReading{report}, false, reception.receivedAtMs};
+    observeMapClick(report, reception.receivedAtMs);
     return true;
 }
 

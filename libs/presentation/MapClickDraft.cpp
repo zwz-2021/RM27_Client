@@ -101,6 +101,37 @@ QString checkedDraftText(const domain::MapClickCmd &mark)
     return QStringLiteral("格式通过 · %1 · %2 · 未发送").arg(checkedScopeText(mark), target);
 }
 
+struct MapInput {
+    domain::MapClickCmd draft;
+    std::vector<std::uint32_t> ids;
+};
+
+std::variant<MapInput, QString> readMapInput(int scope, const QString &recipients, int style,
+                                             const QString &icon, int type, const QString &x,
+                                             const QString &y, const QString &opponent)
+{
+    domain::MapClickCmd draft;
+    draft.is_send_all = scope;
+    draft.mode = style;
+    draft.type = type;
+    std::vector<std::uint32_t> ids;
+    if (domain::mapClickScope(draft.is_send_all) == domain::MarkerScope::Designated) {
+        const auto error = readRecipients(recipients, ids);
+        if (!error.isEmpty()) {
+            return error;
+        }
+    }
+    if (domain::mapClickKind(draft.mode) == domain::MarkerKind::Custom && icon.size() == 1) {
+        draft.ascii = icon.front().unicode();
+    }
+    const auto targetError = readTarget(draft, x, y, opponent);
+    if (!targetError.isEmpty()) {
+        return targetError;
+    }
+
+    return MapInput{std::move(draft), std::move(ids)};
+}
+
 } // namespace
 
 QVariantMap ClientViewModel::draftField() const
@@ -168,30 +199,28 @@ QString ClientViewModel::checkMapDraft(const QString &context, int scope, const 
     if (!commanderSeat() || context.isEmpty() || context != draftContext_) {
         return QStringLiteral("请等待当前指挥席身份。");
     }
-    domain::MapClickCmd draft;
-    draft.is_send_all = scope;
-    draft.mode = style;
-    draft.type = type;
-    std::vector<std::uint32_t> ids;
-    if (domain::mapClickScope(draft.is_send_all) == domain::MarkerScope::Designated) {
-        const auto error = readRecipients(recipients, ids);
-        if (!error.isEmpty()) {
-            return error;
-        }
+    auto input = readMapInput(scope, recipients, style, icon, type, x, y, opponent);
+    if (const auto *error = std::get_if<QString>(&input)) {
+        return *error;
     }
-    if (domain::mapClickKind(draft.mode) == domain::MarkerKind::Custom && icon.size() == 1) {
-        draft.ascii = icon.front().unicode();
-    }
-    const auto targetError = readTarget(draft, x, y, opponent);
-    if (!targetError.isEmpty()) {
-        return targetError;
-    }
-
+    auto &[draft, ids] = std::get<MapInput>(input);
     const auto checked = session_.checkMapDraft(context.toULongLong(), std::move(draft), ids);
     if (const auto *error = std::get_if<QString>(&checked)) {
         return *error;
     }
     return checkedDraftText(std::get<domain::MapClickCmd>(checked));
+}
+
+QString ClientViewModel::sendMapClick(const QString &context, int scope, const QString &recipients,
+                                      int style, const QString &icon, int type, const QString &x,
+                                      const QString &y, const QString &opponent)
+{
+    auto input = readMapInput(scope, recipients, style, icon, type, x, y, opponent);
+    if (const auto *error = std::get_if<QString>(&input)) {
+        return *error;
+    }
+    auto &[draft, ids] = std::get<MapInput>(input);
+    return session_.sendMapClick(context.toULongLong(), std::move(draft), ids);
 }
 
 } // namespace rm27::presentation

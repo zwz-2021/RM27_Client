@@ -264,6 +264,9 @@ private:
     void expireCommands(qint64 nowMs);
     void clearCommands();
     void notifyCommands();
+    void observeCommand(domain::Operation action, qint64 receivedAtMs, const QString &detail);
+    void finishMapClickInterval();
+    void observeMapClick(const domain::MapClickInfo &report, qint64 receivedAtMs);
     void submitHeavyControl(const QByteArray &data);
     void acceptConnectionState(domain::ConnectionState state, const QString &detail);
     void acceptSnapshot(const domain::ClientSnapshot &snapshot);

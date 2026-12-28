@@ -228,7 +228,7 @@ QVariantList ClientViewModel::buildSelfCheckRows() const
 
     QString controller;
     if (commanderSeat()) {
-        controller = QStringLiteral("指挥席只读，未验证实际控制源、哨兵干预和飞镖操作。");
+        controller = QStringLiteral("指挥标记、哨兵干预、飞镖操作和实际控制源需现场核实。");
     } else if (heavySeat()) {
         controller = QStringLiteral("串口收数不能证明控制帧有效，控制器输出与机器人响应需实机核验。");
     } else {

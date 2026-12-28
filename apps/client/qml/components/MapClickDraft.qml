@@ -10,6 +10,25 @@ Frame {
   readonly property bool useMap: target.currentIndex === 0
   readonly property bool picking: useMap && field.blue !== undefined
 
+  readonly property var markState: viewModel.commandStates.mapClick
+  readonly property string accessError: viewModel.operationAccessError("mapClick")
+  property string refusal: ""
+  property bool submitted: false
+
+  function edited()
+  {
+    refusal = ""
+    submitted = false
+  }
+
+  function sendMark()
+  {
+    refusal = viewModel.sendMapClick(viewModel.draftContext, scope.currentIndex, recipients.text,
+                                     style.currentIndex + 1, iconCode.text, target.currentIndex + 1,
+                                     xInput.text, yInput.text, opponent.text)
+    submitted = refusal.length === 0
+  }
+
   // 接收范围从 0 开始，标记类型和目标从 1 开始。字段适用范围和编号校验统一交给视图接口。
   function checkDraft()
   {
@@ -20,6 +39,7 @@ Frame {
   }
 
   component DraftInput: TextField {
+    onTextChanged: root.edited()
     Layout.fillWidth: true
     Layout.minimumWidth: 0
   }
@@ -31,7 +51,7 @@ Frame {
     anchors.fill: parent
     spacing: 8
     Label {
-      text: "指挥标记草稿 · 仅核对格式和阵营"
+      text: "指挥标记 · 核对接收范围和目标"
       font.bold: true
       font.pixelSize: 16
       color: "#153f6b"
@@ -43,6 +63,7 @@ Frame {
       rowSpacing: 6
       Label { text: "接收范围" }
       ComboBox {
+        onCurrentIndexChanged: root.edited()
         id: scope
         Accessible.name: "接收范围"
         Layout.fillWidth: true
@@ -59,6 +80,7 @@ Frame {
       }
       Label { text: "标记类型" }
       ComboBox {
+        onCurrentIndexChanged: root.edited()
         id: style
         Accessible.name: "标记类型"
         Layout.fillWidth: true
@@ -73,6 +95,7 @@ Frame {
       }
       Label { text: "目标" }
       ComboBox {
+        onCurrentIndexChanged: root.edited()
         id: target
         Accessible.name: "标记目标"
         Layout.fillWidth: true
@@ -111,9 +134,37 @@ Frame {
       Layout.fillWidth: true
       Layout.minimumWidth: 0
       textFormat: Text.PlainText
-      text: root.checkDraft()
+      text: root.submitted ? "本次标记已提交。修改草稿后可重新核对。" : root.checkDraft()
       font.bold: true
       color: "#153f6b"
+      wrapMode: Text.Wrap
+    }
+    RowLayout {
+      Layout.fillWidth: true
+      Button {
+        objectName: "sendMapClick"
+        Accessible.id: objectName
+        text: "确认发送标记"
+        enabled: !root.submitted && !root.accessError
+        onClicked: root.sendMark()
+      }
+      Label {
+        objectName: "mapClickRefusal"
+        Accessible.id: objectName
+        Layout.fillWidth: true
+        text: root.refusal || root.accessError
+        textFormat: Text.PlainText
+        color: "#8B3B0F"
+        wrapMode: Text.Wrap
+      }
+    }
+    Label {
+      objectName: "mapClickTransmission"
+      Accessible.id: objectName
+      Accessible.name: text
+      Layout.fillWidth: true
+      text: root.markState ? "最近提交 · " + root.markState.text : "尚未提交标记"
+      textFormat: Text.PlainText
       wrapMode: Text.Wrap
     }
     Label {
@@ -140,7 +191,7 @@ Frame {
       }
     }
     Label {
-      text: "接收资格和实际投递待核实。草稿不发送，收起或身份、局次变化时清空。"
+      text: "请先核对实际对象许可。仅确认按钮会发送；实收标记见场地页，不能据此判断已读。"
       Layout.fillWidth: true
       color: "#526078"
       wrapMode: Text.Wrap

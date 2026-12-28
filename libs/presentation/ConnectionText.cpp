@@ -69,11 +69,14 @@ QString ClientViewModel::seatText() const
     if (!mode_ || preview()) {
         return {};
     }
-    if (heavySeat()) {
-        return QStringLiteral("本地席位 · 重装（只读）");
-    }
-    if (commanderSeat()) {
-        return QStringLiteral("本地席位 · 指挥（只读）");
+    if (heavySeat() || commanderSeat()) {
+        const auto name = heavySeat() ? QStringLiteral("重装") : QStringLiteral("指挥");
+        for (const auto &spec : domain::operationSpecs) {
+            if (session_.hasOperationGrant(spec.action)) {
+                return QStringLiteral("本地席位 · %1（按许可操作）").arg(name);
+            }
+        }
+        return QStringLiteral("本地席位 · %1（只读）").arg(name);
     }
     return infantrySeat() ? QStringLiteral("本地席位 · 步兵（只读）")
                           : QStringLiteral("本地席位 · 未指定（只读）");

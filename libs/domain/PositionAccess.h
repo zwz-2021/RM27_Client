@@ -33,9 +33,10 @@ inline bool receivesPathPlan(OperatorSeat seat, int robotId)
     return isInfantryFieldSeat(seat, robotId);
 }
 
+// REQ-042/043 指挥席也显示实收标记，能否收到自己的请求内容由服务器分发决定。
 inline bool receivesMapClick(OperatorSeat seat, int robotId)
 {
-    return isInfantryFieldSeat(seat, robotId);
+    return isInfantryFieldSeat(seat, robotId) || isCommanderSeat(seat, robotId);
 }
 
 inline bool receivesRadar(OperatorSeat seat, int robotId)

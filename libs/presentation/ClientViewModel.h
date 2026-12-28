@@ -66,6 +66,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QVariantList receiverChoices READ receiverChoices CONSTANT)
     Q_PROPERTY(QString personalConfigPath READ personalConfigPath NOTIFY personalConfigPathChanged)
     Q_PROPERTY(QString configFeedback READ configFeedback NOTIFY configFeedbackChanged)
+    Q_PROPERTY(QVariantMap commandStates READ commandStates NOTIFY commandsChanged)
     Q_PROPERTY(QVariantList operationPermissions READ operationPermissions NOTIFY identityChanged)
     Q_PROPERTY(QString actionFeedback READ actionFeedback NOTIFY actionFeedbackChanged)
     Q_PROPERTY(QString diagnosticText READ diagnosticText NOTIFY diagnosticChanged)
@@ -273,6 +274,11 @@ public:
                                       int style, const QString &icon, int type, const QString &x,
                                       const QString &y, const QString &opponent) const;
 
+    // 参数同 checkMapDraft。操作手确认后调用一次，返回空串表示已提交，异步结果见 commandStates。
+    Q_INVOKABLE QString sendMapClick(const QString &context, int scope, const QString &recipients,
+                                     int style, const QString &icon, int type, const QString &x,
+                                     const QString &y, const QString &opponent);
+
     // 仅重装席显示会话判读的控制条件，其他席位返回空串。
     QString heavyControlText() const
     {
@@ -341,6 +347,8 @@ public:
     void setPersonalConfigEditor(QString path, std::function<QString(int)> save);
     // UI 线程读取当前席位清单副本。key 是配置名，configured 只表示已列入本机许可。
     QVariantList operationPermissions() const;
+    // 以许可键查最近一次提交。未提交或身份失效没有该键。delivery 和 observation 独立变化。
+    QVariantMap commandStates() const;
     // 同步读取当前公共阻断原因，不发消息。空串不代表业务条件全部满足。
     Q_INVOKABLE QString operationAccessError(const QString &key) const;
     QString actionFeedback() const;
@@ -585,6 +593,7 @@ signals:
     void videoPresentationRateChanged();
     void identityChanged();
     void heavyControlChanged();
+    void commandsChanged();
     void heavyBalanceChanged();
     void freeRespawnChanged();
     void paidRespawnChanged();

@@ -127,6 +127,7 @@ QString ClientViewModel::seatIdentityIssue() const
 
 void ClientViewModel::bindOperatorState()
 {
+    connect(&session_, &application::ClientSession::commandsChanged, this, &ClientViewModel::commandsChanged);
     // 失焦会单独作废草稿，不必等到下一帧遥测才清空输入。
     connect(this, &ClientViewModel::stateChanged, this, &ClientViewModel::refreshHeavyControl);
     connect(this, &ClientViewModel::identityChanged, this, &ClientViewModel::refreshHeavyControl);

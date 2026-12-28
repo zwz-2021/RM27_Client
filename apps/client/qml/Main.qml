@@ -24,6 +24,7 @@ ApplicationWindow {
   palette.highlight: "#2563eb"
 
   // 小窗口看地图时压缩页眉，保留地图与读数的高度。
+  readonly property bool hasField: viewModel.infantrySeat || viewModel.commanderSeat
   readonly property int fieldPageIndex: 2
   readonly property bool compactField: tabs.currentIndex === root.fieldPageIndex && height < 600
   readonly property bool headerError: compactField && hasStartupError
@@ -101,7 +102,7 @@ ApplicationWindow {
         text: "运行信息"
       }
       Repeater {
-        model: root.viewModel.infantrySeat ? 1 : 0
+        model: root.hasField ? 1 : 0
         TabButton {
           objectName: "fieldTab"
           Accessible.id: objectName
@@ -121,7 +122,7 @@ ApplicationWindow {
       }
       DiagnosticsPage { viewModel: root.viewModel }
       Loader {
-        active: root.viewModel.infantrySeat && tabs.currentIndex === root.fieldPageIndex
+        active: root.hasField && tabs.currentIndex === root.fieldPageIndex
         sourceComponent: FieldPage { viewModel: root.viewModel }
       }
     }
