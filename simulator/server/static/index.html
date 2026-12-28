@@ -655,15 +655,17 @@
                 <h3>裁判控制</h3>
                 <div class="controls-layout">
                     <div class="button-group controls-actions controls-stage-actions">
-                        <button @click="setMatchStage(1)">准备阶段</button>
-                        <button @click="setMatchStage(2)">自检阶段</button>
-                        <button class="primary" @click="setMatchStage(3, 5)">5 秒倒计时</button>
-                        <button @click="sendCommand('skip_to_battle')" :disabled="gameStatus.current_stage === 4">直接进入比赛</button>
+                        <button @click="setMatchStage(1)" :disabled="!gameStatusReady">准备阶段</button>
+                        <button @click="setMatchStage(2)" :disabled="!gameStatusReady">自检阶段</button>
+                        <button class="primary" @click="setMatchStage(3)" :disabled="!gameStatusReady">5 秒倒计时</button>
+                        <button @click="sendGameStatusCommand('skip_to_battle')"
+                            :disabled="!gameStatusReady || gameStatus.current_stage === 4">直接进入比赛</button>
                     </div>
                     <div class="button-group controls-actions">
-                        <button @click="sendCommand('pause')"
-                            :disabled="gameStatus.current_stage === 0 || gameStatus.is_paused">暂停</button>
-                        <button @click="sendCommand('resume')" :disabled="!gameStatus.is_paused">恢复</button>
+                        <button @click="sendGameStatusCommand('pause')"
+                            :disabled="!gameStatusReady || gameStatus.current_stage === 0 || gameStatus.is_paused">暂停</button>
+                        <button @click="sendGameStatusCommand('resume')"
+                            :disabled="!gameStatusReady || !gameStatus.is_paused">恢复</button>
                         <button @click="sendCommand('end')" class="danger">结束比赛</button>
                         <button @click="issueDoubleYellow()">双方黄牌</button>
                         <button @click="sendCommand('kick_all')" class="kick">踢出所有</button>

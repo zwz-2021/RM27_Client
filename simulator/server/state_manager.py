@@ -238,6 +238,7 @@ class StateManager:
             for index, robot_id in enumerate(self.robot_ids)
         ]
         self.positions = [dict(position) for position in self._initial_positions]
+        self._next_game_tick_seconds = None
         self._match_simulation_clock_active = False
         self.match_simulation_status = {
             "state": "idle",
@@ -530,6 +531,8 @@ class StateManager:
         if self.running:
             return
         self._stop_event.clear()
+        with self.lock:
+            self._restart_game_clock_locked()
         self.running = True
         self.log("System", "Simulation Started")
         self._worker = threading.Thread(target=self._update_loop, daemon=True)
@@ -545,47 +548,77 @@ class StateManager:
             self._clear_rune_scenario_locked()
         self.log("System", "Simulation Stopped")
 
+    def _restart_game_clock_locked(self) -> None:
+        """暂停或演示接管时撤销下一秒计时，恢复和更正时从当前单调时间重新起算。"""
+        self._sync_rune_clock_locked()
+        if (
+            self._match_simulation_clock_active
+            or self.game_status["is_paused"]
+            or self.game_status["current_stage"] not in (1, 2, 3, 4)
+        ):
+            self._next_game_tick_seconds = None
+        else:
+            self._next_game_tick_seconds = time.monotonic() + simulation_tick.PERIOD_SECONDS
+
+    def _advance_game_clock_locked(self, now_seconds: float) -> None:
+        deadline = self._next_game_tick_seconds
+        if deadline is None or now_seconds < deadline:
+            return
+
+        status = self.game_status
+        if status["stage_countdown_sec"] > 1:
+            status["stage_countdown_sec"] -= 1
+            status["stage_elapsed_sec"] = min(status["stage_elapsed_sec"] + 1, self.GAME_SECONDS_MAX)
+            self._sync_rune_clock_locked()
+            # 正常唤醒保留当前节拍，线程阻塞时也只推进一秒，不连续追赶。
+            next_deadline = deadline + simulation_tick.PERIOD_SECONDS
+            if now_seconds >= next_deadline:
+                next_deadline = now_seconds + simulation_tick.PERIOD_SECONDS
+            self._next_game_tick_seconds = next_deadline
+            return
+
+        stage = status["current_stage"]
+        if stage == self.BATTLE_STAGE:
+            self._enter_stage_locked(self.SETTLEMENT_STAGE)
+            self._restart_game_clock_locked()
+            self.pending_game_result_reason = "比赛时间结束"
+            self.pending_game_result_end_reason = 1
+            self._enqueue_game_result()
+            return
+
+        next_stage = stage + 1
+        self._enter_stage_locked(next_stage)
+        self._sync_rune_clock_locked()
+        self._next_game_tick_seconds = now_seconds + simulation_tick.PERIOD_SECONDS
+        label = {2: "自检阶段", 3: "五秒倒计时", 4: "比赛阶段"}[next_stage]
+        self.log("Referee", f"自动进入{label} (Stage {next_stage})")
+
     def _update_loop(self) -> None:
+        maintenance_seconds = time.monotonic() + simulation_tick.PERIOD_SECONDS
         while self.running:
-            if self._stop_event.wait(simulation_tick.PERIOD_SECONDS) or not self.running:
+            with self.lock:
+                game_seconds = self._next_game_tick_seconds
+            # 比赛倒计时能独立暂停或重置，后台仍按一秒唤醒。
+            deadline_seconds = maintenance_seconds
+            if game_seconds is not None:
+                deadline_seconds = min(deadline_seconds, game_seconds)
+            if self._stop_event.wait(max(0, deadline_seconds - time.monotonic())) or not self.running:
                 break
             with self.lock:
                 if not self.running:
                     break
-                self._maintain_state_locked(time.monotonic())
-
-    def _advance_game_clock_locked(self) -> None:
-        status = self.game_status
-        stage = status["current_stage"]
-        # 引擎已按帧写入阶段和秒数时，后台不能再扣一次。
-        if self._match_simulation_clock_active or stage not in (1, 2, 3, 4):
-            return
-        status["stage_countdown_sec"] -= 1
-        status["stage_elapsed_sec"] += 1
-        if status["stage_countdown_sec"] <= 0:
-            next_stage = stage + 1
-            self._enter_stage_locked(next_stage)
-            labels = {
-                2: "自动进入自检阶段 (Stage 2)",
-                3: "自动进入五秒倒计时 (Stage 3)",
-                4: "比赛开始! (Stage 4)",
-                5: "比赛时间结束，进入结算阶段 (Stage 5)",
-            }
-            if next_stage == 5:
-                status["is_paused"] = False
-            self.log("Referee", labels[next_stage])
-            if next_stage == 5:
-                self.pending_game_result_reason = "比赛时间结束"
-                self.pending_game_result_end_reason = 1
-                self._enqueue_game_result()
-        self._sync_rune_clock_locked()
+                now_seconds = time.monotonic()
+                self._advance_game_clock_locked(now_seconds)
+                if now_seconds < maintenance_seconds:
+                    continue
+                maintenance_seconds = now_seconds + simulation_tick.PERIOD_SECONDS
+                self._maintain_state_locked(now_seconds)
 
     def _maintain_state_locked(self, now_seconds: float) -> None:
         self.remote_supply.advance(self, now_seconds)
         if self.game_status["is_paused"]:
             self._pause_respawn_locked(now_seconds)
             return
-        self._advance_game_clock_locked()
         self._update_demo_limits_locked()
         self._advance_respawn_locked(now_seconds)
         finished_team = simulation_tick.advance_air_support(self.air_support)
@@ -666,9 +699,10 @@ class StateManager:
         self.penalty_events.append({"penalty_type": penalty_type})
         self.log("Referee", f"机器人 {robot_id} 演示超限，判罚类型 {penalty_type}，{detail}")
 
-    def start_match(self) -> None:
+    def start_match(self, *, expected_round=None) -> None:
         """控制台推进一个阶段。比赛中忽略，结算时另按总局数处理。"""
         with self.lock:
+            self._check_game_status_round_locked(expected_round)
             stage = self.game_status["current_stage"]
             if stage == 5:
                 self._start_next_round_locked()
@@ -686,6 +720,7 @@ class StateManager:
                 self.log("Referee", messages[next_stage])
             else:
                 return
+            self._restart_game_clock_locked()
 
     def _enter_stage_locked(self, stage: int) -> None:
         self.game_status.update(
@@ -709,15 +744,16 @@ class StateManager:
         self._enter_stage_locked(0)
         self.log("Referee", "已是最后一轮结算，点击开始比赛回到未开始状态")
 
-    def skip_to_battle(self):
+    def skip_to_battle(self, *, expected_round=None):
         with self.lock:
+            self._check_game_status_round_locked(expected_round)
             self._skip_to_battle_locked()
 
     def _skip_to_battle_locked(self):
         previous_stage = int(self.game_status.get("current_stage", 0))
         self._enter_stage_locked(4)
         self.game_status["is_paused"] = False
-        self._sync_rune_clock_locked()
+        self._restart_game_clock_locked()
         self.log("Referee", f"Skip to battle stage: {previous_stage} -> 4")
 
     def _new_respawn_info(self) -> dict:
@@ -833,6 +869,7 @@ class StateManager:
         with self.lock:
             self._reset_game_state()
             self._enter_stage_locked(0)
+            self._restart_game_clock_locked()
             self.kicked_all = False
             self.event_queue.append({"id": 3002, "type": "reset_all"})
             self.log("Referee", "全局重置，阶段回到未开始")
@@ -1458,15 +1495,19 @@ class StateManager:
             self.log("Referee", f"CustomByteBlock 已提交给本机 MQTT，{detail}")
             return payload
 
-    def pause_match(self) -> None:
-        self._set_paused(True)
+    def pause_match(self, *, expected_round=None) -> None:
+        self._set_paused(True, expected_round)
 
-    def resume_match(self) -> None:
-        self._set_paused(False)
+    def resume_match(self, *, expected_round=None) -> None:
+        self._set_paused(False, expected_round)
 
-    def _set_paused(self, paused: bool) -> None:
+    def _set_paused(self, paused: bool, expected_round) -> None:
         with self.lock:
-            self.game_status["is_paused"] = paused
+            self._check_game_status_round_locked(expected_round)
+            # 重复恢复不应重置下一次计时，暂停则始终停止本局时钟。
+            if paused or self.game_status["is_paused"]:
+                self.game_status["is_paused"] = paused
+                self._restart_game_clock_locked()
             self.log("Referee", "比赛暂停" if paused else "比赛恢复")
 
     def end_match(self) -> None:
@@ -1474,7 +1515,7 @@ class StateManager:
         with self.lock:
             self._enter_stage_locked(self.SETTLEMENT_STAGE)
             self.game_status["is_paused"] = False
-            self._sync_rune_clock_locked()
+            self._restart_game_clock_locked()
             self.pending_game_result_reason = "裁判手动结束比赛"
             self.pending_game_result_end_reason = 1
             self.log("Referee", "比赛结束，进入结算阶段 (Stage 5)")
@@ -1802,32 +1843,24 @@ class StateManager:
             duration_seconds = self.STAGE_SECONDS[self.BATTLE_STAGE]
             self.game_status["stage_elapsed_sec"] = max(0, duration_seconds - remaining_seconds)
 
-    def set_match_stage(self, stage, countdown_sec=None) -> None:
+    def set_match_stage(self, stage, countdown_sec=None, *, expected_round=None) -> None:
+        next_stage = self._check_basic_uint(stage, "比赛阶段", self.SETTLEMENT_STAGE)
+        remaining_seconds = (
+            self._stage_default_countdown(next_stage)
+            if countdown_sec is None
+            else self._check_basic_uint(countdown_sec, "阶段剩余秒数", self.GAME_SECONDS_MAX)
+        )
         with self.lock:
+            self._check_game_status_round_locked(expected_round)
             previous_stage = int(self.game_status.get("current_stage", 0))
-            next_stage = max(0, min(self.SETTLEMENT_STAGE, int(stage)))
-            remaining_seconds = (
-                self._stage_default_countdown(next_stage)
-                if countdown_sec is None
-                else max(0, int(countdown_sec))
-            )
-
             self.game_status.update(current_stage=next_stage, is_paused=False, stage_elapsed_sec=0)
             self._set_console_countdown_locked(remaining_seconds)
-            if next_stage not in (self.BATTLE_STAGE, self.SETTLEMENT_STAGE):
-                self.pending_game_result_reason = ""
-                self.pending_game_result_end_reason = 255
-                self._game_result_enqueued = False
-            self._sync_rune_clock_locked()
+            self._restart_game_clock_locked()
+
             self.log(
                 "Referee",
                 f"Set MatchStage: {previous_stage} -> {next_stage}, countdown={remaining_seconds}",
             )
-
-            if next_stage == self.SETTLEMENT_STAGE:
-                self.pending_game_result_reason = "裁判切换到结算阶段"
-                self.pending_game_result_end_reason = 1
-                self._enqueue_game_result()
 
     def _check_game_status_round_locked(self, expected_round):
         if expected_round is not None and (
@@ -1863,7 +1896,7 @@ class StateManager:
                 self._check_game_status_round_locked(payload.get("expected_round"))
             if any(self.game_status[key] != value for key, value in updates.items()):
                 self.game_status.update(updates)
-                self._sync_rune_clock_locked()
+                self._restart_game_clock_locked()
             self.log("Referee", "Set RM27 base GameStatus fixture")
 
     def _basic_robot_fields(self, payload) -> dict:
@@ -1980,12 +2013,14 @@ class StateManager:
                 details = ", ".join(f"{key}={value}" for key, value in updates.items())
                 self.log("Referee", f"Set {team_name.upper()} logistics protocol fields: {details}")
 
-    def set_stage_countdown(self, seconds) -> None:
+    def set_stage_countdown(self, seconds, *, expected_round=None) -> None:
+        next_value = self._check_basic_uint(seconds, "阶段剩余秒数", self.GAME_SECONDS_MAX)
         with self.lock:
+            self._check_game_status_round_locked(expected_round)
             previous = int(self.game_status.get("stage_countdown_sec", 0))
-            next_value = max(0, int(seconds))
             self._set_console_countdown_locked(next_value)
-            self._sync_rune_clock_locked()
+            self._restart_game_clock_locked()
+
             self.log("Referee", f"Set Stage Countdown: {previous} -> {next_value}")
 
     def _write_base_field_locked(self, team, field, value) -> None:
@@ -2512,6 +2547,8 @@ class StateManager:
             normalized = simulation_frame.copy_status(status or {})
             self.match_simulation_status = normalized
             engine_state = str(normalized.get("status", normalized.get("state", "idle")))
+            previous_clock = self._match_simulation_clock_active
+            was_paused = self.game_status["is_paused"]
             self._match_simulation_clock_active = engine_state in ("running", "paused")
             if engine_state == "paused":
                 self.game_status["is_paused"] = True
@@ -2519,7 +2556,8 @@ class StateManager:
                 self._rune_scenario is None and engine_state in ("completed", "stopped", "idle")
             ):
                 self.game_status["is_paused"] = False
-            self._sync_rune_clock_locked()
+            if self._match_simulation_clock_active != previous_clock or self.game_status["is_paused"] != was_paused:
+                self._restart_game_clock_locked()
 
     def reset_match_simulation(self):
         """开始新一轮可重复演示前重置可变比赛数据。"""
@@ -2531,6 +2569,7 @@ class StateManager:
             self.game_status["is_paused"] = False
             self.positions = [dict(position) for position in self._initial_positions]
             self._match_simulation_clock_active = False
+            self._restart_game_clock_locked()
 
     def demo_robot_health(self, indices):
         with self.lock:
@@ -2710,8 +2749,11 @@ class StateManager:
         normalized = simulation_frame.copy_status(status)
         self.match_simulation_status = normalized
         engine_state = str(normalized.get("status", normalized.get("state", "idle")))
+        previous_clock = self._match_simulation_clock_active
         self._match_simulation_clock_active = engine_state in ("running", "paused")
         self.game_status["is_paused"] = engine_state == "paused"
+        if self._match_simulation_clock_active != previous_clock:
+            self._restart_game_clock_locked()
 
     def set_robot_position(self, robot_index, x, y, angle=None):
         return self.edit_robot_position(dict(robot_id=robot_index, x=x, y=y, angle=angle))

@@ -110,13 +110,9 @@ window.consoleMatch = function (socket) {
                     }
                     onSaved?.();
                 };
-                // 时间修改不能积压到重连之后。保留其他指令的原有应答方式。
-                if (command === 'set_base_game_status') {
-                    socket.volatile.timeout(clockTimeoutMs).emit('referee_command', packet, (error, reply) =>
-                        receive(error ? { error: '未收到回执，请核对比赛时间' } : reply));
-                    return;
-                }
-                socket.emit('referee_command', packet, receive);
+                // 断线后不补发旧操作。超时后只提示核对，不自动重试。
+                socket.volatile.timeout(clockTimeoutMs).emit('referee_command', packet, (error, reply) =>
+                    receive(error ? { error: '未收到回执，请核对比赛状态' } : reply));
             },
             getWinnerSummary() {
                 const redScore = Number(this.gameStatus.red_score ?? 0);
@@ -149,12 +145,8 @@ window.consoleMatch = function (socket) {
                     total_rounds: Number(this.matchForm.total_rounds)
                 });
             },
-            setMatchStage(stage, countdownSec = null) {
-                const payload = { stage: Number(stage) };
-                if (countdownSec !== null) {
-                    payload.countdown_sec = Number(countdownSec);
-                }
-                this.sendCommand('set_match_stage', payload);
+            setMatchStage(stage) {
+                this.sendGameStatusCommand('set_match_stage', { stage });
             },
             applyScore(team) {
                 const key = team === 'blue' ? 'blue_score' : 'red_score';

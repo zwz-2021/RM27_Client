@@ -6,19 +6,19 @@
 def _change_clock(state, cmd, data) -> bool:
     match cmd:
         case "start":
-            state.start_match()
+            state.start_match(expected_round=data.get("expected_round"))
         case "pause":
-            state.pause_match()
+            state.pause_match(expected_round=data.get("expected_round"))
         case "resume":
-            state.resume_match()
+            state.resume_match(expected_round=data.get("expected_round"))
         case "end":
             state.end_match()
         case "skip_to_battle":
-            state.skip_to_battle()
+            state.skip_to_battle(expected_round=data.get("expected_round"))
         case "set_match_stage":
-            state.set_match_stage(data.get("stage", 0), data.get("countdown_sec"))
+            state.set_match_stage(data.get("stage"), data.get("countdown_sec"), expected_round=data.get("expected_round"))
         case "set_stage_countdown":
-            state.set_stage_countdown(data.get("seconds", 0))
+            state.set_stage_countdown(data.get("seconds"), expected_round=data.get("expected_round"))
         case "set_base_game_status":
             state.set_base_game_status(data)
         case _:
