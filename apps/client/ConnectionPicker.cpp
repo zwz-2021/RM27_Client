@@ -2,6 +2,7 @@
 
 #include "domain/ConnectionTarget.h"
 #include "domain/VideoAccess.h"
+#include "presentation/OperationPermissions.h"
 
 #include <utility>
 
@@ -103,6 +104,9 @@ void ConnectionPicker::readTarget(domain::RunMode mode, int robotId)
     selection_["ready"] = true;
     selection_["endpoints"] = endpointText(settings);
     selection_["form"] = settingsForm(settings);
+    selection_["permissions"] = presentation::permissionRows(settings.seat, [&](domain::Operation action) {
+        return settings.permissions.allows(action, settings.seat, robotId);
+    });
 }
 
 bool ConnectionPicker::canEdit(const QString &token) const
@@ -134,6 +138,13 @@ QString ConnectionPicker::saveSettings(const QString &token, const QVariantMap &
     settings.video.port = form.value("videoPort").toString().toInt();
     if (domain::hasOptionalVideo(settings.seat)) {
         settings.video.simulationPreview = form.value("videoEnabled").toBool();
+    }
+    const auto actions = form.value("actions").toStringList();
+    if (!actions.isEmpty() && !form.value("verified").toBool()) {
+        return QStringLiteral("请逐项核对本环境、本机编号和已获授权的操作。");
+    }
+    if (const auto error = config::setPermissionActions(settings, actions); !error.isEmpty()) {
+        return error;
     }
     return storeSettings(settings);
 }

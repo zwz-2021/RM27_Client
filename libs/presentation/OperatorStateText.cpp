@@ -1,4 +1,5 @@
 #include "ClientViewModel.h"
+#include "OperationPermissions.h"
 #include "domain/CustomControl.h"
 
 namespace rm27::presentation {
@@ -92,22 +93,12 @@ QString ClientViewModel::sendHeavyControlOnce(const QString &context, const QStr
 
 QVariantList ClientViewModel::operationPermissions() const
 {
-    QVariantList rows;
     if (preview()) {
-        return rows;
+        return {};
     }
-    for (const auto &spec : domain::operationSpecs) {
-        if (session_.seat() == spec.seat) {
-            rows.append(QVariantMap{
-                {QStringLiteral("key"), QString::fromLatin1(spec.key)},
-                {QStringLiteral("title"), QString::fromUtf8(spec.title)},
-                {QStringLiteral("configured"), session_.hasOperationGrant(spec.action)},
-                {QStringLiteral("protocolReady"), spec.protocolGap == nullptr},
-                {QStringLiteral("protocolGap"), spec.protocolGap ? QString::fromUtf8(spec.protocolGap) : QString{}}
-            });
-        }
-    }
-    return rows;
+    return permissionRows(session_.seat(), [this](domain::Operation action) {
+        return session_.hasOperationGrant(action);
+    });
 }
 
 QString ClientViewModel::operationAccessError(const QString &key) const

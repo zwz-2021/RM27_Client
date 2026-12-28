@@ -8,7 +8,7 @@ ScrollView {
   id: root
   objectName: "overviewPage"
   required property ClientViewModel viewModel
-  readonly property bool showBusinessAction: viewModel.infantrySeat || viewModel.heavySeat || viewModel.commanderSeat
+  readonly property bool showBusinessAction: viewModel.heavySeat || viewModel.commanderSeat
   required property QtObject simulationVideo
   property QtObject controller: null
   contentWidth: availableWidth
@@ -144,11 +144,6 @@ ScrollView {
         status: root.viewModel.penaltyStatusText
         summary: root.viewModel.penaltySummary
       }
-    }
-
-    ReceiverEditor {
-      Layout.fillWidth: true
-      viewModel: root.viewModel
     }
 
     Notice {

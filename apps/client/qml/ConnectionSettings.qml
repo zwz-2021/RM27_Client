@@ -9,6 +9,8 @@ ScrollView {
   readonly property var form: choice.form || ({})
   property string error: ""
   property bool resetPending: false
+  property var pending: null
+  readonly property bool editing: !resetPending && !pending
   signal finished()
 
   // 打开时固定一份副本。保存或放弃后由选机页卸载，其他对象不能继承草稿。
@@ -18,14 +20,39 @@ ScrollView {
   }
 
   function save() {
-    error = picker.saveSettings(choice.token, {
+    if (pending) {
+      pending.form.verified = true
+      store(pending.form)
+      return
+    }
+    const actions = []
+    const titles = []
+    for (let i = 0; i < permissions.count; ++i) {
+      const item = permissions.itemAt(i)
+      if (item.checked) {
+        actions.push(item.modelData.key)
+        titles.push(item.modelData.title)
+      }
+    }
+    const values = {
       host: host.text,
       port: port.text,
       timeoutMs: timeout.text,
       bindAddress: address.text,
       videoPort: videoPort.text,
-      videoEnabled: videoSwitch.checked
-    })
+      videoEnabled: videoSwitch.checked,
+      actions: actions
+    }
+    if (actions.length > 0) {
+      pending = { form: values, titles: titles.join("、") }
+      return
+    }
+    store(values)
+  }
+
+  function store(values) {
+    error = picker.saveSettings(choice.token, values)
+    pending = null
     if (!error)
       finished()
   }
@@ -80,7 +107,7 @@ ScrollView {
       columnSpacing: 12
       rowSpacing: 12
       visible: !!root.choice.ready
-      enabled: !root.resetPending
+      enabled: root.editing
       Label { text: "MQTT 服务器" }
       SettingField {
         id: host
@@ -129,6 +156,38 @@ ScrollView {
         checked: !!root.form.videoEnabled
       }
     }
+    ColumnLayout {
+      Layout.fillWidth: true
+      visible: permissions.count > 0
+      enabled: root.editing
+      spacing: 6
+      Label { text: "本机操作许可"; font.bold: true }
+      Label {
+        Layout.fillWidth: true
+        text: "只勾选已经获准的操作。全部取消后只接收数据，本机登记不能替代官方授权。"
+        wrapMode: Text.Wrap
+        font.pixelSize: 14
+        color: "#53647e"
+      }
+      GridLayout {
+        Layout.fillWidth: true
+        columns: root.availableWidth >= 690 ? 3 : 2
+        columnSpacing: 8
+        rowSpacing: 4
+        Repeater {
+          id: permissions
+          model: root.choice.permissions || []
+          delegate: CheckBox {
+            required property var modelData
+            objectName: "grant_" + modelData.key
+            Accessible.id: objectName
+            Layout.fillWidth: true
+            text: modelData.title
+            checked: modelData.configured
+          }
+        }
+      }
+    }
     Label {
       Layout.fillWidth: true
       text: "只保存到本机的当前环境和编号。程序不会更改系统网卡。"
@@ -141,7 +200,9 @@ ScrollView {
       objectName: "settingsError"
       Accessible.id: objectName
       visible: text.length > 0
-      text: root.resetPending ? "恢复默认将替换这台设备的本机设置，并清空已登记的许可。请再次确认。" : root.error
+      text: root.resetPending ? "恢复默认将替换这台设备的本机设置，并清空已登记的许可。请再次确认。"
+        : root.pending ? "请确认已获授权  ·  " + (root.choice.simulation ? "模拟" : "正式") + "  ·  "
+          + root.choice.summary + "\n" + root.pending.titles : root.error
       textFormat: Text.PlainText
       color: "#b42318"
       wrapMode: Text.WrapAnywhere
@@ -153,15 +214,18 @@ ScrollView {
         objectName: "resetConnectionSettings"
         Accessible.id: objectName
         text: root.resetPending ? "确认恢复默认" : "恢复默认"
+        enabled: !root.pending
         onClicked: root.restoreDefaults()
       }
       Item { Layout.fillWidth: true }
       Button {
         objectName: "cancelConnectionSettings"
         Accessible.id: objectName
-        text: "取消"
+        text: root.pending ? "返回修改" : "取消"
         onClicked: {
-          if (root.resetPending)
+          if (root.pending)
+            root.pending = null
+          else if (root.resetPending)
             root.resetPending = false
           else
             root.finished()
@@ -170,7 +234,7 @@ ScrollView {
       Button {
         objectName: "saveConnectionSettings"
         Accessible.id: objectName
-        text: "保存并返回"
+        text: root.pending ? "已核实，确认保存" : "保存并返回"
         highlighted: true
         enabled: !!root.choice.ready && !root.resetPending
         onClicked: root.save()

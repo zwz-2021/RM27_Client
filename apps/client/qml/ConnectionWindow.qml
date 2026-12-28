@@ -181,6 +181,17 @@ ApplicationWindow {
               wrapMode: Text.WrapAnywhere
               textFormat: Text.PlainText
             }
+            Label {
+              Layout.fillWidth: true
+              objectName: "selectionPermissions"
+              Accessible.id: objectName
+              readonly property var entries: root.choice.permissions || []
+              readonly property string registered: entries.filter(row => row.configured).map(row => row.title).join("、")
+              visible: entries.length > 0
+              text: registered ? "本机已登记  ·  " + registered : "未登记操作许可，仅接收数据"
+              color: registered ? "#8b4b15" : "#53647e"
+              wrapMode: Text.Wrap
+            }
           }
         }
         RowLayout {

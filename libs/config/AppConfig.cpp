@@ -1,5 +1,6 @@
 #include "AppConfig.h"
 #include "ConfigFile.h"
+#include "domain/ConnectionKeys.h"
 #include "domain/ConnectionTarget.h"
 #include "domain/OperatorSeat.h"
 #include "domain/RobotIdentity.h"
@@ -252,7 +253,7 @@ QString readPermissions(const QJsonObject &root, AppConfig &config)
         return {}; // 兼容既有文件，默认没有任何发送许可。
     }
     QJsonObject section;
-    const auto error = readSection(root, "permissions", {"robotId", "actions"}, section);
+    const auto error = readSection(root, "permissions", {"mode", "robotId", "actions"}, section);
     if (!error.isEmpty()) {
         return error;
     }
@@ -264,26 +265,18 @@ QString readPermissions(const QJsonObject &root, AppConfig &config)
     if (!root.value("mqtt").toObject().contains("robotId") || section.value("robotId").toInt(-1) != robotId) {
         return QStringLiteral("permissions.robotId 必须显式填写且与 mqtt.robotId 一致。");
     }
+    if (section.contains("mode") && section.value("mode").toString() != QLatin1String(domain::modeKey(config.mode))) {
+        return QStringLiteral("permissions.mode 与当前环境不一致，请重新核对授权。");
+    }
     const auto actions = section.value("actions");
     if (!actions.isArray()) {
         return QStringLiteral("permissions.actions 必须是操作名数组。");
     }
-    domain::OperationGrants permissions;
+    QStringList keys;
     for (const auto &item : actions.toArray()) {
-        const QString key = item.toString();
-        const auto *spec = domain::operationForKey(key.toStdString());
-        if (!spec) {
-            return QStringLiteral("permissions.actions 出现无效操作名：%1。").arg(key);
-        }
-        if (permissions.allows(spec->action, config.seat, robotId)) {
-            return QStringLiteral("permissions.actions 重复列出 %1。").arg(key);
-        }
-        if (!permissions.record(spec->action, config.seat, robotId)) {
-            return QStringLiteral("当前席位不支持 permissions.actions 中的 %1。").arg(key);
-        }
+        keys.append(item.toString());
     }
-    config.permissions = permissions;
-    return {};
+    return setPermissionActions(config, keys);
 }
 
 QString readWindow(const QJsonObject &object, AppConfig &config)
@@ -458,6 +451,26 @@ ConfigResult loadConfig(const QString &path)
 {
     QJsonObject object;
     return detail::readConfig(path.startsWith(":/") ? path : QFileInfo(path).absoluteFilePath(), object);
+}
+
+QString setPermissionActions(AppConfig &settings, const QStringList &actions)
+{
+    domain::OperationGrants permissions;
+    const auto robotId = settings.mqtt.robotId;
+    for (const auto &key : actions) {
+        const auto *spec = domain::operationForKey(key.toStdString());
+        if (!spec) {
+            return QStringLiteral("permissions.actions 出现无效操作名：%1。").arg(key);
+        }
+        if (permissions.allows(spec->action, settings.seat, robotId)) {
+            return QStringLiteral("permissions.actions 重复列出 %1。").arg(key);
+        }
+        if (settings.mode == domain::RunMode::Preview || !permissions.record(spec->action, settings.seat, robotId)) {
+            return QStringLiteral("当前席位不支持 permissions.actions 中的 %1。").arg(key);
+        }
+    }
+    settings.permissions = permissions;
+    return {};
 }
 
 ConfigResult connectionConfig(domain::RunMode mode, int robotId)

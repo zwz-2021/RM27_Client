@@ -57,6 +57,14 @@ void ClientViewModel::refreshSessionReading()
         }
         reading.insert(QStringLiteral("identity"), identityState(session_));
         reading.insert(QStringLiteral("game"), sampleState(state.game));
+        // 公开每项通用阻断原因，空串仍需在下单时检查业务条件。步兵为空表。
+        QVariantMap accessErrors;
+        for (const auto &spec : domain::operationSpecs) {
+            if (spec.seat == session_.seat()) {
+                accessErrors.insert(QString::fromLatin1(spec.key), session_.operationAccessError(spec.action));
+            }
+        }
+        reading.insert(QStringLiteral("accessErrors"), accessErrors);
         if (const auto *robot = fresh(state.robotStatic)) {
             addField(reading, QStringLiteral("reportedRobotId"), robot->robot_id);
             reading.insert(QStringLiteral("typeMismatch"), robot->hasTypeMismatch());

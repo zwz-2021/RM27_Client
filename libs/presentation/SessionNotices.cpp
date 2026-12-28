@@ -54,7 +54,10 @@ QVariantList ClientViewModel::buildSessionNotices() const
     const auto &state = session_.basicState();
     const auto *robot = fresh(state.robotStatic);
     if (!robot) {
-        const auto issue = seatIdentityIssue();
+        auto issue = seatIdentityIssue();
+        if (const auto id = session_.rejectedRobotId()) {
+            issue += QStringLiteral(" · 期望 %1，实收 %2").arg(configuredRobotId()).arg(*id);
+        }
         appendNotice(rows, QStringLiteral("identity"), issue.isEmpty() ? QStringLiteral("等待本机身份") : issue);
     } else if (robot->hasTypeMismatch()) {
         appendNotice(rows, QStringLiteral("type"), QStringLiteral("机器人类型与编号不符"));

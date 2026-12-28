@@ -4,6 +4,7 @@
 #include "domain/RunMode.h"
 #include <QByteArray>
 #include <QString>
+#include <QStringList>
 #include <optional>
 
 namespace rm27::config {
@@ -73,6 +74,9 @@ ConfigResult loadConnectionProfile(domain::RunMode mode, int robotId);
 // 仅在选机页同步保存。席位须和编号一致，端口与超时（毫秒）复用 JSON 读入校验。
 // expectedRevision 来自本次选机，成功后使用返回的新版本。失败时旧文件不变。
 ConfigResult saveConnectionProfile(const AppConfig &settings, const QByteArray &expectedRevision);
+
+// 按当前席位和编号校验整份操作名。空清单撤销全部登记，失败时保留原值并返回原因。
+QString setPermissionActions(AppConfig &settings, const QStringList &actions);
 
 // 过滤资源和模板。实际写入能力由保存时的文件锁与原子替换决定。
 bool isEditableConfigPath(const QString &path);

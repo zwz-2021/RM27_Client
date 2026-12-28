@@ -2,11 +2,11 @@
 #include "ConfigFile.h"
 
 #include "domain/ConnectionKeys.h"
-#include "domain/ConnectionTarget.h"
 #include "domain/VideoAccess.h"
 
 #include <QDir>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QStandardPaths>
 
 namespace rm27::config {
@@ -35,13 +35,25 @@ QJsonObject profileFields(const AppConfig &settings)
     if (domain::hasOptionalVideo(settings.seat)) {
         videoFields.insert("enabled", video.operatorVideoEnabled());
     }
-    return {
+    QJsonObject fields{
         {"mode", QString::fromLatin1(domain::modeKey(settings.mode))},
         {"seat", QString::fromLatin1(domain::seatKey(settings.seat))},
         {"mqtt", QJsonObject{{"host", mqtt.host}, {"port", mqtt.port}, {"robotId", mqtt.robotId},
                              {"connectTimeoutMs", mqtt.connectTimeoutMs}}},
         {"video", videoFields}
     };
+    QJsonArray actions;
+    for (const auto &spec : domain::operationSpecs) {
+        if (settings.permissions.allows(spec.action, settings.seat, mqtt.robotId)) {
+            actions.append(QString::fromLatin1(spec.key));
+        }
+    }
+    if (!actions.isEmpty()) {
+        fields.insert("permissions", QJsonObject{
+            {"mode", fields.value("mode")}, {"robotId", mqtt.robotId}, {"actions", actions}
+        });
+    }
+    return fields;
 }
 
 } // namespace
@@ -70,7 +82,10 @@ ConfigResult loadConnectionProfile(domain::RunMode mode, int robotId)
         || !fields.value("mqtt").toObject().contains("robotId")) {
         return {std::nullopt, path + QStringLiteral("\n本机设置与所选环境、编号或席位不一致。"), result.revision};
     }
-    result.config->permissions = {};
+    // 旧文件可以继续提供网络参数。只有显式绑定本环境和编号的新登记才用于会话。
+    if (!fields.value("permissions").toObject().contains("mode")) {
+        result.config->permissions = {};
+    }
     return result;
 }
 

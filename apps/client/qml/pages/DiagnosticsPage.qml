@@ -10,22 +10,26 @@ ScrollView {
   contentWidth: availableWidth
   clip: true
   readonly property bool wide: availableWidth >= 900
+  readonly property var session: viewModel.sessionReading
 
-  // 同一份来源说明同时供界面和辅助技术读取。启动失败时不提示修改配置。
   function sourceHint()
   {
-    if (viewModel.preview || viewModel.startupError.length > 0) {
+    if (viewModel.preview)
       return ""
+    return "\n" + viewModel.seatText + "。切换环境、阵营或对象请点「断开并重选」。"
+      + "\n选机页的高级设置只修改本环境和本编号的设置。"
+  }
+
+  function identityText()
+  {
+    const expected = "接入编号 " + session.configuredRobotId + "   ·   "
+    switch (session.identity) {
+    case "matched": return expected + "实收 " + session.reportedRobotId + "，身份一致"
+    case "mismatch": return expected + "实收 " + session.reportedRobotId + "，身份不符，已阻止发送"
+    case "missing_id": return expected + "实收报文缺少编号"
+    case "stale": return expected + "实收身份已过期"
+    default: return expected + "等待实收身份"
     }
-    if (viewModel.commanderSeat || viewModel.heavySeat) {
-      const ids = viewModel.commanderSeat ? "红方编号 6，蓝方编号 106" : "红方编号 1，蓝方编号 101"
-      return "\n" + viewModel.seatText + "。在工作台按 F6 查看本机许可，发送前还需满足业务条件。"
-        + "\n切换阵营请核对许可并用对应配置重新启动，" + ids + "。"
-    }
-    if (viewModel.personalConfigPath.length > 0) {
-      return "\n可在工作台停止数据源后更改接收机器人，并保存为步兵只读席位。"
-    }
-    return "\n如需保存步兵只读配置，请复制配置示例到个人 JSON 文件，并通过 --config 打开副本。"
   }
 
   ColumnLayout {
@@ -39,6 +43,46 @@ ScrollView {
       Layout.fillWidth: true
       text: "客户端版本 " + Application.version
       wrapMode: Text.WrapAnywhere
+    }
+
+    Frame {
+      Layout.fillWidth: true
+      visible: !root.viewModel.preview
+      padding: 16
+      ColumnLayout {
+        anchors.fill: parent
+        spacing: 6
+        Label {
+          Layout.fillWidth: true
+          objectName: "accessIdentity"
+          Accessible.id: objectName
+          text: root.identityText()
+          font.bold: true
+          color: root.session.identity === "matched" ? "#17243b" : "#9a3412"
+          wrapMode: Text.Wrap
+        }
+        Label {
+          Layout.fillWidth: true
+          text: root.viewModel.infantrySeat ? "步兵只读。控车、性能选择和机关激活由官方端完成。"
+            : "以下为本机登记和当前身份检查。发送前还会核对比赛阶段和各项业务条件。"
+          wrapMode: Text.Wrap
+          color: "#526078"
+        }
+        Repeater {
+          model: root.viewModel.operationPermissions
+          delegate: Label {
+            required property var modelData
+            readonly property string reason: (root.session.accessErrors || {})[modelData.key] ?? ""
+            Layout.fillWidth: true
+            objectName: "access_" + modelData.key
+            Accessible.id: objectName
+            text: modelData.title + (modelData.configured ? " · 已登记" : " · 未登记")
+              + "    " + (reason || "身份与许可已核对")
+            color: modelData.configured && reason ? "#9a3412" : "#334561"
+            wrapMode: Text.Wrap
+          }
+        }
+      }
     }
 
     SelfCheckPanel {
