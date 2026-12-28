@@ -102,6 +102,8 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString unitsSummary READ unitsSummary NOTIFY basicStateChanged)
     Q_PROPERTY(QString mechanismStatusText READ mechanismStatusText NOTIFY basicStateChanged)
     Q_PROPERTY(QString mechanismSummary READ mechanismSummary NOTIFY basicStateChanged)
+    Q_PROPERTY(QVariantMap buffReadings READ buffReadings NOTIFY basicStateChanged)
+    Q_PROPERTY(QVariantMap penaltyReading READ penaltyReading NOTIFY penaltyReadingChanged)
     Q_PROPERTY(QString penaltyStatusText READ penaltyStatusText NOTIFY basicStateChanged)
     Q_PROPERTY(QString penaltySummary READ penaltySummary NOTIFY basicStateChanged)
     Q_PROPERTY(QString eliminationEventStatus READ eliminationEventStatus NOTIFY basicStateChanged)
@@ -442,6 +444,10 @@ public:
     QString unitsSummary() const;
     QString mechanismStatusText() const;
     QString mechanismSummary() const;
+    // UI 线程按增益类型字符串或 other 取样。reportedSeconds 是实报，estimatedSeconds 是本地估算。
+    QVariantMap buffReadings() const;
+    // 判罚只表明本连接收到通知。sequence 在清空时归零，不能用于判定实际处罚对象和次数。
+    QVariantMap penaltyReading() const;
     QString penaltyStatusText() const;
     QString penaltySummary() const;
 
@@ -659,6 +665,7 @@ signals:
     void snapshotChanged();
     void basicStateChanged();
     void eventReadingChanged();
+    void penaltyReadingChanged();
     void customByteSummaryChanged();
     void customByteReadingChanged();
     void fieldViewChanged();

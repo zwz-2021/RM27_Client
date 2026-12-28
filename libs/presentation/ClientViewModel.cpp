@@ -34,15 +34,19 @@ void ClientViewModel::bindSessionSignals()
     refreshOverviewRows();
     connect(this, &ClientViewModel::identityChanged, this, &ClientViewModel::topicStatesChanged);
     connect(this, &ClientViewModel::basicStateChanged, this, &ClientViewModel::topicStatesChanged);
-    // 事件无服务器序号，用本地计数通知重复事件及清空，其他周期更新不重建事件列表。
-    connect(this, &ClientViewModel::basicStateChanged, this,
-            [this, previous = session_.basicState().eventCount]() mutable {
-        const auto current = session_.basicState().eventCount;
-        if (previous != current) {
-            previous = current;
-            emit eventReadingChanged();
-        }
-    });
+    // 只在触发消息到达或清空时通知。相同内容可在同一毫秒到达，不能用时间戳去重。
+    const auto bindNotice = [this](auto counter, auto signal) {
+        connect(this, &ClientViewModel::basicStateChanged, this,
+                [this, counter, signal, previous = session_.basicState().*counter]() mutable {
+            const auto current = session_.basicState().*counter;
+            if (previous != current) {
+                previous = current;
+                (this->*signal)();
+            }
+        });
+    };
+    bindNotice(&domain::BasicState::eventCount, &ClientViewModel::eventReadingChanged);
+    bindNotice(&domain::BasicState::penaltySequence, &ClientViewModel::penaltyReadingChanged);
     // 原始流逐包通知，等长的内容也可能变化。长度摘要和主题列表仍仅在变化时更新。
     connect(&session_, &application::ClientSession::customByteBlockChanged,
             this, &ClientViewModel::customByteReadingChanged);

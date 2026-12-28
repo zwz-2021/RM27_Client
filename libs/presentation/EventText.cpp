@@ -1,6 +1,7 @@
 #include "ClientViewModel.h"
 
 #include "DisplayText.h"
+#include "ReadingFields.h"
 
 #include <algorithm>
 #include <array>
@@ -210,6 +211,18 @@ QVariantMap ClientViewModel::eventReading() const
         {QStringLiteral("byId"), byId},
         {QStringLiteral("history"), history}
     };
+}
+
+QVariantMap ClientViewModel::penaltyReading() const
+{
+    const auto &state = session_.basicState();
+    auto result = readingFields(state.penaltyInfo, [](QVariantMap &fields, const auto &report) {
+        addField(fields, QStringLiteral("penaltyType"), report.penalty_type);
+        addField(fields, QStringLiteral("penaltyEffectSec"), report.penalty_effect_sec);
+        addField(fields, QStringLiteral("totalPenaltyNum"), report.total_penalty_num);
+    });
+    result.insert(QStringLiteral("sequence"), state.penaltySequence);
+    return result;
 }
 
 QString ClientViewModel::penaltyStatusText() const

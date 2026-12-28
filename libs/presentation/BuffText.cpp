@@ -1,6 +1,7 @@
 #include "ClientViewModel.h"
 
 #include "DisplayText.h"
+#include "ReadingFields.h"
 
 #include <utility>
 
@@ -83,6 +84,24 @@ void appendHeavyBuff(QStringList &lines, const domain::BuffReading &reading)
     lines.append(sample.stale ? QStringLiteral("同步超时 · ") + row : row + estimatedTime(reading));
 }
 
+template<class Visit>
+void visitBuffs(const domain::BuffReadings &buffs, Visit visit)
+{
+    for (std::size_t i = 0; i < buffs.byType.size(); ++i) {
+        visit(QString::number(i + 1), buffs.byType[i]);
+    }
+    visit(QStringLiteral("other"), buffs.other);
+}
+
+void writeBuffValues(QVariantMap &fields, const domain::Buff &buff, std::optional<std::uint32_t> remainingSeconds)
+{
+    addField(fields, QStringLiteral("type"), buff.buff_type);
+    addField(fields, QStringLiteral("levelValue"), buff.buff_level);
+    addField(fields, QStringLiteral("maxSeconds"), buff.buff_max_time);
+    addField(fields, QStringLiteral("reportedSeconds"), buff.buff_left_time);
+    addField(fields, QStringLiteral("estimatedSeconds"), remainingSeconds);
+}
+
 void appendBuffRow(QVariantList &rows, const domain::BuffReading &reading, const QString &key)
 {
     if (!reading.sample.value) {
@@ -110,21 +129,29 @@ void appendBuffRow(QVariantList &rows, const domain::BuffReading &reading, const
         {QStringLiteral("status"), stale ? QStringLiteral("同步超时") : QStringLiteral("已收到")}
     };
 
-    // 自绘界面直接读数字。省略的字段不加入字典，保留负等级和显式零。
-    const auto put = [&row](const QString &name, const auto &value) {
-        if (value) {
-            row.insert(name, QVariant::fromValue(*value));
-        }
-    };
-    put(QStringLiteral("type"), buff.buff_type);
-    put(QStringLiteral("levelValue"), buff.buff_level);
-    put(QStringLiteral("maxSeconds"), buff.buff_max_time);
-    put(QStringLiteral("reportedSeconds"), buff.buff_left_time);
-    put(QStringLiteral("estimatedSeconds"), reading.remainingSeconds);
+    writeBuffValues(row, buff, reading.remainingSeconds);
     rows.append(std::move(row));
 }
 
 } // namespace
+
+QVariantMap ClientViewModel::buffReadings() const
+{
+    QVariantMap readings;
+    const auto append = [&readings](const QString &key, const domain::BuffReading &reading) {
+        if (!reading.sample.value) {
+            return;
+        }
+        readings.insert(key, readingFields(reading.sample, [&reading](QVariantMap &fields, const auto &buff) {
+            addField(fields, QStringLiteral("robotId"), buff.robot_id);
+            writeBuffValues(fields, buff, reading.remainingSeconds);
+        }));
+    };
+
+    // 未知类型与缺类型共用诊断位。只输出实收记录，过期时只提供时效信息。
+    visitBuffs(session_.basicState().buffs, append);
+    return readings;
+}
 
 QString ClientViewModel::heavyBuffText() const
 {
@@ -164,11 +191,9 @@ void ClientViewModel::refreshBuffRows()
 {
     QVariantList rows;
     if (infantrySeat()) {
-        const auto &readings = session_.basicState().buffs;
-        for (std::size_t i = 0; i < readings.byType.size(); ++i) {
-            appendBuffRow(rows, readings.byType[i], QString::number(i + 1));
-        }
-        appendBuffRow(rows, readings.other, QStringLiteral("other"));
+        visitBuffs(session_.basicState().buffs, [&rows](const auto &key, const auto &reading) {
+            appendBuffRow(rows, reading, key);
+        });
     }
     // 高频遥测未改变增益时，保留界面上已有的行。
     if (rows != buffRows_) {

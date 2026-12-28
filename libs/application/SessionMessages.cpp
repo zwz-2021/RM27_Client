@@ -95,6 +95,7 @@ bool ClientSession::updateBasicReading(const domain::BasicMessage &message, cons
         acceptEvent(*event, reception.receivedAtMs);
     } else if (const auto *penalty = std::get_if<domain::PenaltyInfo>(&message)) {
         basicState_.penaltyInfo = {*penalty, false, reception.receivedAtMs};
+        ++basicState_.penaltySequence;
     } else {
         updatePeriodicReading(message, reception);
     }

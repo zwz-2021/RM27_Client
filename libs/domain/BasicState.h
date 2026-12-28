@@ -49,6 +49,8 @@ struct BasicState {
     BasicSample<CustomByteBlock> customByteBlock;
     BasicSample<EventData> event;
     BasicSample<PenaltyInfo> penaltyInfo;
+    // 只标识本地到达先后，不代替 total_penalty_num，也不据此累加效果时长。
+    std::uint32_t penaltySequence = 0;
 
     // 每类最近一次的解释结果独立保存，不因退出五条历史而丢失。
     std::optional<Elimination> lastElimination;
@@ -117,6 +119,7 @@ struct BasicState {
     {
         event = {};
         penaltyInfo = {};
+        penaltySequence = 0;
         lastElimination.reset();
         lastAssemblyResult.reset();
         receivedHeavyBufferEntry = false;
