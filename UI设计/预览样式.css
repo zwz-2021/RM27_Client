@@ -1,0 +1,340 @@
+/* 外框是评审工具。全屏预览只保留客户端。 */
+* { box-sizing: border-box }
+:root {
+    color-scheme: dark;
+    --white: #f7fbfc;
+    --dim: #b9c5ca;
+    --aqua: #47e7f2;
+    --amber: #ffcf71;
+    --red: #ff524c;
+    --blue: #32b9ff;
+    --rule: #c1e8ee38;
+    --glass: linear-gradient(180deg, #262828fa, #151718f7);
+}
+body {
+    margin: 0;
+    background: #0d1015;
+    color: var(--white);
+    font: 15px/1.5 "Microsoft YaHei UI","Microsoft YaHei","PingFang SC",sans-serif;
+}
+h1,h2,h3,p { margin: 0 }
+button,select,input { color: inherit; font: inherit }
+button,select { border: 1px solid transparent; background: none; cursor: pointer; white-space: nowrap }
+button:disabled,select:disabled { opacity: .46; cursor: default }
+:focus-visible { outline: 2px solid #94fbff; outline-offset: 3px }
+svg,img { display: block }
+svg.uiIcon { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round }
+header,nav,footer,.row,.data,.tabs,.subhead,.actions { display: flex; align-items: center; gap: 12px }
+.spacer { flex: 1 }
+.review { width: min(100%,1800px); margin: auto; padding: 0 20px 20px }
+header { min-height: 66px; gap: 16px; padding: 9px 0; flex-wrap: wrap }
+h1 { color: #d7e1e6; font-size: 16px; font-weight: 600; margin-right: 20px }
+h1 span,.wordmark { font: 900 italic 21px/1 "Arial Black",Arial,sans-serif; letter-spacing: -.9px; color: #fff; margin-right: 7px }
+nav { gap: 8px }
+header button,header select { padding: 6px 12px; min-height: 36px; border-radius: 3px; color: #bdc6d0; font-size: 14px }
+header button:hover,header select { color: #fff; background: #1e252e; border-color: #38434f }
+header button[aria-pressed=true] { color: #7df4fa; background: #16353d; border-color: #32727a }
+header select { min-width: 154px; padding-right: 6px }
+#enlarge { padding: 6px 7px; border-color: #35404d }
+#enlarge svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7 }
+footer { margin-top: 15px; justify-content: space-between; color: #a4afbd; font-size: 14px }
+#explain { display: flex; gap: 16px; align-items: baseline }
+#explain strong { white-space: nowrap; color: #ecf3f8 }
+.meta { font-size: 13px; color: #8d9ba8; white-space: nowrap }
+#workspace { outline: none; background: #080b10; overflow-x: auto }
+#workspace:not(.gallery) .sheet { min-width: 850px }
+.sheet { overflow: hidden; width: 100%; aspect-ratio: 16/9; position: relative; background: #0a1118 }
+.screen {
+    position: absolute; left: 0; top: 0; width: 1280px; height: 720px;
+    transform-origin: top left; font-size: 16px; overflow: hidden; user-select: none;
+    background: #7d7d7d; color: #fff;
+}
+.gallery { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; background: #0d1015 }
+.gallery .screen { pointer-events: none }
+#workspace:fullscreen { display: grid; align-content: center; justify-items: center; background: #000; overflow: hidden }
+#workspace:fullscreen:not(.gallery) .sheet { width: min(100vw,177.7778vh); min-width: 0 }
+@media (max-width: 960px) {
+    .review { padding-inline: 10px }
+    header,nav { gap: 5px }
+    h1 { margin-right: 6px }
+    header button { padding: 5px 8px }
+    .meta { display: none }
+}
+@media (max-width: 800px) {
+    .gallery:not(:fullscreen) { grid-template-columns: 1fr }
+    #explain { display: block }
+    nav { order: 3; width: 100%; overflow: auto }
+}
+.mono,.num,.hudNumber { font-family: "Bahnschrift","DIN Alternate",Consolas,sans-serif; font-variant-numeric: tabular-nums }
+.teal { color: var(--aqua) }
+.warn { color: var(--amber) }
+.dim,.hint,small { color: var(--dim) }
+.red { color: #ff827d }
+.blue { color: #70cbff }
+.hint,small { font-size: 14px; line-height: 1.55 }
+.screen button,.screen select {
+    min-height: 40px; padding: 5px 14px; border-radius: 2px; font-size: 15px; font-weight: 600;
+    border-color: #b0cacc85; background: linear-gradient(#efffff0e,#cad9e008);
+}
+.screen button:not(:disabled):hover,.screen select:hover { background-color: #47859060; border-color: #a1f2ff }
+.screen button[aria-pressed=true],.screen button.primary {
+    color: #f7ffff; background: linear-gradient(#13889644,#153538aa 50%,#15788144);
+    border-color: #47d5dd; box-shadow: inset 0 0 13px #00faff30, inset 0 -2px 3px #00eafe55;
+}
+.screen button[aria-pressed=true] { color: #86faff }
+.screen button.plain { background: none; border-color: transparent; padding: 3px 8px }
+.screen .wide { width: 100% }
+.screen select { color: var(--aqua); background-color: #232626 }
+.plate { border: 1px solid #bdced142; border-radius: 3px; background: var(--glass); box-shadow: 0 4px 16px #0007 }
+.data { justify-content: space-between; gap: 8px; line-height: 29px; font-size: 15px }
+.data > :first-child { color: var(--dim) }
+.data > :last-child { text-align: right }
+.rule { border-top: 1px solid var(--rule); margin: 13px 0 }
+.tag { color: var(--aqua); font-size: 14px; font-weight: 600 }
+.subhead { font-weight: bold; margin-bottom: 10px; font-size: 16px }
+.subhead small { font-weight: 400; margin-left: auto }
+.screen kbd {
+    font: 600 15px/23px "Bahnschrift",Consolas,sans-serif; display: inline-block;
+    min-width: 25px; padding: 0 5px; text-align: center; border: 1px solid currentColor; border-radius: 3px;
+    box-shadow: 0 2px 0 #cfffff52;
+}
+/* 选机与运行信息共用官方设置页的宽幅分栏。 */
+.lobby { position: absolute; inset: 0; background: linear-gradient(#0209121a,#040a1330), url("素材/选机背景.png") center / cover }
+.wordmark { position: absolute; top: 30px; left: 35px; font-size: 36px; letter-spacing: -1px; text-shadow: 0 3px 12px #000d }
+.wordmark span { display: block; font: 600 12px/2 "Microsoft YaHei UI",sans-serif; letter-spacing: 7px; padding-left: 4px }
+.picker,.detail {
+    width: 1068px; position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
+    background: linear-gradient(180deg,#242526f7,#161617f7); border: 1px solid #464848;
+    border-radius: 5px; padding: 20px 23px; box-shadow: 0 4px 12px #000b;
+}
+.settingsTitle { min-height: 36px; margin: 0 4px 17px; gap: 18px }
+.settingsTitle h2 { font-size: 23px; letter-spacing: 1px }
+.settingsTitle span { color: #a8aeb0; font-size: 15px }
+.statusDot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: currentColor; margin: 0 8px 1px 0 }
+.columns { display: grid; grid-template-columns: 205px 460px 1fr; gap: 18px }
+.column { border: 1px solid #a9b0b141; border-radius: 2px; padding: 15px; background: #05080917 }
+.column h3 { font-size: 17px; margin-bottom: 12px }
+.pick-group { display: grid; grid-template-columns: 1fr 1fr; gap: 7px }
+.pick-group + h3 { margin-top: 18px }
+.pick-group button { padding-inline: 7px }
+.pick-group button.teamRed[aria-pressed=true] { border-color: #fc7771; background: #67333480; box-shadow: inset 0 0 12px #e44a493d; color: #fff }
+.pick-group button.teamBlue[aria-pressed=true] { border-color: #4db2f8; background: #1a568880; box-shadow: inset 0 0 12px #60b6ff3d; color: #fff }
+.teamMark { width: 8px; height: 8px; transform: rotate(45deg); margin: 0 8px 1px 0; display: inline-block; background: currentColor }
+.choices { display: grid; grid-template-columns: 1fr 1fr; gap: 10px }
+.choices button { position: relative; height: 75px; padding: 10px 12px; text-align: left; border-color: #6f777d; background: #37393a80 }
+.choices strong { display: block; font-size: 18px; line-height: 1.3 }
+.choices small { font-weight: normal; font-size: 13px }
+.choices .seatImage { position: absolute; width: 86px; height: 57px; top: 8px; right: 7px; display: grid; place-items: center }
+.seatImage img { object-fit: contain; width: 100%; height: 100%; min-width: 0; min-height: 0; max-height: 57px; max-width: 86px }
+.seatImage .uiIcon { width: 41px; height: 41px; stroke-width: 1.05; color: #cfdee0 }
+.summary .data { font-size: 14px; line-height: 30px }
+.summary .mono { font-size: 16px }
+.summary h3 { margin-bottom: 6px }
+.summary > p { margin: 7px 0 6px }
+.picker .actions { justify-content: flex-end; margin-top: 19px }
+.picker .actions button { min-width: 135px; font-size: 16px; height: 43px }
+.picker .actions .primary { min-width: 195px }
+.drawer { position: absolute; z-index: 30; inset: 0; background: #090d126b }
+.detail .columns { grid-template-columns: repeat(3,minmax(0,1fr)) }
+.detail .column { min-height: 190px; padding: 18px }
+.detail .data { font-size: 15px; line-height: 33px }
+.detail .actions { margin-top: 17px }
+.detail small { display: block; margin-top: 10px }
+.detail .actions small { margin-top: 0 }
+.detail .actions button { min-width: 140px }
+
+/* 1920 × 1080 实窗坐标换算到 1280 × 720。左右共用一组尺寸，字面保持正读。 */
+.view,.view:after { position: absolute; inset: 0 }
+.view { background: #7e7e7e url("素材/图传示意.png") center / contain no-repeat }
+.view.empty { background: #7e7e7e }
+.view.old { filter: brightness(.5) }
+.view:after { content: ""; background: linear-gradient(#0009 0%,#0004 12%,transparent 22%,transparent 72%,#03090e38 92%,#04080b88) }
+.board {
+    position: absolute; z-index: 2; inset: 0 0 auto; height: 121px;
+    background: linear-gradient(#0005,#0002 48%,transparent);
+    font-weight: 700; font-family: Bahnschrift,"Microsoft YaHei UI",sans-serif;
+    text-shadow: 0 1px 3px #000,0 0 6px #0009; pointer-events: none;
+}
+.board .wing { position: absolute; width: 535px; height: 100%; left: 0; top: 0; --tone: #ff4d45 }
+.board .wing.away { left: auto; right: 0; transform: scaleX(-1); --tone: #2dbbff }
+.wing.away .face { transform: scaleX(-1) }
+.wing .base { position: absolute; left: 209px; width: 292px; height: 25px; top: 34px }
+.base img { position: absolute; inset: 0; width: 100%; height: 100% }
+.base .gauge { clip-path: inset(0 0 0 var(--loss)) }
+.wing.away .base .gauge { clip-path: inset(0 var(--loss) 0 0) }
+.base b { position: absolute; font-size: 19px; height: 100%; line-height: 26px; left: 29px; text-shadow: 0 1px 2px #000,0 0 3px #000 }
+.wing .teamBadge { position: absolute; width: 55px; height: 55px; left: 475px; top: 9px; filter: drop-shadow(0 3px 4px #0007) }
+.wing .post {
+    position: absolute; left: 120px; width: 83px; height: 35px; top: 24px; text-align: center;
+    clip-path: polygon(0 0,76% 0,100% 100%,22% 100%);
+    background: linear-gradient(#f3fcff75 0 1px,#1a1f24ac 1px 52%,#d7edef3d 52%,#0c0e11ac);
+}
+.post span,.post b { display: block; font-size: 14px; line-height: 18px }
+.post span { margin-right: 11px; font-style: italic; letter-spacing: 1px }
+.post b { margin-left: 10px; color: white }
+.wing .tower {
+    position: absolute; left: 77px; top: 25px; width: 35px; height: 35px; display: grid; place-items: center;
+    border: 2px solid #e3ebe438; box-shadow: inset 0 0 0 3px #20242b88,inset 0 0 0 4px #fff3; background: #1b212677; border-radius: 50%;
+}
+.tower img { width: 23px; height: 26px; object-fit: contain }
+.roster { position: absolute; display: flex; flex-direction: row-reverse; gap: 11px; top: 82px; right: 33px }
+.unit { width: 100px; height: 36px; position: relative }
+.unit .hull { position: absolute; width: 100%; height: 100%; inset: 0; filter: drop-shadow(0 2px 4px #0006) }
+.unit .id { position: absolute; left: -7px; bottom: 2px; font: bold italic 17px/1.15 Bahnschrift,sans-serif; text-align: right; width: 23px }
+.unit .health { position: absolute; left: 37px; bottom: 9px; font-size: 17px; line-height: 1 }
+.unit .fill { position: absolute; left: 29px; bottom: 1px; height: 4px; width: var(--fill); background: var(--tone); transform: skewX(27deg); border-radius: 1px }
+.unit .role { position: absolute; width: 26px; height: 23px; top: 4px; right: 3px; object-fit: contain; filter: drop-shadow(0 1px 3px #000c) }
+.unit .role:empty:not(img) { display: grid; place-items: center }
+.unit .role.heavyName { font: 600 11px/23px "Microsoft YaHei UI",sans-serif; text-align: center; color: #ffefed }
+.wing.away .unit .id { font-size: 15px; width: 30px; left: -12px; bottom: 1px }
+.clock {
+    position: absolute; width: 276px; height: 71px; top: 0; left: 502px;
+    background: url("素材/top_middle_background_v2.png") center top / 100% 100% no-repeat; text-align: center;
+}
+.clock .round { position: absolute; width: 100%; top: 2px; left: 0; color: #e4ffff; font-size: 12px; line-height: 15px }
+.clock .remaining { position: absolute; width: 100%; top: 21px; left: 0; font-size: 30px; line-height: 35px; color: #ecffff; letter-spacing: .3px }
+.clock .score { position: absolute; top: 27px; left: 55px; width: 21px; font: 700 23px/30px Bahnschrift,sans-serif; transform: skew(23deg) }
+.clock .score:last-child { left: auto; right: 55px; transform: skew(-23deg) }
+.funds {
+    position: absolute; top: 63px; left: 562px; width: 156px; height: 62px;
+    background: url("素材/BattleVolumn_Bg.png") center / contain no-repeat;
+    display: flex; align-items: center; justify-content: center; font-size: 14px; gap: 6px;
+}
+.funds img { width: 24px; height: 25px }
+.funds span { text-align: center; width: 51px }
+.funds span:first-child { font-size: 16px }
+.equipment { position: absolute; right: 5px; top: 0; display: flex; z-index: 9; background: #13171938; border-radius: 0 0 4px 4px }
+.screen .device {
+    color: #75ffce; height: 28px; min-height: 28px; width: 29px; padding: 4px; border: 0;
+    display: grid; place-items: center; background: none; position: relative;
+}
+.device .uiIcon { width: 19px; height: 19px; filter: drop-shadow(0 1px 2px #000) }
+.device.gear { color: #f5fcff }
+.device.offline { color: #ffc671 }
+.device.offline:after { content:""; position: absolute; height: 2px; background: currentColor; width: 22px; transform: rotate(47deg); box-shadow: 0 1px 0 #101522 }
+.device.pad:not(.offline):after { content: ""; width: 6px; height: 6px; border-radius: 50%; position: absolute; right: 3px; bottom: 3px; background: #3cff9b; box-shadow: 0 0 0 1px #14333d }
+.deviceTip {
+    display: none; position: absolute; right: 0; top: 32px; font-size: 14px; font-weight: 400; padding: 6px 11px;
+    color: #fff; background: #0d1013ec; border: 1px solid #65777a; border-radius: 3px; pointer-events: none;
+}
+.device:hover .deviceTip,.device:focus-visible .deviceTip { display: block }
+.sessionFoot {
+    position: absolute; z-index: 4; left: 0; right: 0; bottom: 0; height: 35px; display: flex;
+    align-items: center; gap: 14px; padding: 0 21px 0 28px;
+    background: linear-gradient(0deg,#0009,#0000); font-size: 14px; text-shadow: 0 1px 4px #000,0 0 3px #000;
+}
+.sessionFoot .label { font-weight: 600 }
+.sessionFoot .badge { color: #b2feff; font-weight: 600 }
+.sessionFoot .attention { color: #ffe18f; font-weight: 600 }
+.sessionFoot .quiet { color: #e0e8eb }
+.sessionFoot button.plain { font-size: 14px; min-height: 30px; text-shadow: inherit; padding: 2px 8px }
+.sessionFoot .only { color: #a4f9ff; padding: 0 6px; border: 1px solid #8ee1e5b5; background: #01282f8a }
+.reticle { position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); width: 525px; height: 380px; pointer-events: none }
+.reticle svg { width: 100%; height: 100%; fill: none; stroke: #f5ffff47; stroke-width: 1 }
+.reticle img { position: absolute; width: 34px; height: 34px; top: 50%; left: 50%; transform: translate(-50%,-50%); filter: drop-shadow(0 1px 2px #0d1726); opacity: .9 }
+.vitals {
+    position: absolute; left: 25px; bottom: 57px; width: 334px; height: 96px;
+    filter: drop-shadow(0 2px 5px #0009); text-shadow: 0 1px 3px #000;
+}
+.vitals .avatar { position: absolute; left: 0; bottom: 3px; height: 91px; width: 102px; z-index: 2 }
+.avatar > img { width: 100%; height: 100%; object-fit: contain; object-position: left center }
+.avatar .localId { position: absolute; width: 93px; inset: 0 auto 0 0; display: grid; place-content: center; text-align: center; gap: 1px }
+.avatar .localId b { font: 700 31px/1 Bahnschrift,Arial,sans-serif; letter-spacing: -1px }
+.avatar .localId span { font-size: 14px; font-weight: bold; letter-spacing: 3px; padding-left: 3px }
+.avatar.hasPhoto .localId { display: none }
+.avatar .photoSlot { position: absolute; left: 8px; top: 12px; width: 76px; height: 62px; display: grid; align-items: center }
+.photoSlot img { width: 100%; max-height: 62px; object-fit: contain }
+.vitals .above { position: absolute; left: 97px; bottom: 50px; font-size: 14px; font-weight: 600; white-space: nowrap; color: #fff }
+.life { position: absolute; width: 255px; height: 29px; bottom: 23px; left: 68px; text-align: center; line-height: 29px }
+.life img { position: absolute; inset: 0; width: 100%; height: 100% }
+.life img.value { clip-path: inset(0 var(--loss) 0 0) }
+.life b { position: relative; font-size: 18px }
+.aux { position: absolute; bottom: 0; left: 66px; width: 205px; height: 19px; transform: skew(-29deg) }
+.aux .track { height: 6px; margin-bottom: 3px; background: #0e2836cc; box-shadow: 0 0 1px #c0f8ffb3 }
+.aux i { display: block; height: 100%; background: linear-gradient(#aff6ff,#148bb8) }
+.aux .heat i { background: linear-gradient(#ffd365,#fe8048) }
+.aux .energy { width: 95% }
+.vitals .joules { position: absolute; color: #c7f6ff; right: 10px; bottom: 0; font-size: 14px; font-weight: 600 }
+.ammo { position: absolute; left: 892px; top: 308px; padding: 7px 11px; text-align: center; background: linear-gradient(90deg,#11161e00,#12191d6b); font-size: 13px; text-shadow: 0 1px 3px #000 }
+.ammo b { display: block; font-size: 20px; margin-bottom: 2px }
+.rune { position: absolute; left: 31px; bottom: 165px; width: max-content; color: #e6ffff; padding: 4px 10px; background: #07141694; border-left: 2px solid var(--aqua); font-size: 14px; text-shadow: 0 1px 2px #000 }
+.logs { position: absolute; left: 10px; bottom: 242px; z-index: 4; display: grid; gap: 19px }
+.screen .logs button {
+    color: #e3ffff; width: 24px; min-height: 56px; font-size: 14px; padding: 4px 2px;
+    line-height: 18px; writing-mode: vertical-rl; letter-spacing: 1px; border-radius: 5px 0 0 5px;
+    background: #13353c8a; border: 1px solid #bbf3f7a8; text-shadow: 0 1px 2px #000;
+}
+.logs .logPane { position: absolute; left: 23px; top: 0; width: 285px; height: 100%; padding: 13px; border: 1px solid #cae1e4ac; background: #0c1014cb; font-size: 14px; display: grid; align-content: center; gap: 6px }
+
+/* 重装只在当前场景显示一条提示。显示面板也不改变图传的缩放。 */
+.screen .prompt {
+    position: absolute; bottom: 62px; right: 40px; z-index: 3;
+    display: flex; align-items: center; gap: 12px; padding: 7px 15px 8px;
+    background: linear-gradient(90deg,#0b131be8,#111920be); border: 1px solid #c0faff77;
+    border-left: 3px solid #aaf5ff; text-shadow: 0 1px 3px #000; font-size: 16px;
+}
+.prompt small { color: #d2eeee }
+.prompt kbd { color: #abfbff }
+.screen .prompt.respawn { border-left-color: var(--amber) }
+.screen .prompt.respawn kbd { color: var(--amber) }
+.heavyOverlay {
+    position: absolute; z-index: 5; width: 325px; right: 24px; bottom: 53px;
+    min-height: 0; max-height: 538px; padding: 17px 20px 19px;
+    border-top: 2px solid #6ee0eb; background: linear-gradient(180deg,#212529f5,#121518f7);
+}
+.heavyOverlay h2 { font-size: 20px; letter-spacing: 1px }
+.heavyOverlay .taskTitle { margin-bottom: 13px; border-bottom: 1px solid var(--rule); padding-bottom: 11px }
+.screen .taskTitle button { min-height: 29px; font-size: 14px; color: #d4dee0; padding: 2px 7px }
+.heavyOverlay .wide { margin-top: 15px }
+.heavyOverlay .taskMeta { margin-bottom: 8px; font-size: 14px; color: #89f8ff; font-weight: 600 }
+.levels { display: grid; gap: 8px; grid-template-columns: repeat(4,1fr); margin: 8px 0 }
+.levels button { padding: 6px 0 }
+.check { display: flex; align-items: center; font-size: 15px; gap: 6px; margin: 9px 0; cursor: pointer }
+.check input { accent-color: var(--aqua); width: 17px; height: 17px; margin: 0 }
+.screen .callout { border-left: 2px solid var(--amber); background: #ffc56812; padding: 10px 13px; color: #ffe4b5; font-size: 15px; line-height: 1.65 }
+.result { font-size: 18px; font-weight: 600; line-height: 1.7; margin-bottom: 4px }
+.progress { height: 6px; margin: 5px 0 18px; background: #50585c; transform: skew(-25deg) }
+.progress i { background: #9ae9ef; display: block; height: 100% }
+.warningFrame { position: absolute; inset: 0; border: 4px solid var(--amber); z-index: 7; pointer-events: none }
+.notice { position: absolute; z-index: 6; top: 137px; left: 50%; transform: translateX(-50%); background: #282319eb; color: #ffe8b7; border: 1px solid #d8b165; font-weight: bold; padding: 8px 17px; border-radius: 3px }
+.identityError { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; background: radial-gradient(ellipse,#242c32,#101214) }
+.identityError h2 { font-size: 32px; margin: 14px 0 }
+.identityError button { margin: 30px auto 0 }
+.miniVideo { width: 262px; height: 147px; position: relative; overflow: hidden; border-radius: 2px; margin-top: 5px }
+.miniVideo .notice { top: 50px; width: 90%; font-size: 14px; padding: 8px; text-align: center }
+.videoLabel { margin: 12px 0 0; color: var(--dim); font-size: 14px }
+/* 大地图和小地图共用同一个绘图区和朝向。 */
+.mapSmall { position: absolute; right: 36px; bottom: 58px; width: 270px }
+.screen .mapSmall button {
+    display: block; padding: 0; width: 270px; min-height: 0; position: relative; border: 1px solid #96a8a990;
+    background: #0d1215; box-shadow: 0 2px 8px #0006;
+}
+.mapSmall svg { width: 268px; height: auto; opacity: .88 }
+.mapSmall .mapHint { position: absolute; bottom: 5px; right: 6px; color: #fff; font-size: 13px; text-shadow: 0 1px 3px black; background: #03080fc4; padding: 1px 7px }
+.screen.fieldScreen { background: linear-gradient(#06090d9e,#08090ad4), url("素材/选机背景.png") center / cover }
+.mapMain { position: absolute; top: 131px; left: 20px; width: 924px; height: 548px; padding: 9px 13px; background: #131517e8 }
+.mapMain h3 { font-size: 17px; line-height: 28px }
+.mapMain .foot { margin-top: 3px; font-size: 14px; color: var(--dim); gap: 16px }
+.mapMain .foot .mono { color: white; margin-left: auto; font-size: 16px }
+.field { width: 896px; height: 480px; display: block; margin-top: 3px; cursor: crosshair; background: #12202c }
+.field text { user-select: none }
+.symbol { display: inline-block; width: 12px; height: 12px; margin: 0 6px 0 0; transform: rotate(45deg); border: 2px solid var(--amber) }
+.symbol.pin { background: var(--amber) }
+.symbol.draft { border-style: dashed; border-color: var(--white) }
+.screen .fieldNav { margin-left: auto; min-height: 26px; padding: 0 9px; font-size: 14px }
+.side { position: absolute; width: 300px; right: 20px; top: 131px; bottom: 41px; padding: 18px; display: flex; flex-direction: column }
+.side h2 { font-size: 21px }
+.tabs { gap: 4px; border-bottom: 1px solid var(--rule); margin: 10px 0 14px }
+.tabs button { flex: 1; padding: 0; border: 0; border-bottom: 2px solid transparent; background: none; border-radius: 0 }
+.tabs button[aria-pressed=true] { background: none; border-bottom-color: var(--aqua); box-shadow: none }
+.side .actions { margin-top: auto; flex-wrap: wrap; gap: 7px }
+.side .actions button { flex: 1 }
+.side label { display: flex; align-items: center; font-size: 15px; justify-content: space-between; gap: 8px; margin: 5px 0 }
+.side select { width: 175px; font-size: 14px; font-weight: 500; padding: 5px }
+@media print {
+    @page { size: A4 landscape; margin: 8mm }
+    body { print-color-adjust: exact; -webkit-print-color-adjust: exact }
+    header,footer { display: none }
+    .review { padding: 0; width: 100% }
+    #workspace:not(.gallery) .sheet { min-width: 0 }
+}
