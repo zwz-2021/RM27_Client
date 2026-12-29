@@ -1,12 +1,12 @@
 # UI设计
 
-**RM27 自定义终端 · 正式界面设计计划**　｜　设计提案，供操作手和 Qt 开发同学评审
+**RM27 自定义终端 · 正式界面设计计划**　｜　Qt/QML 实施依据
 
 **重装看清核心，步兵扫一眼就能读到自身状态，指挥看完整张场地。** 主屏按 RM26 官方选手端的实窗布局设计。图传铺满，比赛时钟居中，阵营信息左右对称，设备状态收在右上角。重装行驶时不挂操作面板，到区或战亡只提示可用按键。
 
 [打开离线界面预览](界面预览.html) · [旧版依据](#旧版依据) · [分席布局](#分席布局) · [异常与回执](#异常与回执) · [实施顺序](#实施顺序)
 
-保留整个 `UI设计` 文件夹，双击 [界面预览.html](界面预览.html)。页顶可以切换席位、模拟现场情况或全屏看图。产品内换机始终走「断开并重选」。图稿的数值、检卡、设备和图传均为离线示意，不联网、不发指令。本文独立于主开发计划，不改变现有客户端和发行包。
+保留整个 `UI设计` 文件夹，双击 [界面预览.html](界面预览.html)。页顶可以切换席位、模拟现场情况或全屏看图。产品内换机始终走「断开并重选」。图稿的数值、检卡、设备和图传均为离线示意，不联网、不发指令。正式客户端由 Codex 在现有 Qt/QML 工程中按[开发计划](../docs/04_Development_Plan.md#正式-ui-实施顺序)逐项接入真实接口。
 
 **换重装队图**　把队里机器人的 PNG 照片命名为 `重装.png`，替换与 HTML 同目录的同名透明文件，刷新页面。选机和左下本机头像共用这一张图，建议透明底、主体居中、去掉赞助商标识。未提供照片时选机留空，本机头像显示编号。图片不影响选机与权限。
 
@@ -170,7 +170,7 @@
 
 ## 实施顺序
 
-当前 [Main.qml](../apps/client/qml/Main.qml) 按工作台、运行信息和适用的场地页组织。[OverviewPage.qml](../apps/client/qml/pages/OverviewPage.qml) 把多个读数与表单纵向排布。正式 UI 先把常看信息移到首屏，再迁移确认流程。以下为队友可逐项验收的建议顺序，均未计作正式 UI 已完成。编号与项目 REQ、T、AT 同号。
+原联调版 [Main.qml](../apps/client/qml/Main.qml) 按工作台、运行信息和适用的场地页组织。[OverviewPage.qml](../apps/client/qml/pages/OverviewPage.qml) 把多个读数与表单纵向排布。正式 UI 先把常看信息移到首屏，再迁移确认流程。以下为实施顺序，完成范围按客户端实测记录认定。编号与项目 REQ、T、AT 同号。
 
 | 顺序与范围 | 从哪里接 | 本步通过条件 |
 | --- | --- | --- |
@@ -180,7 +180,7 @@
 | 4　共用地图与指挥 · 040～045、049～051 | [场地页](../apps/client/qml/pages/FieldPage.qml)、[投影](../libs/presentation/FieldProjection.h)、[标记](../apps/client/qml/components/MapClickDraft.qml)、`sentryReading`、`sentryCommandStates`、`dartReading` | 红蓝同点反算，往返误差至多 1 个显示像素。点图不发布。哨兵未选与显式自动分开。选目标、开闸、发射必须独立确认。 |
 | 5　复合故障与目标屏 · 059、060、067、070、073、080 | [运行信息](../apps/client/qml/pages/DiagnosticsPage.qml)、[选屏](../apps/client/qml/components/DisplayControls.qml)、`sessionNotices`、`selfCheckRows`、`topicStates`、`videoReading()` | 暂停、错号与断流叠加仍可辨认。静音、失焦、编辑、缩放、拔插显示器时不误发。检查两席 HDMI 输出和步兵辅助屏可读性。 |
 
-**第一份可评审的实现只做第 1 步。** 接着用步兵验证公共骨架，减少后续两个操作席重复修改。保持 [ClientViewModel](../libs/presentation/ClientViewModel.h) 的公开语义，QML 负责排版、焦点和本次选择。时限、报价、逐项许可和发送继续交给现有业务层。保留 `objectName`、无障碍名称、单一视频接收端和工作台销毁时的解绑逻辑。
+每轮交付一项，界面变化在同次操作中截取真实窗口并与原图对照。保持 [ClientViewModel](../libs/presentation/ClientViewModel.h) 的公开语义，QML 负责排版、焦点和本次选择。时限、报价、逐项许可和发送继续交给现有业务层。保留 `objectName`、无障碍名称、单一视频接收端和工作台销毁时的解绑逻辑。
 
 ### 实施时查阅
 

@@ -66,6 +66,9 @@ struct ConfigResult {
 // 同步读取文件或 Qt 资源。仅解析配置，不启动连接或监控文件变化。
 ConfigResult loadConfig(const QString &path);
 
+// 选机前预览环境默认端点。返回值未选席位和编号，不可用于启动会话。
+AppConfig networkDefaults(domain::RunMode mode);
+
 // 仅接受选机表中的网络身份。按环境取默认端点，不登记任何操作许可。
 ConfigResult connectionConfig(domain::RunMode mode, int robotId);
 

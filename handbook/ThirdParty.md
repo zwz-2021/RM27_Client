@@ -11,7 +11,7 @@
 | [Protocol Buffers v29.3](https://github.com/protocolbuffers/protobuf/tree/v29.3) | 本机构建的协议运行库。生成器只在构建时使用。 | `Protobuf/LICENSE`，另附 `Protobuf/utf8_range/LICENSE` |
 | [Eclipse Paho MQTT C v1.3.15](https://github.com/eclipse-paho/paho.mqtt.c/tree/v1.3.15) | 异步 MQTT，随客户端静态链接 | `Paho/LICENSE`、`NOTICE`、`epl-v20`、`edl-v10` 等原件 |
 | [FFmpeg 9.0.2 Essentials](https://github.com/FFmpeg/FFmpeg/commit/946fcce07b) | Gyan.dev 提供的 64 位独立可执行文件。客户端通过管道把 HEVC 交给 `runtime/ffmpeg/ffmpeg.exe`。 | `FFmpeg/LICENSE` 和 `README.txt`，含 GPL v3、源代码版本和构建选项 |
-| RM26 场地底图 | Fudan University EGA Team。来自 RM26 提交 `e291f2f65f5a5924509e4e2fe1b148ff9d4b24af` 的 `sim/server/static/minimap_bg.png`，沿用上游素材台账中的公开许可记录。 | `FieldMap/LICENSE` 和 `FieldMap/upstream-public-assets.json`。客户端仅嵌入其中的底图，不运行模拟器。 |
+| RM26 场地底图与界面部件 | Fudan University EGA Team。来自 RM26 提交 `e291f2f65f5a5924509e4e2fe1b148ff9d4b24af` 的 `sim/server/static/minimap_bg.png` 与 `resources/images` 的步兵头像，沿用上游素材台账中的公开许可记录。 | `FieldMap/LICENSE` 和 `FieldMap/upstream-public-assets.json`。客户端嵌入图像，不运行模拟器。选机背景取自本项目生成的设计图。 |
 
 Qt 主模块作为独立动态库加载，便于调试和替换兼容版本。Qt 模块源码位置与版本见随附 SPDX 清单。GNU 许可文本取自配套 GCC 发行目录，Qt 模块和第三方组件各自的许可选择见对应 SPDX。清单覆盖工具链中的整个模块，实装文件以本包的文件清单为准。
 

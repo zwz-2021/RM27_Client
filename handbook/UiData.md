@@ -9,7 +9,7 @@
 | 操作 | 接口与返回 | UI 要做什么 |
 | --- | --- | --- |
 | 列出对象 | 枚举 `picker.targets`，由 `libs/domain/ConnectionTarget.h` 提供显示名和映射 | 用列表下标，保留未选择状态。不要另外提供席位或编号输入框。 |
-| 改环境、阵营、对象 | `picker.choose(simulation, blue, index)`，前两项为布尔值，下标从 0 起，-1 清空对象 | 绑定 `picker.selection`，显示 `summary`、`endpoints`、`permissions` 和 `error`。换对象后丢弃旧表单。 |
+| 改环境、阵营、对象 | `picker.choose(simulation, blue, index)`，前两项为布尔值，下标从 0 起，-1 清空对象 | 用同序的 `targets` 和 `targetSeats` 显示对象及席位图。未选时 `picker.selection.defaults` 只供查看默认端点，选中后读 `access`、`readOnly`、`form`、`permissions` 和 `error`。`summary`、`endpoints` 仍提供完整文本。换对象后丢弃旧表单。 |
 | 编辑 | `canEdit` 为真时固定当次 `selection` 副本，编辑 `form`，用当时的 `token` 调用 `picker.saveSettings(token, form)` | 空串表示保存成功，重新读取选择。非空时显示原因，保留输入。遇到外部改动须重新选择和核对。 |
 | 恢复默认 | 用户确认后调用 `picker.resetSettings(token)`，返回值同保存 | 重置当前环境与编号的网络参数并清空许可。坏配置如允许重置也要确认，不能静默覆盖。 |
 | 连接 | 仅在 `selection.ready` 且用户点击时调用 `picker.confirm()` | C++ 再核对设置版本。冲突显示 `selection.error`。成功才创建工作台并启动会话，实际连接进度从工作台读取。 |

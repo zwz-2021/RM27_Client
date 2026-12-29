@@ -12,12 +12,15 @@ namespace rm27::client {
 class ConnectionPicker final : public QObject {
     Q_OBJECT
     Q_PROPERTY(QStringList targets READ targets CONSTANT)
+    Q_PROPERTY(QStringList targetSeats READ targetSeats CONSTANT)
     Q_PROPERTY(QVariantMap selection READ selection NOTIFY selectionChanged)
 
 public:
     explicit ConnectionPicker(std::optional<config::ConfigResult> sample);
 
     QStringList targets() const;
+    // 与 targets 同序的席位键，只用于选机图标和说明。
+    QStringList targetSeats() const;
     QVariantMap selection() const { return selection_; }
 
     // 选择项从 0 开始，-1 表示未选。界面不接受独立的席位、编号或许可参数。

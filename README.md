@@ -9,7 +9,7 @@
 | 第一次连接、核对编号、换机 | [选机表](handbook/Start.md#第一次连接) · [网络与设置](handbook/Start.md#网络与设置) · [断开并重选](handbook/Start.md#断开并重选) |
 | 查日志和恢复旧版本 | [日志与诊断](handbook/Start.md#日志与诊断) · [离线回退](handbook/Start.md#离线回退) |
 | 逐项核实操作权限 | [许可配置与手动操作](configs/Permissions.md) · [重装装配](configs/Permissions.md#重装装配) · [哨兵控制方式](configs/Permissions.md#哨兵控制方式) |
-| 接正式 UI | [接收清单](handbook/Subscriptions.md) · [读数和图传](handbook/UiData.md) · [请求与结果](handbook/Operations.md) |
+| 维护正式 UI | [接收清单](handbook/Subscriptions.md) · [读数和图传](handbook/UiData.md) · [请求与结果](handbook/Operations.md) |
 | 修改源码、干净构建、重新打包 | [构建说明](handbook/Build.md) · [组件来源](handbook/ThirdParty.md) |
 
 ## 同一程序切换连接

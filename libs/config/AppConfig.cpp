@@ -482,14 +482,21 @@ QString setPermissionActions(AppConfig &settings, const QStringList &actions)
     return {};
 }
 
+AppConfig networkDefaults(domain::RunMode mode)
+{
+    AppConfig config;
+    setNetworkDefaults(mode, config);
+    config.mqtt.robotId = 0;
+    return config;
+}
+
 ConfigResult connectionConfig(domain::RunMode mode, int robotId)
 {
     const auto *target = domain::connectionTargetFor(robotId);
     if (!target || (mode != domain::RunMode::Official && mode != domain::RunMode::Simulation)) {
         return configError(QStringLiteral("选机"), QStringLiteral("请重新选择环境和连接对象。"));
     }
-    AppConfig config;
-    setNetworkDefaults(mode, config);
+    auto config = networkDefaults(mode);
     config.seat = target->seat;
     config.mqtt.robotId = robotId;
     // 沿用正式样例，重装和指挥默认启用主图传。步兵始终接收。

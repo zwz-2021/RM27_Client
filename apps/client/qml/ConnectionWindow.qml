@@ -1,47 +1,82 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "components"
+import "components/Theme.js" as Theme
 
 ApplicationWindow {
   id: root
   required property QtObject picker
   readonly property var choice: picker.selection
+  readonly property bool compact: width < 1010
 
   title: "RM27 Client · 选机"
   visible: true
-  width: 820
-  height: 600
+  width: Math.min(1280, Screen.desktopAvailableWidth - 24)
+  height: Math.min(720, Screen.desktopAvailableHeight - 50)
   minimumWidth: 570
   minimumHeight: 440
-  color: "#f3f5f9"
-  palette.windowText: "#17243b"
-  palette.highlight: "#2459d0"
-  font.pixelSize: 15
+  color: "#0a1118"
+  font.family: Theme.bodyFont
+  font.pixelSize: 16
 
-  component ChoiceButton: Button {
-    id: option
-    required property bool selected
-    property color accent: "#2459d0"
-    Accessible.id: objectName
-    Accessible.name: text + (selected ? "（已选）" : "")
+  background: Image {
+    source: "images/lobby.png"
+    fillMode: Image.PreserveAspectCrop
+    Rectangle {
+      anchors.fill: parent
+      gradient: Gradient {
+        GradientStop { position: 0; color: "#1a020912" }
+        GradientStop { position: 1; color: "#30040a13" }
+      }
+    }
+    Column {
+      visible: !editor.active && panel.y > 100
+      x: 35
+      y: 26
+      Text {
+        text: "RM27"
+        color: "white"
+        font.family: "Arial Black"
+        font.italic: true
+        font.pixelSize: 36
+        font.letterSpacing: -1
+        style: Text.Raised
+        styleColor: "#ba000000"
+      }
+      Text {
+        x: 4
+        text: "自定义终端"
+        color: "white"
+        font.pixelSize: 12
+        font.letterSpacing: 7
+        font.bold: true
+      }
+    }
+  }
+
+  component Heading: Label {
+    font.bold: true
+    font.pixelSize: 17
+    color: "white"
+  }
+
+  component Group: Pane {
+    padding: 16
+    Layout.fillHeight: true
+    Layout.fillWidth: true
+    Layout.minimumWidth: 0
+    background: Rectangle {
+      radius: 2
+      color: "#17050809"
+      border.color: "#41a9b0b1"
+    }
+  }
+
+  component Option: GlassButton {
     Layout.fillWidth: true
     Layout.preferredWidth: 1
-    implicitHeight: 48
-    font.bold: selected
-    contentItem: Label {
-      text: option.text
-      font: option.font
-      horizontalAlignment: Text.AlignHCenter
-      verticalAlignment: Text.AlignVCenter
-      color: option.selected ? option.accent : "#334561"
-    }
-    background: Rectangle {
-      radius: 7
-      color: option.selected ? Qt.tint("white", Qt.rgba(option.accent.r, option.accent.g, option.accent.b, 0.07))
-                             : option.hovered ? "#f6f8fc" : "white"
-      border.color: option.selected || option.visualFocus ? option.accent : "#cdd6e3"
-      border.width: option.selected || option.visualFocus ? 2 : 1
-    }
+    Layout.minimumWidth: 65
   }
 
   ScrollView {
@@ -49,181 +84,171 @@ ApplicationWindow {
     visible: !editor.active
     anchors.fill: parent
     contentWidth: availableWidth
-    contentHeight: Math.max(availableHeight, panel.height + 36)
+    contentHeight: Math.max(availableHeight, panel.height + 32)
     clip: true
     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
-    Rectangle {
+    GlassPanel {
       id: panel
-      width: Math.min(704, scroll.availableWidth - 48)
-      height: form.implicitHeight + 64
-      x: (scroll.availableWidth - width) / 2
-      y: Math.max(18, (scroll.availableHeight - height) / 2)
-      radius: 14
-      color: "white"
-      border.color: "#e1e6ef"
+      width: Math.min(root.compact ? 700 : 1068, scroll.availableWidth - 36)
+      height: form.implicitHeight + 42
+      x: Math.round((scroll.availableWidth - width) / 2)
+      y: Math.max(16, Math.round((scroll.availableHeight - height) / 2))
 
       ColumnLayout {
         id: form
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.margins: 32
+        width: parent.width - 48
+        x: 24
+        y: 21
         spacing: 18
-
         RowLayout {
-          Layout.fillWidth: true
-          Label {
-            text: "RM27  /  选择连接对象"
-            font.pixelSize: 24
-            font.bold: true
+          Layout.leftMargin: 4
+          Layout.rightMargin: 4
+          Layout.minimumHeight: 36
+          spacing: 8
+          Heading {
+            text: "连接设置"
+            font.pixelSize: 23
+            font.letterSpacing: 1
           }
           Item { Layout.fillWidth: true }
+          Rectangle { implicitWidth: 8; implicitHeight: 8; radius: 4; color: "#a8aeb0" }
           Label {
             objectName: "pickerState"
             Accessible.id: objectName
             text: "未连接"
-            color: "#53647e"
+            color: "#a8aeb0"
+            font.pixelSize: 15
           }
         }
 
-        RowLayout {
-          spacing: 28
-          ColumnLayout {
-            spacing: 8
-            Layout.fillWidth: true
-            Layout.preferredWidth: 1
-            Label { text: "环境"; font.bold: true }
-            RowLayout {
-              spacing: 8
-              ChoiceButton {
-                objectName: "chooseOfficial"
-                text: "正式"
-                selected: !root.choice.simulation
-                onClicked: root.picker.choose(false, root.choice.blue, root.choice.index)
-              }
-              ChoiceButton {
-                objectName: "chooseSimulation"
-                text: "模拟"
-                selected: root.choice.simulation
-                onClicked: root.picker.choose(true, root.choice.blue, root.choice.index)
-              }
-            }
-          }
-          ColumnLayout {
-            spacing: 8
-            Layout.fillWidth: true
-            Layout.preferredWidth: 1
-            Label { text: "阵营"; font.bold: true }
-            RowLayout {
-              spacing: 8
-              ChoiceButton {
-                objectName: "chooseRed"
-                text: "红方"
-                accent: "#bd3545"
-                selected: !root.choice.blue
-                onClicked: root.picker.choose(root.choice.simulation, false, root.choice.index)
-              }
-              ChoiceButton {
-                objectName: "chooseBlue"
-                text: "蓝方"
-                selected: root.choice.blue
-                onClicked: root.picker.choose(root.choice.simulation, true, root.choice.index)
-              }
-            }
-          }
-        }
-
-        ColumnLayout {
-          spacing: 8
-          Label { text: "连接对象"; font.bold: true }
-          RowLayout {
-            spacing: 8
-            Repeater {
-              model: root.picker.targets
-              delegate: ChoiceButton {
-                required property int index
-                required property string modelData
-                objectName: "chooseTarget" + index
-                text: modelData
-                selected: index === root.choice.index
-                onClicked: root.picker.choose(root.choice.simulation, root.choice.blue, index)
-              }
-            }
-          }
-        }
-
-        Rectangle {
+        GridLayout {
+          columns: root.compact ? 1 : 3
+          rowSpacing: 12
+          columnSpacing: 18
           Layout.fillWidth: true
-          implicitHeight: details.implicitHeight + 34
-          color: "#f3f6fb"
-          radius: 8
-          ColumnLayout {
-            id: details
-            anchors.centerIn: parent
-            width: parent.width - 32
-            spacing: 8
-            Label {
-              Layout.fillWidth: true
-              objectName: "selectionSummary"
-              Accessible.id: objectName
-              text: root.choice.summary || "请选择连接对象"
-              font.bold: true
-              font.pixelSize: 17
-              wrapMode: Text.Wrap
+
+          Group {
+            Layout.preferredWidth: 205
+            contentItem: GridLayout {
+              columns: root.compact ? 2 : 1
+              columnSpacing: 24
+              rowSpacing: 18
+              ColumnLayout {
+                spacing: 12
+                Heading { text: "环境" }
+                RowLayout {
+                  spacing: 8
+                  Option {
+                    objectName: "chooseOfficial"
+                    text: "正式"
+                    selected: !root.choice.simulation
+                    onClicked: root.picker.choose(false, root.choice.blue, root.choice.index)
+                  }
+                  Option {
+                    objectName: "chooseSimulation"
+                    text: "模拟"
+                    selected: root.choice.simulation
+                    onClicked: root.picker.choose(true, root.choice.blue, root.choice.index)
+                  }
+                }
+              }
+              ColumnLayout {
+                spacing: 12
+                Heading { text: "阵营" }
+                RowLayout {
+                  spacing: 8
+                  Option {
+                    objectName: "chooseRed"
+                    text: "红方"
+                    accent: "#ff827d"
+                    teamOption: true
+                    selected: !root.choice.blue
+                    onClicked: root.picker.choose(root.choice.simulation, false, root.choice.index)
+                  }
+                  Option {
+                    objectName: "chooseBlue"
+                    text: "蓝方"
+                    accent: "#70cbff"
+                    teamOption: true
+                    selected: root.choice.blue
+                    onClicked: root.picker.choose(root.choice.simulation, true, root.choice.index)
+                  }
+                }
+              }
+              Item { visible: !root.compact; Layout.fillHeight: true }
             }
-            Label {
-              Layout.fillWidth: true
-              objectName: "selectionEndpoints"
-              Accessible.id: objectName
-              text: root.choice.error || root.choice.endpoints || "选择后显示席位、接入编号和网络地址。"
-              color: root.choice.error ? "#b42318" : "#53647e"
-              wrapMode: Text.WrapAnywhere
-              textFormat: Text.PlainText
+          }
+
+          Group {
+            Layout.preferredWidth: 460
+            contentItem: ColumnLayout {
+              spacing: 12
+              Heading { text: "选择连接对象" }
+              GridLayout {
+                columns: 2
+                rowSpacing: 10
+                columnSpacing: 10
+                Layout.fillWidth: true
+                Repeater {
+                  model: root.picker.targets
+                  delegate: TargetButton {
+                    required property int index
+                    required property string modelData
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    objectName: "chooseTarget" + index
+                    text: modelData
+                    blue: root.choice.blue
+                    seat: root.picker.targetSeats[index]
+                    selected: index === root.choice.index
+                    onClicked: root.picker.choose(root.choice.simulation, root.choice.blue, index)
+                  }
+                }
+              }
+              Item { Layout.fillHeight: true; visible: parent.height > 215 }
             }
-            Label {
-              Layout.fillWidth: true
-              objectName: "selectionPermissions"
-              Accessible.id: objectName
-              readonly property var entries: root.choice.permissions || []
-              readonly property string registered: entries.filter(row => row.configured).map(row => row.title).join("、")
-              visible: entries.length > 0
-              text: registered ? "本机已登记  ·  " + registered : "未登记操作许可，仅接收数据"
-              color: registered ? "#8b4b15" : "#53647e"
-              wrapMode: Text.Wrap
+          }
+
+          Group {
+            Layout.preferredWidth: 319
+            contentItem: ColumnLayout {
+              spacing: 6
+              Heading { text: "连接信息" }
+              ConnectionSummary {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                choice: root.choice
+              }
+              Item { Layout.fillHeight: true }
             }
           }
         }
+
         RowLayout {
-          spacing: 16
-          Label {
-            Layout.fillWidth: true
-            text: "确认连接后才启动接收。两台步兵全程只读。"
-            color: "#53647e"
-            font.pixelSize: 14
-            wrapMode: Text.Wrap
-          }
-          Button {
+          spacing: 12
+          Layout.alignment: Qt.AlignRight
+          GlassButton {
             objectName: "openConnectionSettings"
-            Accessible.id: objectName
             text: "高级设置"
             enabled: root.choice.canEdit
-            implicitHeight: 44
+            implicitWidth: 135
+            implicitHeight: 43
+            font.pixelSize: 16
             onClicked: {
-              // 其他窗口可能已保存新副本。重开表单时重新读取所选身份。
+              // 重读本次选择，其他窗口可能已经更新过设置。
               root.picker.choose(root.choice.simulation, root.choice.blue, root.choice.index)
               editor.active = root.choice.canEdit
             }
           }
-          Button {
+          GlassButton {
             objectName: "connectSelection"
-            Accessible.id: objectName
             text: "连接"
             highlighted: true
             enabled: root.choice.ready
-            implicitWidth: 128
-            implicitHeight: 44
-            font.bold: true
+            implicitWidth: 195
+            implicitHeight: 43
+            font.pixelSize: 16
             onClicked: root.picker.confirm()
           }
         }
@@ -231,10 +256,12 @@ ApplicationWindow {
     }
   }
 
+  Rectangle { anchors.fill: parent; visible: editor.active; color: "#f3f5f9" }
   Loader {
     id: editor
     anchors.fill: parent
     active: false
+    focus: active
     sourceComponent: ConnectionSettings {
       picker: root.picker
       onFinished: editor.active = false

@@ -1,5 +1,6 @@
 #include "ConnectionPicker.h"
 
+#include "domain/ConnectionKeys.h"
 #include "domain/ConnectionTarget.h"
 #include "domain/VideoAccess.h"
 #include "presentation/OperationPermissions.h"
@@ -13,7 +14,7 @@ QString seatTitle(domain::OperatorSeat seat)
 {
     switch (seat) {
     case domain::OperatorSeat::Heavy: return QStringLiteral("重装席");
-    case domain::OperatorSeat::Infantry: return QStringLiteral("步兵席 · 只读");
+    case domain::OperatorSeat::Infantry: return QStringLiteral("步兵席");
     case domain::OperatorSeat::Commander: return QStringLiteral("指挥席");
     case domain::OperatorSeat::Unspecified: break;
     }
@@ -61,6 +62,15 @@ QStringList ConnectionPicker::targets() const
     return names;
 }
 
+QStringList ConnectionPicker::targetSeats() const
+{
+    QStringList seats;
+    for (const auto &target : domain::connectionTargets) {
+        seats.append(QString::fromLatin1(domain::seatKey(target.seat)));
+    }
+    return seats;
+}
+
 void ConnectionPicker::choose(bool simulation, bool blue, int index)
 {
     if (connected_) {
@@ -71,16 +81,27 @@ void ConnectionPicker::choose(bool simulation, bool blue, int index)
     selection_ = {{"simulation", simulation}, {"blue", blue}, {"index", valid ? index : -1},
                   {"ready", false}, {"canEdit", false}, {"error", QString{}}, {"summary", QString{}},
                   {"endpoints", QString{}}, {"token", QString::number(++generation_)}};
+    const auto mode = simulation ? domain::RunMode::Simulation : domain::RunMode::Official;
     if (sample_ && !sample_->config) {
         selection_["error"] = sample_->error;
     } else if (valid) {
         const auto &target = domain::connectionTargets[index];
         const auto id = target.robotId(blue ? domain::Team::Blue : domain::Team::Red);
         selection_["robotId"] = id;
+        const auto seat = seatTitle(target.seat);
+        const auto team = blue ? QStringLiteral("蓝方") : QStringLiteral("红方");
+        const bool readOnly = target.seat == domain::OperatorSeat::Infantry;
+        selection_["access"] = QStringLiteral("%1 · %2 · %3").arg(team, seat).arg(id);
+        selection_["readOnly"] = readOnly;
         selection_["summary"] = QStringLiteral("%1 · %2    /    %3    /    编号 %4")
-            .arg(blue ? QStringLiteral("蓝方") : QStringLiteral("红方"),
-                 QString::fromUtf8(target.title), seatTitle(target.seat)).arg(id);
-        readTarget(simulation ? domain::RunMode::Simulation : domain::RunMode::Official, id);
+            .arg(team, QString::fromUtf8(target.title), readOnly ? seat + QStringLiteral(" · 只读") : seat).arg(id);
+        readTarget(mode, id);
+    } else {
+        // 未选对象只展示环境默认地址，不能读取或借用某个对象的本机许可。
+        const auto defaults = config::networkDefaults(mode);
+        selection_["defaults"] = QVariantMap{{"host", defaults.mqtt.host}, {"port", defaults.mqtt.port},
+                                              {"bindAddress", defaults.video.bindAddress},
+                                              {"videoPort", defaults.video.port}};
     }
     emit selectionChanged();
 }

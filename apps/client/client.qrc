@@ -57,5 +57,14 @@
     <file alias="components/BasicReadings.qml">qml/components/BasicReadings.qml</file>
     <file alias="pages/OverviewPage.qml">qml/pages/OverviewPage.qml</file>
     <file alias="pages/DiagnosticsPage.qml">qml/pages/DiagnosticsPage.qml</file>
+    <file alias="components/Theme.js">qml/components/Theme.js</file>
+    <file alias="components/GlassButton.qml">qml/components/GlassButton.qml</file>
+    <file alias="components/GlassPanel.qml">qml/components/GlassPanel.qml</file>
+    <file alias="components/TargetButton.qml">qml/components/TargetButton.qml</file>
+    <file alias="components/ConnectionSummary.qml">qml/components/ConnectionSummary.qml</file>
+    <file alias="images/lobby.png">../../UI设计/素材/选机背景.png</file>
+    <file alias="images/heavy.png">../../UI设计/重装.png</file>
+    <file alias="images/red-soldier.png">../../UI设计/素材/red_teammate_avatar_soldier.png</file>
+    <file alias="images/blue-soldier.png">../../UI设计/素材/blue_teammate_avatar_soldier.png</file>
   </qresource>
 </RCC>
