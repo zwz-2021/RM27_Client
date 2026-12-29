@@ -29,7 +29,6 @@
     <file alias="components/AmmoExchange.qml">qml/components/AmmoExchange.qml</file>
     <file alias="components/HeavyResources.qml">qml/components/HeavyResources.qml</file>
     <file alias="components/SentryResultPanel.qml">qml/components/SentryResultPanel.qml</file>
-    <file alias="components/ReadingValue.qml">qml/components/ReadingValue.qml</file>
     <file alias="components/InfoCard.qml">qml/components/InfoCard.qml</file>
     <file alias="components/SimulationVideoPreview.qml">qml/components/SimulationVideoPreview.qml</file>
     <file alias="pages/FieldPage.qml">qml/pages/FieldPage.qml</file>
@@ -44,7 +43,6 @@
     <file alias="components/AssemblyActions.qml">qml/components/AssemblyActions.qml</file>
     <file alias="components/SentryFees.qml">qml/components/SentryFees.qml</file>
     <file alias="components/SentryModeControl.qml">qml/components/SentryModeControl.qml</file>
-    <file alias="components/ReadingHeader.qml">qml/components/ReadingHeader.qml</file>
     <file alias="components/EventHistoryPanel.qml">qml/components/EventHistoryPanel.qml</file>
     <file alias="components/RespawnPanel.qml">qml/components/RespawnPanel.qml</file>
     <file alias="components/ModuleStatusPanel.qml">qml/components/ModuleStatusPanel.qml</file>

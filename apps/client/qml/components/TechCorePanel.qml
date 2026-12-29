@@ -1,211 +1,114 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
+import RM27.Client 1.0
+import "Theme.js" as Theme
 
-Frame {
+ColumnLayout {
   id: root
   objectName: "techCorePanel"
-  required property var reading
-  property var command: ({})
-  horizontalPadding: 16
-  verticalPadding: 8
+  required property ClientViewModel viewModel
+  readonly property bool matched: viewModel.heavySeat && viewModel.sessionReading.identityReady === true
+  readonly property var reading: matched ? viewModel.techCoreReading : ({})
+  readonly property var command: matched ? viewModel.commandStates.assembly : null
+  Layout.fillWidth: true
+  spacing: 12
 
-  // 只维护固定的显示顺序。刷新时读取本次报文，避免因状态文字变化而重建所有格子。
-  readonly property var motionFields: [
-    { caption: "最高可选难度", key: "techCoreDifficulty", field: "difficulty" },
-    { caption: "核心位置", key: "techCorePosition", field: "position" },
-    { caption: "能量单元放入", key: "techCorePutin", field: "putin" },
-    { caption: "能量单元平移", key: "techCoreMove", field: "move" },
-    { caption: "能量单元旋转", key: "techCoreRotate", field: "rotate" }
-  ]
-
-  function motionColumns()
-  {
-    if (availableWidth >= 918) {
-      return motionFields.length
-    }
-    if (availableWidth >= 560) {
-      return 3
-    }
-    return availableWidth >= 368 ? 2 : 1
+  SheetTabs {
+    id: sections
+    prefix: "coreTab"
+    labels: ["核心与步骤", "选档条件与收益"]
+  }
+  TaskText {
+    visible: !root.matched
+    text: "等待重装身份匹配。"
+    color: Theme.amber
   }
 
-  background: Rectangle {
-    color: "#ffffff"
-    radius: 8
-    border.color: "#dde3ec"
-  }
-
-  component ConditionalReading: ColumnLayout {
-    id: item
-    required property string caption
-    required property string key
-    required property string value
-    required property string rule
+  GridLayout {
     Layout.fillWidth: true
-    Layout.minimumWidth: 0
-    Layout.alignment: Qt.AlignTop
-    spacing: 2
+    columns: width >= 845 ? 2 : 1
+    uniformCellWidths: true
+    columnSpacing: 14
+    rowSpacing: 12
+    visible: sections.currentIndex === 0 && root.matched
 
-    ReadingValue {
-      caption: item.caption
-      key: item.key
-      value: item.value
-    }
-    Label {
+    ColumnLayout {
       Layout.fillWidth: true
-      Layout.minimumWidth: 0
-      objectName: item.key + "Rule"
-      Accessible.id: objectName
-      text: item.rule
-      font.pixelSize: 13
-      color: "#655543"
-      wrapMode: Text.Wrap
+      Layout.preferredWidth: 1
+      Layout.alignment: Qt.AlignTop
+      spacing: 12
+      ReadingGroup {
+        heading: "科技核心"
+        summary: root.reading.freshness ?? "等待同步"
+        summaryId: "techCoreFreshness"
+        summaryColor: root.reading.attention ? Theme.amber : Theme.aqua
+        TaskValue { caption: "最高可选难度"; value: root.reading.difficulty ?? "—" }
+        TaskValue { caption: "核心位置"; value: root.reading.position ?? "—" }
+        TaskValue { caption: "能量单元放入"; value: root.reading.putin ?? "—" }
+        TaskValue { caption: "能量单元平移"; value: root.reading.move ?? "—" }
+        TaskValue { caption: "能量单元旋转"; value: root.reading.rotate ?? "—" }
+      }
+      ReadingGroup {
+        heading: "本局装配"
+        summary: "G　核对操作"
+        summaryColor: Theme.muted
+        TaskValue { caption: "最近结果"; value: root.reading.assemblyResult ?? "—" }
+        TaskValue { caption: "进入缓冲期通知"; value: root.reading.bufferEntry ?? "—" }
+        TaskText {
+          text: "结果不带请求号。收到进入通知也不能确认仍在缓冲期。"
+          color: Theme.muted
+          font.pixelSize: 14
+        }
+        CommandReceipt {
+          objectName: "assemblyRequestStatus"
+          command: root.command
+          actionText: (root.command?.operationText ?? "") + "　·　" + (root.command?.difficulty ?? "—") + " 级"
+        }
+      }
+    }
+
+    ColumnLayout {
+      Layout.fillWidth: true
+      Layout.preferredWidth: 1
+      Layout.alignment: Qt.AlignTop
+      spacing: 12
+      ReadingGroup {
+        heading: "条件读数"
+        summary: "按实际装配核对"
+        summaryColor: Theme.amber
+        TaskValue { caption: "对方核心"; value: root.reading.enemy ?? "—" }
+        TaskText {
+          text: root.reading.opponentRule ?? ""
+          color: Theme.muted
+          font.pixelSize: 14
+        }
+        // 最高难度不等于正在执行的难度，不用两项实收秒数启动本地倒计时。
+        TaskValue { caption: "总剩余　·　仅四级装配"; value: root.reading.total ?? "—" }
+        TaskValue { caption: "步骤间隔　·　四级或战亡缓冲"; value: root.reading.step ?? "—" }
+      }
+      ReadingGroup {
+        heading: "分级步骤"
+        Repeater {
+          model: root.reading.steps ?? []
+          delegate: TaskText {
+            required property var modelData
+            objectName: "assemblySteps" + modelData.difficulty
+            text: modelData.text
+          }
+        }
+        TaskText {
+          text: "各档都需选档和确认。三级、四级分别核对 P、Q 轴旋转，确认后不得再干预单元。"
+          color: Theme.muted
+          font.pixelSize: 14
+        }
+      }
     }
   }
 
-  ColumnLayout {
-    anchors.fill: parent
-    spacing: 5
-
-    RowLayout {
-      Layout.fillWidth: true
-      Label {
-        Layout.fillWidth: true
-        text: "科技核心运动状态"
-        color: "#17243b"
-        font.pixelSize: 17
-        font.bold: true
-      }
-      Label {
-        objectName: "techCoreFreshness"
-        Accessible.id: objectName
-        text: root.reading.freshness ?? ""
-        color: root.reading.attention ? "#944400" : "#304d70"
-        font.pixelSize: 14
-        leftPadding: 10
-        rightPadding: 10
-        topPadding: 4
-        bottomPadding: 4
-        background: Rectangle {
-          radius: 5
-          color: root.reading.attention ? "#ffedd5" : "#ecf3fc"
-        }
-      }
-    }
-
-    Label {
-      Layout.fillWidth: true
-      Layout.minimumWidth: 0
-      objectName: "assemblyRequestStatus"
-      Accessible.id: objectName
-      Accessible.name: text
-      visible: !!root.command.requestId
-      text: visible ? "本机请求 #" + root.command.requestId + " · " + root.command.operationText
-                      + " · " + root.command.difficulty + " 级 · " + root.command.text : ""
-      wrapMode: Text.Wrap
-      color: "#153f6b"
-      font.bold: true
-    }
-
-    GridLayout {
-      Layout.fillWidth: true
-      columns: root.motionColumns()
-      columnSpacing: 16
-      rowSpacing: 7
-
-      Repeater {
-        model: root.motionFields
-        ReadingValue {
-          required property var modelData
-          Layout.preferredWidth: 1
-          caption: modelData.caption
-          key: modelData.key
-          value: root.reading[modelData.field] ?? ""
-        }
-      }
-    }
-
-    Label {
-      Layout.fillWidth: true
-      text: "按目标难度核对动作 · 各档均需选档和确认。三级、四级请分别核对 P、Q 轴旋转，确认后不得再干预单元。"
-      wrapMode: Text.Wrap
-      font.bold: true
-      color: "#304d70"
-    }
-    Repeater {
-      model: root.reading.steps ?? []
-      Label {
-        required property var modelData
-        Layout.fillWidth: true
-        objectName: "assemblySteps" + modelData.difficulty
-        Accessible.id: objectName
-        Accessible.name: text
-        text: modelData.text
-        wrapMode: Text.Wrap
-        color: "#304d70"
-      }
-    }
-
-    AssemblyLimits {
-      reading: root.reading
-      wide: root.availableWidth >= 1050
-    }
-
-    // 下列条件无法单凭实收秒数确认，始终与值一起呈现。
-    Frame {
-      id: conditional
-      Layout.fillWidth: true
-      Layout.minimumWidth: 0
-      horizontalPadding: 12
-      verticalPadding: 6
-
-      background: Rectangle {
-        radius: 6
-        color: "#fff8ee"
-      }
-
-      GridLayout {
-        id: details
-        anchors.fill: parent
-        columns: conditional.availableWidth >= 792 ? 3 : conditional.availableWidth >= 448 ? 2 : 1
-        columnSpacing: 16
-        rowSpacing: 7
-
-        Label {
-          Layout.columnSpan: details.columns
-          Layout.fillWidth: true
-          objectName: "techCoreConditions"
-          Accessible.id: objectName
-          text: "以下三项的适用性待核实"
-          font.pixelSize: 14
-          font.bold: true
-          color: "#884003"
-          wrapMode: Text.Wrap
-        }
-        ConditionalReading {
-          Layout.preferredWidth: 2
-          caption: "对方核心状态"
-          key: "techCoreEnemy"
-          value: root.reading.enemy ?? ""
-          rule: root.reading.opponentRule ?? ""
-        }
-        ConditionalReading {
-          Layout.preferredWidth: 2
-          caption: "装配总剩余"
-          key: "techCoreTotal"
-          value: root.reading.total ?? ""
-          rule: "仅己方正在四级装配时有效"
-        }
-        ConditionalReading {
-          Layout.columnSpan: details.columns === 2 ? 2 : 1
-          Layout.preferredWidth: 3
-          caption: "步骤间隔剩余"
-          key: "techCoreStep"
-          value: root.reading.step ?? ""
-          rule: "仅己方正在四级装配或处于战亡临时激活缓冲期时有效"
-        }
-      }
-    }
+  Loader {
+    Layout.fillWidth: true
+    active: sections.currentIndex === 1 && root.matched
+    visible: active
+    sourceComponent: AssemblyLimits { reading: root.reading }
   }
 }
