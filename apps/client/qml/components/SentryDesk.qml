@@ -83,8 +83,15 @@ ColumnLayout {
       color: root.sentry.interventionError ? Theme.amber : Theme.muted
       font.pixelSize: 14
     }
+    TaskText {
+      text: root.viewModel.sentryStockText
+      color: Theme.muted
+      visible: !!text
+      font.pixelSize: 14
+    }
     Repeater {
-      model: root.viewModel.sentryCommands.filter(entry => entry.id === ClientViewModel.SentryRemoteHeal)
+      model: root.viewModel.sentryCommands.filter(entry => entry.minimumRounds !== undefined
+                                                  || entry.id === ClientViewModel.SentryRemoteHeal)
       delegate: GlassButton {
         required property var modelData
         objectName: "sentryOrder" + modelData.id

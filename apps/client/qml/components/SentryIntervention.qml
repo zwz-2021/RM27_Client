@@ -11,8 +11,24 @@ ColumnLayout {
   readonly property var request: viewModel.sentryCommandStates[String(operation.id)]
   readonly property string accessError: reading.interventionError ?? "请等待本席有效身份。"
   readonly property string syncedMode: reading.modeReport?.comparableMode ?? ""
-  readonly property string baseInput: ""
-  readonly property string action: operation.label
+  readonly property bool ammo: operation.minimumRounds !== undefined
+  readonly property bool heal: operation.id === ClientViewModel.SentryRemoteHeal
+  readonly property string baseInput: operation.needsCost ? cost.text : ""
+  readonly property string action: operation.label ?? ""
+  readonly property string feeHint: {
+    if (heal)
+      return "成功后 " + (reading.healDelaySeconds ?? "—") + " 秒生效，以官方实际结果为准。"
+    if (operation.id === ClientViewModel.SentryRemoteAmmo)
+      return "指令不带发数，成功后 " + operation.delaySeconds + " 秒生效。"
+    return "指令不带发数，实际发数须核实。"
+  }
+  readonly property string conditionText: {
+    if (heal)
+      return "已核实哨兵脱战且可远程回血"
+    if (operation.id === ClientViewModel.SentryRemoteAmmo)
+      return "已核实脱战、补弹资格与原价"
+    return "已核实兑换增益点激活及原价"
+  }
   property string mode: ""
   property string refusal: ""
   property var submitted: null
@@ -28,6 +44,7 @@ ColumnLayout {
                                    || (request?.observation === "waiting" ? "上次同号指令仍在等待同步。" : "")
                                    || (reading.health === undefined ? "请等待有效的己方哨兵血量。" : "")
                                    || (!mode ? "请在官方端核对当前控制方式。" : "")
+                                   || (operation.needsCost && !baseInput ? "请输入现场原价，不含附加费。" : "")
                                    || quote.error || ""
   readonly property bool allowed: !submitted && !blocker && quote.totalCoins !== undefined
 
@@ -94,8 +111,24 @@ ColumnLayout {
     }
     Rectangle { Layout.fillWidth: true; height: 1; color: Theme.rule }
     TaskValue {
+      visible: root.ammo
+      caption: "17 mm 最小档"
+      value: (root.operation.minimumRounds ?? "—") + " 发 / " + (root.operation.minimumCoins ?? "—") + " 金币"
+    }
+    GlassField {
+      id: cost
+      objectName: "sentryOrderBase"
+      Accessible.name: "核实原价，整金币"
+      visible: root.operation.needsCost === true
+      enabled: !root.accessError
+      Layout.fillWidth: true
+      Layout.minimumWidth: 0
+      inputMethodHints: Qt.ImhDigitsOnly
+      placeholderText: "现场原价（不含附加费）"
+    }
+    TaskValue {
       caption: "基础费 + 附加费"
-      value: (root.quote.baseCoins ?? root.reading.healBaseCoins ?? "—") + " + "
+      value: (root.quote.baseCoins ?? (root.heal ? root.reading.healBaseCoins : undefined) ?? "—") + " + "
              + (root.quote.surchargeCoins ?? "—")
     }
     TaskValue {
@@ -104,8 +137,7 @@ ColumnLayout {
       ink: root.allowed ? Theme.aqua : Theme.muted
     }
     TaskText {
-      text: root.refusal || root.blocker
-            || "成功后 " + (root.reading.healDelaySeconds ?? "—") + " 秒生效，以官方实际结果为准。"
+      text: root.refusal || root.blocker || root.feeHint
       color: root.refusal || root.blocker ? Theme.amber : Theme.muted
       font.pixelSize: 14
     }
@@ -115,12 +147,13 @@ ColumnLayout {
       Layout.fillWidth: true
       Layout.minimumWidth: 0
       enabled: root.allowed
-      text: "已核实哨兵脱战且可远程回血"
+      text: root.conditionText
     }
     GlassButton {
       objectName: "confirmSentryOrder"
       Layout.fillWidth: true
-      text: root.allowed ? "确认回血  ·  " + root.quote.totalCoins + " 金币" : "确认远程回血"
+      text: "确认" + (root.operation.name ?? "") + (root.allowed && root.width >= 215
+              ? "  ·  " + root.quote.totalCoins + " 金币" : "")
       highlighted: true
       enabled: root.allowed && conditions.checked
       onClicked: root.submit()
@@ -133,6 +166,7 @@ ColumnLayout {
     TaskValue { caption: "提交时估价"; value: (root.submitted?.totalCoins ?? "—") + " 金币" }
     CommandReceipt { command: root.request; actionText: root.action }
     TaskText {
+      visible: root.request?.observation !== "observed"
       text: "按指令号比对，同号回报不能证明由本机触发。"
       color: Theme.muted
       font.pixelSize: 14

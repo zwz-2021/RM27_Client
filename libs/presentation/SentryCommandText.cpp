@@ -138,12 +138,21 @@ QVariantList ClientViewModel::sentryCommands() const
         const auto detail = Policy::switchesPosture(id)
             ? QStringLiteral("姿态切换冷却 %1 秒，实际生效时间须另核。").arg(Policy::postureCooldownSeconds)
             : QStringLiteral("操作本身的费用和条件需另核。");
-        const bool needsCost = id == command::ordinaryAmmo || id == command::remoteAmmo
-            || id == command::paidRespawn;
-        commands.append(QVariantMap{{QStringLiteral("label"), sentryCommandLabel(id)},
-                                    {QStringLiteral("id"), id}, {QStringLiteral("detail"), detail},
-                                    {QStringLiteral("posture"), Policy::switchesPosture(id)},
-                                    {QStringLiteral("needsCost"), needsCost}});
+        const auto ammo = Policy::minimumAmmo(id);
+        QVariantMap row{{QStringLiteral("label"), sentryCommandLabel(id)},
+                        {QStringLiteral("name"), commandName(id)},
+                        {QStringLiteral("id"), id}, {QStringLiteral("detail"), detail},
+                        {QStringLiteral("posture"), Policy::switchesPosture(id)},
+                        {QStringLiteral("needsCost"), ammo.has_value() || id == command::paidRespawn}};
+        // 指令中没有发数。这里的最小档只给操作手作参考，不能自动填到实际原价。
+        if (ammo) {
+            row.insert(QStringLiteral("minimumRounds"), ammo->rounds);
+            row.insert(QStringLiteral("minimumCoins"), ammo->cost.base);
+        }
+        if (id == command::remoteAmmo) {
+            row.insert(QStringLiteral("delaySeconds"), domain::RemoteAmmo::delaySeconds);
+        }
+        commands.append(row);
     }
     return commands;
 }
