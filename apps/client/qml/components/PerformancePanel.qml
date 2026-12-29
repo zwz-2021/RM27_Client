@@ -1,46 +1,38 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
+import "Theme.js" as Theme
 
-Frame {
+ReadingGroup {
   id: root
-  objectName: "performancePanel"
   required property var reading
-  padding: 16
+  required property var robot
+  objectName: "performancePanel"
+  heading: "官方性能同步"
+  summaryId: "performanceFreshness"
+  summary: reading.freshness ?? "等待本机身份"
+  summaryColor: reading.stale ? Theme.amber : Theme.aqua
 
-  background: Rectangle {
-    color: "#ffffff"
-    radius: 8
-    border.color: "#dde3ec"
+  TaskValue {
+    objectName: "performanceChassis"
+    caption: "底盘性能"
+    value: root.reading.chassis ?? "—"
   }
-
-  GridLayout {
-    id: grid
-    anchors.fill: parent
-    columns: root.availableWidth >= 620 ? 3 : root.availableWidth >= 400 ? 2 : 1
-    columnSpacing: 16
-    rowSpacing: 12
-
-    ReadingHeader {
-      Layout.columnSpan: grid.columns === 3 ? 1 : grid.columns
-      Layout.preferredWidth: 158
-      title: "性能选择同步"
-      statusKey: "performanceFreshness"
-      freshness: root.reading.freshness ?? ""
-      attention: root.reading.stale === true
-      sideBySide: grid.columns !== 3
-    }
-    ReadingValue {
-      Layout.preferredWidth: 215
-      caption: "底盘性能"
-      key: "performanceChassis"
-      value: root.reading.chassis ?? ""
-    }
-    ReadingValue {
-      Layout.preferredWidth: 215
-      caption: "发射性能"
-      key: "performanceShooter"
-      value: root.reading.shooter ?? ""
-    }
+  TaskValue {
+    objectName: "performanceShooter"
+    caption: "发射机构性能"
+    value: root.reading.shooter ?? "—"
+  }
+  Rectangle { Layout.fillWidth: true; height: 1; color: Theme.rule }
+  TaskText {
+    text: "本机静态上限"
+    font.bold: true
+  }
+  SampleValue { caption: "血量上限"; reading: root.robot.maxHealth; unit: " 点" }
+  SampleValue { caption: "热量上限"; reading: root.robot.maxHeat }
+  SampleValue { caption: "每秒冷却"; reading: root.robot.cooldownText }
+  TaskText {
+    text: "请在官方端选择性能。上限来自静态状态，不能用来推断已选性能。"
+    color: Theme.muted
+    font.pixelSize: 14
   }
 }

@@ -1,57 +1,35 @@
 import QtQuick
-import QtQuick.Controls
-import QtQuick.Layouts
+import "Theme.js" as Theme
 
-Frame {
+ReadingGroup {
   id: root
-  objectName: "runePanel"
   required property var reading
-  padding: 16
+  objectName: "runePanel"
+  heading: "本方能量机关"
+  summaryId: "runeFreshness"
+  summary: reading.freshness ?? "等待本机身份"
+  summaryColor: reading.stale ? Theme.amber : Theme.aqua
 
-  background: Rectangle {
-    color: "#ffffff"
-    radius: 8
-    border.color: "#dde3ec"
+  TaskValue {
+    objectName: "runeStatus"
+    caption: "机关状态"
+    value: root.reading.status ?? "—"
   }
-
-  GridLayout {
-    anchors.fill: parent
-    columns: root.availableWidth >= 1000 ? 4 : root.availableWidth >= 405 ? 2 : 1
-    columnSpacing: 16
-    rowSpacing: 14
-
-    ReadingHeader {
-      Layout.preferredWidth: 170
-      Layout.minimumWidth: 0
-      Layout.alignment: Qt.AlignTop
-      title: "本方能量机关"
-      statusKey: "runeFreshness"
-      freshness: root.reading.freshness ?? ""
-      attention: root.reading.stale === true
-      wrapTitle: true
-    }
-    ReadingValue {
-      Layout.alignment: Qt.AlignTop
-      Layout.preferredWidth: 220
-      caption: "状态"
-      key: "runeStatus"
-      value: root.reading.status ?? ""
-    }
-    ReadingValue {
-      Layout.alignment: Qt.AlignTop
-      Layout.preferredWidth: 200
-      caption: "已激活灯臂"
-      key: "runeArms"
-      value: root.reading.arms ?? ""
-      ink: root.reading.invalidArms ? "#9a4a07" : "#17243b"
-    }
-    ReadingValue {
-      Layout.alignment: Qt.AlignTop
-      Layout.preferredWidth: 260
-      caption: "平均环数"
-      key: "runeAverage"
-      value: root.reading.average ?? ""
-      ink: root.reading.validScore ? "#006c56" : "#526078"
-    }
+  TaskValue {
+    objectName: "runeArms"
+    caption: "已激活灯臂"
+    value: root.reading.arms ?? "—"
+    ink: root.reading.invalidArms ? Theme.amber : Theme.white
+  }
+  TaskValue {
+    objectName: "runeAverage"
+    caption: "平均环数"
+    value: root.reading.average ?? "—"
+    ink: root.reading.validScore ? Theme.aqua : Theme.muted
+  }
+  TaskText {
+    text: "请在官方端激活机关。仅在大机关激活过程中标亮有效成绩。"
+    color: Theme.muted
+    font.pixelSize: 14
   }
 }

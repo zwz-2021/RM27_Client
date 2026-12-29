@@ -2,7 +2,6 @@ import QtQuick
 import QtQuick.Layouts
 import RM27.Client 1.0
 import "../components"
-import "../components/Theme.js" as Theme
 
 SettingsSheet {
   id: root
@@ -20,7 +19,7 @@ SettingsSheet {
       prefix: "readingTab"
       readonly property var shared: ["本机状态", "赛况与经济",
                                      root.viewModel.commanderSeat ? "受伤统计" : "受伤与复活", "通知与判罚"]
-      labels: root.viewModel.infantrySeat ? shared.concat("本机增益") : shared
+      labels: root.viewModel.infantrySeat ? shared.concat("本机增益", "性能与机关") : shared
       onCurrentIndexChanged: root.viewport.contentY = 0
     }
     GlassButton {
@@ -59,5 +58,23 @@ SettingsSheet {
     active: tabs.currentIndex === 4 && root.viewModel.infantrySeat
     visible: active
     sourceComponent: BuffPanel { viewModel: root.viewModel }
+  }
+  Loader {
+    Layout.fillWidth: true
+    active: tabs.currentIndex === 5 && root.viewModel.infantrySeat
+    visible: active
+    sourceComponent: GridLayout {
+      id: infantry
+      readonly property bool matched: root.viewModel.sessionReading.identityReady === true
+      columns: width >= 790 ? 2 : 1
+      uniformCellWidths: true
+      columnSpacing: 14
+      rowSpacing: 14
+      PerformancePanel {
+        reading: infantry.matched ? root.viewModel.performanceReading : ({})
+        robot: infantry.matched ? root.viewModel.staticReading : ({})
+      }
+      RunePanel { reading: infantry.matched ? root.viewModel.runeReading : ({}) }
+    }
   }
 }

@@ -89,16 +89,6 @@ ScrollView {
       sourceComponent: AssemblyTimingReview { viewModel: root.viewModel }
     }
 
-    SeatPanel {
-      active: root.viewModel.runeReading.freshness !== undefined
-      sourceComponent: RunePanel { reading: root.viewModel.runeReading }
-    }
-
-    SeatPanel {
-      active: root.viewModel.performanceReading.freshness !== undefined
-      sourceComponent: PerformancePanel { reading: root.viewModel.performanceReading }
-    }
-
     GridLayout {
       Layout.fillWidth: true
       visible: root.viewModel.preview
