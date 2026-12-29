@@ -14,8 +14,12 @@ Rectangle {
   readonly property var session: viewModel.sessionReading
   readonly property var game: viewModel.gameReading
   readonly property bool preparation: game.phase === "preparation"
+  readonly property bool inspecting: game.phase === "selfCheck" || game.phase === "countdown"
+  readonly property var moduleCheck: inspecting ? viewModel.selfCheckRows.find(row => row.id === "modules") : null
+  readonly property bool checkAlert: inspecting && (!session.identityReady || moduleCheck?.state !== "ready"
+                                                     || !indicators.videoLive)
   readonly property bool showChecks: !viewModel.preview && session.active === true
-                                     && (!game.received || game.phase === "waiting" || preparation)
+                                     && (!game.received || game.phase === "waiting" || preparation || inspecting)
   readonly property bool compact: width < 880 || (showChecks && width < 1030)
   readonly property bool restricted: viewModel.infantrySeat
                                      || !viewModel.operationPermissions.some(row => row.configured && row.protocolReady)
@@ -25,6 +29,19 @@ Rectangle {
   signal showChecksRequested()
   signal toggleDetails()
   signal showController()
+
+  function inspectionHint() {
+    if (!session.identityReady)
+      return "请核对身份"
+    // 只按接收自检和图传控件的实收结果提示。不把安装权限零值或非适用模块算作离线。
+    const failed = viewModel.moduleRows.find(row => row.state === "offline" || row.state === "installation_invalid")
+    const modules = failed ? failed.label + " " + failed.text
+                           : "模块接收" + (moduleCheck?.stateText ?? "待核")
+    if (indicators.videoLive)
+      return modules + "　·　实物待核"
+    const video = indicators.video
+    return modules + "　·　" + (!video ? "图传未启用" : video.expired ? "图传过期" : "等待首帧")
+  }
 
   function preparationHint() {
     if (!session.identityReady || !preparation)
@@ -158,15 +175,16 @@ Rectangle {
           id: preflight
           objectName: "preparationReadings"
           Layout.alignment: Qt.AlignHCenter
-          readonly property string hint: root.preparationHint()
+          readonly property string hint: root.inspecting ? root.inspectionHint() : root.preparationHint()
           readonly property real available: slot.width - (root.compact ? 0 : checklist.implicitWidth + 10)
           readonly property string countText: "订阅 " + root.indicators.subscriptionText
           readonly property string fullText: countText + (hint ? "　·　" + hint : "")
           FontMetrics { id: metrics; font: preflight.font }
           visible: available >= metrics.advanceWidth(countText) + 2
-          text: available >= metrics.advanceWidth(fullText) + 2 ? fullText : countText
+          text: available >= metrics.advanceWidth(fullText) + 2 ? fullText
+                : root.inspecting && available >= metrics.advanceWidth(hint) + 2 ? hint : countText
           font.pixelSize: 14
-          color: root.indicators.online && root.indicators.subscribed === root.indicators.topics.length
+          color: !root.checkAlert && root.indicators.online && root.indicators.subscribed === root.indicators.topics.length
                  ? Theme.white : Theme.amber
         }
         BarAction {
@@ -174,7 +192,7 @@ Rectangle {
           objectName: "preparationChecks"
           Layout.alignment: Qt.AlignHCenter
           text: "接收自检"
-          labelColor: Theme.aqua
+          labelColor: root.checkAlert ? Theme.amber : Theme.aqua
           onClicked: root.showChecksRequested()
         }
       }

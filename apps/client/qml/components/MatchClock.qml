@@ -8,6 +8,7 @@ Item {
   readonly property var game: viewModel.gameReading
   readonly property var logistics: viewModel.logisticsReading
   readonly property bool paused: game.isPaused === true
+  readonly property bool countdown: game.phase === "countdown" && game.stageCountdownSec !== undefined
   readonly property string phase: !game.available ? (game.stale ? "已过期" : "等待同步")
                                   : game.currentStage === undefined ? "未提供" : viewModel.gameText
   readonly property string funds: String(logistics.remainingEconomy ?? (logistics.stale ? "过期" : "—"))
@@ -48,8 +49,8 @@ Item {
     width: 96
     height: 36
     text: root.clockText(root.game.stageCountdownSec)
-    color: root.paused ? Theme.amber : "#ecffff"
-    font.pixelSize: 30
+    color: root.paused ? Theme.amber : root.countdown ? Theme.aqua : "#ecffff"
+    font.pixelSize: root.countdown ? 33 : 30
     font.letterSpacing: 0.3
   }
   component Score: HudText {
@@ -103,6 +104,7 @@ Item {
       width: parent.width / 2 - 25
       height: parent.height
       text: root.phase
+      color: root.countdown ? Theme.aqua : Theme.white
       numeric: false
     }
   }
