@@ -124,6 +124,6 @@ ColumnLayout {
   }
 
   ResourceLine {
-    text: "返回图传，按 B 查看普通兑换与本机回执。"
+    text: "返回图传，按 B 查看普通兑换、远程补弹与本机回执。"
   }
 }

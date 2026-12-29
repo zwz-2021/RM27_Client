@@ -101,7 +101,7 @@ UI 线程先用 `checkAmmoExchange(calibreMm, rounds)` 核价。操作手核实�
 
 ## 远程补弹
 
-重装按授权口径登记 `remoteAmmo17mm` 或 `remoteAmmo42mm`。在工作台确认本机脱战、允许远程补弹、单机余量与本方金币均已同步。填写本局对应口径**全队剩余额度**，选择口径核对，再确认显示的发数和金币。17 mm 一次 100 发、42 mm 一次 10 发，每次 150 金币。全队额度按官方记录核实，模拟联调可查模拟器重装场地卡。
+重装按授权口径登记 `remoteAmmo17mm` 或 `remoteAmmo42mm`。在工作台确认本机脱战、允许远程补弹、单机余量与本方金币均已同步。按 B 进入「远程补弹」，先选口径，填写本局对应口径**全队剩余额度**，再核对并确认显示的发数和金币。17 mm 一次 100 发、42 mm 一次 10 发，每次 150 金币。全队额度按官方记录核实，模拟联调可查模拟器重装场地卡。
 
 UI 调 `reviewRemoteAmmo(calibreMm, teamRoundsLeft)`，输入口径整数和额度文本。返回 `error` 时不提交。核实 `rounds`、`coins` 后用返回的 `context`、`calibreMm`、`teamRoundsLeft` 原样调用 `requestRemoteAmmo`。空串表示已提交。查 `commandStates.remoteAmmo17mm` 或 `commandStates.remoteAmmo42mm`，`delayRemainingSeconds` 是距最早可能生效的估计秒数。归零仍要等实收，未知结果请先核对官方记录，程序不自动补发。
 

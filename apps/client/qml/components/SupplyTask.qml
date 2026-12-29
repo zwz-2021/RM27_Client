@@ -9,6 +9,15 @@ ColumnLayout {
   readonly property var sample: viewModel.dynamicReading
   readonly property bool current: sample.currentLife === true
   readonly property var commands: viewModel.commandStates
+  readonly property var actions: ({
+    exchange17mm: "普通兑换  ·  17 mm",
+    exchange42mm: "普通兑换  ·  42 mm",
+    remoteAmmo17mm: "远程补弹  ·  17 mm",
+    remoteAmmo42mm: "远程补弹  ·  42 mm"
+  })
+  // 本机请求号递增，最近一笔优先。每项仍可独立查传输和实收。
+  readonly property var receipts: Object.keys(actions).filter(key => !!commands[key]?.requestId)
+    .sort((a, b) => Number(commands[b].requestId) - Number(commands[a].requestId))
   property string page: ""
   Layout.fillWidth: true
   spacing: 8
@@ -39,13 +48,35 @@ ColumnLayout {
       text: "普通兑换   ·   17 / 42 mm"
       onClicked: root.page = "ordinary"
     }
+    GlassButton {
+      objectName: "remoteAmmoSupply"
+      Layout.fillWidth: true
+      text: "远程补弹   ·   17 / 42 mm"
+      onClicked: root.page = "ammo"
+    }
     Repeater {
-      model: ["exchange17mm", "exchange42mm"]
+      model: root.receipts
       delegate: CommandReceipt {
         required property string modelData
         command: root.commands[modelData]
-        actionText: "普通兑换  ·  " + (modelData === "exchange17mm" ? "17" : "42") + " mm"
+        actionText: root.actions[modelData]
       }
+    }
+  }
+  TaskValue {
+    visible: root.page === "ammo"
+    caption: "脱战状态"
+    value: !root.current || root.sample.isOutOfCombat === undefined ? "未提供"
+           : root.sample.isOutOfCombat ? "已脱战" : "未脱战"
+    ink: root.current && root.sample.isOutOfCombat === true ? Theme.aqua : Theme.amber
+  }
+  Loader {
+    Layout.fillWidth: true
+    visible: active
+    active: root.page === "ammo"
+    sourceComponent: RemoteAmmo {
+      viewModel: root.viewModel
+      onFinished: root.page = ""
     }
   }
   Loader {
