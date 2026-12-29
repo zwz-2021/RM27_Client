@@ -97,6 +97,9 @@ QVariantMap ClientViewModel::injuryReading() const
         addField(fields, QStringLiteral("penaltyDamage"), injury.penalty_damage);
         addField(fields, QStringLiteral("serverKillDamage"), injury.server_kill_damage);
         addField(fields, QStringLiteral("killerId"), injury.killer_id);
+        if (injury.killer_id) {
+            fields.insert(QStringLiteral("killerText"), killerIdText(injury.killer_id));
+        }
     });
 }
 

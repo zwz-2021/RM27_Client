@@ -18,7 +18,7 @@ SettingsSheet {
     SheetTabs {
       id: tabs
       prefix: "readingTab"
-      labels: ["本机状态", "赛况与经济"]
+      labels: ["本机状态", "赛况与经济", root.viewModel.commanderSeat ? "受伤统计" : "受伤与复活"]
       onCurrentIndexChanged: root.viewport.contentY = 0
     }
     GlassButton {
@@ -39,5 +39,11 @@ SettingsSheet {
     active: tabs.currentIndex === 1
     visible: active
     sourceComponent: MatchReadings { viewModel: root.viewModel }
+  }
+  Loader {
+    Layout.fillWidth: true
+    active: tabs.currentIndex === 2
+    visible: active
+    sourceComponent: RespawnPanel { viewModel: root.viewModel }
   }
 }

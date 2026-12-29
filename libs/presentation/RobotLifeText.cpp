@@ -26,7 +26,7 @@ QString ClientViewModel::injurySummary() const
     if (!data || !fresh(state.robotStatic)) {
         return {};
     }
-    const QString killer = data->killer_id == 0 ? QStringLiteral("未检测到（0）") : number(data->killer_id);
+    const auto killer = killerIdText(data->killer_id);
     return QStringList{
         QStringLiteral("累计受伤 %1  ·  击杀者 ID %2").arg(number(data->total_damage), killer),
         QStringLiteral("撞击 %1  ·  17mm 弹丸 %2  ·  42mm 弹丸 %3  ·  飞镖溅射 %4")
@@ -71,8 +71,7 @@ QString ClientViewModel::respawnLife() const
     if (!identity) {
         return QStringLiteral("等待本机器人静态状态");
     }
-    QString detail = QStringLiteral("静态存活状态：") + enumeration(identity->alive_state,
-        {QStringLiteral("未知"), QStringLiteral("存活"), QStringLiteral("战亡")});
+    QString detail = QStringLiteral("静态存活状态：") + enumeration(identity->alive_state, robotLifeNames);
     // 读条与存活状态独立同步，满进度也须等待明确存活。
     if (!identity->reportsAlive() && respawnProgressRatio() >= 1) {
         detail += QStringLiteral("  ·  读条已满，等待静态状态确认存活");

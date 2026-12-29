@@ -136,25 +136,6 @@ ScrollView {
 
     Frame {
       Layout.fillWidth: true
-      visible: !root.viewModel.preview
-      padding: 20
-      StatusSummary {
-        anchors.fill: parent
-        key: "injury"
-        heading: "一次存活受伤统计"
-        status: root.viewModel.injuryStatusText
-        summary: root.viewModel.injurySummary
-      }
-    }
-
-    RespawnPanel {
-      Layout.fillWidth: true
-      visible: !root.viewModel.preview && (root.viewModel.infantrySeat || root.viewModel.heavySeat)
-      viewModel: root.viewModel
-    }
-
-    Frame {
-      Layout.fillWidth: true
       visible: !root.viewModel.preview && root.viewModel.infantrySeat
       padding: 20
       StatusSummary {

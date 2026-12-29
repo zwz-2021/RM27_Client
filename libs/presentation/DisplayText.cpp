@@ -36,6 +36,11 @@ QString enumeration(const std::optional<std::uint32_t> &value, const QStringList
     return names.at(static_cast<qsizetype>(*value - firstCode));
 }
 
+QString killerIdText(std::optional<std::uint32_t> id)
+{
+    return id == 0 ? QStringLiteral("未检测到（0）") : number(id);
+}
+
 QString reportedName(const std::optional<std::uint32_t> &value, const QStringList &names)
 {
     return value ? enumeration(value, names) : QStringLiteral("未提供");

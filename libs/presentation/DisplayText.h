@@ -16,6 +16,8 @@ inline const QString missing = QStringLiteral("—");
 
 // 配置候选和实收身份共用角色名，未知编号不填默认角色。
 QString roleName(std::optional<domain::RobotRole> role);
+// 击杀者编号显式零代表未检测到，区别于报文缺少编号。
+QString killerIdText(std::optional<std::uint32_t> id);
 
 // 枚举按报文编号直接查表，越界值保留原编号，不能回落到第一个选项。
 QString enumeration(const std::optional<std::uint32_t> &value, const QStringList &names,
