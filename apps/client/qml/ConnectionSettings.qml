@@ -4,7 +4,7 @@ import QtQuick.Layouts
 import "components"
 import "components/Theme.js" as Theme
 
-ScrollView {
+FocusScroll {
   id: root
   required property QtObject picker
   property var choice: ({})
@@ -138,18 +138,15 @@ ScrollView {
     Layout.bottomMargin: 4
   }
 
-  contentWidth: availableWidth
-  contentHeight: Math.max(availableHeight, panel.height + 32)
-  clip: true
-  ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-  background: Rectangle { color: "#6b090d12" }
+  contentHeight: Math.max(height, body.implicitHeight + 74)
+  Rectangle { width: root.width; height: root.contentHeight; color: "#6b090d12" }
 
   GlassPanel {
     id: panel
-    width: Math.min(root.compact ? 690 : 1068, root.availableWidth - 36)
+    width: Math.min(root.compact ? 690 : 1068, root.width - 36)
     height: body.implicitHeight + 42
-    x: Math.round((root.availableWidth - width) / 2)
-    y: Math.max(16, Math.round((root.availableHeight - height) / 2))
+    x: Math.round((root.width - width) / 2)
+    y: Math.max(16, Math.round((root.height - height) / 2))
 
     ColumnLayout {
       id: body
@@ -208,7 +205,7 @@ ScrollView {
             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.rule }
             Caption {
               Layout.fillWidth: true
-              text: "仅保存在本机的当前环境和编号下。不会更改系统网卡。"
+              text: "仅保存当前环境和编号的设置，不更改系统网卡。"
               wrapMode: Text.Wrap
               font.pixelSize: 14
               lineHeight: 1.26

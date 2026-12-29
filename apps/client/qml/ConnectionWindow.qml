@@ -79,21 +79,18 @@ ApplicationWindow {
     Layout.minimumWidth: 65
   }
 
-  ScrollView {
+  FocusScroll {
     id: scroll
     visible: !editor.active
     anchors.fill: parent
-    contentWidth: availableWidth
-    contentHeight: Math.max(availableHeight, panel.height + 32)
-    clip: true
-    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+    contentHeight: Math.max(height, form.implicitHeight + 74)
 
     GlassPanel {
       id: panel
-      width: Math.min(root.compact ? 700 : 1068, scroll.availableWidth - 36)
+      width: Math.min(root.compact ? 700 : 1068, scroll.width - 36)
       height: form.implicitHeight + 42
-      x: Math.round((scroll.availableWidth - width) / 2)
-      y: Math.max(16, Math.round((scroll.availableHeight - height) / 2))
+      x: Math.round((scroll.width - width) / 2)
+      y: Math.max(16, Math.round((scroll.height - height) / 2))
 
       ColumnLayout {
         id: form
@@ -206,7 +203,6 @@ ApplicationWindow {
                   }
                 }
               }
-              Item { Layout.fillHeight: true; visible: parent.height > 215 }
             }
           }
 

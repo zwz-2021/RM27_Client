@@ -69,5 +69,6 @@
     <file alias="components/GlassCheck.qml">qml/components/GlassCheck.qml</file>
     <file alias="components/GlassField.qml">qml/components/GlassField.qml</file>
     <file alias="components/SessionBar.qml">qml/components/SessionBar.qml</file>
+    <file alias="components/FocusScroll.qml">qml/components/FocusScroll.qml</file>
   </qresource>
 </RCC>
