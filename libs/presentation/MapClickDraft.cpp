@@ -1,6 +1,7 @@
 #include "ClientViewModel.h"
 
 #include "domain/FieldBounds.h"
+#include "domain/PositionAccess.h"
 
 #include <QRegularExpression>
 
@@ -142,6 +143,7 @@ QVariantMap ClientViewModel::draftField() const
     const auto robot = session_.basicState().robotStatic.value->identity();
     return {{QStringLiteral("width"), domain::fieldWidthMetres},
             {QStringLiteral("height"), domain::fieldHeightMetres},
+            {QStringLiteral("sentryId"), domain::sentryRobotId(robot->team)},
             {QStringLiteral("blue"), robot->team == domain::Team::Blue}};
 }
 

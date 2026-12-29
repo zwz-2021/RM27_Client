@@ -12,7 +12,8 @@ FieldSurface {
   readonly property int fieldView: viewModel.fieldView
   readonly property bool blue: fieldView === ClientViewModel.FieldBlue
   readonly property bool ready: blue || fieldView === ClientViewModel.FieldRed
-  readonly property var positionData: viewModel.fieldPosition
+  readonly property bool sentry: viewModel.commanderSeat
+  readonly property var positionData: sentry ? viewModel.sentryMapMarker : viewModel.fieldPosition
   readonly property alias markerLayer: markers
   readonly property alias routeLayer: route
   signal pointSelected(var metres)
@@ -70,10 +71,18 @@ FieldSurface {
     dpr: surface.dpr
     miniature: surface.miniature
     blue: surface.blue
-    robotId: surface.viewModel.configuredRobotId
+    sentry: surface.sentry
+    robotId: surface.sentry ? (surface.viewModel.draftField.sentryId ?? 0) : surface.viewModel.configuredRobotId
     // 即使尺寸和视角未变，也要在位置读数更新后重新投影。
-    ownPose: fieldImage.visible && surface.positionData.state !== undefined
-             ? surface.viewModel.fieldMarker(surface.width, surface.height) : ({})
+    ownPose: {
+      if (!fieldImage.visible)
+        return {}
+      if (surface.sentry)
+        return surface.positionData.u !== undefined
+          ? surface.viewModel.fieldSentryMarker(surface.width, surface.height) : {}
+      return surface.positionData.state !== undefined
+        ? surface.viewModel.fieldMarker(surface.width, surface.height) : {}
+    }
     targetPixel: surface.projectMetres(surface.viewModel.fieldMapClick.point)
     pickPixel: surface.projectMetres(surface.picked)
     glyphText: surface.viewModel.fieldMapClick.glyph || ""

@@ -11,10 +11,21 @@ Item {
   required property real hudScale
   readonly property int gap: Math.round(Math.max(8, Math.min(16 * hudScale, width * 0.014)))
   readonly property bool compact: width < 970
-  readonly property string owner: "本机 " + viewModel.configuredRobotId
+  property QtObject video: null
+  readonly property bool commander: viewModel.commanderSeat
+  readonly property Item videoMount: commandSide.item?.videoMount ?? null
+  readonly property string owner: commander ? "己方哨兵 " + (viewModel.draftField.sentryId ?? "—")
+                                           : "本机 " + viewModel.configuredRobotId
   property var picked: null
   readonly property bool radarOpen: radar.visible
   signal collapse()
+
+  onEnabledChanged: if (!enabled) picked = null
+  onVisibleChanged: if (!visible) picked = null
+  Connections {
+    target: root.viewModel
+    function onDraftContextChanged() { root.picked = null }
+  }
 
   FieldRadar {
     id: radar
@@ -26,11 +37,11 @@ Item {
   Shortcut {
     sequence: "Esc"
     autoRepeat: false
-    enabled: root.visible && root.enabled && !root.radarOpen
+    enabled: root.visible && root.enabled && !root.radarOpen && (!root.commander || root.picked != null)
     onActivated: {
       if (root.picked != null)
         root.picked = null
-      else
+      else if (!root.commander)
         root.collapse()
     }
   }
@@ -64,12 +75,22 @@ Item {
       }
       GlassButton {
         objectName: "collapseInfantryMap"
+        visible: !root.commander
         text: root.compact ? "M  收回" : "M   收回小地图"
         Layout.preferredHeight: 30
         leftPadding: 12
         rightPadding: 12
         font.pixelSize: 14
         onClicked: root.collapse()
+      }
+      GlassButton {
+        objectName: "clearMapPick"
+        visible: root.commander
+        enabled: !!root.picked
+        Layout.preferredHeight: 29
+        text: "清除点选"
+        font.pixelSize: 14
+        onClicked: root.picked = null
       }
     }
     Item {
@@ -99,7 +120,7 @@ Item {
         visible: board.ready
       }
       MapText { text: "◆ 实收标记"; font.pixelSize: 14; color: Theme.amber; visible: fieldPanel.width > 480 }
-      MapText { text: "━ 路径"; font.pixelSize: 14; color: Theme.aqua; visible: fieldPanel.width > 570 }
+      MapText { text: "━ 路径"; font.pixelSize: 14; color: Theme.aqua; visible: !root.commander && fieldPanel.width > 570 }
       MapText { text: "◇ 本地点选"; font.pixelSize: 14; visible: fieldPanel.width > 675 }
       MapText {
         objectName: "localMapPoint"
@@ -121,7 +142,18 @@ Item {
     anchors.right: parent.right
     width: Math.round(Math.max(215, Math.min(300 * root.hudScale, root.width * 0.30)))
     height: parent.height
+    Loader {
+      id: commandSide
+      active: root.commander
+      anchors.fill: parent
+      anchors.margins: root.compact ? 10 : Math.round(18 * root.hudScale)
+      sourceComponent: CommanderDesk {
+        viewModel: root.viewModel
+        video: root.video
+      }
+    }
     InfantryMapInfo {
+      visible: !root.commander
       anchors.fill: parent
       anchors.margins: root.compact ? 10 : Math.round(18 * root.hudScale)
       radarPanel: radar

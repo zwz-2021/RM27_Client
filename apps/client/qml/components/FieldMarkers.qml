@@ -5,6 +5,7 @@ Item {
   id: layer
   required property real dpr
   required property int robotId
+  property bool sentry: false
   property bool miniature: false
   property bool blue: false
   required property var ownPose
@@ -72,7 +73,7 @@ Item {
     objectName: "fieldOwnMarker"
     Accessible.id: objectName
     Accessible.role: Accessible.Graphic
-    Accessible.name: visible ? "本机位置 · ID " + layer.robotId
+    Accessible.name: visible ? (layer.sentry ? "己方哨兵 · ID " : "本机位置 · ID ") + layer.robotId
                                + (hasHeading ? " · 有朝向" : " · 未提供朝向") : ""
     pixel: layer.ownPose.centre
     dpr: layer.dpr
@@ -93,6 +94,23 @@ Item {
         height: width
         radius: width / 2
         color: ownMarker.teamColor
+      }
+    }
+
+    Rectangle {
+      visible: layer.sentry && layer.width >= 465
+      width: nameLabel.implicitWidth + 14
+      height: 26
+      x: ownMarker.x + ownMarker.width + width < layer.width ? ownMarker.width + 4 : -width - 4
+      y: Math.max(-ownMarker.y, Math.min(7, layer.height - height - ownMarker.y))
+      radius: 2
+      color: "#e407131f"
+      MapText {
+        id: nameLabel
+        anchors.centerIn: parent
+        text: "哨兵 " + layer.robotId
+        font.bold: true
+        font.pixelSize: 14
       }
     }
 

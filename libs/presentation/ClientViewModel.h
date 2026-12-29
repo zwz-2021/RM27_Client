@@ -229,6 +229,8 @@ public:
 
     // width 和 height 为可用逻辑像素。缺少身份或双轴坐标、点在场外时不提供标记。
     Q_INVOKABLE QVariantMap fieldMarker(double width, double height) const;
+    // 同一 UI 线程。仅投影指挥席收到的本方哨兵，返回逻辑像素 centre 及可选角度 rotation，失效返回空。
+    Q_INVOKABLE QVariantMap fieldSentryMarker(double width, double height) const;
     Q_INVOKABLE QRectF fieldRect(double width, double height) const;
     // 在逻辑像素与场地米值间转换。越界或无有效视角时返回无效值，原点仍是合法点。
     Q_INVOKABLE QVariant fieldMetresAt(double width, double height, QPointF pixel) const;

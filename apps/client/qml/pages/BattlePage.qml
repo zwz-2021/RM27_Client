@@ -16,6 +16,7 @@ Item {
   readonly property real hudScale: Math.min(1.6, Math.max(0.84, Math.min(width / 1280, height / 720)))
   readonly property int topHeight: Math.ceil(122 * hudScale)
 
+  readonly property bool commander: viewModel.commanderSeat
   property bool mapExpanded: false
   readonly property bool canBrowse: visible && enabled && viewModel.infantrySeat
                                     && viewModel.sessionReading.identityReady === true
@@ -38,7 +39,10 @@ Item {
   // 工作台生命周期内只有这一处绑定播放端，开关运行信息不改变视频的接收和解码。
   Loader {
     id: videoLayer
+    // 指挥席只在右栏安放这个播放控件，沿用同一接收端和帧失效判断。
+    parent: root.commander ? (fieldLoader.item?.videoMount ?? root) : root
     anchors.fill: parent
+    visible: !root.commander || (parent !== root && item?.showingFrame === true)
     active: root.simulationVideo !== null && root.viewModel.videoReception
     sourceComponent: SimulationVideoPreview {
       simulationVideo: root.simulationVideo
@@ -51,7 +55,7 @@ Item {
 
   Loader {
     anchors.fill: parent
-    active: root.mapExpanded
+    active: root.mapExpanded || root.commander
     sourceComponent: Rectangle {
       color: "#08090d"
       Image {
@@ -97,7 +101,7 @@ Item {
 
   Item {
     anchors.fill: parent
-    visible: !root.mapExpanded
+    visible: !root.mapExpanded && !root.commander
     LocalVitals {
       id: vitals
       x: Math.round(25 * root.hudScale)
@@ -191,12 +195,13 @@ Item {
   }
   Loader {
     id: fieldLoader
-    active: root.mapExpanded
+    active: root.mapExpanded || root.commander
     x: Math.round(20 * root.hudScale)
     y: Math.round(131 * root.hudScale)
     width: parent.width - 2 * x
     height: parent.height - y - root.footerHeight - 1
     sourceComponent: TacticalMap {
+      video: videoLayer.item
       hudScale: root.hudScale
       viewModel: root.viewModel
       onCollapse: root.mapExpanded = false
@@ -247,7 +252,7 @@ Item {
     id: notice
     objectName: "sessionNotices"
     Accessible.id: objectName
-    readonly property string videoWarning: videoLayer.item?.warning ?? ""
+    readonly property string videoWarning: root.commander ? "" : videoLayer.item?.warning ?? ""
     readonly property var important: root.viewModel.sessionNotices.filter(row =>
                                      row.warning && row.key !== "paused" && row.key !== "game" && row.key !== "penalty"
                                      && !(row.key === "respawn" && vitals.dead

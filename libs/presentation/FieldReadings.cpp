@@ -227,6 +227,8 @@ QVariantMap fieldMapClickReadout(const domain::BasicSample<domain::MapClickReadi
     const auto glyph = reading.customIcon();
     QVariantMap row{
         {QStringLiteral("state"), status(sample)},
+        {QStringLiteral("scopeText"), markerScope(reading)},
+        {QStringLiteral("kindText"), markerKind(reading)},
         {QStringLiteral("scope"), QStringLiteral("范围 %1").arg(markerScope(reading))},
         {QStringLiteral("recipients"), QStringLiteral("编号 %1").arg(markerRecipients(reading))},
         {QStringLiteral("kind"), QStringLiteral("类型 %1").arg(markerKind(reading))},

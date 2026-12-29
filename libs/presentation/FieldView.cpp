@@ -18,6 +18,31 @@ std::optional<FieldProjection> fieldProjection(ClientViewModel::FieldView view, 
     return FieldProjection::fit({width, height}, team);
 }
 
+QVariantMap projectPosition(const domain::PositionReading &reading, ClientViewModel::FieldView view,
+                            double width, double height)
+{
+    const auto *sample = fresh(reading.sample);
+    if (!sample || !sample->x || !sample->y) {
+        return {};
+    }
+    const auto layout = fieldProjection(view, width, height);
+    if (!layout) {
+        return {};
+    }
+    const auto centre = layout->toScreen({*sample->x, *sample->y});
+    if (!centre) {
+        return {};
+    }
+
+    QVariantMap result{{QStringLiteral("centre"), *centre}};
+    if (sample->yaw) {
+        if (const auto angle = layout->rotationDegrees(*sample->yaw)) {
+            result.insert(QStringLiteral("rotation"), *angle);
+        }
+    }
+    return result;
+}
+
 // 提交所有读数后再发通知，避免观察者在换席时看到两种身份的数据。
 template<typename T>
 bool replaceIfChanged(T &current, T next)
@@ -111,30 +136,19 @@ void ClientViewModel::refreshFieldView()
 
 QVariantMap ClientViewModel::fieldMarker(double width, double height) const
 {
-    // 标记与读数共用席位和身份条件，缺少任一轴都不能补成零。
     if (fieldPosition_.isEmpty()) {
         return {};
     }
-    const auto *sample = fresh(session_.basicState().robotPosition.sample);
-    if (!sample || !sample->x || !sample->y) {
-        return {};
-    }
-    const auto layout = fieldProjection(fieldView_, width, height);
-    if (!layout) {
-        return {};
-    }
-    const auto centre = layout->toScreen({*sample->x, *sample->y});
-    if (!centre) {
-        return {};
-    }
+    return projectPosition(session_.basicState().robotPosition, fieldView_, width, height);
+}
 
-    QVariantMap result{{QStringLiteral("centre"), *centre}};
-    if (sample->yaw) {
-        if (const auto angle = layout->rotationDegrees(*sample->yaw)) {
-            result.insert(QStringLiteral("rotation"), *angle);
-        }
+QVariantMap ClientViewModel::fieldSentryMarker(double width, double height) const
+{
+    // P-007 指挥的接入编号和己方哨兵不同，不能用接入号去全局血量表找位置。
+    if (!session_.receivesSentryPosition() || !session_.draftGeneration()) {
+        return {};
     }
-    return result;
+    return projectPosition(session_.basicState().sentryPosition, fieldView_, width, height);
 }
 
 QRectF ClientViewModel::fieldRect(double width, double height) const
