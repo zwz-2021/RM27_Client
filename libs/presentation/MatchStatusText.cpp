@@ -1,6 +1,7 @@
 #include "ClientViewModel.h"
 
 #include "DisplayText.h"
+#include "MatchStatusText.h"
 #include "domain/BaseDefense.h"
 #include "domain/MatchClock.h"
 
@@ -87,6 +88,21 @@ QString mechanismTimerText(const domain::MechanismTimer &timer)
 
 } // namespace
 
+std::optional<SettlementText> settlementText(const domain::GameData &game)
+{
+    if (game.current_stage != domain::finalStage) {
+        return std::nullopt;
+    }
+    // §2.2.3 胜者从 0（平局）起，结束原因从 1 起。不得用比分推导其中任一项。
+    return SettlementText{
+        enumeration(game.game_result, {QStringLiteral("平局"), QStringLiteral("红方胜"), QStringLiteral("蓝方胜")}),
+        enumeration(game.end_reason,
+                    {QStringLiteral("基地被摧毁"), QStringLiteral("控制度"),
+                     QStringLiteral("全队总攻击伤害"), QStringLiteral("全队机器人总剩余血量"), QStringLiteral("平局"),
+                     QStringLiteral("异常终止"), QStringLiteral("主裁判手动判定胜负")}, 1)
+    };
+}
+
 QString ClientViewModel::gameText() const
 {
     const auto *value = fresh(session_.basicState().game);
@@ -111,13 +127,8 @@ QString ClientViewModel::gameSummary() const
              number(value->blue_score), number(value->stage_countdown_sec),
              number(value->stage_elapsed_sec), number(value->is_paused));
     // 实收秒数有符号，不用本机时钟补齐。结算字段只在同包明确进入结算时显示。
-    if (value->current_stage == domain::finalStage) {
-        summary += QStringLiteral("\n结果 %1  ·  结束原因 %2")
-            .arg(enumeration(value->game_result, {QStringLiteral("平局"), QStringLiteral("红方胜"), QStringLiteral("蓝方胜")}),
-                 enumeration(value->end_reason,
-                    {QStringLiteral("基地被摧毁"), QStringLiteral("控制度"),
-                     QStringLiteral("全队总攻击伤害"), QStringLiteral("全队机器人总剩余血量"), QStringLiteral("平局"),
-                     QStringLiteral("异常终止"), QStringLiteral("主裁判手动判定胜负")}, 1));
+    if (const auto settled = settlementText(*value)) {
+        summary += QStringLiteral("\n结果 %1  ·  结束原因 %2").arg(settled->result, settled->reason);
     }
     return summary;
 }

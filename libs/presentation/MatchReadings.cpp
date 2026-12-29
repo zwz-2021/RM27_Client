@@ -1,5 +1,6 @@
 #include "ClientViewModel.h"
 
+#include "MatchStatusText.h"
 #include "ReadingFields.h"
 #include "domain/BaseLogistics.h"
 #include "domain/MatchClock.h"
@@ -69,6 +70,14 @@ QVariantMap ClientViewModel::gameReading() const
         addField(fields, QStringLiteral("isPaused"), game.is_paused);
         addField(fields, QStringLiteral("gameResult"), game.game_result);
         addField(fields, QStringLiteral("endReason"), game.end_reason);
+        if (const auto settled = settlementText(game)) {
+            if (game.game_result) {
+                fields.insert(QStringLiteral("resultText"), settled->result);
+            }
+            if (game.end_reason) {
+                fields.insert(QStringLiteral("endReasonText"), settled->reason);
+            }
+        }
     });
 }
 

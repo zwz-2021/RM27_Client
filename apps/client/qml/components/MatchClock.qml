@@ -13,7 +13,7 @@ Item {
                                   : game.currentStage === undefined ? "未提供" : viewModel.gameText
   readonly property string funds: String(logistics.remainingEconomy ?? (logistics.stale ? "过期" : "—"))
   width: 276
-  height: 122
+  height: 122 + (settlement.visible ? settlement.height : 0)
 
   function clockText(seconds) {
     if (seconds === undefined)
@@ -106,6 +106,46 @@ Item {
       text: root.phase
       color: root.countdown ? Theme.aqua : Theme.white
       numeric: false
+    }
+  }
+  // 比分不等于本局胜者。只有当前结算报文能占用时钟下方这一行。
+  Rectangle {
+    id: settlement
+    anchors.horizontalCenter: parent.horizontalCenter
+    y: 122
+    visible: root.game.phase === "settlement"
+    width: outcome.implicitWidth + 40
+    height: 32
+    radius: 2
+    color: "#e2141d21"
+    border.color: "#9074ccda"
+    Row {
+      id: outcome
+      anchors.centerIn: parent
+      spacing: 14
+      HudText {
+        objectName: "hudResult"
+        height: settlement.height
+        numeric: false
+        text: root.game.resultText ?? "胜者未提供"
+        color: root.game.resultText !== undefined ? Theme.aqua : Theme.amber
+        font.pixelSize: 18
+      }
+      Rectangle {
+        anchors.verticalCenter: parent.verticalCenter
+        width: 1
+        height: 16
+        color: "#8bc1e8ee"
+      }
+      HudText {
+        objectName: "hudEndReason"
+        height: settlement.height
+        numeric: false
+        text: root.game.endReasonText ?? "结束原因未提供"
+        Accessible.name: "结束原因 " + text
+        color: root.game.endReasonText !== undefined ? Theme.white : Theme.amber
+        font.pixelSize: 15
+      }
     }
   }
   Rectangle {

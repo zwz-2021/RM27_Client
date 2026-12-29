@@ -16,7 +16,7 @@ Item {
   signal showDetails()
   signal showController()
   readonly property real hudScale: Math.min(1.6, Math.max(0.84, Math.min(width / 1280, height / 720)))
-  readonly property int topHeight: Math.ceil(122 * hudScale)
+  readonly property int topHeight: Math.ceil(clockPlate.height * hudScale)
 
   readonly property bool commander: viewModel.commanderSeat
   property bool mapExpanded: false
@@ -81,11 +81,12 @@ Item {
   Item {
     anchors.horizontalCenter: parent.horizontalCenter
     width: Math.min(1280, root.width / root.hudScale)
-    height: 122
+    height: clockPlate.height
     scale: root.hudScale
     transformOrigin: Item.Top
 
     MatchClock {
+      id: clockPlate
       anchors.horizontalCenter: parent.horizontalCenter
       viewModel: root.viewModel
     }
@@ -199,7 +200,7 @@ Item {
     id: fieldLoader
     active: root.mapExpanded || root.commander
     x: Math.round(20 * root.hudScale)
-    y: Math.round(131 * root.hudScale)
+    y: root.topHeight + Math.round(9 * root.hudScale)
     width: parent.width - 2 * x
     height: parent.height - y - root.footerHeight - 1
     sourceComponent: TacticalMap {
