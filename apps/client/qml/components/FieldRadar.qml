@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "Theme.js" as Theme
 
 Popup {
   id: popup
@@ -21,12 +22,6 @@ Popup {
     return points
   }
 
-  onReceivedChanged: {
-    if (!received) {
-      showMap = false
-    }
-  }
-
   function mapButtonText()
   {
     if (showMap) {
@@ -35,6 +30,10 @@ Popup {
     return plottable.length > 0 ? "显示落点（" + plottable.length + "）" : "无可用落点"
   }
 
+  onPlottableChanged: {
+    if (plottable.length === 0)
+      showMap = false
+  }
   parent: Overlay.overlay
   anchors.centerIn: parent
   width: Math.min(780, parent.width - 32)
@@ -43,12 +42,10 @@ Popup {
   modal: true
   focus: true
   closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-  Overlay.modal: Rectangle { color: "#730b1629" }
-  background: Rectangle {
-    color: "#ffffff"
-    radius: 10
-    border.color: "#cbd5e1"
-  }
+  font.family: Theme.bodyFont
+  palette.windowText: Theme.white
+  Overlay.modal: Rectangle { color: "#9a02070e" }
+  background: GlassPanel {}
 
   contentItem: Item {
     objectName: "fieldRadarPanel"
@@ -70,7 +67,7 @@ Popup {
         objectName: "fieldRadarStatus"
         Accessible.id: objectName
         text: !popup.receiver ? "等待身份" : popup.received ? "最近实收" : "未收到"
-        color: popup.received ? "#087354" : "#526078"
+        color: popup.received ? Theme.aqua : Theme.muted
         font.pixelSize: 14
         font.bold: true
       }
@@ -79,27 +76,29 @@ Popup {
         Accessible.id: objectName
         Layout.fillWidth: true
         text: popup.receiver || popup.connection
-        color: "#475569"
+        color: Theme.muted
         font.pixelSize: 14
       }
-      Button {
+      GlassButton {
         objectName: "fieldRadarMapButton"
         Accessible.id: objectName
         visible: popup.received
         enabled: popup.showMap || popup.plottable.length > 0
         Layout.preferredWidth: 122
-        Layout.preferredHeight: 32
+        Layout.preferredHeight: 36
+        highlighted: !popup.showMap
         text: popup.mapButtonText()
         onClicked: {
           popup.showMap = !popup.showMap
           popup.close()
         }
       }
-      Button {
+      GlassButton {
         objectName: "fieldRadarClose"
         Accessible.id: objectName
+        Layout.preferredWidth: 98
         text: "关闭  Esc"
-        Layout.preferredHeight: 32
+        Layout.preferredHeight: 36
         focus: true
         onClicked: popup.close()
       }
@@ -108,7 +107,7 @@ Popup {
     Label {
       anchors.centerIn: parent
       visible: !popup.received
-      color: "#475569"
+      color: Theme.muted
       font.pixelSize: 15
       text: popup.receiver ? "等待本次身份的第一包雷达数据" : "确认本机步兵身份后，才能区分敌我"
     }
@@ -142,7 +141,7 @@ Popup {
       visible: popup.received
       anchors.bottom: parent.bottom
       anchors.left: parent.left
-      color: "#475569"
+      color: Theme.muted
       font.pixelSize: 13
       text: "只显示最近一包。坐标和特殊标识不能证明当前位置或增益。"
     }

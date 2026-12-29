@@ -6,6 +6,7 @@ import "Theme.js" as Theme
 ColumnLayout {
   id: root
   required property ClientViewModel viewModel
+  required property FieldRadar radarPanel
   readonly property var position: viewModel.fieldPosition
   readonly property var path: viewModel.fieldPath
   readonly property var target: viewModel.fieldMapClick
@@ -70,6 +71,28 @@ ColumnLayout {
         color: Theme.muted
         font.pixelSize: 14
       }
+    }
+  }
+  RowLayout {
+    Layout.fillWidth: true
+    visible: root.viewModel.fieldRadarEnabled
+    spacing: 8
+    GlassButton {
+      Layout.fillWidth: true
+      Layout.preferredWidth: 1
+      objectName: "fieldRadarButton"
+      text: "雷达详情"
+      onClicked: root.radarPanel.open()
+    }
+    GlassButton {
+      Layout.fillWidth: true
+      Layout.preferredWidth: 1
+      objectName: "toggleRadarPins"
+      enabled: root.radarPanel.plottable.length > 0
+      selected: root.radarPanel.showMap
+      text: selected ? "隐藏雷达" : enabled ? "显示雷达 " + root.radarPanel.plottable.length
+                                        : root.radarPanel.received ? "无有效点" : "暂未收到"
+      onClicked: root.radarPanel.showMap = !root.radarPanel.showMap
     }
   }
 }

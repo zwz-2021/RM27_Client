@@ -67,7 +67,7 @@ Item {
     }
     const boxes = []
     const markerRadiusPx = 20
-    const pickRadiusPx = 9
+    const pickRadiusPx = 24
     Labels.reserve(boxes, own, markerRadiusPx)
     Labels.reserve(boxes, target, markerRadiusPx)
     Labels.reserve(boxes, pick, pickRadiusPx)

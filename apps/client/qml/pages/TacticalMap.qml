@@ -13,12 +13,20 @@ Item {
   readonly property bool compact: width < 970
   readonly property string owner: "本机 " + viewModel.configuredRobotId
   property var picked: null
+  readonly property bool radarOpen: radar.visible
   signal collapse()
+
+  FieldRadar {
+    id: radar
+    rows: root.viewModel.fieldRadar
+    receiver: board.ready ? (board.blue ? "蓝方" : "红方") + " · ID " + root.viewModel.configuredRobotId : ""
+    connection: root.viewModel.connectionText
+  }
 
   Shortcut {
     sequence: "Esc"
     autoRepeat: false
-    enabled: root.visible && root.enabled
+    enabled: root.visible && root.enabled && !root.radarOpen
     onActivated: {
       if (root.picked != null)
         root.picked = null
@@ -73,6 +81,7 @@ Item {
       FieldBoard {
         id: board
         viewModel: root.viewModel
+        radarRows: radar.showMap ? radar.plottable : []
         picked: root.picked
         onPointSelected: metres => root.picked = metres
       }
@@ -115,6 +124,7 @@ Item {
     InfantryMapInfo {
       anchors.fill: parent
       anchors.margins: root.compact ? 10 : Math.round(18 * root.hudScale)
+      radarPanel: radar
       viewModel: root.viewModel
     }
   }

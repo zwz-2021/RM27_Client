@@ -29,7 +29,7 @@ Item {
   Shortcut {
     sequence: "M"
     autoRepeat: false
-    enabled: root.canBrowse
+    enabled: root.canBrowse && !fieldLoader.item?.radarOpen
     onActivated: root.mapExpanded = !root.mapExpanded
   }
 
@@ -188,6 +188,7 @@ Item {
     }
   }
   Loader {
+    id: fieldLoader
     active: root.mapExpanded
     x: Math.round(20 * root.hudScale)
     y: Math.round(131 * root.hudScale)

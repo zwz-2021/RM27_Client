@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
+import "Theme.js" as Theme
 
 Rectangle {
   id: row
@@ -9,7 +10,7 @@ Rectangle {
   property bool startsOwnTeam: false
   readonly property bool heading: number < 0
   height: heading ? 32 : 35
-  color: heading ? "#e9eff7" : number % 2 ? "#f5f8fc" : "#ffffff"
+  color: heading ? "#263338" : number % 2 ? "#182125" : "#1e292d"
 
   component Cell: Label {
     required property int rowIndex
@@ -22,9 +23,12 @@ Rectangle {
     objectName: "fieldRadar" + column + (rowIndex < 0 ? "Heading" : rowIndex)
     Accessible.id: objectName
     height: parent.height
+    font.family: Theme.bodyFont
     font.pixelSize: 14
+    fontSizeMode: Text.HorizontalFit
+    minimumPixelSize: 11
     font.bold: rowIndex < 0
-    color: rowIndex < 0 ? "#475569" : "#17243b"
+    color: rowIndex < 0 ? Theme.muted : Theme.white
     verticalAlignment: Text.AlignVCenter
     horizontalAlignment: Text.AlignHCenter
   }
@@ -33,7 +37,7 @@ Rectangle {
     visible: row.startsOwnTeam
     height: 1
     width: parent.width
-    color: "#cbd5e1"
+    color: "#798b96"
   }
 
   // 最窄 640 像素窗口仍须同时容纳两轴米值和未知标识的十进制原值。
@@ -46,7 +50,7 @@ Rectangle {
       widthRatio: 0.13
       text: !row.entry ? "归属"
                        : (row.entry.enemy ? "敌方" : "我方") + (row.entry.blue ? " · 蓝" : " · 红")
-      color: !row.entry ? "#475569" : row.entry.blue ? "#1d4ed8" : "#b4232c"
+      color: !row.entry ? Theme.muted : row.entry.blue ? "#6bcaff" : "#ff817a"
       font.bold: true
     }
     Cell {
