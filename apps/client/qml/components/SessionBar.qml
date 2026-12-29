@@ -8,17 +8,35 @@ Rectangle {
   id: root
   required property ClientViewModel viewModel
   required property bool detailsOpen
+  required property QtObject indicators
   property QtObject controller: null
   property bool overlay: false
   readonly property var session: viewModel.sessionReading
-  readonly property bool compact: width < 880
+  readonly property var game: viewModel.gameReading
+  readonly property bool preparation: game.phase === "preparation"
+  readonly property bool showChecks: !viewModel.preview && session.active === true
+                                     && (!game.received || game.phase === "waiting" || preparation)
+  readonly property bool compact: width < 880 || (showChecks && width < 1030)
   readonly property bool restricted: viewModel.infantrySeat
                                      || !viewModel.operationPermissions.some(row => row.configured && row.protocolReady)
   readonly property bool identityAlarm: session.identity === "mismatch" || session.identity === "missing_id"
                                         || session.identity === "stale" || !!session.typeMismatch
   readonly property string team: session.team === "blue" ? "蓝方" : "红方"
+  signal showChecksRequested()
   signal toggleDetails()
   signal showController()
+
+  function preparationHint() {
+    if (!session.identityReady || !preparation)
+      return ""
+    if (viewModel.infantrySeat) {
+      const sample = viewModel.performanceReading
+      if (!sample.available)
+        return "性能 " + (sample.freshness ?? "等待同步")
+      return "底盘 " + (sample.chassis ?? "—") + "　发射 " + (sample.shooter ?? "—")
+    }
+    return viewModel.commanderSeat ? "自检前核对哨兵方式" : "F6　查看本机许可"
+  }
 
   function identityText() {
     if (session.connection === "disconnected")
@@ -124,7 +142,43 @@ Rectangle {
         font.bold: root.identityAlarm
       }
     }
-    Item { Layout.fillWidth: true }
+    // 赛前核对只借用身份栏的空位，不给图传叠加常驻面板。
+    Item {
+      id: slot
+      Layout.fillWidth: true
+      Layout.fillHeight: true
+      Layout.minimumWidth: 0
+      GridLayout {
+        anchors.centerIn: parent
+        visible: root.showChecks && !root.detailsOpen && slot.width >= checklist.implicitWidth
+        columns: root.compact ? 1 : 2
+        rowSpacing: 0
+        columnSpacing: 9
+        Status {
+          id: preflight
+          objectName: "preparationReadings"
+          Layout.alignment: Qt.AlignHCenter
+          readonly property string hint: root.preparationHint()
+          readonly property real available: slot.width - (root.compact ? 0 : checklist.implicitWidth + 10)
+          readonly property string countText: "订阅 " + root.indicators.subscriptionText
+          readonly property string fullText: countText + (hint ? "　·　" + hint : "")
+          FontMetrics { id: metrics; font: preflight.font }
+          visible: available >= metrics.advanceWidth(countText) + 2
+          text: available >= metrics.advanceWidth(fullText) + 2 ? fullText : countText
+          font.pixelSize: 14
+          color: root.indicators.online && root.indicators.subscribed === root.indicators.topics.length
+                 ? Theme.white : Theme.amber
+        }
+        BarAction {
+          id: checklist
+          objectName: "preparationChecks"
+          Layout.alignment: Qt.AlignHCenter
+          text: "接收自检"
+          labelColor: Theme.aqua
+          onClicked: root.showChecksRequested()
+        }
+      }
+    }
     Status {
       objectName: "lastPenalty"
       visible: root.session.identityReady === true && root.viewModel.penaltyReading.received === true

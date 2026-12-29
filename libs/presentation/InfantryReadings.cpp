@@ -68,6 +68,7 @@ void ClientViewModel::refreshPerformanceReading()
         next = {
             {QStringLiteral("freshness"), status(sample)},
             {QStringLiteral("stale"), sample.stale},
+            {QStringLiteral("available"), choice != nullptr},
             {QStringLiteral("chassis"), choice ? reportedName(choice->chassis, chassisNames) : missing},
             {QStringLiteral("shooter"), choice ? reportedName(choice->shooter, shooterNames) : missing}
         };

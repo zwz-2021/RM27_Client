@@ -104,6 +104,8 @@ ApplicationWindow {
     controller: root.controller
     onShowController: root.showController()
     detailsOpen: !!root.sheet
+    indicators: battle.indicators
+    onShowChecksRequested: root.openSheet("checks")
     onToggleDetails: root.toggleDetails()
   }
 

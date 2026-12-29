@@ -2,11 +2,26 @@
 
 #include "ReadingFields.h"
 #include "domain/BaseLogistics.h"
+#include "domain/MatchClock.h"
 #include "domain/MatchData.h"
 
 namespace rm27::presentation {
 
 namespace {
+
+// phase 是展示用的稳定名称。阶段缺失不写入，未知值保留在 currentStage 中。
+QString phaseName(std::uint32_t stage)
+{
+    switch (stage) {
+    case domain::beforeMatchStage: return QStringLiteral("waiting");
+    case domain::preparationStage: return QStringLiteral("preparation");
+    case domain::selfCheckStage: return QStringLiteral("selfCheck");
+    case domain::countdownStage: return QStringLiteral("countdown");
+    case domain::competitionStage: return QStringLiteral("competition");
+    case domain::finalStage: return QStringLiteral("settlement");
+    default: return QStringLiteral("unknown");
+    }
+}
 
 template<class T, std::size_t N>
 QVariantList robotValues(const std::vector<T> &values, const std::array<int, N> &ids)
@@ -46,6 +61,9 @@ QVariantMap ClientViewModel::gameReading() const
         addField(fields, QStringLiteral("redScore"), game.red_score);
         addField(fields, QStringLiteral("blueScore"), game.blue_score);
         addField(fields, QStringLiteral("currentStage"), game.current_stage);
+        if (game.current_stage) {
+            fields.insert(QStringLiteral("phase"), phaseName(*game.current_stage));
+        }
         addField(fields, QStringLiteral("stageCountdownSec"), game.stage_countdown_sec);
         addField(fields, QStringLiteral("stageElapsedSec"), game.stage_elapsed_sec);
         addField(fields, QStringLiteral("isPaused"), game.is_paused);
