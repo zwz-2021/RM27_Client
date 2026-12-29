@@ -76,5 +76,17 @@
     <file alias="images/clock.png">../../UI设计/素材/top_middle_background_v2.png</file>
     <file alias="images/budget.png">../../UI设计/素材/BattleVolumn_Bg.png</file>
     <file alias="images/coin.png">../../UI设计/素材/ic_gold_2x.png</file>
+    <file alias="components/MatchWing.qml">qml/components/MatchWing.qml</file>
+    <file alias="components/TeamBadge.qml">qml/components/TeamBadge.qml</file>
+    <file alias="images/red-base.png">../../UI设计/素材/red_base_blood_middle.png</file>
+    <file alias="images/red-fill.png">../../UI设计/素材/red_base_blood_top_full.png</file>
+    <file alias="images/red-unit.png">../../UI设计/素材/red_teammate_bg.png</file>
+    <file alias="images/red-guard.png">../../UI设计/素材/red_guard_avatar.png</file>
+    <file alias="images/red-post.png">../../UI设计/素材/red_outpost_avatar.png</file>
+    <file alias="images/blue-base.png">../../UI设计/素材/blue_base_blood_middle.png</file>
+    <file alias="images/blue-fill.png">../../UI设计/素材/blue_base_blood_top_full.png</file>
+    <file alias="images/blue-unit.png">../../UI设计/素材/blue_teammate_bg.png</file>
+    <file alias="images/blue-guard.png">../../UI设计/素材/blue_guard_avatar.png</file>
+    <file alias="images/blue-post.png">../../UI设计/素材/blue_outpost_avatar.png</file>
   </qresource>
 </RCC>

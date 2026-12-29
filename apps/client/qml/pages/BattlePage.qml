@@ -32,11 +32,27 @@ Item {
       GradientStop { position: 1; color: "transparent" }
     }
   }
-  MatchClock {
+  Item {
     anchors.horizontalCenter: parent.horizontalCenter
-    transformOrigin: Item.Top
+    width: Math.min(1280, root.width / root.hudScale)
+    height: 122
     scale: root.hudScale
-    viewModel: root.viewModel
+    transformOrigin: Item.Top
+
+    MatchClock {
+      anchors.horizontalCenter: parent.horizontalCenter
+      viewModel: root.viewModel
+    }
+    Repeater {
+      model: 2
+      delegate: MatchWing {
+        required property int index
+        blue: index === 1
+        units: root.viewModel.unitsReading
+        width: parent.width / 2 - 105
+        x: blue ? parent.width - width : 0
+      }
+    }
   }
 
   Label {

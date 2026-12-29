@@ -71,7 +71,7 @@ Column {
 | --- | --- | --- |
 | 连接和身份 | `vm.sessionReading`、`vm.topicStates` | `mode`、`seat`、`active`、`connection` 和 `subscriptionsReady` 分开判断。[部分订阅就绪](Subscriptions.md#从工作台判断数据有没有到)时仍能收数，按 `topicStates[].subscription` 判断单项结果。MQTT 另有 `configuredRobotId`、可选 `reportedRobotId`、`identity`、`typeMismatch`、`game`。身份状态有 `missing`、`missing_id`、`mismatch`、`stale`、`matched`。见 `ConnectionText.cpp`。 |
 | 比赛时钟 | `vm.gameReading`、`vm.mechanismReading` | `currentRound`、`currentStage`、`isPaused` 和有符号 `stageElapsedSec`、`stageCountdownSec`。机制 `timers` 中的 `id` 可重复，`seconds` 保留正负。见 `MatchReadings.cpp`。 |
-| 双方状态与经济 | `vm.unitsReading`、`vm.logisticsReading` | 基地分己方和敌方，前哨按固定红蓝。`robotHealth` 和 `robotBullets` 是带 `robotId`、`value` 的表，弹量有符号。`remainingEconomy` 与 `totalEconomyObtained` 分开，不能从按钮点击本地扣款。 |
+| 双方状态与经济 | `vm.unitsReading`、`vm.logisticsReading` | 基地分己方和敌方，按 `alliedBlue` 映射到固定红左蓝右，`baseFullHealth` 为规则满值。前哨按固定红蓝。全局队列缺少各车实时上限，只列血量。`robotHealth` 和 `robotBullets` 是带 `robotId`、`value` 的表，弹量有符号。`remainingEconomy` 与 `totalEconomyObtained` 分开，不能从按钮点击本地扣款。 |
 | 机器人 | `vm.staticReading`、`vm.dynamicReading`、`vm.injuryReading`、`vm.respawnReading` | `maxPowerWatts` 为瓦，`currentBufferEnergyJoules` 为焦耳。伤害按类别读取。检查 `currentLife` 后使用当前存活的动态数据。复活进度、`canFreeRespawn` 和 `canPayForRespawn` 各自可缺。见 `RobotReadings.cpp`。 |
 | 模块与自检 | `vm.moduleRows`、`vm.selfCheckRows` | 模块有 `field`、`applicable`、`state` 等。自检行用 `id`、`label`、`state`、`reason`、`text`。缺数据、不适用与设备异常含义不同。见 `ModuleStatusText.cpp`、`ReceiveSelfCheck.cpp`。 |
 | 事件和判罚 | `vm.eventReading`、`vm.penaltyReading` | `history` 最近 5 条按接收顺序排列，`byId["5"]` 取该类别最近一条，`count` 为累计数。`sequence` 仅用于本地到达排序，跨会话去重仍需官方依据。见 `EventText.cpp`。 |

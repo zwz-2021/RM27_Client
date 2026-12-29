@@ -1,6 +1,7 @@
 #include "ClientViewModel.h"
 
 #include "ReadingFields.h"
+#include "domain/BaseLogistics.h"
 #include "domain/MatchData.h"
 
 namespace rm27::presentation {
@@ -57,6 +58,7 @@ QVariantMap ClientViewModel::unitsReading() const
 {
     return readingFields(session_.basicState().units, [this](QVariantMap &fields, const auto &units) {
         writeStructures(fields, units);
+        fields.insert(QStringLiteral("baseFullHealth"), domain::BaseLogistics::fullHealth);
         addField(fields, QStringLiteral("totalDamageAlly"), units.total_damage_ally);
         addField(fields, QStringLiteral("totalDamageEnemy"), units.total_damage_enemy);
         addField(fields, QStringLiteral("totalCpAlly"), units.total_CP_ally);
@@ -66,6 +68,7 @@ QVariantMap ClientViewModel::unitsReading() const
         const auto identity = domain::identifyRobot(static_cast<std::uint32_t>(session_.robotId()));
         if (identity) {
             const bool blue = identity->team == domain::Team::Blue;
+            fields.insert(QStringLiteral("alliedBlue"), blue);
             fields.insert(QStringLiteral("robotHealth"),
                           robotValues(units.robot_health, domain::healthRobotIds(blue)));
             fields.insert(QStringLiteral("robotBullets"),
