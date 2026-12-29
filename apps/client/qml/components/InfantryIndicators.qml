@@ -7,7 +7,37 @@ Column {
   required property ClientViewModel viewModel
   required property real maxLineWidth
   readonly property var rune: viewModel.runeReading
+  readonly property var buffs: viewModel.buffRows
+  readonly property var priorityBuff: selectBuff(buffs)
   spacing: 5
+
+  function selectBuff(rows) {
+    // 不重排明细，只挑新鲜且预计最先到期的一条。没有正秒数时展示原始状态。
+    let first
+    let soonest
+    for (const row of rows) {
+      if (row.stale)
+        continue
+      if (!first)
+        first = row
+      if (row.estimatedSeconds > 0 && (!soonest || row.estimatedSeconds < soonest.estimatedSeconds))
+        soonest = row
+    }
+    return soonest ?? first
+  }
+
+  function buffText() {
+    if (!buffs.length)
+      return ""
+    const row = priorityBuff
+    if (!row)
+      return "增益　" + buffs.length + " 项同步超时"
+    let time = row.reportedSeconds === undefined ? "剩余未提供" : "上报 " + row.reportedSeconds + " 秒"
+    if (row.estimatedSeconds !== undefined)
+      time = row.estimatedSeconds === 0 ? "估计已到期 · 待同步" : "估计剩余 " + row.estimatedSeconds + " 秒"
+    const count = buffs.length > 1 ? "　共 " + buffs.length + " 项记录" : ""
+    return row.label + " " + row.level + "　·　" + time + count
+  }
 
   function runeText() {
     if (!rune.available)
@@ -49,6 +79,13 @@ Column {
       horizontalAlignment: Text.AlignLeft
       elide: Text.ElideRight
     }
+  }
+  Strip {
+    objectName: "hudBuff"
+    visible: root.buffs.length > 0
+    attention: !root.priorityBuff || root.priorityBuff.levelValue < 0
+               || root.priorityBuff.estimatedSeconds === 0
+    summary: root.buffText()
   }
   Strip {
     objectName: "hudRune"
