@@ -257,7 +257,11 @@ void addCoreStatus(QVariantMap &reading, const domain::TechCoreMotionStateSync *
     static const QStringList enemy{QStringLiteral("0 · 当前未在装配"), QStringLiteral("1 · 正在装配非四级"),
                                    QStringLiteral("2 · 正在装配四级")};
 
-    // §2.2.22 两个时长只列实收秒数，最高可选难度不能证明正在进行四级装配。
+    // §2.2.22 核心运动或到位只供操作手核实，不能当作本机已开始或所选难度。
+    reading.insert(QStringLiteral("motionReported"), core && core->movingOrInPosition());
+    reading.insert(QStringLiteral("opponentApplicable"),
+                   core && core->maximum_difficulty_level == domain::maxAssemblyDifficulty);
+    // 两个时长只列实收秒数，最高可选难度不能证明正在进行四级装配。
     reading.insert(QStringLiteral("difficulty"), core ? reportedName(core->maximum_difficulty_level, difficulties) : missing);
     reading.insert(QStringLiteral("position"), core ? reportedName(core->basic_state, positions) : missing);
     reading.insert(QStringLiteral("putin"), core ? reportedName(core->putin_state, putin) : missing);

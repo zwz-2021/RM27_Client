@@ -114,5 +114,7 @@
     <file alias="components/HeavyTasks.qml">qml/components/HeavyTasks.qml</file>
     <file alias="components/CommandReceipt.qml">qml/components/CommandReceipt.qml</file>
     <file alias="components/AssemblyStart.qml">qml/components/AssemblyStart.qml</file>
+    <file alias="components/AssemblySubmission.qml">qml/components/AssemblySubmission.qml</file>
+    <file alias="components/AssemblyFollowup.qml">qml/components/AssemblyFollowup.qml</file>
   </qresource>
 </RCC>

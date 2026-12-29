@@ -87,7 +87,7 @@ Column {
 - `commandStates` 的每行可用 `deliveryText`、`observationText` 分列传输与业务状态。`businessText` 提供补充原因或延时说明，与观察状态相同时只显示一次。
 
 - `vm.commandStates.assembly` 给出本机最近提交的 `requestId`、`operation`、`operationText` 和 `difficulty`。`delivery` 追踪 MQTT，`observation` 追踪观察状态。开始后看到运动或到位只说明观察到核心变化。确认或取消后，即使收到了“成功”，也不能直接将其归为本次成功。
-- `vm.techCoreReading` 的 `position`、`putin`、`move`、`rotate` 来自核心报告。`assemblyResultCode` 仅在实收有效事件 15 时存在，0 表示成功，1～8 的解释见 `assemblyResult`。`bufferEntry` 单独表示本局是否收到事件 14。通知不含本机请求编号，界面应分别展示本次请求和本局最近结果。
+- `vm.techCoreReading` 的 `position`、`putin`、`move`、`rotate` 来自核心报告。`motionReported` 表示正在运动或已到位，`opponentApplicable` 表示己方报告的最高可选难度为四级。没有本机难度时由操作手核实。只在适用时查看 `total`、`step`，不按本地时间倒推。`assemblyResultCode` 仅在实收有效事件 15 时存在，0 表示成功，1～8 的解释见 `assemblyResult`。`bufferEntry` 单独表示本局是否收到事件 14。通知不含本机请求编号，界面应分别展示本次请求和本局最近结果。
 
 ### 指挥席哨兵方式
 

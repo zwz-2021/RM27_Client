@@ -15,6 +15,8 @@ Item {
                                 && !!viewModel.draftContext
   readonly property bool canInspect: ready && viewModel.staticReading.reportsAlive === true
                                      && viewModel.techCoreReading.hasMatchClock === true
+  readonly property bool editing: Window.window?.activeFocusItem instanceof TextInput
+                                  || Window.window?.activeFocusItem instanceof TextEdit
   readonly property real offset: Math.max(bottomInset + 6, 53 * hudScale)
   readonly property real panelScale: Math.min(1.5, Math.max(0.92, hudScale))
 
@@ -39,7 +41,7 @@ Item {
 
   Shortcut {
     sequence: "G"
-    enabled: root.canInspect && root.visible && root.enabled
+    enabled: root.canInspect && root.visible && root.enabled && !root.editing
     autoRepeat: false
     onActivated: root.toggleAssembly()
   }
