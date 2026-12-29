@@ -6,7 +6,6 @@ import RM27.Client 1.0
 ColumnLayout {
   id: root
   required property ClientViewModel viewModel
-  required property bool showBusinessAction
   property bool controllerForwarding: false
   signal showBuffs()
 
@@ -25,15 +24,6 @@ ColumnLayout {
       : "指挥席按空中编号接入。当前配置未启用主图传。"
   }
 
-  // 按钮和快捷键都由会话复核席位与权限。工作台隐藏时不接收 F6。
-  Shortcut {
-    sequence: "F6"
-    context: Qt.WindowShortcut
-    enabled: root.visible && root.showBusinessAction
-    autoRepeat: false
-    onActivated: root.viewModel.requestBusinessAction()
-  }
-
   RowLayout {
     Layout.fillWidth: true
     spacing: 12
@@ -47,12 +37,6 @@ ColumnLayout {
         anchors.margins: 5
         viewModel: root.viewModel
       }
-    }
-    Button {
-      objectName: "competitionActionButton"
-      text: "查看许可 (F6)"
-      visible: root.showBusinessAction
-      onClicked: root.viewModel.requestBusinessAction()
     }
     Button {
       objectName: "buffDetailsButton"
@@ -92,13 +76,5 @@ ColumnLayout {
       horizontalAlignment: Text.AlignRight
       wrapMode: Text.Wrap
     }
-  }
-
-  Label {
-    Layout.fillWidth: true
-    objectName: "actionFeedbackLabel"
-    text: root.viewModel.actionFeedback
-    visible: root.showBusinessAction && text.length > 0
-    wrapMode: Text.Wrap
   }
 }

@@ -129,5 +129,7 @@
     <file alias="components/DartReceipts.qml">qml/components/DartReceipts.qml</file>
     <file alias="components/RuntimeSettings.qml">qml/components/RuntimeSettings.qml</file>
     <file alias="components/SourceControls.qml">qml/components/SourceControls.qml</file>
+    <file alias="components/SettingsSheet.qml">qml/components/SettingsSheet.qml</file>
+    <file alias="components/PermissionSheet.qml">qml/components/PermissionSheet.qml</file>
   </qresource>
 </RCC>

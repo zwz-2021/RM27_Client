@@ -22,6 +22,7 @@ Item {
   readonly property var focusPoint: drafting ? commandSide.item?.draftPoint ?? null : picked
   onDraftingChanged: picked = null
   readonly property bool radarOpen: radar.visible
+  readonly property bool taskOpen: radarOpen || !!commandSide.item?.busy || !!commandSide.item?.popupOpen
   signal collapse()
 
   onEnabledChanged: if (!enabled) picked = null

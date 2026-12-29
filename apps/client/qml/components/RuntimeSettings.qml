@@ -20,6 +20,7 @@ Rectangle {
   signal dismissed()
   signal showDetails(int index)
   signal showController()
+  signal showPermissions()
   color: "#6b090d12"
   Accessible.role: Accessible.Dialog
   Accessible.name: "设置面板"
@@ -196,8 +197,18 @@ Rectangle {
         RowLayout {
           Layout.fillWidth: true
           spacing: 12
+          Loader {
+            active: root.viewModel.heavySeat || root.viewModel.commanderSeat
+            visible: active
+            sourceComponent: GlassButton {
+              objectName: "competitionActionButton"
+              text: "本机许可   F6"
+              implicitWidth: 134
+              onClicked: root.showPermissions()
+            }
+          }
           TaskText {
-            text: root.viewModel.infantrySeat ? "步兵只读 · 赛事操作请使用官方端" : "本机信息 · 现场设备待核对"
+            text: root.viewModel.infantrySeat ? "步兵只读 · 赛事操作请使用官方端" : ""
             color: Theme.muted
             font.pixelSize: 14
           }

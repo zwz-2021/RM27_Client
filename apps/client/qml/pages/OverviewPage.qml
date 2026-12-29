@@ -8,7 +8,6 @@ ScrollView {
   id: root
   objectName: "overviewPage"
   required property ClientViewModel viewModel
-  readonly property bool showBusinessAction: viewModel.heavySeat || viewModel.commanderSeat
   required property QtObject simulationVideo
   property QtObject controller: null
   contentWidth: availableWidth
@@ -46,7 +45,6 @@ ScrollView {
       Layout.fillWidth: true
       viewModel: root.viewModel
       controllerForwarding: root.controller !== null && root.controller.forwarding
-      showBusinessAction: root.showBusinessAction
       onShowBuffs: buffs.showReadings()
     }
 

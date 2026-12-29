@@ -12,6 +12,7 @@ Item {
   required property int footerHeight
   required property string identityText
   readonly property alias indicators: devices
+  readonly property bool taskOpen: !!heavyLayer.item?.opened || !!fieldLoader.item?.taskOpen
   signal showDetails()
   signal showController()
   readonly property real hudScale: Math.min(1.6, Math.max(0.84, Math.min(width / 1280, height / 720)))

@@ -64,23 +64,9 @@ ScrollView {
         Label {
           Layout.fillWidth: true
           text: root.viewModel.infantrySeat ? "步兵只读。控车、性能选择和机关激活由官方端完成。"
-            : "以下为本机登记和当前身份检查。发送前还会核对比赛阶段和各项业务条件。"
+            : "在工作台按 F6 查看本机登记和身份检查。"
           wrapMode: Text.Wrap
           color: "#526078"
-        }
-        Repeater {
-          model: root.viewModel.operationPermissions
-          delegate: Label {
-            required property var modelData
-            readonly property string reason: (root.session.accessErrors || {})[modelData.key] ?? ""
-            Layout.fillWidth: true
-            objectName: "access_" + modelData.key
-            Accessible.id: objectName
-            text: modelData.title + (modelData.configured ? " · 已登记" : " · 未登记")
-              + "    " + (reason || "身份与许可已核对")
-            color: modelData.configured && reason ? "#9a3412" : "#334561"
-            wrapMode: Text.Wrap
-          }
         }
       }
     }

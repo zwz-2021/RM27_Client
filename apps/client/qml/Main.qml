@@ -35,6 +35,32 @@ ApplicationWindow {
   readonly property bool detailsVisible: detailsOpen && !settingsFront
 
   property bool controllerOpen: false
+  property string sheet: ""
+  property bool returnToSettings: false
+  readonly property bool operatorSeat: viewModel.heavySeat || viewModel.commanderSeat
+  readonly property bool shortcutFocus: active && !displays.choosing && !(activeFocusItem instanceof TextInput)
+                                        && !(activeFocusItem instanceof TextEdit) && !(activeFocusItem instanceof ComboBox)
+  onDetailsOpenChanged: if (!detailsOpen) sheet = ""
+
+  function openSheet(name) {
+    returnToSettings = detailsOpen
+    sheet = name
+    settingsFront = true
+    detailsOpen = true
+  }
+
+  function closeSheet() {
+    sheet = ""
+    if (!returnToSettings)
+      detailsOpen = false
+  }
+
+  function showPermissions() {
+    if (!operatorSeat || controllerOpen || sheet || battle.taskOpen)
+      return
+    viewModel.requestBusinessAction()
+    openSheet("permissions")
+  }
 
   function showController() {
     if (!controller || !viewModel.heavySeat)
@@ -60,9 +86,22 @@ ApplicationWindow {
   Shortcut {
     sequence: "P"
     autoRepeat: false
-    enabled: root.active && !displays.choosing && !(root.activeFocusItem instanceof TextInput)
-             && !(root.activeFocusItem instanceof TextEdit) && !(root.activeFocusItem instanceof ComboBox)
+    enabled: root.shortcutFocus
     onActivated: root.toggleDetails()
+  }
+
+  // 步兵不实例化本席许可快捷键。编辑与确认期间不切走当前操作。
+  Loader {
+    active: root.operatorSeat
+    sourceComponent: Item {
+      Shortcut {
+        sequence: "F6"
+        autoRepeat: false
+        enabled: root.shortcutFocus && !root.controllerOpen && !root.detailsVisible
+                 && !root.sheet && !battle.taskOpen
+        onActivated: root.showPermissions()
+      }
+    }
   }
 
   BattlePage {
@@ -104,7 +143,7 @@ ApplicationWindow {
     id: settings
     anchors.fill: parent
     anchors.bottomMargin: sessionBar.height
-    active: root.detailsOpen && root.settingsFront
+    active: root.detailsOpen && root.settingsFront && !root.sheet
     focus: active
     sourceComponent: RuntimeSettings {
       viewModel: root.viewModel
@@ -116,12 +155,25 @@ ApplicationWindow {
       identityAlarm: sessionBar.identityAlarm
       targetName: sessionBar.team + " · " + (sessionBar.session.target ?? "") + "   "
                   + root.viewModel.configuredRobotId
+      onShowPermissions: root.showPermissions()
       onDismissed: root.toggleDetails()
       onShowController: root.showController()
       onShowDetails: index => {
         tabs.currentIndex = index
         root.settingsFront = false
       }
+    }
+  }
+
+  Loader {
+    anchors.fill: parent
+    anchors.bottomMargin: sessionBar.height
+    active: root.operatorSeat && root.sheet === "permissions"
+    focus: active
+    sourceComponent: PermissionSheet {
+      viewModel: root.viewModel
+      identity: sessionBar.identityText()
+      onDismissed: root.closeSheet()
     }
   }
 
