@@ -56,6 +56,7 @@ ApplicationWindow {
     onShowDetails: root.toggleDetails()
     viewModel: root.viewModel
     simulationVideo: root.simulationVideo
+    identityText: sessionBar.identityText()
     footerHeight: sessionBar.height
   }
 

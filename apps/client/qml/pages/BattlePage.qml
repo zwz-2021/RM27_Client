@@ -9,6 +9,7 @@ Item {
   required property ClientViewModel viewModel
   required property QtObject simulationVideo
   required property int footerHeight
+  required property string identityText
   signal showDetails()
   readonly property real hudScale: Math.min(1.6, Math.max(0.84, Math.min(width / 1280, height / 720)))
   readonly property int topHeight: Math.ceil(122 * hudScale)
@@ -59,7 +60,19 @@ Item {
     }
   }
 
+  SideMessages {
+    id: sideMessages
+    visible: !root.viewModel.commanderSeat
+    x: Math.round(10 * root.hudScale)
+    y: Math.round(root.height * 0.57 - height / 2)
+    hudScale: Math.max(0.92, root.hudScale)
+    viewModel: root.viewModel
+    identityText: root.identityText
+    linkText: devices.linkText
+    videoText: devices.videoText
+  }
   DeviceStrip {
+    id: devices
     anchors.top: parent.top
     anchors.right: parent.right
     anchors.rightMargin: 5

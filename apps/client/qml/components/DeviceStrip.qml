@@ -8,6 +8,8 @@ Rectangle {
   required property ClientViewModel viewModel
   required property QtObject video
   required property real hudScale
+  readonly property alias linkText: link.text
+  readonly property alias videoText: camera.text
   signal showDetails()
 
   // 同源的工作台列表只在可见字段变化时更新，不按每帧遍历接收时间。
@@ -124,6 +126,7 @@ Rectangle {
   Row {
     id: devices
     Device {
+      id: link
       objectName: "linkIndicator"
       glyph: "link"
       good: root.online && root.topics.length > 0 && root.subscribed === root.topics.length
@@ -131,6 +134,7 @@ Rectangle {
             + " · 订阅 " + root.subscribed + "/" + root.topics.length
     }
     Device {
+      id: camera
       objectName: "videoIndicator"
       glyph: "video"
       good: root.videoLive
