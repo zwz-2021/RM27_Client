@@ -10,6 +10,7 @@ Pane {
   required property QtObject monitor
   required property bool sessionActive
   property bool portListEmpty: false
+  signal dismissed()
   readonly property bool wide: availableWidth >= 970
   padding: 16
   background: GlassPanel {}
@@ -113,6 +114,12 @@ Pane {
       Caption {
         text: root.monitor.forwarding ? "●  转发已启用" : root.monitor.online ? "●  只读采集" : "○  未连接"
         color: root.monitor.forwarding ? Theme.aqua : root.monitor.online ? Theme.white : Theme.muted
+      }
+      GlassButton {
+        objectName: "closeController"
+        Layout.preferredHeight: 32
+        text: "返回  Esc"
+        onClicked: root.dismissed()
       }
     }
     Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.rule }

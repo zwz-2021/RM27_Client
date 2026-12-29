@@ -7,10 +7,12 @@ Rectangle {
   id: root
   required property ClientViewModel viewModel
   required property QtObject video
+  required property QtObject controller
   required property real hudScale
   readonly property alias linkText: link.text
   readonly property alias videoText: camera.text
   signal showDetails()
+  signal showController()
 
   // 同源的工作台列表只在可见字段变化时更新，不按每帧遍历接收时间。
   readonly property var topics: viewModel.visibleTopicRows
@@ -30,13 +32,13 @@ Rectangle {
     readonly property color tint: !good ? Theme.amber : glyph === "gear" ? Theme.white : "#75ffce"
     Accessible.id: objectName
     Accessible.name: text
-    Accessible.description: "按 P 查看运行信息"
+    Accessible.description: glyph === "pad" ? "打开控制器明细" : "按 P 查看运行信息"
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
     width: Math.round(30 * root.sizeFactor)
     height: Math.round(28 * root.sizeFactor)
     padding: Math.round(4 * root.sizeFactor)
-    onClicked: root.showDetails()
+    onClicked: glyph === "pad" ? root.showController() : root.showDetails()
     onTintChanged: drawing?.requestPaint()
     background: Rectangle {
       color: button.down ? "#aa176676" : button.hovered ? "#88405156" : "transparent"
@@ -67,6 +69,29 @@ Rectangle {
           ctx.lineTo(22, 17)
           ctx.lineTo(16, 14)
           ctx.closePath()
+        } else if (button.glyph === "pad") {
+          ctx.moveTo(8, 7)
+          ctx.lineTo(16, 7)
+          ctx.bezierCurveTo(19, 7, 20, 9, 21, 13)
+          ctx.lineTo(22, 17)
+          ctx.bezierCurveTo(22.6, 21, 19, 21, 17, 18)
+          ctx.lineTo(15, 16)
+          ctx.lineTo(9, 16)
+          ctx.lineTo(7, 18)
+          ctx.bezierCurveTo(5, 21, 1.4, 21, 2, 17)
+          ctx.lineTo(3, 13)
+          ctx.bezierCurveTo(4, 9, 5, 7, 8, 7)
+          ctx.moveTo(7.5, 10)
+          ctx.lineTo(7.5, 14)
+          ctx.moveTo(5.5, 12)
+          ctx.lineTo(9.5, 12)
+          ctx.moveTo(15.5, 11)
+          ctx.lineTo(15.7, 11)
+          ctx.moveTo(17.7, 13)
+          ctx.lineTo(17.9, 13)
+          ctx.moveTo(12, 7)
+          ctx.lineTo(12, 4)
+          ctx.lineTo(15, 2)
         } else {
           const gear = [[9,4],[9.7,2],[14.3,2],[15,4],[17,5.3],[19.2,4.8],[21.5,8.8],
                         [19.9,10.4],[19.9,13.6],[21.5,15.2],[19.2,19.2],[17,18.7],[15,20],
@@ -100,6 +125,17 @@ Rectangle {
         ctx.stroke()
       }
     }
+    Rectangle {
+      visible: button.glyph === "pad" && button.good
+      width: Math.round(8 * root.sizeFactor)
+      height: width
+      anchors.right: parent.right
+      anchors.bottom: parent.bottom
+      anchors.margins: Math.round(2 * root.sizeFactor)
+      radius: width / 2
+      color: "#3cff9b"
+      border.color: "#14333d"
+    }
     Label {
       visible: root.enabled && (button.hovered || (button.visualFocus && !hover.hovered))
       // 优先借用图标左侧的空白，窄窗移到队列下方，不压住基地和前哨。
@@ -107,7 +143,8 @@ Rectangle {
       anchors.top: parent.top
       anchors.topMargin: inHeader ? 0 : Math.ceil(122 * root.hudScale + 60)
       anchors.right: parent.right
-      anchors.rightMargin: button.x + button.width - (inHeader ? -6 : root.width)
+      anchors.rightMargin: (button.parent === devices ? button.x : pad.x) + button.width
+                           - (inHeader ? -6 : root.width)
       width: Math.min(implicitWidth, 340)
       padding: 4
       leftPadding: 9
@@ -141,6 +178,20 @@ Rectangle {
       text: !root.video ? "图传未启用"
             : root.videoLive ? "图传更新 · " + root.video.sourceLabel
             : root.video.warning
+    }
+    Loader {
+      id: pad
+      active: root.viewModel.heavySeat && root.controller !== null
+      visible: active
+      sourceComponent: Device {
+        objectName: "controllerIndicator"
+        glyph: "pad"
+        // 亮点只说明本地串口已打开。有效帧和实际启用转发是独立状态。
+        good: root.controller?.online === true
+        text: (good ? "串口已连接" : "串口未连接")
+              + (root.controller?.validFrame ? " · 有效帧" : " · 无有效帧")
+              + (root.controller?.forwarding ? " · 转发已启用" : " · 转发未启用")
+      }
     }
     Device {
       objectName: "settingsButton"

@@ -8,9 +8,11 @@ Item {
   id: root
   required property ClientViewModel viewModel
   required property QtObject simulationVideo
+  required property QtObject controller
   required property int footerHeight
   required property string identityText
   signal showDetails()
+  signal showController()
   readonly property real hudScale: Math.min(1.6, Math.max(0.84, Math.min(width / 1280, height / 720)))
   readonly property int topHeight: Math.ceil(122 * hudScale)
 
@@ -218,6 +220,8 @@ Item {
     anchors.right: parent.right
     anchors.rightMargin: 5
     hudScale: root.hudScale
+    controller: root.controller
+    onShowController: root.showController()
     video: videoLayer.item
     viewModel: root.viewModel
     onShowDetails: root.showDetails()

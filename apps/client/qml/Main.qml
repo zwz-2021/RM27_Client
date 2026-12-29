@@ -31,7 +31,20 @@ ApplicationWindow {
   readonly property bool headerError: compactField && hasStartupError
   property bool detailsOpen: viewModel.preview
 
+  property bool controllerOpen: false
+
+  function showController() {
+    if (!controller || !viewModel.heavySeat)
+      return
+    detailsOpen = false
+    controllerOpen = !controllerOpen
+  }
+
   function toggleDetails() {
+    if (controllerOpen) {
+      controllerOpen = false
+      return
+    }
     if (viewModel.preview) {
       tabs.currentIndex = tabs.currentIndex === 0 ? 1 : 0
       return
@@ -52,7 +65,9 @@ ApplicationWindow {
   BattlePage {
     anchors.fill: parent
     visible: !root.viewModel.preview
-    enabled: !root.detailsOpen
+    enabled: !root.detailsOpen && !root.controllerOpen
+    controller: root.controller
+    onShowController: root.showController()
     onShowDetails: root.toggleDetails()
     viewModel: root.viewModel
     simulationVideo: root.simulationVideo
@@ -68,11 +83,8 @@ ApplicationWindow {
     overlay: !root.detailsOpen
     viewModel: root.viewModel
     controller: root.controller
-    onShowController: {
-      tabs.currentIndex = 0
-      root.detailsOpen = true
-    }
-    detailsOpen: root.viewModel.preview ? tabs.currentIndex !== 0 : root.detailsOpen
+    onShowController: root.showController()
+    detailsOpen: root.controllerOpen || (root.viewModel.preview ? tabs.currentIndex !== 0 : root.detailsOpen)
     onToggleDetails: root.toggleDetails()
   }
 
@@ -188,6 +200,36 @@ ApplicationWindow {
       Loader {
         active: root.detailsOpen && root.hasField && tabs.currentIndex === root.fieldPageIndex
         sourceComponent: FieldPage { viewModel: root.viewModel }
+      }
+    }
+  }
+
+  Loader {
+    anchors.fill: parent
+    anchors.bottomMargin: sessionBar.height
+    active: root.controllerOpen && root.viewModel.heavySeat && root.controller !== null
+    focus: active
+    sourceComponent: Rectangle {
+      color: "#82050a10"
+      Shortcut {
+        sequence: "Esc"
+        autoRepeat: false
+        onActivated: root.controllerOpen = false
+      }
+      FocusScroll {
+        anchors.centerIn: parent
+        width: Math.min(1130, parent.width - 30)
+        height: Math.min(parent.height - 24, contentHeight)
+        contentHeight: controls.implicitHeight + 24
+        ControllerPanel {
+          id: controls
+          x: 12
+          y: 12
+          width: parent.width - 24
+          monitor: root.controller
+          sessionActive: root.viewModel.active
+          onDismissed: root.controllerOpen = false
+        }
       }
     }
   }
