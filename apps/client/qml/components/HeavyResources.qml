@@ -76,7 +76,7 @@ ColumnLayout {
     text: "付费复活 · " + root.viewModel.paidRespawnText
   }
   RowLayout {
-    visible: !!root.offer.key
+    visible: root.offer.key === "immediateRespawn"
     Layout.fillWidth: true
     Button {
       objectName: "reviewRespawn"

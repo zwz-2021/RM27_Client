@@ -246,7 +246,8 @@ Item {
     readonly property string videoWarning: videoLayer.item?.warning ?? ""
     readonly property var important: root.viewModel.sessionNotices.filter(row =>
                                      row.warning && row.key !== "paused" && row.key !== "game" && row.key !== "penalty"
-                                     && !(row.key === "respawn" && infantryInfo.visible && vitals.dead))
+                                     && !(row.key === "respawn" && vitals.dead
+                                          && (infantryInfo.visible || heavyLayer.item?.canRespawn === true)))
     anchors.horizontalCenter: parent.horizontalCenter
     y: root.topHeight + 12
     visible: text.length > 0

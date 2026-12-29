@@ -50,6 +50,9 @@ Item {
     const respawn = viewModel.sessionNotices.find(row => row.key === "respawn")
     if (respawn)
       lines.push(respawn.text)
+    const free = viewModel.commandStates.confirmRespawn
+    if (free?.requestId)
+      lines.push("免费复活 #" + free.requestId + " · " + free.deliveryText + " · " + free.observationText)
     return lines
   }
 

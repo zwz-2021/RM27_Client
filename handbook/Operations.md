@@ -119,6 +119,6 @@ Column {
 | 装配 | `AssemblyActions.qml` → `SessionAssemblyOrders.cpp`、`SessionAssembly.cpp` | `vm.commandStates.assembly` 和 `vm.techCoreReading`，事件 15 不含本机请求号 |
 | 哨兵 | `SentryModeControl.qml` → `SessionSentryMode.cpp`，`SentryFees.qml` → `SessionCommander.cpp` | 方式查 `vm.sentryReading.modeReport`，干预按编号查 `vm.sentryCommandStates`，另看 `vm.sentryResultReading` |
 | 指挥标记与飞镖 | `MapClickDraft.qml` → `MapClickValidation.cpp`，`DartPanel.qml` → `SessionDart.cpp` | 提交状态查 `vm.commandStates`。收到标记或飞镖状态时单独显示实际数据 |
-| 重装资源与输入 | `HeavyResources.qml` → `SessionAmmo.cpp`、`SessionResources.cpp`，`SessionControls.qml` → `HeavyControlInput.cpp` | 申请和报价分开。单次控制另看 `vm.heavyControlText` 和返回提示 |
+| 重装资源与输入 | B 进入 `SupplyTask.qml`，R 进入 `RespawnTask.qml`，经 `HeavyResources.cpp` → `SessionAmmo.cpp`、`SessionResources.cpp`，`SessionControls.qml` → `HeavyControlInput.cpp` | 申请和报价分开。单次控制另看 `vm.heavyControlText` 和返回提示 |
 
 编码见 `libs/protocol`。离散请求的限频、回执与超时见 `SessionCommands.cpp`，向 UI 交付的结构见 `libs/presentation/CommandStates.cpp`。

@@ -15,6 +15,11 @@ Item {
   readonly property bool ready: viewModel.heavySeat && viewModel.sessionReading.identityReady === true
                                 && !!viewModel.draftContext
   readonly property bool dead: viewModel.staticReading.reportsDeath === true
+  readonly property var report: viewModel.respawnReading
+  readonly property bool canRespawn: ready && dead && report.available && report.isPendingRespawn === true
+  readonly property string progress: (report.currentRespawnProgress ?? "—")
+                                     + " / " + (report.totalRespawnProgress ?? "—")
+  onCanRespawnChanged: if (!canRespawn && task === "respawn") close()
   readonly property bool withdrawing: dead && viewModel.techCoreReading.motionReported === true
   readonly property bool canInspect: ready && viewModel.techCoreReading.hasMatchClock === true
                                      && (viewModel.staticReading.reportsAlive === true || withdrawing)
@@ -29,6 +34,11 @@ Item {
 
   function close() {
     task = ""
+  }
+
+  function toggleRespawn() {
+    if (canRespawn)
+      task = task === "respawn" ? "" : "respawn"
   }
 
   function toggleAssembly() {
@@ -59,6 +69,12 @@ Item {
     onActivated: root.task = root.task === "supply" ? "" : "supply"
   }
   Shortcut {
+    sequence: "R"
+    enabled: root.canRespawn && root.hotkeys
+    autoRepeat: false
+    onActivated: root.toggleRespawn()
+  }
+  Shortcut {
     sequence: "Esc"
     enabled: root.opened && root.visible && root.enabled
     autoRepeat: false
@@ -66,19 +82,19 @@ Item {
   }
 
   TaskPrompt {
-    objectName: "openAssembly"
-    visible: !root.opened && root.canInspect
+    objectName: root.canRespawn ? "openRespawn" : "openAssembly"
+    visible: !root.opened && (root.canRespawn || root.canInspect)
     anchors.right: parent.right
     anchors.rightMargin: Math.round(40 * root.hudScale)
     anchors.bottom: parent.bottom
     anchors.bottomMargin: Math.max(root.bottomInset + 6, Math.round(62 * root.hudScale))
     transformOrigin: Item.BottomRight
     scale: root.panelScale
-    lead: root.withdrawing ? "战亡 · 撤离待核" : "检卡待核"
-    keyHint: "G"
-    accent: root.withdrawing ? Theme.amber : "#aaf5ff"
-    text: root.withdrawing ? "查看装配" : "打开装配"
-    onClicked: root.toggleAssembly()
+    lead: root.canRespawn ? "战亡 · " + root.progress : root.withdrawing ? "战亡 · 撤离待核" : "检卡待核"
+    keyHint: root.canRespawn ? "R" : "G"
+    accent: root.dead ? Theme.amber : "#aaf5ff"
+    text: root.canRespawn ? "查看复活" : root.withdrawing ? "查看装配" : "打开装配"
+    onClicked: root.canRespawn ? root.toggleRespawn() : root.toggleAssembly()
   }
   Loader {
     active: root.opened
@@ -89,13 +105,24 @@ Item {
     transformOrigin: Item.BottomRight
     scale: root.panelScale
     sourceComponent: TaskWindow {
-      title: root.task === "assembly" ? "科技核心装配" : "资源补给"
+      title: root.task === "assembly" ? "科技核心装配" : root.task === "respawn" ? "复活" : "资源补给"
+      accent: root.task === "respawn" ? Theme.amber : Theme.aqua
       width: 325
       maxHeight: Math.min(538, (root.height - root.topInset - root.offset - 6) / root.panelScale)
       onDismissed: root.close()
       Loader {
         Layout.fillWidth: true
-        sourceComponent: root.task === "assembly" ? assembly : root.task === "supply" ? supply : null
+        sourceComponent: root.task === "assembly" ? assembly : root.task === "supply" ? supply
+                       : root.task === "respawn" ? respawn : null
+        Component {
+          id: respawn
+          RespawnTask {
+            viewModel: root.viewModel
+            progress: root.progress
+            showWithdrawal: root.withdrawing && root.canInspect
+            onWithdraw: root.toggleAssembly()
+          }
+        }
         Component { id: assembly; AssemblyTask { viewModel: root.viewModel } }
         Component { id: supply; SupplyTask { viewModel: root.viewModel } }
       }
