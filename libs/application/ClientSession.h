@@ -286,6 +286,8 @@ public:
     std::optional<domain::SentryIntervention> sentryIntervention() const;
     // 会话线程。空串只表示当局允许核对干预，具体费用、姿态与冷却在提交时再查。
     QString sentryInterventionError(quint64 generation) const;
+    // 会话线程查询本机发送间隔。false 仍需另核官方的姿态切换生效时刻。
+    bool sentryPostureRequestCoolingDown() const;
     // 会话线程预检与最终提交共用同一套条件。空串只表示当前可继续，不保留资格或费用。
     QString checkSentryControl(quint64 generation, const domain::SentryOrder &order) const;
     // 当次核对的方式不得与本局有效同步冲突。返回空串表示已提交，同号反馈仍需核对来源。

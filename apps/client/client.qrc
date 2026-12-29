@@ -123,5 +123,6 @@
     <file alias="components/MarkEditor.qml">qml/components/MarkEditor.qml</file>
     <file alias="components/SentryDesk.qml">qml/components/SentryDesk.qml</file>
     <file alias="components/SentryIntervention.qml">qml/components/SentryIntervention.qml</file>
+    <file alias="components/SentryTimingReview.qml">qml/components/SentryTimingReview.qml</file>
   </qresource>
 </RCC>

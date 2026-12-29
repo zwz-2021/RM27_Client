@@ -76,6 +76,12 @@ QString ClientSession::sentryInterventionError(quint64 generation) const
     return commandPrerequisiteError(domain::Operation::SentryControl, generation);
 }
 
+bool ClientSession::sentryPostureRequestCoolingDown() const
+{
+    constexpr auto interval = std::chrono::seconds(domain::SentryIntervention::postureCooldownSeconds);
+    return lastPostureRequest_ && CommandClock::now() - *lastPostureRequest_ < interval;
+}
+
 QString ClientSession::checkSentryControl(quint64 generation, const domain::SentryOrder &order) const
 {
     constexpr auto action = domain::Operation::SentryControl;
@@ -96,9 +102,7 @@ QString ClientSession::checkSentryControl(quint64 generation, const domain::Sent
 
     // §5.7.2 本机两次切换请求也至少间隔 5 秒。官方冷却从生效算，须由指挥手另核。
     using Policy = domain::SentryIntervention;
-    const bool switching = Policy::switchesPosture(order.commandId);
-    constexpr auto cooldown = std::chrono::seconds(Policy::postureCooldownSeconds);
-    if (switching && lastPostureRequest_ && CommandClock::now() - *lastPostureRequest_ < cooldown) {
+    if (Policy::switchesPosture(order.commandId) && sentryPostureRequestCoolingDown()) {
         return QStringLiteral("距本机上次姿态请求不足 %1 秒。").arg(Policy::postureCooldownSeconds);
     }
 

@@ -99,6 +99,8 @@ Column {
 
 [姿态详情](../apps/client/qml/components/SentryPanel.qml)从 `sentryReading` 读取实收姿态、强化、弱化。仅在 `hasReport` 为真时有新鲜样本，缺项和未知值按对应字段显示。单项姿态效果由 `sentryEffectText` 判读，位置来自独立的 `sentryPositionText`。`weakenedAfterSeconds`、`poweredLimitSeconds`、`cooldownSeconds` 是规则中的秒数，不能用收包时间估算已用或剩余时间。
 
+[切换核对](../apps/client/qml/components/SentryTimingReview.qml)用 `sentryCommands` 中的 `posture`、`poweredPosture` 区分姿态指令与强化目标。按指令号读 `sentryPostureChecks`，现场时长用整数毫秒，未知填空串。`sentryReading.localPostureCooldown` 只表示本机发送间隔未到，解除后仍需核实官方冷却。
+
 ### 指挥席哨兵方式
 
 - `vm.commandStates.sentryMode` 只在本机提交后出现。`mode` 和 `modeLabel` 是上次提交的键和名称，另查 `delivery`、`observation` 和 `text`。同步相符记作 `observed`，不填结果码。拒订或观察超时为 `unknown`。换局、断线、身份失效清理请求。

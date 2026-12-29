@@ -112,6 +112,7 @@ void ClientViewModel::refreshSentryReading()
             {QStringLiteral("weakenedAfterSeconds"), Timing::weakenedAfterMs / 1000},
             {QStringLiteral("poweredLimitSeconds"), Timing::poweredLimitMs / 1000},
             {QStringLiteral("cooldownSeconds"), Timing::cooldownSeconds},
+            {QStringLiteral("localPostureCooldown"), generation && session_.sentryPostureRequestCoolingDown()},
             {QStringLiteral("freshness"), issue.isEmpty() ? status(sample) : issue},
             {QStringLiteral("attention"), !issue.isEmpty() || sample.stale},
             {QStringLiteral("selectionWindow"), sentrySelectionLabel(session_.sentrySelectionWindow())},

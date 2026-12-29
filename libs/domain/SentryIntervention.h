@@ -170,6 +170,11 @@ struct SentryIntervention {
         return id >= sentryCommand::attack && id <= sentryCommand::poweredMovement;
     }
 
+    static constexpr bool requestsPoweredPosture(std::uint32_t id)
+    {
+        return switchesPosture(id) && id >= sentryCommand::poweredAttack;
+    }
+
     // 核实的限制可以阻止请求。缺项仍需指挥手确认，不能从本机上次请求推算官方冷却。
     static constexpr SentryBlock timingBlock(std::uint32_t id, const SentryTiming &times)
     {
@@ -179,7 +184,7 @@ struct SentryIntervention {
         if (times.cooldownRemainingMs().value_or(0) > 0) {
             return SentryBlock::SwitchingTooSoon;
         }
-        if (id >= sentryCommand::poweredAttack && times.poweredRemainingMs() == 0u) {
+        if (requestsPoweredPosture(id) && times.poweredRemainingMs() == 0u) {
             return SentryBlock::PoweredLimitReached;
         }
         return SentryBlock::None;
@@ -195,7 +200,7 @@ struct SentryIntervention {
         if (!switchesPosture(id) || !postureReport || !postureReport->posture()) {
             return Comparison::Unknown;
         }
-        const bool powered = id >= sentryCommand::poweredAttack;
+        const bool powered = requestsPoweredPosture(id);
         const auto firstId = powered ? sentryCommand::poweredAttack : sentryCommand::attack;
         const auto targetId = id - firstId + static_cast<std::uint32_t>(SentryPosture::Attack);
         if (postureReport->posture_id != targetId) {

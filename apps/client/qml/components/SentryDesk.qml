@@ -10,8 +10,14 @@ ColumnLayout {
   readonly property var sentry: viewModel.sentryReading
   readonly property var mode: sentry.modeReport
   property var operation: null
+  property bool switching: false
   signal showTask(string name)
-  onTaskChanged: if (task !== "sentryOrder") operation = null
+  onTaskChanged: {
+    if (task !== "sentryOrder")
+      operation = null
+    if (!task)
+      switching = false
+  }
   spacing: 9
 
   ColumnLayout {
@@ -78,19 +84,39 @@ ColumnLayout {
     visible: root.task === "sentryActions"
     spacing: 10
     TaskValue { caption: "赛中干预"; value: "己方哨兵 " + (root.viewModel.draftField.sentryId ?? "—") }
+    RowLayout {
+      Layout.fillWidth: true
+      spacing: 8
+      GlassButton {
+        objectName: "sentrySupplyGroup"
+        Layout.fillWidth: true
+        selected: !root.switching
+        text: "补给与复活"
+        onClicked: root.switching = false
+      }
+      GlassButton {
+        objectName: "sentrySwitchGroup"
+        Layout.fillWidth: true
+        selected: root.switching
+        text: "切换姿态"
+        onClicked: root.switching = true
+      }
+    }
     TaskText {
-      text: root.sentry.interventionError || "选择指令后核对方式、费用和现场条件。"
+      visible: !!text
+      text: root.sentry.interventionError ?? ""
       color: root.sentry.interventionError ? Theme.amber : Theme.muted
       font.pixelSize: 14
     }
     TaskText {
-      text: root.viewModel.sentryStockText
+      text: root.switching ? root.viewModel.sentrySurcharge : root.viewModel.sentryStockText
       color: Theme.muted
       visible: !!text
       font.pixelSize: 14
     }
     Repeater {
-      model: root.viewModel.sentryCommands.filter(entry => !entry.posture)
+      model: root.viewModel.sentryCommands.filter(entry => entry.posture === root.switching
+                                                  && !entry.poweredPosture)
       delegate: GlassButton {
         required property var modelData
         objectName: "sentryOrder" + modelData.id

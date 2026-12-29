@@ -11,6 +11,9 @@ ColumnLayout {
   readonly property var request: viewModel.sentryCommandStates[String(operation.id)]
   readonly property string accessError: reading.interventionError ?? "请等待本席有效身份。"
   readonly property string syncedMode: reading.modeReport?.comparableMode ?? ""
+  readonly property bool posture: operation.posture === true
+  readonly property var times: posture ? timing.confirmed : null
+  readonly property bool checkingTimes: posture && !times && !submitted
   readonly property bool ammo: operation.minimumRounds !== undefined
   readonly property bool heal: operation.id === ClientViewModel.SentryRemoteHeal
   readonly property string baseInput: operation.needsCost ? cost.text : ""
@@ -19,6 +22,8 @@ ColumnLayout {
                                          ? (operation.needsCost ? "确认付费复活" : "确认复活")
                                          : "确认" + (operation.name ?? "")
   readonly property string feeHint: {
+    if (posture)
+      return times?.hint ?? ""
     if (operation.respawn)
       return "零血量不能证明已取得复活资格。请核对官方端。"
     if (heal)
@@ -28,6 +33,8 @@ ColumnLayout {
     return "指令不带发数，实际发数须核实。"
   }
   readonly property string conditionText: {
+    if (posture)
+      return "已核实当前姿态与切换冷却"
     if (operation.respawn)
       return operation.needsCost ? "已核实付费复活资格与原价" : "已核实复活进度及资格"
     if (heal)
@@ -52,7 +59,7 @@ ColumnLayout {
                                    || (reading.health === undefined ? "请等待有效的己方哨兵血量。" : "")
                                    || (!mode ? "请在官方端核对当前控制方式。" : "")
                                    || quote.error || ""
-  readonly property bool allowed: !submitted && !blocker && quote.totalCoins !== undefined
+  readonly property bool allowed: !submitted && !checkingTimes && !blocker && quote.totalCoins !== undefined
 
   // 任一已核对的金额、读数或本机请求改变都需重新确认。方式实收不会替操作手勾选。
   readonly property string terms: [mode, baseInput, reading.health, quote.context, quote.previousId,
@@ -61,6 +68,7 @@ ColumnLayout {
     conditions.checked = false
     refusal = ""
   }
+  onTimesChanged: mode = ""
   onSyncedModeChanged: mode = ""
   onAccessErrorChanged: mode = ""
 
@@ -74,7 +82,10 @@ ColumnLayout {
       refusal = checked.error || "费用或本机申请已变化，请重新核对。"
       return
     }
-    const error = viewModel.sendSentryControl(checked.context, operation.id, mode, baseInput, true)
+    const error = posture
+      ? viewModel.sendSentryPosture(checked.context, operation.id, mode, true,
+                                    times.postureMs, times.poweredMs, times.sinceSwitchMs)
+      : viewModel.sendSentryControl(checked.context, operation.id, mode, baseInput, true)
     // 报文可能在核对后到达。撤回方式和资格确认，保留原价供复核，不自动补发。
     if (error) {
       mode = ""
@@ -89,9 +100,17 @@ ColumnLayout {
     value: root.submitted ? "已提交" : root.action
     ink: Theme.aqua
   }
+  SentryTimingReview {
+    id: timing
+    Layout.fillWidth: true
+    visible: root.checkingTimes
+    viewModel: root.viewModel
+    operation: root.operation
+    accessError: root.accessError
+  }
   ColumnLayout {
     Layout.fillWidth: true
-    visible: !root.submitted
+    visible: !root.submitted && !root.checkingTimes
     spacing: 8
     TaskValue {
       caption: "血量 / 金币"
@@ -181,10 +200,21 @@ ColumnLayout {
       font.pixelSize: 14
     }
   }
-  GlassButton {
-    objectName: "backFromSentryOrder"
+  RowLayout {
     Layout.fillWidth: true
-    text: root.submitted ? "返回哨兵" : "放弃并返回"
-    onClicked: root.back()
+    spacing: 8
+    GlassButton {
+      objectName: "reviseSentrySwitch"
+      Layout.fillWidth: true
+      text: "重核时长"
+      visible: !!root.times && !root.submitted
+      onClicked: timing.confirmed = null
+    }
+    GlassButton {
+      objectName: "backFromSentryOrder"
+      Layout.fillWidth: true
+      text: root.submitted ? "返回哨兵" : "放弃并返回"
+      onClicked: root.back()
+    }
   }
 }
