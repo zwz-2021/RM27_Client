@@ -28,8 +28,10 @@ header,nav,footer,.row,.data,.tabs,.subhead,.actions { display: flex; align-item
 .spacer { flex: 1 }
 .review { width: min(100%,1800px); margin: auto; padding: 0 20px 20px }
 header { min-height: 66px; gap: 16px; padding: 9px 0; flex-wrap: wrap }
-h1 { color: #d7e1e6; font-size: 16px; font-weight: 600; margin-right: 20px }
-h1 span,.wordmark { font: 900 italic 21px/1 "Arial Black",Arial,sans-serif; letter-spacing: -.9px; color: #fff; margin-right: 7px }
+h1 { display: flex; align-items: center; gap: 10px; color: #d7e1e6; font-size: 16px; font-weight: 600; margin-right: 20px }
+/* 页头只显示原图上方的 R 标，保留透明轮廓。 */
+.rmLogo { overflow: hidden; filter: brightness(0) invert(1) }
+.wordmark { font: 900 italic 21px/1 "Arial Black",Arial,sans-serif; letter-spacing: -.9px; color: #fff; margin-right: 7px }
 nav { gap: 8px }
 header button,header select { padding: 6px 12px; min-height: 36px; border-radius: 3px; color: #bdc6d0; font-size: 14px }
 header button:hover,header select { color: #fff; background: #1e252e; border-color: #38434f }
