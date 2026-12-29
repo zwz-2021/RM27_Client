@@ -11,6 +11,7 @@ Item {
   required property QtObject controller
   required property int footerHeight
   required property string identityText
+  readonly property alias indicators: devices
   signal showDetails()
   signal showController()
   readonly property real hudScale: Math.min(1.6, Math.max(0.84, Math.min(width / 1280, height / 720)))

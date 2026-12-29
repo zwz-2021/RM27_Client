@@ -8,6 +8,9 @@
 
 namespace rm27::client {
 
+// 返回本次接入的地址、端口、超时（毫秒）和图传开关副本，供选机表单和工作台只读核对。
+QVariantMap connectionParameters(const config::AppConfig &settings);
+
 // 仅在 GUI 线程使用。选机阶段只准备参数，不持有网络、输入或工作台对象。
 class ConnectionPicker final : public QObject {
     Q_OBJECT

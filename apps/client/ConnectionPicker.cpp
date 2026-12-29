@@ -30,7 +30,14 @@ QString endpointText(const config::AppConfig &settings)
     return QStringLiteral("MQTT %1:%2    ·    %3").arg(settings.mqtt.host).arg(settings.mqtt.port).arg(udp);
 }
 
-QVariantMap settingsForm(const config::AppConfig &settings)
+QString staleFormError()
+{
+    return QStringLiteral("所选对象或设置已变化，请重开设置后再试。");
+}
+
+} // namespace
+
+QVariantMap connectionParameters(const config::AppConfig &settings)
 {
     return {
         {"host", settings.mqtt.host}, {"port", settings.mqtt.port},
@@ -39,13 +46,6 @@ QVariantMap settingsForm(const config::AppConfig &settings)
         {"videoEnabled", domain::receivesVideo(settings.seat, settings.mode, settings.video.operatorVideoEnabled())}
     };
 }
-
-QString staleFormError()
-{
-    return QStringLiteral("所选对象或设置已变化，请重开设置后再试。");
-}
-
-} // namespace
 
 ConnectionPicker::ConnectionPicker(std::optional<config::ConfigResult> sample)
     : sample_(std::move(sample))
@@ -124,7 +124,7 @@ void ConnectionPicker::readTarget(domain::RunMode mode, int robotId)
     }
     selection_["ready"] = true;
     selection_["endpoints"] = endpointText(settings);
-    selection_["form"] = settingsForm(settings);
+    selection_["form"] = connectionParameters(settings);
     selection_["permissions"] = presentation::permissionRows(settings.seat, [&](domain::Operation action) {
         return settings.permissions.allows(action, settings.seat, robotId);
     });

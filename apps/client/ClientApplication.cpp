@@ -262,8 +262,9 @@ void bindVideoReception(ClientSession &session, UdpVideoReceiver &udp, ClientVie
 }
 
 bool loadWindow(QQmlApplicationEngine &engine, ClientViewModel &viewModel,
-                VideoPlayback *decoder, QObject *controller, const config::WindowConfig &window)
+                VideoPlayback *decoder, QObject *controller, const config::AppConfig &settings)
 {
+    const auto &window = settings.window;
     QQmlEngine::setObjectOwnership(&viewModel, QQmlEngine::CppOwnership);
     if (decoder) {
         QQmlEngine::setObjectOwnership(decoder, QQmlEngine::CppOwnership);
@@ -273,6 +274,7 @@ bool loadWindow(QQmlApplicationEngine &engine, ClientViewModel &viewModel,
     }
     auto *displays = new DisplayMetrics(&engine);
     engine.setInitialProperties({
+        {QStringLiteral("connectionParameters"), connectionParameters(settings)},
         {QStringLiteral("displayMetrics"), QVariant::fromValue(static_cast<QObject *>(displays))},
         {QStringLiteral("controller"), QVariant::fromValue(controller)},
         {QStringLiteral("viewModel"), QVariant::fromValue(&viewModel)},
@@ -338,7 +340,7 @@ public:
     bool open(QGuiApplication &app)
     {
         auto *controller = viewModel_.heavySeat() ? &monitor_ : nullptr;
-        if (!loadWindow(engine_, viewModel_, decoder_.get(), controller, settings_.window)) {
+        if (!loadWindow(engine_, viewModel_, decoder_.get(), controller, settings_)) {
             return false;
         }
         if (settings_.mode != domain::RunMode::Preview) {

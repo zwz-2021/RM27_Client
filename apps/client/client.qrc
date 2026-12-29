@@ -127,5 +127,6 @@
     <file alias="components/DartDesk.qml">qml/components/DartDesk.qml</file>
     <file alias="components/DartTarget.qml">qml/components/DartTarget.qml</file>
     <file alias="components/DartReceipts.qml">qml/components/DartReceipts.qml</file>
+    <file alias="components/RuntimeSettings.qml">qml/components/RuntimeSettings.qml</file>
   </qresource>
 </RCC>

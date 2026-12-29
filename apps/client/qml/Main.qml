@@ -11,6 +11,7 @@ ApplicationWindow {
   property QtObject simulationVideo: null
   property QtObject controller: null
   property QtObject displayMetrics: null
+  property var connectionParameters: ({})
   readonly property bool hasStartupError: viewModel.startupError.length > 0
 
   width: 1280
@@ -30,6 +31,8 @@ ApplicationWindow {
   readonly property bool compactField: tabs.currentIndex === fieldPageIndex && height < 600
   readonly property bool headerError: compactField && hasStartupError
   property bool detailsOpen: viewModel.preview
+  property bool settingsFront: !viewModel.preview
+  readonly property bool detailsVisible: detailsOpen && !settingsFront
 
   property bool controllerOpen: false
 
@@ -50,7 +53,7 @@ ApplicationWindow {
       return
     }
     if (!detailsOpen)
-      tabs.currentIndex = 1
+      settingsFront = true
     detailsOpen = !detailsOpen
   }
 
@@ -63,6 +66,7 @@ ApplicationWindow {
   }
 
   BattlePage {
+    id: battle
     anchors.fill: parent
     visible: !root.viewModel.preview
     enabled: !root.detailsOpen && !root.controllerOpen
@@ -88,15 +92,38 @@ ApplicationWindow {
     onToggleDetails: root.toggleDetails()
   }
 
+  Loader {
+    anchors.fill: parent
+    anchors.bottomMargin: sessionBar.height
+    active: root.detailsOpen && root.settingsFront
+    focus: active
+    sourceComponent: RuntimeSettings {
+      viewModel: root.viewModel
+      parameters: root.connectionParameters
+      indicators: battle.indicators
+      controller: root.controller
+      identityText: sessionBar.identityText()
+      identityAlarm: sessionBar.identityAlarm
+      targetName: sessionBar.team + " · " + (sessionBar.session.target ?? "") + "   "
+                  + root.viewModel.configuredRobotId
+      onDismissed: root.toggleDetails()
+      onShowController: root.showController()
+      onShowDetails: index => {
+        tabs.currentIndex = index
+        root.settingsFront = false
+      }
+    }
+  }
+
   Rectangle {
     anchors.fill: parent
     anchors.bottomMargin: sessionBar.height
-    visible: root.detailsOpen
+    visible: root.detailsVisible
     color: "#f3f5f9"
   }
 
   ColumnLayout {
-    visible: root.detailsOpen
+    visible: root.detailsVisible
     anchors.fill: parent
     anchors.leftMargin: 24
     anchors.rightMargin: 24
@@ -186,7 +213,7 @@ ApplicationWindow {
       currentIndex: tabs.currentIndex
       // 收起后释放编辑态，任何页面均不得自行创建视频接收端。
       Loader {
-        active: root.detailsOpen && tabs.currentIndex === 0
+        active: root.detailsVisible && tabs.currentIndex === 0
         sourceComponent: OverviewPage {
           viewModel: root.viewModel
           simulationVideo: root.simulationVideo
@@ -194,11 +221,11 @@ ApplicationWindow {
         }
       }
       Loader {
-        active: root.detailsOpen && tabs.currentIndex === 1
+        active: root.detailsVisible && tabs.currentIndex === 1
         sourceComponent: DiagnosticsPage { viewModel: root.viewModel }
       }
       Loader {
-        active: root.detailsOpen && root.hasField && tabs.currentIndex === root.fieldPageIndex
+        active: root.detailsVisible && root.hasField && tabs.currentIndex === root.fieldPageIndex
         sourceComponent: FieldPage { viewModel: root.viewModel }
       }
     }

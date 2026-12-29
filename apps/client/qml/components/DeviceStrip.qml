@@ -17,6 +17,8 @@ Rectangle {
   // 同源的工作台列表只在可见字段变化时更新，不按每帧遍历接收时间。
   readonly property var topics: viewModel.visibleTopicRows
   readonly property int subscribed: topics.filter(row => row.subscription === "granted").length
+  readonly property string subscriptionText: subscribed + "/" + topics.length
+  readonly property string brokerText: online ? "在线" : viewModel.connectionText
   readonly property bool online: viewModel.sessionReading.connection === "connected"
   readonly property bool videoLive: !!video && video.showingFrame && !video.expired
   readonly property real sizeFactor: Math.max(1, hudScale)
@@ -167,8 +169,7 @@ Rectangle {
       objectName: "linkIndicator"
       glyph: "link"
       good: root.online && root.topics.length > 0 && root.subscribed === root.topics.length
-      text: "MQTT " + (root.online ? "在线" : root.viewModel.connectionText)
-            + " · 订阅 " + root.subscribed + "/" + root.topics.length
+      text: "MQTT " + root.brokerText + " · 订阅 " + root.subscriptionText
     }
     Device {
       id: camera
