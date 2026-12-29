@@ -6,6 +6,7 @@ import "Theme.js" as Theme
 SettingsSheet {
   id: root
   required property ClientViewModel viewModel
+  required property QtObject indicators
   readonly property var checks: viewModel.selfCheckRows
   readonly property var moduleCheck: checks.find(row => row.id === "modules")
   title: "接收自检"
@@ -23,18 +24,19 @@ SettingsSheet {
   SheetTabs {
     id: tabs
     prefix: "selfCheckTab"
-    labels: ["接收链路", "机器人模块", "现场核验"]
+    labels: ["接收链路", "机器人模块", "现场核验", "逐项订阅"]
     onCurrentIndexChanged: root.viewport.contentY = 0
   }
   TaskText {
     objectName: "selfCheckSummary"
+    visible: tabs.currentIndex !== 3
     text: root.viewModel.selfCheckSummary
     color: Theme.muted
     font.pixelSize: 14
   }
 
   ColumnLayout {
-    visible: tabs.currentIndex !== 1
+    visible: tabs.currentIndex === 0 || tabs.currentIndex === 2
     Layout.fillWidth: true
     spacing: 2
     Repeater {
@@ -73,6 +75,12 @@ SettingsSheet {
         }
       }
     }
+  }
+  Loader {
+    Layout.fillWidth: true
+    active: tabs.currentIndex === 3
+    visible: active
+    sourceComponent: TopicStatusPanel { indicators: root.indicators }
   }
   ModuleStatusPanel {
     visible: tabs.currentIndex === 1

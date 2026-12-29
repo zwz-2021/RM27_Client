@@ -139,7 +139,7 @@ struct ModuleChecks {
             return {"stale", QStringLiteral("RobotModuleStatus 超过本机 3 秒时效；等待新报文。")};
         }
         if (errors) {
-            return {"error", QStringLiteral("%1 个适用模块离线或安装不规范，具体原因见下方逐项结果。").arg(errors)};
+            return {"error", QStringLiteral("%1 个适用模块离线或安装不规范，具体原因见「机器人模块」。").arg(errors)};
         }
         if (absent) {
             const auto reason = infantry

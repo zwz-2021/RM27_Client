@@ -172,6 +172,7 @@ ApplicationWindow {
     active: root.sheet === "checks"
     focus: active
     sourceComponent: SelfCheckPanel {
+      indicators: battle.indicators
       viewModel: root.viewModel
       onDismissed: root.closeSheet()
     }

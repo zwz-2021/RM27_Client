@@ -203,13 +203,6 @@ ScrollView {
       viewModel: root.viewModel
     }
 
-    TopicStatusPanel {
-      Layout.fillWidth: true
-      visible: !root.viewModel.preview
-      rows: root.viewModel.visibleTopicRows
-      showVideoHint: root.viewModel.infantrySeat
-    }
-
     GridLayout {
       Layout.fillWidth: true
       visible: root.viewModel.preview
