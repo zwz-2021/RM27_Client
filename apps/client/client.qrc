@@ -20,7 +20,6 @@
     <file alias="components/RunePanel.qml">qml/components/RunePanel.qml</file>
     <file alias="components/PerformancePanel.qml">qml/components/PerformancePanel.qml</file>
     <file alias="components/TechCorePanel.qml">qml/components/TechCorePanel.qml</file>
-    <file alias="components/MapClickDraft.qml">qml/components/MapClickDraft.qml</file>
     <file alias="components/SentryPanel.qml">qml/components/SentryPanel.qml</file>
     <file alias="components/DartPanel.qml">qml/components/DartPanel.qml</file>
     <file alias="components/DartCheck.qml">qml/components/DartCheck.qml</file>
@@ -46,7 +45,6 @@
     <file alias="components/SentryFees.qml">qml/components/SentryFees.qml</file>
     <file alias="components/SentryModeControl.qml">qml/components/SentryModeControl.qml</file>
     <file alias="components/ReadingHeader.qml">qml/components/ReadingHeader.qml</file>
-    <file alias="components/MapDraftField.qml">qml/components/MapDraftField.qml</file>
     <file alias="components/EventHistoryPanel.qml">qml/components/EventHistoryPanel.qml</file>
     <file alias="components/StatusSummary.qml">qml/components/StatusSummary.qml</file>
     <file alias="components/RespawnPanel.qml">qml/components/RespawnPanel.qml</file>

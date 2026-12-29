@@ -8,6 +8,7 @@ Item {
   property bool sentry: false
   property bool miniature: false
   property bool drafting: false
+  property string draftGlyph: ""
   property bool blue: false
   required property var ownPose
   required property var targetPixel
@@ -164,6 +165,20 @@ Item {
     pixel: layer.pickPixel
     dpr: layer.dpr
     width: 48
+
+    Text {
+      visible: layer.drafting && !!layer.draftGlyph
+      text: layer.draftGlyph
+      // 字母放在虚线旁边。同点时保留实收图标，靠边时换到图内一侧。
+      x: selection.x + selection.width + width > layer.width ? -width : selection.width
+      y: selection.y < 0 ? 24 : 3
+      font.family: Theme.numberFont
+      font.pixelSize: 20
+      font.bold: true
+      style: Text.Outline
+      styleColor: "#06141c"
+      color: Theme.white
+    }
 
     // 浏览用十字圈，编辑用空心虚线菱形。同点时仍能看到实收图标。
     Canvas {

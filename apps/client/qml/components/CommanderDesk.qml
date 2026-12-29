@@ -18,6 +18,7 @@ ColumnLayout {
   readonly property bool editingMark: markEditor.active
   readonly property bool picking: markEditor.item?.picking ?? false
   readonly property string targetHint: markEditor.item?.targetHint ?? ""
+  readonly property string draftGlyph: markEditor.item?.icon ?? ""
   readonly property var draftPoint: markEditor.item?.point ?? null
   readonly property bool popupOpen: markEditor.item?.popupOpen ?? false
   readonly property var lastMark: viewModel.commandStates.mapClick
@@ -184,7 +185,7 @@ ColumnLayout {
         }
         Rectangle { Layout.fillWidth: true; height: 1; color: Theme.rule }
         TaskText {
-          text: "最近实收  ·  " + [root.target.kindText, root.target.target].filter(Boolean).join("  ")
+          text: "最近实收  ·  " + [root.target.kindText, root.target.target, root.target.icon].filter(Boolean).join("  ")
           visible: !!root.target.kindText
           color: Theme.amber
         }

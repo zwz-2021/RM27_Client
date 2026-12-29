@@ -47,8 +47,6 @@ ScrollView {
       viewModel: root.viewModel
       controllerForwarding: root.controller !== null && root.controller.forwarding
       showBusinessAction: root.showBusinessAction
-      editingMark: markEditor.editing
-      onToggleMark: markEditor.editing = !markEditor.editing
       onShowBuffs: buffs.showReadings()
     }
 
@@ -96,21 +94,6 @@ ScrollView {
       id: sentryFees
       active: root.viewModel.commanderSeat && root.viewModel.sentrySurcharge.length > 0
       sourceComponent: SentryFees { viewModel: root.viewModel }
-    }
-
-    SeatPanel {
-      id: markEditor
-      property bool editing: false
-      active: editing && root.viewModel.commanderSeat && root.viewModel.draftContext.length > 0
-      sourceComponent: MapClickDraft { viewModel: root.viewModel }
-      Connections {
-        target: root.viewModel
-        // 失焦、断线、身份或局次变化都会作废本次草稿。卸载后不保留任何待发输入。
-        function onDraftContextChanged()
-        {
-          markEditor.editing = false
-        }
-      }
     }
 
     Frame {

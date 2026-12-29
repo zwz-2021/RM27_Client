@@ -231,7 +231,7 @@ QVariantMap mapClickParameters(const domain::MapClickCmd &mark)
     }
     auto kind = markerKind(mark.mode);
     if (mark.ascii) {
-        kind += QStringLiteral(" %1").arg(QLatin1Char(static_cast<char>(*mark.ascii)));
+        kind += QStringLiteral(" %1（%2）").arg(QLatin1Char(static_cast<char>(*mark.ascii))).arg(*mark.ascii);
     }
     const auto target = mark.enemy_id
         ? QStringLiteral("对方 ID %1").arg(*mark.enemy_id)

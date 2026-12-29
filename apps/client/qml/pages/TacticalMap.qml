@@ -116,6 +116,7 @@ Item {
         radarRows: radar.showMap ? radar.plottable : []
         picked: root.focusPoint
         drafting: root.drafting
+        draftGlyph: commandSide.item?.draftGlyph ?? ""
         onPointSelected: metres => {
           if (root.drafting) {
             if (metres != null)

@@ -7,9 +7,7 @@ ColumnLayout {
   id: root
   required property ClientViewModel viewModel
   required property bool showBusinessAction
-  required property bool editingMark
   property bool controllerForwarding: false
-  signal toggleMark()
   signal showBuffs()
 
   spacing: 16
@@ -56,14 +54,6 @@ ColumnLayout {
       text: "查看许可 (F6)"
       visible: root.showBusinessAction
       onClicked: root.viewModel.requestBusinessAction()
-    }
-    Button {
-      objectName: "markDraftButton"
-      Accessible.id: objectName
-      visible: root.viewModel.commanderSeat
-      enabled: root.viewModel.draftContext.length > 0
-      text: root.editingMark ? "收起并清空标记" : "标记草稿"
-      onClicked: root.toggleMark()
     }
     Button {
       objectName: "buffDetailsButton"

@@ -148,9 +148,18 @@ QVariantMap ClientViewModel::draftField() const
         }
         return ids;
     };
+    QVariantList icons;
+    for (std::uint32_t code = 'A'; code <= 'Z'; ++code) {
+        if (const auto letter = domain::mapClickIcon(code)) {
+            const QString glyph{QLatin1Char(*letter)};
+            icons.append(QVariantMap{{QStringLiteral("glyph"), glyph},
+                                     {QStringLiteral("label"), QStringLiteral("%1  ·  ASCII %2").arg(glyph).arg(code)}});
+        }
+    }
     const auto opponent = robot->team == domain::Team::Red ? domain::Team::Blue : domain::Team::Red;
     return {{QStringLiteral("recipients"), groundIds(robot->team)},
             {QStringLiteral("opponents"), groundIds(opponent)},
+            {QStringLiteral("icons"), icons},
             {QStringLiteral("width"), domain::fieldWidthMetres},
             {QStringLiteral("height"), domain::fieldHeightMetres},
             {QStringLiteral("sentryId"), domain::sentryRobotId(robot->team)},

@@ -8,6 +8,7 @@ ColumnLayout {
   required property ClientViewModel viewModel
   required property string accessError
   readonly property bool popupOpen: scope.popup.visible || style.popup.visible || target.popup.visible
+                                   || glyph.popup.visible
   readonly property bool picking: target.currentIndex === 0
   readonly property var point: picking ? viewModel.mapTargetMarker(xInput.text, yInput.text).point ?? null : null
   readonly property int scopeCode: scope.currentIndex
@@ -15,6 +16,8 @@ ColumnLayout {
   property var receiverIds: []
   readonly property string receivers: designated ? receiverIds.join(",") : ""
   readonly property int kindCode: style.currentIndex + 1
+  readonly property bool custom: kindCode === 4
+  readonly property string icon: custom ? glyph.currentValue ?? "" : ""
   readonly property int targetCode: target.currentIndex + 1
   readonly property bool byNumber: targetCode === 2
   property int opponentId: 0
@@ -22,10 +25,11 @@ ColumnLayout {
   readonly property string targetHint: !byNumber ? "请先选择目标"
                                       : opponent ? "未发送   对方 ID " + opponent : "请选择对方编号"
   readonly property var review: viewModel.reviewMapDraft(viewModel.draftContext, scopeCode, receivers,
-                                                         kindCode, "", targetCode, xInput.text, yInput.text, opponent)
+                                                         kindCode, icon, targetCode, xInput.text, yInput.text, opponent)
   readonly property string hint: scopeCode < 0 ? "请选择接收范围。"
                                  : designated && !receivers ? "请选择己方接收编号。"
                                  : !kindCode ? "请选择标记类型。"
+                                 : custom && !icon ? "请选择图标字母。"
                                  : !targetCode ? "请选择标记目标。"
                                  : byNumber && !opponent ? "请选择对方地面机器人编号。"
                                  : picking && !xInput.text && !yInput.text ? "点图选择坐标，或直接填写米值。"
@@ -81,7 +85,7 @@ ColumnLayout {
     if (!ready)
       return
     sending = true
-    refusal = viewModel.sendMapClick(viewModel.draftContext, scopeCode, receivers, kindCode, "",
+    refusal = viewModel.sendMapClick(viewModel.draftContext, scopeCode, receivers, kindCode, icon,
                                      targetCode, xInput.text, yInput.text, opponent)
     // 到达传输层时若有新状态待处理，保留原草稿并要求重新核对，不自动重试。
     if (refusal) {
@@ -119,7 +123,19 @@ ColumnLayout {
       id: style
       objectName: "markerKind"
       Accessible.name: "标记类型"
-      model: ["攻击", "防御", "警戒"]
+      model: ["攻击", "防御", "警戒", "自定义"]
+      onActivated: if (!root.custom) glyph.currentIndex = -1
+    }
+    TaskText { text: "图标"; visible: root.custom; Layout.fillWidth: false; color: Theme.muted }
+    GlassChoice {
+      id: glyph
+      visible: root.custom
+      objectName: "markerGlyph"
+      Accessible.name: "自定义图标"
+      model: root.viewModel.draftField.icons ?? []
+      textRole: "label"
+      valueRole: "glyph"
+      popup.height: Math.min(glyph.count * 40, 240)
     }
     TaskText { text: "目标"; Layout.fillWidth: false; color: Theme.muted }
     GlassChoice {
@@ -212,7 +228,8 @@ ColumnLayout {
       objectName: "publishMark"
       visible: !root.refusal
       Layout.fillWidth: true
-      text: style.currentText ? "发布" + style.currentText + "标记" : "发布标记"
+      text: root.icon ? "发布 " + root.icon + " 标记"
+                      : style.currentText ? "发布" + style.currentText + "标记" : "发布标记"
       enabled: root.ready
       highlighted: true
       onClicked: root.publish()
