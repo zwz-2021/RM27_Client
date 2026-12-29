@@ -16,7 +16,7 @@ ColumnLayout {
   SheetTabs {
     id: sections
     prefix: "coreTab"
-    labels: ["核心与步骤", "选档条件与收益", "装配区保护"]
+    labels: ["核心与步骤", "选档条件与收益", "装配区保护", "流程时限"]
   }
   TaskText {
     visible: !root.matched
@@ -117,9 +117,15 @@ ColumnLayout {
     visible: active
     sourceComponent: AssemblyProtectionReview { viewModel: root.viewModel }
   }
+  Loader {
+    Layout.fillWidth: true
+    active: sections.currentIndex === 3 && root.matched && root.viewModel.draftContext.length > 0
+    visible: active
+    sourceComponent: AssemblyTimingReview { viewModel: root.viewModel }
+  }
   TaskText {
-    visible: root.matched && sections.currentIndex === 2 && root.viewModel.draftContext.length === 0
-    text: "等待当前局次同步，暂不能登记。"
+    visible: root.matched && sections.currentIndex >= 2 && root.viewModel.draftContext.length === 0
+    text: "等待当前局次同步，暂不能核对。"
     color: Theme.amber
   }
 }

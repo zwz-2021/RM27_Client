@@ -59,11 +59,6 @@ ScrollView {
       wrapMode: Text.WrapAnywhere
     }
 
-    SeatPanel {
-      active: root.viewModel.heavySeat && root.viewModel.draftContext.length > 0
-      sourceComponent: AssemblyTimingReview { viewModel: root.viewModel }
-    }
-
     GridLayout {
       Layout.fillWidth: true
       visible: root.viewModel.preview

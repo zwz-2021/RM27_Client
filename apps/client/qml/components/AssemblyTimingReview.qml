@@ -1,14 +1,13 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 import RM27.Client 1.0
+import "Theme.js" as Theme
 
-ColumnLayout {
+GridLayout {
   id: root
   required property ClientViewModel viewModel
-  property bool editing: false
   property string context: ""
   property var result: null
   readonly property var intervals: [
@@ -20,8 +19,15 @@ ColumnLayout {
   ]
   readonly property var interval: intervals[choice.currentIndex] ?? intervals[0]
 
-  function clearFields()
-  {
+  readonly property bool paired: interval.key === "pairedStep"
+  readonly property bool attention: !!result?.error || ["late", "waiting", "deadlineReached"].includes(result?.state)
+  Layout.fillWidth: true
+  columns: width >= 815 ? 2 : 1
+  uniformCellWidths: true
+  columnSpacing: 14
+  rowSpacing: 12
+
+  function clearFields() {
     first.clear()
     second.clear()
     step.clear()
@@ -29,97 +35,103 @@ ColumnLayout {
     context = viewModel.draftContext
   }
 
+  Component.onCompleted: clearFields()
   Connections {
     target: root.viewModel
-    function onDraftContextChanged()
-    {
-      root.editing = false
-      root.clearFields()
-    }
+    function onDraftContextChanged() { root.clearFields() }
   }
 
-  component Note: Label {
-    Layout.fillWidth: true
+  component TimeInput: GlassField {
     Layout.minimumWidth: 0
-    Accessible.id: objectName
-    Accessible.name: text
-    wrapMode: Text.Wrap
-    textFormat: Text.PlainText
-  }
-
-  Note {
-    text: "确认装配后不得继续干预能量单元。抓取后战亡，本次装配失败，须手动取消。装配时战亡须及时撤离。"
-    color: "#884003"
-  }
-  Button {
-    objectName: "openAssemblyTiming"
-    Accessible.id: objectName
-    text: root.editing ? "收起时限核对" : "核对装配流程时限"
-    onClicked: {
-      root.clearFields()
-      root.editing = !root.editing
-    }
-  }
-  Note {
-    visible: root.editing
-    text: "只填同一次装配的比赛已用毫秒，扣除暂停。连续缺卡中途若重新检出，须重新起算。"
-          + "核对结果不代表操作许可或实际回收结果。"
-  }
-
-  component Input: TextField {
-    width: 163
-    Accessible.id: objectName
+    Layout.fillWidth: true
     Accessible.name: placeholderText
     inputMethodHints: Qt.ImhDigitsOnly
     validator: RegularExpressionValidator { regularExpression: /[0-9]+/ }
     onTextChanged: root.result = null
   }
 
-  Flow {
-    visible: root.editing
-    Layout.fillWidth: true
-    Layout.minimumWidth: 0
-    spacing: 8
-    ComboBox {
-      id: choice
-      width: 152
-      objectName: "assemblyInterval"
-      Accessible.id: objectName
-      Accessible.name: "装配时限核对项"
-      model: root.intervals
-      textRole: "label"
-      onActivated: root.clearFields()
+  ReadingGroup {
+    heading: "流程时限"
+    summary: "本局比赛已用毫秒"
+    GridLayout {
+      Layout.fillWidth: true
+      columns: width >= 340 ? 2 : 1
+      columnSpacing: 15
+      rowSpacing: 8
+      TaskText { Layout.fillWidth: false; text: "核对项目" }
+      GlassChoice {
+        id: choice
+        objectName: "assemblyInterval"
+        Accessible.name: "装配时限核对项"
+        model: root.intervals
+        textRole: "label"
+        currentIndex: 0
+        onActivated: root.clearFields()
+      }
+      TaskText { Layout.fillWidth: false; text: root.interval.first }
+      TimeInput {
+        id: first
+        objectName: "assemblyStartMs"
+        placeholderText: root.interval.first + "（ms）"
+      }
+      TaskText { Layout.fillWidth: false; text: root.interval.second }
+      TimeInput {
+        id: second
+        objectName: "assemblyEndMs"
+        placeholderText: root.interval.second + "（ms）"
+      }
+      TaskText { Layout.fillWidth: false; visible: root.paired; text: "步骤编号" }
+      TimeInput {
+        id: step
+        visible: root.paired
+        objectName: "assemblyStepNumber"
+        placeholderText: "步骤编号 1–6"
+        validator: IntValidator { bottom: 1; top: 6 }
+      }
     }
-    Input {
-      id: first
-      objectName: "assemblyStartMs"
-      placeholderText: root.interval.first + "（ms）"
+    TaskText {
+      text: "只填同一次装配的数据，扣除暂停。" + (root.paired ? "两个核心的完成时刻不分先后。"
+            : root.interval.key === "missingCard" ? "中途重新检出后须重新起算。" : "按先后顺序填写。")
+      color: Theme.muted
+      font.pixelSize: 14
     }
-    Input {
-      id: second
-      objectName: "assemblyEndMs"
-      placeholderText: root.interval.second + "（ms）"
-    }
-    Input {
-      id: step
-      objectName: "assemblyStepNumber"
-      visible: root.interval.key === "pairedStep"
-      placeholderText: "步骤编号 1–6"
-      validator: IntValidator { bottom: 1; top: 6 }
-    }
-    Button {
+    GlassButton {
       objectName: "checkAssemblyTiming"
-      Accessible.id: objectName
+      Layout.fillWidth: true
       text: "核对时限"
-      enabled: first.acceptableInput && second.acceptableInput && (!step.visible || step.acceptableInput)
+      enabled: root.context.length > 0 && first.acceptableInput && second.acceptableInput
+               && (!root.paired || step.acceptableInput)
       onClicked: root.result = root.viewModel.reviewAssemblyTiming(root.context, root.interval.key,
                                                                  first.text, second.text, Number(step.text))
     }
   }
-  Note {
-    objectName: "assemblyTimingResult"
-    visible: root.editing && !!root.result
-    text: !root.result ? "" : root.result.error || ("相隔 " + root.result.intervalMs + " 毫秒 · " + root.result.text)
-    color: root.result?.error ? "#8b3b0f" : "#29486b"
+  ReadingGroup {
+    heading: "本机核对结果"
+    summary: root.interval.label
+    summaryColor: root.attention ? Theme.amber : Theme.aqua
+    SampleValue {
+      caption: "实际间隔"
+      reading: root.result?.intervalMs
+      unit: " ms"
+      visible: reading !== undefined
+    }
+    SampleValue {
+      caption: "规则时限"
+      reading: root.result?.limitMs
+      unit: " ms"
+      visible: reading !== undefined
+    }
+    TaskText {
+      objectName: "assemblyTimingResult"
+      text: root.result?.error || root.result?.text || "等待核对"
+      color: root.attention ? Theme.amber : root.result ? Theme.white : Theme.muted
+      font.bold: !!root.result
+    }
+    Rectangle { Layout.fillWidth: true; height: 1; color: Theme.rule }
+    TaskText {
+      text: "确认后不得再干预能量单元。抓取后战亡须手动取消装配并及时撤离。实际回收和操作许可请另行核实。"
+      color: Theme.muted
+      font.pixelSize: 14
+    }
   }
 }
