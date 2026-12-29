@@ -28,9 +28,9 @@ Item {
   }
 
   Row {
-    anchors.top: parent.top
-    anchors.left: parent.left
-    anchors.margins: 8
+    anchors.verticalCenter: parent.verticalCenter
+    anchors.horizontalCenter: parent.horizontalCenter
+    visible: root.simulationVideo.statusText !== "正在播放"
     Label {
       id: caption
       objectName: "videoSourceLabel"

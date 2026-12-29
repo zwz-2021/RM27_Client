@@ -13,9 +13,6 @@ ScrollView {
   property QtObject controller: null
   contentWidth: availableWidth
   clip: true
-  // StackLayout 切页时保留总览和图传，未提交的标记草稿则随页面隐藏销毁。
-  onVisibleChanged: if (!visible) markEditor.editing = false
-
   component Notice: Label {
     Accessible.id: objectName
     Accessible.name: text
@@ -88,18 +85,6 @@ ScrollView {
       objectName: "operatorPenaltyNotice"
       text: root.viewModel.operatorPenaltyNotice
       color: "#8B3B0F"
-    }
-
-    Loader {
-      Layout.fillWidth: true
-      Layout.preferredHeight: Math.min(root.availableWidth * 9 / 16, root.height * 0.52)
-      active: root.simulationVideo !== null && root.viewModel.videoReception
-      visible: active
-      sourceComponent: SimulationVideoPreview {
-        simulationVideo: root.simulationVideo
-        sourceLabel: (root.viewModel.commanderSeat ? "指挥席收到的图传 · " : "")
-                     + root.simulationVideo.sourceLabel
-      }
     }
 
     Notice {

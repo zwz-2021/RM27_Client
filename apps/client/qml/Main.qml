@@ -19,26 +19,26 @@ ApplicationWindow {
   minimumHeight: 480
   visible: true
   title: "RM27 Client"
-  color: "#f3f5f9"
+  color: "#111923"
   palette.windowText: "#17243b"
   palette.text: "#17243b"
   palette.buttonText: "#17243b"
   palette.highlight: "#2563eb"
 
-  // 小窗口看地图时压缩页眉，保留地图与读数的高度。
   readonly property bool hasField: viewModel.infantrySeat || viewModel.commanderSeat
   readonly property int fieldPageIndex: 2
-  readonly property bool compactField: tabs.currentIndex === root.fieldPageIndex && height < 600
+  readonly property bool compactField: tabs.currentIndex === fieldPageIndex && height < 600
   readonly property bool headerError: compactField && hasStartupError
-  property int returnPage: 0
+  property bool detailsOpen: viewModel.preview
 
   function toggleDetails() {
-    if (tabs.currentIndex === 1) {
-      tabs.currentIndex = returnPage
-    } else {
-      returnPage = tabs.currentIndex
-      tabs.currentIndex = 1
+    if (viewModel.preview) {
+      tabs.currentIndex = tabs.currentIndex === 0 ? 1 : 0
+      return
     }
+    if (!detailsOpen)
+      tabs.currentIndex = 1
+    detailsOpen = !detailsOpen
   }
 
   Shortcut {
@@ -49,17 +49,34 @@ ApplicationWindow {
     onActivated: root.toggleDetails()
   }
 
+  BattlePage {
+    anchors.fill: parent
+    visible: !root.viewModel.preview
+    viewModel: root.viewModel
+    simulationVideo: root.simulationVideo
+    footerHeight: sessionBar.height
+  }
+
   SessionBar {
     id: sessionBar
     anchors.left: parent.left
     anchors.right: parent.right
     anchors.bottom: parent.bottom
+    overlay: !root.detailsOpen
     viewModel: root.viewModel
-    detailsOpen: tabs.currentIndex === 1
+    detailsOpen: root.viewModel.preview ? tabs.currentIndex !== 0 : root.detailsOpen
     onToggleDetails: root.toggleDetails()
   }
 
+  Rectangle {
+    anchors.fill: parent
+    anchors.bottomMargin: sessionBar.height
+    visible: root.detailsOpen
+    color: "#f3f5f9"
+  }
+
   ColumnLayout {
+    visible: root.detailsOpen
     anchors.fill: parent
     anchors.leftMargin: 24
     anchors.rightMargin: 24
@@ -128,7 +145,7 @@ ApplicationWindow {
       Layout.fillWidth: true
       TabButton {
         objectName: "overviewTab"
-        text: "工作台"
+        text: "工作台明细"
       }
       TabButton {
         objectName: "diagnosticsTab"
@@ -147,28 +164,23 @@ ApplicationWindow {
       Layout.fillWidth: true
       Layout.fillHeight: true
       currentIndex: tabs.currentIndex
-      // 切到运行信息时仍保留视频控件，确保交付统计连续。
-      OverviewPage {
-        viewModel: root.viewModel
-        simulationVideo: root.simulationVideo
-        controller: root.controller
-      }
-      DiagnosticsPage { viewModel: root.viewModel }
+      // 收起后释放编辑态，任何页面均不得自行创建视频接收端。
       Loader {
-        active: root.hasField && tabs.currentIndex === root.fieldPageIndex
+        active: root.detailsOpen && tabs.currentIndex === 0
+        sourceComponent: OverviewPage {
+          viewModel: root.viewModel
+          simulationVideo: root.simulationVideo
+          controller: root.controller
+        }
+      }
+      Loader {
+        active: root.detailsOpen && tabs.currentIndex === 1
+        sourceComponent: DiagnosticsPage { viewModel: root.viewModel }
+      }
+      Loader {
+        active: root.detailsOpen && root.hasField && tabs.currentIndex === root.fieldPageIndex
         sourceComponent: FieldPage { viewModel: root.viewModel }
       }
-    }
-    Label {
-      Layout.fillWidth: true
-      objectName: "sessionNotices"
-      Accessible.id: objectName
-      readonly property var notices: root.viewModel.sessionNotices
-      text: notices.map(row => row.text).join("   ·   ")
-      color: notices.some(row => row.warning) ? "#9a3412" : "#526078"
-      font.bold: notices.some(row => row.warning)
-      wrapMode: Text.Wrap
-      font.pixelSize: 13
     }
   }
 }

@@ -107,7 +107,7 @@ Loader {
 }
 ```
 
-- 自绘时参考 `SimulationVideoPreview.qml`。用一个 `VideoOutput`，等比显示，将 `output.videoSink` 绑定给播放对象的 `videoSink`。控件拥有接收端，播放对象持弱引用。切页保留控件可以维持交付统计。控件销毁后解绑，重挂同一帧不会算作新帧。
+- `pages/BattlePage.qml` 承载公共赛场。`components/MatchClock.qml` 只格式化实收秒数。图传参考 `SimulationVideoPreview.qml`。用一个 `VideoOutput`，等比显示，将 `output.videoSink` 绑定给播放对象的 `videoSink`。控件拥有接收端，播放对象持弱引用。切页保留控件可以维持交付统计。控件销毁后解绑，重挂同一帧不会算作新帧。
 - 解码在后台进行，交付在 UI 线程。通过播放对象的 `statusText` 和 `stale` 显示无帧或过期。切勿用画面仍存在来判定机器人在线。
 - 需要诊断时主动调用 `vm.videoReading()`，方法返回当前副本，调用本身不写文件。`available` 表明可以采样。依次看 `udp`、`assembly`、`decode`、`delivery`。后者为 `detached`、`waiting`、`fresh` 或 `stale`。`lastFrameAgeMs` 是距完成组帧的毫秒数，可缺。交付计数表示新帧到达控件，无法据此量出屏幕刷新率或端到端时延。
 - `vm.saveDiagnosticSnapshot()` 异步保存到 `vm.logPath` 同目录的 `link-snapshot.json`。写入中忽略重复请求，观察 `vm.snapshotSaving` 和 `vm.snapshotSaveFeedback`。保存将替换上一次快照，需保留多份时先复制旧文件。快照字段由 `apps/client/LinkDiagnostics.cpp` 的白名单决定。

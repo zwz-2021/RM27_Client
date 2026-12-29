@@ -70,5 +70,11 @@
     <file alias="components/GlassField.qml">qml/components/GlassField.qml</file>
     <file alias="components/SessionBar.qml">qml/components/SessionBar.qml</file>
     <file alias="components/FocusScroll.qml">qml/components/FocusScroll.qml</file>
+    <file alias="components/HudText.qml">qml/components/HudText.qml</file>
+    <file alias="components/MatchClock.qml">qml/components/MatchClock.qml</file>
+    <file alias="pages/BattlePage.qml">qml/pages/BattlePage.qml</file>
+    <file alias="images/clock.png">../../UI设计/素材/top_middle_background_v2.png</file>
+    <file alias="images/budget.png">../../UI设计/素材/BattleVolumn_Bg.png</file>
+    <file alias="images/coin.png">../../UI设计/素材/ic_gold_2x.png</file>
   </qresource>
 </RCC>
