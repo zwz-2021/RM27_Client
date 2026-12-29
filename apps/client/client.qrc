@@ -100,5 +100,6 @@
     <file alias="images/blue-life.png">../../UI设计/素材/blue_statusbar_blood_background.png</file>
     <file alias="images/blue-hp.png">../../UI设计/素材/blue_statusbar_blood_slid.png</file>
     <file alias="components/AmmoReadout.qml">qml/components/AmmoReadout.qml</file>
+    <file alias="components/InfantryIndicators.qml">qml/components/InfantryIndicators.qml</file>
   </qresource>
 </RCC>

@@ -90,12 +90,22 @@ void ClientViewModel::refreshRuneReading()
         next = {
             {QStringLiteral("freshness"), status(sample)},
             {QStringLiteral("stale"), sample.stale},
+            {QStringLiteral("available"), reading != nullptr},
             {QStringLiteral("status"), reading ? runeStatusText(*reading) : missing},
             {QStringLiteral("arms"), reading ? activatedArmsText(*reading, invalidArms) : missing},
             {QStringLiteral("invalidArms"), invalidArms},
             {QStringLiteral("average"), reading ? runeAverageText(*reading) : missing},
             {QStringLiteral("validScore"), reading && reading->validAverage().has_value()}
         };
+        if (reading) {
+            // 紧凑条只显示适用的平均成绩，原值和不适用原因保留在明细。
+            const auto size = reading->activatingSize();
+            next.insert(QStringLiteral("scoreApplicable"), size == domain::RuneSize::Large);
+            next.insert(QStringLiteral("sizeKnown"), size.has_value());
+            if (reading->raw().activated_arms) {
+                next.insert(QStringLiteral("armCount"), *reading->raw().activated_arms);
+            }
+        }
     }
     if (next == runeReading_) {
         return;

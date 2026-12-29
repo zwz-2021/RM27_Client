@@ -69,6 +69,16 @@ Item {
     scale: root.hudScale
     viewModel: root.viewModel
   }
+  InfantryIndicators {
+    visible: root.viewModel.infantrySeat && vitals.visible && !vitals.dead
+             && (!sideMessages.opened || y > sideMessages.y + sideMessages.height)
+    x: Math.round(31 * root.hudScale)
+    y: root.height - vitals.anchors.bottomMargin - (vitals.height + 12 + height) * scale
+    transformOrigin: Item.TopLeft
+    scale: root.hudScale
+    maxLineWidth: Math.min(460, (root.width * 0.5 - x - 8) / scale)
+    viewModel: root.viewModel
+  }
   AmmoReadout {
     visible: root.viewModel.infantrySeat && vitals.visible && !vitals.dead
     x: Math.min(root.width - width * scale - 12, root.width / 2 + 252 * scale)
