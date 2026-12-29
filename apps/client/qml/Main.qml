@@ -26,10 +26,6 @@ ApplicationWindow {
   palette.buttonText: "#17243b"
   palette.highlight: "#2563eb"
 
-  readonly property bool hasField: viewModel.infantrySeat || viewModel.commanderSeat
-  readonly property int fieldPageIndex: 2
-  readonly property bool compactField: tabs.currentIndex === fieldPageIndex && height < 600
-  readonly property bool headerError: compactField && hasStartupError
   property bool detailsOpen: viewModel.preview
   property bool settingsFront: !viewModel.preview
   readonly property bool detailsVisible: detailsOpen && !settingsFront
@@ -228,30 +224,17 @@ ApplicationWindow {
     anchors.fill: parent
     anchors.leftMargin: 24
     anchors.rightMargin: 24
-    anchors.topMargin: root.compactField ? 8 : 24
+    anchors.topMargin: 24
     anchors.bottomMargin: sessionBar.height + 6
-    spacing: root.compactField ? 6 : 16
+    spacing: 16
 
     RowLayout {
       Layout.fillWidth: true
       Label {
-        visible: !root.headerError && root.width >= 1000
+        visible: root.width >= 1000
         text: "RM27 Client"
-        font.pixelSize: root.compactField ? 22 : 28
+        font.pixelSize: 28
         font.bold: true
-      }
-      // 页眉只放简短警告，悬停可查看完整路径。
-      Label {
-        objectName: "fieldStartupError"
-        Accessible.id: objectName
-        Accessible.name: text + "：" + root.viewModel.startupError
-        visible: root.headerError
-        text: "启动配置或日志错误"
-        color: "#b42318"
-        font.bold: true
-        ToolTip.visible: visible && errorHover.hovered
-        ToolTip.text: root.viewModel.startupError
-        HoverHandler { id: errorHover }
       }
       Item { Layout.fillWidth: true }
       Rectangle {
@@ -270,7 +253,7 @@ ApplicationWindow {
     Label {
       Layout.fillWidth: true
       objectName: "startupErrorLabel"
-      visible: !root.headerError && root.hasStartupError
+      visible: root.hasStartupError
       text: "启动配置或日志错误：\n" + root.viewModel.startupError
       color: "#b42318"
       wrapMode: Text.WrapAnywhere
@@ -306,14 +289,6 @@ ApplicationWindow {
         objectName: "diagnosticsTab"
         text: "运行信息"
       }
-      Repeater {
-        model: root.hasField ? 1 : 0
-        TabButton {
-          objectName: "fieldTab"
-          Accessible.id: objectName
-          text: "场地地图"
-        }
-      }
     }
     StackLayout {
       Layout.fillWidth: true
@@ -334,10 +309,6 @@ ApplicationWindow {
           viewModel: root.viewModel
           onDismissed: tabs.currentIndex = 0
         }
-      }
-      Loader {
-        active: root.detailsVisible && root.hasField && tabs.currentIndex === root.fieldPageIndex
-        sourceComponent: FieldPage { viewModel: root.viewModel }
       }
     }
   }

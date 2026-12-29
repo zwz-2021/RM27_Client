@@ -8,6 +8,7 @@ SettingsSheet {
   required property ClientViewModel viewModel
   required property string identity
   signal showMore()
+  escapeEnabled: !fieldDetails.item?.escapeBusy
   title: "工作台明细"
   subtitle: (viewModel.sessionReading.target ?? "") + "　·　" + identity
 
@@ -19,12 +20,14 @@ SettingsSheet {
       prefix: "readingTab"
       readonly property var shared: ["本机状态", "赛况与经济",
                                      root.viewModel.commanderSeat ? "受伤统计" : "受伤与复活", "通知与判罚"]
-      labels: root.viewModel.infantrySeat ? shared.concat("本机增益", "性能与机关")
-              : root.viewModel.heavySeat ? shared.concat("重装资源", "科技核心") : shared
+      labels: root.viewModel.infantrySeat ? shared.concat("本机增益", "性能与机关", "场地明细")
+              : root.viewModel.heavySeat ? shared.concat("重装资源", "科技核心")
+              : root.viewModel.commanderSeat ? shared.concat("场地明细") : shared
       onCurrentIndexChanged: root.viewport.contentY = 0
     }
     GlassButton {
       objectName: "moreReadings"
+      visible: root.viewModel.heavySeat
       text: "其他明细"
       implicitWidth: 133
       onClicked: root.showMore()
@@ -89,5 +92,13 @@ SettingsSheet {
     active: tabs.currentIndex === 5 && root.viewModel.heavySeat
     visible: active
     sourceComponent: TechCorePanel { viewModel: root.viewModel }
+  }
+  Loader {
+    id: fieldDetails
+    Layout.fillWidth: true
+    active: (root.viewModel.infantrySeat && tabs.currentIndex === 6)
+            || (root.viewModel.commanderSeat && tabs.currentIndex === 4)
+    visible: active
+    sourceComponent: FieldPage { viewModel: root.viewModel }
   }
 }

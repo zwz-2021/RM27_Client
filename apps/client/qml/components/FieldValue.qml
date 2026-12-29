@@ -1,14 +1,12 @@
 import QtQuick
-import QtQuick.Controls
-import QtQuick.Layouts
+import "Theme.js" as Theme
 
-Label {
+TaskText {
   required property string caption
   required property string reading
-  property string unit: " 米"
-  Accessible.id: objectName
-  Layout.fillWidth: true
+  property string unit: " m"
+  visible: reading.length > 0
   font.pixelSize: 14
-  color: reading === "—" ? "#64748b" : "#17243b"
-  text: reading ? caption + " " + reading + (reading === "—" ? "" : unit) : ""
+  color: reading === "—" ? Theme.muted : Theme.white
+  text: caption + "  " + reading + (reading === "—" ? "" : unit)
 }
