@@ -52,11 +52,6 @@ ScrollView {
       sourceComponent: AssemblyActions { viewModel: root.viewModel }
     }
 
-    SeatPanel {
-      active: root.viewModel.heavySeat && root.viewModel.draftContext.length > 0
-      sourceComponent: HeavyResources { viewModel: root.viewModel }
-    }
-
     Notice {
       objectName: "diagnosticLabel"
       text: root.viewModel.diagnosticText

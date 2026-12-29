@@ -19,7 +19,8 @@ SettingsSheet {
       prefix: "readingTab"
       readonly property var shared: ["本机状态", "赛况与经济",
                                      root.viewModel.commanderSeat ? "受伤统计" : "受伤与复活", "通知与判罚"]
-      labels: root.viewModel.infantrySeat ? shared.concat("本机增益", "性能与机关") : shared
+      labels: root.viewModel.infantrySeat ? shared.concat("本机增益", "性能与机关")
+              : root.viewModel.heavySeat ? shared.concat("重装资源") : shared
       onCurrentIndexChanged: root.viewport.contentY = 0
     }
     GlassButton {
@@ -76,5 +77,11 @@ SettingsSheet {
       }
       RunePanel { reading: infantry.matched ? root.viewModel.runeReading : ({}) }
     }
+  }
+  Loader {
+    Layout.fillWidth: true
+    active: tabs.currentIndex === 4 && root.viewModel.heavySeat
+    visible: active
+    sourceComponent: HeavyResources { viewModel: root.viewModel }
   }
 }
