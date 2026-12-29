@@ -13,6 +13,8 @@ Rectangle {
   required property string identityText
   required property bool identityAlarm
   required property string targetName
+  required property bool choosingDisplay
+  readonly property alias displaySlot: outputs
   readonly property real zoom: Math.min(1.6, Math.max(1, Math.min(width / 1280, height / 680)))
   readonly property bool stacked: panel.width < 920
   signal dismissed()
@@ -24,6 +26,7 @@ Rectangle {
 
   Shortcut {
     sequence: "Esc"
+    enabled: root.visible && !root.choosingDisplay
     autoRepeat: false
     onActivated: root.dismissed()
   }
@@ -178,6 +181,10 @@ Rectangle {
               font.pixelSize: 14
             }
             Item { Layout.fillHeight: true }
+            ColumnLayout {
+              id: outputs
+              Layout.fillWidth: true
+            }
           }
         }
 
@@ -197,7 +204,7 @@ Rectangle {
           }
           GlassButton {
             objectName: "runtimeDiagnostics"
-            text: "诊断与显示"
+            text: "运行诊断"
             implicitWidth: 124
             onClicked: root.showDetails(1)
           }

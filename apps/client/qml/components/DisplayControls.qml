@@ -1,14 +1,23 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "Theme.js" as Theme
 
-RowLayout {
+ColumnLayout {
   id: root
   required property Window targetWindow
   required property QtObject displayMetrics
   readonly property bool fullScreen: targetWindow.visibility === Window.FullScreen
   property bool wasMaximized: false
-  spacing: 6
+  readonly property bool choosing: outputs.visible
+  readonly property string currentDisplay: displayName(targetWindow.screen)
+  Layout.fillWidth: true
+  spacing: 8
+
+  onVisibleChanged: {
+    if (!visible)
+      outputs.close()
+  }
 
   function displayName(output) {
     if (!output)
@@ -37,50 +46,76 @@ RowLayout {
     targetWindow.showFullScreen()
   }
 
-  Button {
-    id: choose
-    objectName: "chooseDisplay"
-    Accessible.id: objectName
-    Accessible.name: "输出屏 · " + root.displayName(root.targetWindow.screen)
-    text: root.targetWindow.width >= 1050 ? Accessible.name : "选屏"
-    focusPolicy: Qt.NoFocus
-    onClicked: outputs.open()
-    ToolTip.visible: hovered
-    ToolTip.text: "选择显示器并全屏显示当前工作台"
+  TaskText {
+    objectName: "currentDisplay"
+    text: "输出屏   " + root.currentDisplay
+    font.pixelSize: 14
+    color: Theme.muted
+  }
+  RowLayout {
+    Layout.fillWidth: true
+    spacing: 10
+    GlassButton {
+      id: choose
+      objectName: "chooseDisplay"
+      Accessible.name: "选择输出屏 · " + root.currentDisplay
+      text: "选屏并全屏  ▾"
+      Layout.fillWidth: true
+      onClicked: outputs.open()
 
-    Menu {
-      id: outputs
-      y: choose.height
-      Instantiator {
-        model: Application.screens
-        delegate: MenuItem {
-          required property var modelData
-          text: root.displayName(modelData)
-          onTriggered: root.showOn(modelData)
+      Menu {
+        id: outputs
+        width: Math.max(278, root.width)
+        y: choose.height + 3
+        margins: 8
+        modal: true
+        dim: false
+        background: Rectangle { color: "#171c20"; border.color: "#657275" }
+        Instantiator {
+          model: Application.screens
+          delegate: MenuItem {
+            id: option
+            required property var modelData
+            required property int index
+            objectName: "outputScreen" + index
+            Accessible.id: objectName
+            height: 42
+            text: root.displayName(modelData)
+            contentItem: Text {
+              text: option.text
+              color: option.modelData === root.targetWindow.screen ? Theme.aqua : Theme.white
+              font.family: Theme.bodyFont
+              font.pixelSize: 15
+              verticalAlignment: Text.AlignVCenter
+              elide: Text.ElideMiddle
+            }
+            background: Rectangle { color: option.highlighted ? "#17515b" : "transparent" }
+            onTriggered: root.showOn(modelData)
+          }
+          onObjectAdded: (index, item) => outputs.insertItem(index, item)
+          onObjectRemoved: (index, item) => outputs.removeItem(item)
         }
-        onObjectAdded: (index, item) => outputs.insertItem(index, item)
-        onObjectRemoved: (index, item) => outputs.removeItem(item)
+      }
+      Connections {
+        target: Application
+        // 热拔插后必须按新名单选择，不沿用之前的屏幕下标。
+        function onScreensChanged() { outputs.close() }
       }
     }
-    Connections {
-      target: Application
-      // 热拔插后必须按新名单选择，不沿用之前的屏幕下标。
-      function onScreensChanged() { outputs.close() }
-    }
-  }
 
-  Button {
-    objectName: "toggleFullScreen"
-    Accessible.id: objectName
-    text: root.fullScreen ? "退出全屏" : "全屏"
-    focusPolicy: Qt.NoFocus
-    onClicked: {
-      if (!root.fullScreen)
-        root.showOn(root.targetWindow.screen)
-      else if (root.wasMaximized)
-        root.targetWindow.showMaximized()
-      else
-        root.targetWindow.showNormal()
+    GlassButton {
+      objectName: "toggleFullScreen"
+      text: root.fullScreen ? "退出全屏" : "全屏"
+      Layout.fillWidth: true
+      Layout.minimumWidth: 94
+      onClicked: {
+        if (!root.fullScreen)
+          root.showOn(root.targetWindow.screen)
+        else if (root.wasMaximized)
+          root.targetWindow.showMaximized()
+        else
+          root.targetWindow.showNormal()
+      }
     }
   }
 }

@@ -60,7 +60,7 @@ ApplicationWindow {
   Shortcut {
     sequence: "P"
     autoRepeat: false
-    enabled: root.active && !(root.activeFocusItem instanceof TextInput)
+    enabled: root.active && !displays.choosing && !(root.activeFocusItem instanceof TextInput)
              && !(root.activeFocusItem instanceof TextEdit) && !(root.activeFocusItem instanceof ComboBox)
     onActivated: root.toggleDetails()
   }
@@ -92,13 +92,23 @@ ApplicationWindow {
     onToggleDetails: root.toggleDetails()
   }
 
+  // 保留同一组选屏控件，关闭设置再打开时仍能恢复进入全屏前的窗口状态。
+  DisplayControls {
+    id: displays
+    parent: settings.item?.displaySlot ?? previewDisplay
+    targetWindow: root
+    displayMetrics: root.displayMetrics
+  }
+
   Loader {
+    id: settings
     anchors.fill: parent
     anchors.bottomMargin: sessionBar.height
     active: root.detailsOpen && root.settingsFront
     focus: active
     sourceComponent: RuntimeSettings {
       viewModel: root.viewModel
+      choosingDisplay: displays.choosing
       parameters: root.connectionParameters
       indicators: battle.indicators
       controller: root.controller
@@ -153,9 +163,16 @@ ApplicationWindow {
         HoverHandler { id: errorHover }
       }
       Item { Layout.fillWidth: true }
-      DisplayControls {
-        targetWindow: root
-        displayMetrics: root.displayMetrics
+      Rectangle {
+        visible: root.viewModel.preview
+        Layout.preferredWidth: 310
+        Layout.preferredHeight: previewDisplay.implicitHeight + 12
+        color: "#1e2427"
+        ColumnLayout {
+          id: previewDisplay
+          anchors.fill: parent
+          anchors.margins: 6
+        }
       }
     }
 
