@@ -24,6 +24,10 @@ QString enumeration(const std::optional<std::uint32_t> &value, const QStringList
 QString reportedName(const std::optional<std::uint32_t> &value, const QStringList &names);
 QString float32Text(const std::optional<float> &value, bool preserveSignedZero = false);
 
+// RobotStaticStatus 的连接、上场和存活字段各有自己的零值含义。
+inline const QStringList robotConnectionNames{QStringLiteral("未连接"), QStringLiteral("已连接")};
+inline const QStringList robotFieldNames{QStringLiteral("已上场"), QStringLiteral("未上场")};
+inline const QStringList robotLifeNames{QStringLiteral("未知"), QStringLiteral("存活"), QStringLiteral("战亡")};
 inline const QStringList shooterNames{QStringLiteral("未知值 0"), QStringLiteral("冷却优先"), QStringLiteral("爆发优先")};
 inline const QStringList chassisNames{QStringLiteral("未知值 0"), QStringLiteral("血量优先"), QStringLiteral("功率优先")};
 

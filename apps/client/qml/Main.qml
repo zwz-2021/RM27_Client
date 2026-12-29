@@ -159,13 +159,24 @@ ApplicationWindow {
       onShowChecks: root.openSheet("checks")
       onDismissed: root.toggleDetails()
       onShowController: root.showController()
-      onShowDetails: index => {
-        if (index === 1) {
-          root.openSheet("diagnostics")
-          return
-        }
-        tabs.currentIndex = index
+      onShowReadings: root.openSheet("readings")
+      onShowDiagnostics: root.openSheet("diagnostics")
+    }
+  }
+
+  Loader {
+    anchors.fill: parent
+    anchors.bottomMargin: sessionBar.height
+    active: root.sheet === "readings"
+    focus: active
+    sourceComponent: WorkbenchDetails {
+      viewModel: root.viewModel
+      identity: sessionBar.identityText()
+      onDismissed: root.closeSheet()
+      onShowMore: {
+        tabs.currentIndex = 0
         root.settingsFront = false
+        root.sheet = ""
       }
     }
   }

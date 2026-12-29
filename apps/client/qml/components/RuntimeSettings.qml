@@ -18,7 +18,8 @@ Rectangle {
   readonly property real zoom: Math.min(1.6, Math.max(1, Math.min(width / 1280, height / 680)))
   readonly property bool stacked: panel.width < 920
   signal dismissed()
-  signal showDetails(int index)
+  signal showReadings()
+  signal showDiagnostics()
   signal showController()
   signal showPermissions()
   signal showChecks()
@@ -228,13 +229,13 @@ Rectangle {
             objectName: "runtimeOverview"
             text: "工作台明细"
             implicitWidth: 124
-            onClicked: root.showDetails(0)
+            onClicked: root.showReadings()
           }
           GlassButton {
             objectName: "runtimeDiagnostics"
             text: "运行诊断"
             implicitWidth: 124
-            onClicked: root.showDetails(1)
+            onClicked: root.showDiagnostics()
           }
           GlassButton {
             objectName: "runtimeReturn"

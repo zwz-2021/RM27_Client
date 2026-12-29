@@ -11,6 +11,25 @@ QVariantMap ClientViewModel::staticReading() const
         addField(fields, QStringLiteral("connectionState"), robot.connection_state);
         addField(fields, QStringLiteral("fieldState"), robot.field_state);
         addField(fields, QStringLiteral("aliveState"), robot.alive_state);
+        // 明细与原摘要共用枚举和小数格式，缺字段保持空键。
+        if (robot.connection_state) {
+            fields.insert(QStringLiteral("connectionText"), enumeration(robot.connection_state, robotConnectionNames));
+        }
+        if (robot.field_state) {
+            fields.insert(QStringLiteral("fieldText"), enumeration(robot.field_state, robotFieldNames));
+        }
+        if (robot.alive_state) {
+            fields.insert(QStringLiteral("aliveText"), enumeration(robot.alive_state, robotLifeNames));
+        }
+        if (robot.performance_system_shooter) {
+            fields.insert(QStringLiteral("shooterText"), enumeration(robot.performance_system_shooter, shooterNames));
+        }
+        if (robot.performance_system_chassis) {
+            fields.insert(QStringLiteral("chassisText"), enumeration(robot.performance_system_chassis, chassisNames));
+        }
+        if (robot.heat_cooldown_rate) {
+            fields.insert(QStringLiteral("cooldownText"), float32Text(robot.heat_cooldown_rate));
+        }
         fields.insert(QStringLiteral("reportsDeath"), robot.reportsDeath());
         fields.insert(QStringLiteral("reportsAlive"), robot.reportsAlive());
         addField(fields, QStringLiteral("robotId"), robot.robot_id);
@@ -48,6 +67,9 @@ QVariantMap ClientViewModel::dynamicReading() const
             }
         }
         addField(fields, QStringLiteral("lastProjectileFireRate"), robot.last_projectile_fire_rate);
+        if (robot.last_projectile_fire_rate) {
+            fields.insert(QStringLiteral("lastFireRateText"), float32Text(robot.last_projectile_fire_rate));
+        }
         addField(fields, QStringLiteral("reserved"), robot.reserved);
         addField(fields, QStringLiteral("currentBufferEnergyJoules"), robot.current_buffer_energy);
         addField(fields, QStringLiteral("currentExperience"), robot.current_experience);

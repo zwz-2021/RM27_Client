@@ -132,5 +132,8 @@
     <file alias="components/SettingsSheet.qml">qml/components/SettingsSheet.qml</file>
     <file alias="components/PermissionSheet.qml">qml/components/PermissionSheet.qml</file>
     <file alias="components/SheetTabs.qml">qml/components/SheetTabs.qml</file>
+    <file alias="components/ReadingGroup.qml">qml/components/ReadingGroup.qml</file>
+    <file alias="components/MatchReadings.qml">qml/components/MatchReadings.qml</file>
+    <file alias="pages/WorkbenchDetails.qml">qml/pages/WorkbenchDetails.qml</file>
   </qresource>
 </RCC>

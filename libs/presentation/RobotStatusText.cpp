@@ -78,9 +78,9 @@ QString ClientViewModel::staticSummary() const
                           "血量上限 %7  ·  类型原值 %8\n"
                           "热量上限 %9  ·  每秒冷却 %10\n"
                           "最大功率 %11  ·  最大缓冲能量 %12  ·  最大底盘能量 %13")
-        .arg(enumeration(value->connection_state, {QStringLiteral("未连接"), QStringLiteral("已连接")}),
-             enumeration(value->field_state, {QStringLiteral("已上场"), QStringLiteral("未上场")}),
-             enumeration(value->alive_state, {QStringLiteral("未知"), QStringLiteral("存活"), QStringLiteral("战亡")}),
+        .arg(enumeration(value->connection_state, robotConnectionNames),
+             enumeration(value->field_state, robotFieldNames),
+             enumeration(value->alive_state, robotLifeNames),
              enumeration(value->performance_system_shooter, shooterNames),
              enumeration(value->performance_system_chassis, chassisNames),
              number(value->level))

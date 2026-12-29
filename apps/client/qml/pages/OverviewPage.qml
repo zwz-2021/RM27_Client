@@ -54,11 +54,6 @@ ScrollView {
     }
 
     Notice {
-      objectName: "groundHeat"
-      text: root.viewModel.groundHeatText
-    }
-
-    Notice {
       objectName: "operatorByteSummary"
       visible: root.viewModel.heavySeat || root.viewModel.commanderSeat
       text: "自定义下行 · " + root.viewModel.customByteSummary
@@ -139,12 +134,6 @@ ScrollView {
       sourceComponent: PerformancePanel { reading: root.viewModel.performanceReading }
     }
 
-    BasicReadings {
-      Layout.fillWidth: true
-      visible: !root.viewModel.preview
-      viewModel: root.viewModel
-    }
-
     Frame {
       Layout.fillWidth: true
       visible: !root.viewModel.preview
@@ -162,19 +151,6 @@ ScrollView {
       Layout.fillWidth: true
       visible: !root.viewModel.preview && (root.viewModel.infantrySeat || root.viewModel.heavySeat)
       viewModel: root.viewModel
-    }
-
-    Notice {
-      objectName: "baseDefenseCheck"
-      text: root.viewModel.baseDefenseText
-    }
-
-    InfoCard {
-      Layout.fillWidth: true
-      visible: !root.viewModel.preview
-      heading: "全局单位与累计数据"
-      description: root.viewModel.unitsSummary
-      descriptionObjectName: "unitsSummary"
     }
 
     Frame {
