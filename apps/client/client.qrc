@@ -130,5 +130,6 @@
     <file alias="components/MatchReadings.qml">qml/components/MatchReadings.qml</file>
     <file alias="pages/WorkbenchDetails.qml">qml/pages/WorkbenchDetails.qml</file>
     <file alias="components/SampleValue.qml">qml/components/SampleValue.qml</file>
+    <file alias="components/SessionWarning.qml">qml/components/SessionWarning.qml</file>
   </qresource>
 </RCC>

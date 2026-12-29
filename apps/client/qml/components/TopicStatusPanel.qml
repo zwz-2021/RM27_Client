@@ -5,18 +5,7 @@ import "Theme.js" as Theme
 ColumnLayout {
   id: root
   required property QtObject indicators
-  readonly property var ordered: {
-    // 只把有明确失败回执的行提前。等待确认、未收报文和过期各自保留原义。
-    const failures = []
-    const others = []
-    for (const topic of indicators.topics) {
-      if (topic.subscription === "denied" || topic.subscription === "failed")
-        failures.push(topic)
-      else
-        others.push(topic)
-    }
-    return { rows: failures.concat(others), failures: failures.length }
-  }
+  readonly property var ordered: indicators.subscriptionOrder
   Layout.fillWidth: true
   spacing: 12
 

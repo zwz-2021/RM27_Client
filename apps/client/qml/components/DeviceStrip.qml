@@ -18,6 +18,18 @@ Rectangle {
   readonly property var topics: viewModel.visibleTopicRows
   readonly property int subscribed: topics.filter(row => row.subscription === "granted").length
   readonly property string subscriptionText: subscribed + "/" + topics.length
+  readonly property var subscriptionOrder: {
+    // 只把有明确失败回执的行提前。等待确认、未收报文和过期各自保留原义。
+    const failures = []
+    const others = []
+    for (const topic of root.topics) {
+      if (topic.subscription === "denied" || topic.subscription === "failed")
+        failures.push(topic)
+      else
+        others.push(topic)
+    }
+    return { rows: failures.concat(others), failures: failures.length }
+  }
   readonly property string brokerText: online ? "在线" : viewModel.connectionText
   readonly property bool online: viewModel.sessionReading.connection === "connected"
   readonly property bool stopped: viewModel.sessionReading.connection === "disconnected"

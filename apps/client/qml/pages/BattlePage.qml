@@ -253,33 +253,13 @@ Item {
     maxWidth: root.commander ? parent.width : Math.min(440 * hudScale, root.width * 0.4)
     enabled: !root.mapExpanded && !sideMessages.opened && !notice.visible && !penalty.visible
   }
-  Label {
+  SessionWarning {
     id: notice
-    objectName: "sessionNotices"
-    Accessible.id: objectName
-    readonly property string videoWarning: root.commander ? "" : videoLayer.item?.warning ?? ""
-    readonly property var important: root.viewModel.sessionNotices.filter(row =>
-                                     row.warning && row.key !== "paused" && row.key !== "game" && row.key !== "penalty"
-                                     && !(row.key === "respawn" && vitals.dead
-                                          && (infantryInfo.visible || heavyLayer.item?.canRespawn === true)))
+    viewModel: root.viewModel
+    indicators: devices
+    respawnVisible: vitals.dead && (infantryInfo.visible || heavyLayer.item?.canRespawn === true)
     anchors.horizontalCenter: parent.horizontalCenter
     y: root.topHeight + 12
-    visible: text.length > 0
     width: Math.min(implicitWidth, root.width - 60)
-    text: root.viewModel.startupError ? "启动异常 · 按 P 查看原因"
-          : devices.stopped ? "数据源已停止 · 按 P 重新启动"
-          : important.length ? important[0].text
-          : videoWarning.length ? videoWarning
-          : root.viewModel.logWriteError ? "日志已停写 · 按 P 查看原因" : ""
-    padding: 8
-    leftPadding: 15
-    rightPadding: 15
-    color: Theme.amber
-    font.pixelSize: 16
-    font.family: Theme.bodyFont
-    font.bold: true
-    horizontalAlignment: Text.AlignHCenter
-    wrapMode: Text.Wrap
-    background: Rectangle { color: "#eb282319"; border.color: "#d8b165"; radius: 3 }
   }
 }

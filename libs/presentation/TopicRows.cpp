@@ -5,10 +5,30 @@
 #include "application/SessionTopics.h"
 
 #include <QByteArray>
+#include <QHash>
 #include <utility>
 
 namespace rm27::presentation {
 namespace {
+
+// HUD 用短名称说明哪一路受影响。订阅范围只由会话决定，明细保留原始 Topic。
+QString topicLabel(const QString &topic)
+{
+    static const QHash<QString, QString> names{
+        {"GameStatus", "比赛状态"}, {"GlobalUnitStatus", "全局单位"},
+        {"GlobalLogisticsStatus", "全局后勤"}, {"GlobalSpecialMechanism", "特殊机制"},
+        {"Event", "比赛事件"}, {"RobotStaticStatus", "静态身份"},
+        {"RobotDynamicStatus", "本机动态"}, {"RobotModuleStatus", "机器人模块"},
+        {"RobotInjuryStat", "受伤统计"}, {"RobotRespawnStatus", "复活状态"},
+        {"Buff", "增益"}, {"PenaltyInfo", "判罚"}, {"CustomByteBlock", "自定义下行"},
+        {"RobotPosition", "位置"}, {"RobotPathPlanInfo", "路径"},
+        {"MapClickInfo", "地图标记"}, {"RadarInfoToClient", "雷达"},
+        {"RuneStatusSync", "能量机关"}, {"RobotPerformanceSelectionSync", "性能同步"},
+        {"TechCoreMotionStateSync", "科技核心"}, {"SentryStatusSync", "哨兵姿态"},
+        {"SentryCtrlResult", "哨兵干预结果"}, {"DartSelectTargetStatusSync", "飞镖状态"}
+    };
+    return names.value(topic, topic);
+}
 
 void appendSubscription(QVariantMap &row, const application::ClientSession &session, const QString &topic)
 {
@@ -116,6 +136,8 @@ QVariantList ClientViewModel::buildTopicRows(TopicDetail detail) const
         }
         if (detail == TopicDetail::Diagnostics) {
             row.insert(QStringLiteral("receivedAtMs"), static_cast<qlonglong>(sample.receivedAtMs));
+        } else {
+            row.insert(QStringLiteral("label"), topicLabel(topic));
         }
         if (topic == QStringLiteral("RobotPosition") && session_.receivesOwnPosition()) {
             row.insert(QStringLiteral("detail"), positionDiagnostic(session_.basicState().robotPosition));
