@@ -8,6 +8,7 @@ import "Theme.js" as Theme
 GridLayout {
   id: root
   required property ClientViewModel viewModel
+  readonly property bool choosing: choice.popup.visible
   property string context: ""
   property var result: null
   readonly property var intervals: [

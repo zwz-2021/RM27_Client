@@ -12,6 +12,8 @@ Pane {
   required property ClientViewModel viewModel
   readonly property bool canUseManual: !monitor.forwarding && viewModel.canSendHeavyControl
                                        && !!viewModel.draftContext && viewModel.heavySeat
+  readonly property bool choosing: portMenu.visible || dataBits.popup.visible
+                                  || parity.popup.visible || stopBits.popup.visible
   property bool manualOpen: false
   onCanUseManualChanged: if (!canUseManual) manualOpen = false
   Connections {
@@ -83,38 +85,14 @@ Pane {
     font.pixelSize: 15
   }
 
-  component SerialOption: ComboBox {
-    id: option
-    Layout.fillWidth: true
+  component SerialOption: GlassChoice {
     Layout.minimumWidth: 80
     Layout.preferredWidth: 1
     implicitHeight: 36
     enabled: !root.monitor.busy
-    font.family: Theme.bodyFont
+    // 串口沿用原来的 8N1 初值，已打开过的设备再按 monitor.settings 回填。
+    currentIndex: 0
     font.pixelSize: 14
-    palette.button: "#182326"
-    palette.buttonText: Theme.white
-    palette.window: "#182326"
-    palette.text: Theme.white
-    palette.highlight: "#17515b"
-    palette.highlightedText: Theme.white
-    contentItem: Caption {
-      leftPadding: 8
-      rightPadding: 20
-      text: option.displayText
-      color: option.enabled ? Theme.white : Theme.muted
-      verticalAlignment: Text.AlignVCenter
-    }
-    indicator: Caption {
-      x: option.width - width - 8
-      anchors.verticalCenter: parent.verticalCenter
-      text: "▾"
-    }
-    background: Rectangle {
-      radius: 2
-      color: "#85070e11"
-      border.color: option.visualFocus ? Theme.aqua : "#586367"
-    }
   }
 
   ColumnLayout {
@@ -194,17 +172,20 @@ Pane {
           Layout.fillWidth: true
           SerialOption {
             id: dataBits
+            objectName: "controllerDataBits"
             Accessible.name: "数据位"
             model: ["8", "7"]
             displayText: currentText + " 数据位"
           }
           SerialOption {
             id: parity
+            objectName: "controllerParity"
             Accessible.name: "校验位"
             model: ["N 无校验", "O 奇校验", "E 偶校验"]
           }
           SerialOption {
             id: stopBits
+            objectName: "controllerStopBits"
             Accessible.name: "停止位"
             model: ["1", "2"]
             displayText: currentText + " 停止位"

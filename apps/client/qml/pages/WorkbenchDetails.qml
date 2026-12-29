@@ -7,7 +7,7 @@ SettingsSheet {
   id: root
   required property ClientViewModel viewModel
   required property string identity
-  escapeEnabled: !fieldDetails.item?.escapeBusy
+  escapeEnabled: !fieldDetails.item?.escapeBusy && !coreDetails.item?.choosing
   title: "工作台明细"
   subtitle: (viewModel.sessionReading.target ?? "") + "　·　" + identity
 
@@ -76,6 +76,7 @@ SettingsSheet {
     sourceComponent: HeavyResources { viewModel: root.viewModel }
   }
   Loader {
+    id: coreDetails
     Layout.fillWidth: true
     active: tabs.currentIndex === 5 && root.viewModel.heavySeat
     visible: active

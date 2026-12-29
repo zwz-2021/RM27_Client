@@ -7,6 +7,7 @@ ColumnLayout {
   id: root
   objectName: "techCorePanel"
   required property ClientViewModel viewModel
+  readonly property bool choosing: timing.item?.choosing ?? false
   readonly property bool matched: viewModel.heavySeat && viewModel.sessionReading.identityReady === true
   readonly property var reading: matched ? viewModel.techCoreReading : ({})
   readonly property var command: matched ? viewModel.commandStates.assembly : null
@@ -118,6 +119,7 @@ ColumnLayout {
     sourceComponent: AssemblyProtectionReview { viewModel: root.viewModel }
   }
   Loader {
+    id: timing
     Layout.fillWidth: true
     active: sections.currentIndex === 3 && root.matched && root.viewModel.draftContext.length > 0
     visible: active

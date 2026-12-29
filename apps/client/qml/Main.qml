@@ -28,6 +28,8 @@ ApplicationWindow {
   readonly property bool operatorSeat: viewModel.heavySeat || viewModel.commanderSeat
   // 编辑和确认时只留本任务的快捷键。点击设置仍可主动离开并清空未发输入。
   readonly property bool settingsKeyEnabled: !battle.taskOpen && !displays.choosing
+                                            && !controllerPage.item?.shortcutBusy
+                                            && readings.item?.escapeEnabled !== false
                                             && !(activeFocusItem instanceof TextInput)
                                             && !(activeFocusItem instanceof TextEdit)
                                             && !(activeFocusItem instanceof ComboBox)
@@ -158,6 +160,7 @@ ApplicationWindow {
     }
   }
   PageLoader {
+    id: readings
     active: root.sheet === "readings"
     sourceComponent: WorkbenchDetails {
       viewModel: root.viewModel
@@ -189,13 +192,22 @@ ApplicationWindow {
     }
   }
   PageLoader {
+    id: controllerPage
     active: root.sheet === "controller" && root.viewModel.heavySeat && root.controller !== null
     sourceComponent: Rectangle {
+      readonly property bool shortcutBusy: controls.choosing || controls.manualOpen
       color: "#82050a10"
+      // 下拉菜单自己处理 Esc。手动输入退出时只清除当前未发字节。
       Shortcut {
         sequence: "Esc"
+        enabled: !controls.choosing
         autoRepeat: false
-        onActivated: root.closeSheet()
+        onActivated: {
+          if (controls.manualOpen)
+            controls.manualOpen = false
+          else
+            root.closeSheet()
+        }
       }
       FocusScroll {
         anchors.centerIn: parent
