@@ -1,69 +1,82 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 import RM27.Client 1.0
+import "Theme.js" as Theme
 
-Frame {
+SettingsSheet {
   id: root
   required property ClientViewModel viewModel
-  required property bool wide
+  readonly property var checks: viewModel.selfCheckRows
+  readonly property var moduleCheck: checks.find(row => row.id === "modules")
+  title: "接收自检"
+  subtitle: (viewModel.commanderSeat ? "指挥席" : viewModel.heavySeat ? "重装席" : "步兵席")
+            + "　·　" + viewModel.configuredRobotId
 
-  visible: root.viewModel.selfCheckRows.length > 0
-  padding: 20
+  function ink(state) {
+    if (state === "ready")
+      return Theme.aqua
+    if (state === "unverified" || state === "not_applicable" || state === "stopped")
+      return Theme.muted
+    return state === "reported" ? Theme.white : Theme.amber
+  }
 
-  function statusColor(state)
-  {
-    switch (state) {
-    case "error": return "#b42318"
-    case "stale": return "#9a6700"
-    case "ready": return "#17603a"
-    default: return "#526078"
-    }
+  SheetTabs {
+    id: tabs
+    prefix: "selfCheckTab"
+    labels: ["接收链路", "机器人模块", "现场核验"]
+    onCurrentIndexChanged: root.viewport.contentY = 0
+  }
+  TaskText {
+    objectName: "selfCheckSummary"
+    text: root.viewModel.selfCheckSummary
+    color: Theme.muted
+    font.pixelSize: 14
   }
 
   ColumnLayout {
-    anchors.fill: parent
-    spacing: 12
-    Label {
-      objectName: "selfcheck_heading"
-      text: (root.viewModel.commanderSeat ? "指挥" : root.viewModel.heavySeat ? "重装" : "步兵")
-            + "本机接收自检"
-      font.bold: true
-      font.pixelSize: 18
-    }
-    Label {
-      objectName: "selfCheckSummary"
-      Layout.fillWidth: true
-      text: root.viewModel.selfCheckSummary
-      wrapMode: Text.Wrap
-    }
-    Label {
-      Layout.fillWidth: true
-      text: root.viewModel.commanderSeat
-        ? "按空中系统编号核对身份、电源管理、图传和主控，时效 3 秒。接入编号不能证明设备上场或获得控制权限。"
-        : root.viewModel.heavySeat
-        ? "身份和模块状态按本机 3 秒时效更新。42 mm 测速、安装权限和实际安装结果分别核对。"
-        : "自动随本会话更新。模块与身份采用本机 3 秒时效，视频采用 1 秒时效；这些是软件诊断门槛。"
-      color: "#526078"
-      wrapMode: Text.Wrap
-    }
-    GridLayout {
-      Layout.fillWidth: true
-      columns: root.wide ? 2 : 1
-      columnSpacing: 24
-      rowSpacing: 10
-      Repeater {
-        model: root.viewModel.selfCheckRows
-        delegate: Label {
-          required property var modelData
-          objectName: "selfcheck_" + modelData.id
-          Layout.fillWidth: true
-          Layout.alignment: Qt.AlignTop
-          text: modelData.text
-          wrapMode: Text.Wrap
-          color: root.statusColor(modelData.state)
+    visible: tabs.currentIndex !== 1
+    Layout.fillWidth: true
+    spacing: 2
+    Repeater {
+      model: root.checks.filter(row => !row.id.startsWith("module_")
+                               && (tabs.currentIndex === 2) === (row.state === "unverified"))
+      delegate: Rectangle {
+        id: line
+        required property var modelData
+        Layout.fillWidth: true
+        implicitHeight: Math.max(45, detail.implicitHeight + 16)
+        color: modelData.state === "error" ? "#42a06817" : "#39050b10"
+        RowLayout {
+          id: detail
+          x: 14
+          width: parent.width - 28
+          anchors.verticalCenter: parent.verticalCenter
+          spacing: 14
+          TaskText {
+            text: line.modelData.label
+            Layout.preferredWidth: 133
+            Layout.fillWidth: false
+            font.bold: true
+          }
+          TaskText {
+            text: line.modelData.stateText
+            color: root.ink(line.modelData.state)
+            Layout.preferredWidth: 74
+            Layout.fillWidth: false
+          }
+          TaskText {
+            objectName: "selfcheck_" + line.modelData.id
+            Accessible.name: line.modelData.text
+            text: line.modelData.reason
+            color: Theme.muted
+          }
         }
       }
     }
+  }
+  ModuleStatusPanel {
+    visible: tabs.currentIndex === 1
+    viewModel: root.viewModel
+    moduleCheck: root.moduleCheck
   }
 }

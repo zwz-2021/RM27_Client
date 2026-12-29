@@ -71,12 +71,6 @@ ScrollView {
       }
     }
 
-    SelfCheckPanel {
-      Layout.fillWidth: true
-      viewModel: root.viewModel
-      wide: root.wide
-    }
-
     Frame {
       Layout.fillWidth: true
       padding: 20

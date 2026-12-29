@@ -39,8 +39,9 @@ QString stateLabel(const QString &state)
 
 QVariantMap item(const QString &id, const QString &label, const QString &state, const QString &reason)
 {
-    return {{"id", id}, {"label", label}, {"state", state}, {"reason", reason},
-            {"text", label + QStringLiteral("：") + stateLabel(state) + QStringLiteral(" · ") + reason}};
+    const auto stateText = stateLabel(state);
+    return {{"id", id}, {"label", label}, {"state", state}, {"stateText", stateText}, {"reason", reason},
+            {"text", label + QStringLiteral("：") + stateText + QStringLiteral(" · ") + reason}};
 }
 
 ReceiveCheck checkMqtt(const application::ClientSession &session)

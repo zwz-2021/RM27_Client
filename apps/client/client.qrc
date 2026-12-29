@@ -131,5 +131,6 @@
     <file alias="components/SourceControls.qml">qml/components/SourceControls.qml</file>
     <file alias="components/SettingsSheet.qml">qml/components/SettingsSheet.qml</file>
     <file alias="components/PermissionSheet.qml">qml/components/PermissionSheet.qml</file>
+    <file alias="components/SheetTabs.qml">qml/components/SheetTabs.qml</file>
   </qresource>
 </RCC>

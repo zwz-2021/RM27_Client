@@ -152,14 +152,6 @@ ScrollView {
       viewModel: root.viewModel
     }
 
-    ModuleStatusPanel {
-      Layout.fillWidth: true
-      visible: !root.viewModel.preview
-      status: root.viewModel.moduleStatusText
-      rows: root.viewModel.moduleRows
-      summary: root.viewModel.moduleSummary
-    }
-
     Frame {
       Layout.fillWidth: true
       visible: !root.viewModel.preview

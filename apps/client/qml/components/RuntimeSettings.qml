@@ -21,6 +21,7 @@ Rectangle {
   signal showDetails(int index)
   signal showController()
   signal showPermissions()
+  signal showChecks()
   color: "#6b090d12"
   Accessible.role: Accessible.Dialog
   Accessible.name: "设置面板"
@@ -35,6 +36,7 @@ Rectangle {
   component Section: Frame {
     id: section
     required property string heading
+    property bool checks: false
     default property alias rows: stack.data
     Layout.fillWidth: true
     Layout.fillHeight: true
@@ -49,11 +51,20 @@ Rectangle {
     contentItem: ColumnLayout {
       id: stack
       spacing: 10
-      TaskText {
-        text: section.heading
-        font.pixelSize: 18
-        font.bold: true
-        bottomPadding: 3
+      RowLayout {
+        Layout.fillWidth: true
+        TaskText {
+          text: section.heading
+          font.pixelSize: 18
+          font.bold: true
+        }
+        GlassButton {
+          visible: section.checks
+          objectName: section.checks ? "openSelfCheck" : ""
+          text: "逐项查看"
+          implicitWidth: 100
+          onClicked: root.showChecks()
+        }
       }
     }
   }
@@ -104,6 +115,7 @@ Rectangle {
 
           Section {
             heading: "接收自检"
+            checks: true
             TaskValue {
               caption: "MQTT"
               value: root.indicators.brokerText

@@ -1,66 +1,72 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import RM27.Client 1.0
+import "Theme.js" as Theme
 
-Frame {
+ColumnLayout {
   id: root
-  required property string status
-  required property var rows
-  required property string summary
+  required property ClientViewModel viewModel
+  required property var moduleCheck
+  Layout.fillWidth: true
+  spacing: 10
 
-  function moduleColor(state)
-  {
-    switch (state) {
-    case "online":
-    case "permission_granted":
-      return "#067647"
-    case "offline":
-    case "installation_invalid":
-      return "#b42318"
-    case "stale":
-      return "#b45309"
-    default:
-      return "#526078"
-    }
+  TaskText {
+    objectName: "moduleStatus"
+    text: root.viewModel.moduleStatusText + "　·　" + (root.moduleCheck?.reason ?? "等待同步")
+    color: root.moduleCheck?.state === "ready" ? Theme.white : Theme.amber
   }
-
-  padding: 20
-  ColumnLayout {
-    anchors.fill: parent
-    spacing: 10
-    Label {
-      objectName: "moduleStatus"
-      Accessible.id: objectName
-      text: "机器人模块 · " + root.status
-      font.bold: true
-    }
-    GridLayout {
-      Layout.fillWidth: true
-      columns: root.width >= 900 ? 2 : 1
-      columnSpacing: 24
-      rowSpacing: 10
-      Repeater {
-        model: root.rows
-        delegate: Label {
-          required property var modelData
-          Layout.fillWidth: true
-          Layout.preferredWidth: 1
-          objectName: "module_" + modelData.field
-          Accessible.id: objectName
-          text: modelData.label + "：" + modelData.text
-          textFormat: Text.PlainText
-          wrapMode: Text.Wrap
-          color: root.moduleColor(modelData.state)
+  GridLayout {
+    Layout.fillWidth: true
+    columns: root.width >= 890 ? 2 : 1
+    uniformCellWidths: true
+    columnSpacing: 16
+    rowSpacing: 3
+    Repeater {
+      model: root.viewModel.moduleRows
+      delegate: Rectangle {
+        id: row
+        required property var modelData
+        readonly property var check: root.viewModel.selfCheckRows.find(item => item.id === "module_" + modelData.field)
+        readonly property bool failed: check?.state === "error" || check?.state === "stale"
+        Layout.fillWidth: true
+        Layout.preferredWidth: 1
+        Layout.fillHeight: true
+        implicitHeight: Math.max(44, detail.implicitHeight + 12)
+        color: failed ? "#42a06817" : "#39050b10"
+        RowLayout {
+          id: detail
+          x: 13
+          width: parent.width - 26
+          anchors.verticalCenter: parent.verticalCenter
+          spacing: 10
+          TaskText {
+            objectName: "selfcheck_module_" + row.modelData.field
+            text: row.modelData.label
+            Accessible.name: row.check?.text ?? text
+            Layout.fillWidth: false
+            font.bold: true
+          }
+          TaskText {
+            objectName: "module_" + row.modelData.field
+            // 不适用项保留报文原值。安装权限只说明是否获准，不能作在线结论。
+            text: row.modelData.text
+            Accessible.name: row.modelData.label + " · " + text
+            color: row.failed ? Theme.amber : row.check?.state === "ready" ? Theme.aqua
+                   : row.check?.state === "reported" ? Theme.white : Theme.muted
+            horizontalAlignment: Text.AlignRight
+          }
         }
+        HoverHandler { id: hover }
+        ToolTip.visible: hover.hovered
+        ToolTip.text: row.check?.text ?? ""
       }
     }
-    Label {
-      objectName: "moduleSummary"
-      Accessible.id: objectName
-      Layout.fillWidth: true
-      text: root.summary
-      color: "#748096"
-      wrapMode: Text.Wrap
-    }
+  }
+  TaskText {
+    objectName: "moduleSummary"
+    text: root.viewModel.moduleSummary
+    color: Theme.muted
+    font.pixelSize: 14
   }
 }

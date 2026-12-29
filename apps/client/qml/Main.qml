@@ -156,12 +156,24 @@ ApplicationWindow {
       targetName: sessionBar.team + " · " + (sessionBar.session.target ?? "") + "   "
                   + root.viewModel.configuredRobotId
       onShowPermissions: root.showPermissions()
+      onShowChecks: root.openSheet("checks")
       onDismissed: root.toggleDetails()
       onShowController: root.showController()
       onShowDetails: index => {
         tabs.currentIndex = index
         root.settingsFront = false
       }
+    }
+  }
+
+  Loader {
+    anchors.fill: parent
+    anchors.bottomMargin: sessionBar.height
+    active: root.sheet === "checks"
+    focus: active
+    sourceComponent: SelfCheckPanel {
+      viewModel: root.viewModel
+      onDismissed: root.closeSheet()
     }
   }
 
