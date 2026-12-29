@@ -88,5 +88,6 @@
     <file alias="images/blue-unit.png">../../UI设计/素材/blue_teammate_bg.png</file>
     <file alias="images/blue-guard.png">../../UI设计/素材/blue_guard_avatar.png</file>
     <file alias="images/blue-post.png">../../UI设计/素材/blue_outpost_avatar.png</file>
+    <file alias="components/DeviceStrip.qml">qml/components/DeviceStrip.qml</file>
   </qresource>
 </RCC>

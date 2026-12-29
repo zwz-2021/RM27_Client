@@ -65,7 +65,7 @@ Column {
 
 ## 查数据
 
-[三席接收清单](Subscriptions.md)可从 Topic 找到属性和本地时效。先看 `vm.sessionReading`，再针对页面读所需数据。以下属性均在展示模型上，相关源码在 `libs/presentation`。
+[三席接收清单](Subscriptions.md)可从 Topic 找到属性和本地时效。先看 `vm.sessionReading`，再针对页面读所需数据。`DeviceStrip.qml` 统计 `visibleTopicRows` 的获准回执，以保持显示不受逐条到达时间变化影响。图标只说明软件接收状态。以下属性均在展示模型上，相关源码在 `libs/presentation`。
 
 | 需要的内容 | 读取方式 | 解释和修改位置 |
 | --- | --- | --- |

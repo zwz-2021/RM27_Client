@@ -9,6 +9,7 @@ Item {
   required property ClientViewModel viewModel
   required property QtObject simulationVideo
   required property int footerHeight
+  signal showDetails()
   readonly property real hudScale: Math.min(1.6, Math.max(0.84, Math.min(width / 1280, height / 720)))
   readonly property int topHeight: Math.ceil(122 * hudScale)
 
@@ -56,6 +57,16 @@ Item {
         x: blue ? parent.width - width : 0
       }
     }
+  }
+
+  DeviceStrip {
+    anchors.top: parent.top
+    anchors.right: parent.right
+    anchors.rightMargin: 5
+    hudScale: root.hudScale
+    video: videoLayer.item
+    viewModel: root.viewModel
+    onShowDetails: root.showDetails()
   }
 
   Label {

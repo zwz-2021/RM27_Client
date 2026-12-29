@@ -52,6 +52,8 @@ ApplicationWindow {
   BattlePage {
     anchors.fill: parent
     visible: !root.viewModel.preview
+    enabled: !root.detailsOpen
+    onShowDetails: root.toggleDetails()
     viewModel: root.viewModel
     simulationVideo: root.simulationVideo
     footerHeight: sessionBar.height
