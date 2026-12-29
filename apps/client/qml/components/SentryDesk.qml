@@ -83,7 +83,18 @@ ColumnLayout {
     Layout.fillWidth: true
     visible: root.task === "sentryActions"
     spacing: 10
-    TaskValue { caption: "赛中干预"; value: "己方哨兵 " + (root.viewModel.draftField.sentryId ?? "—") }
+    RowLayout {
+      Layout.fillWidth: true
+      TaskText {
+        text: "哨兵 " + (root.viewModel.draftField.sentryId ?? "—") + "  ·  干预"
+        font.bold: true
+      }
+      GlassButton {
+        objectName: "sentryCompareButton"
+        text: "费用对照"
+        onClicked: root.showTask("sentryFees")
+      }
+    }
     RowLayout {
       Layout.fillWidth: true
       spacing: 8
@@ -114,21 +125,40 @@ ColumnLayout {
       visible: !!text
       font.pixelSize: 14
     }
-    Repeater {
-      model: root.viewModel.sentryCommands.filter(entry => entry.posture === root.switching
-                                                  && !entry.poweredPosture)
-      delegate: GlassButton {
-        required property var modelData
-        objectName: "sentryOrder" + modelData.id
-        Layout.fillWidth: true
-        text: modelData.label
-        onClicked: {
-          root.operation = modelData
-          root.showTask("sentryOrder")
+    GridLayout {
+      Layout.fillWidth: true
+      // 姿态按指令表先普通后强化，宽度足够时把同一目标排在一行。
+      flow: GridLayout.TopToBottom
+      rows: root.switching && root.width >= 225 ? 3 : -1
+      rowSpacing: 8
+      columnSpacing: 8
+      Repeater {
+        model: root.viewModel.sentryCommands.filter(entry => entry.posture === root.switching)
+        delegate: GlassButton {
+          required property var modelData
+          objectName: "sentryOrder" + modelData.id
+          Layout.fillWidth: true
+          Layout.preferredWidth: 1
+          Layout.minimumWidth: 0
+          text: root.switching ? modelData.label.replace(/姿态$/, "") : modelData.label
+          onClicked: {
+            root.operation = modelData
+            root.showTask("sentryOrder")
+          }
         }
       }
     }
     GlassButton { Layout.fillWidth: true; text: "返回哨兵"; onClicked: root.showTask("") }
+  }
+
+  Loader {
+    Layout.fillWidth: true
+    active: root.task === "sentryFees"
+    visible: active
+    sourceComponent: SentryFees {
+      viewModel: root.viewModel
+      onBack: root.showTask("sentryActions")
+    }
   }
 
   Loader {

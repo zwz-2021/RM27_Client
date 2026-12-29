@@ -85,12 +85,6 @@ ScrollView {
       sourceComponent: HeavyResources { viewModel: root.viewModel }
     }
 
-    SeatPanel {
-      id: sentryFees
-      active: root.viewModel.commanderSeat && root.viewModel.sentrySurcharge.length > 0
-      sourceComponent: SentryFees { viewModel: root.viewModel }
-    }
-
     Frame {
       Layout.fillWidth: true
       visible: !root.viewModel.preview && root.viewModel.infantrySeat

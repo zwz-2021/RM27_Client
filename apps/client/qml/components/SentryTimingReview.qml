@@ -87,7 +87,8 @@ ColumnLayout {
     objectName: "reviewSentrySwitch"
     Layout.fillWidth: true
     enabled: root.operation.posture === true && !root.warning && !root.timing.blocked
-    text: root.timing.blocked ? "时限未满足" : "继续核对方式和费用"
+    text: root.operation.poweredPosture && root.timing.poweredRemainingMs === 0
+          ? "该姿态强化额度已用尽" : root.timing.blocked ? "时限未满足" : "继续核对方式和费用"
     highlighted: true
     onClicked: root.confirmed = {
       postureMs: posture.text, poweredMs: powered.text, sinceSwitchMs: sinceSwitch.text,

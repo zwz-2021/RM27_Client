@@ -106,7 +106,7 @@ Column {
 - `vm.commandStates.sentryMode` 只在本机提交后出现。`mode` 和 `modeLabel` 是上次提交的键和名称，另查 `delivery`、`observation` 和 `text`。同步相符记作 `observed`，不填结果码。拒订或观察超时为 `unknown`。换局、断线、身份失效清理请求。
 - `vm.sentryReading.selectionWindow` 显示选择时段。`modeSelectionError` 非空时禁止选择，显示具体原因。`vm.sentryReading.modeReport` 独立取自性能同步字段 3。`state` 可为 `unavailable`、`denied`、`waiting`、`expired`、`missing`、`unknown` 或 `received`，`text` 给出说明。原码 `code` 缺项时无此键。自动 `0` 对应 `mode=automatic`，半自动 `1` 对应 `semiAutomatic`，其余方式键为空。
 - `sameRound` 表示收包和查看时可核实同一正局号。`includesPerformance` 表示同包出现地面性能字段。只有本局、方式明确且不含地面性能时，`comparableMode` 才可用于核对。此时 `surchargeCoins` 为每次干预的附加费估计，自动 50，半自动 0。没有这一键时不能默认零。实际生效、扣费和请求来源仍须现场核实。
-- 赛中干预读取 `vm.sentryReading.interventionError`。非空时仍可看费用，不能确认干预。空串表示当前身份、独立的 `sentryControl` 许可和比赛阶段允许继续核对。指令从 `vm.sentryCommands` 主动选择，不预选第一个或某种姿态。确认后再调用[干预接口](../configs/Permissions.md#哨兵干预)，按指令编号从 `vm.sentryCommandStates` 查本机请求。
+- 赛中干预读取 `vm.sentryReading.interventionError`。非空时仍可看费用，不能确认干预。空串表示当前身份、独立的 `sentryControl` 许可和比赛阶段允许继续核对。指令从 `vm.sentryCommands` 主动选择，不预选第一个或某种姿态。[费用对照](../apps/client/qml/components/SentryFees.qml)只使用 `sentrySurcharge`、`sentryAmmoTotals` 和 `sentryHealTotal`，不创建草稿。确认后再调用[干预接口](../configs/Permissions.md#哨兵干预)，按指令编号从 `vm.sentryCommandStates` 查本机请求。
 
 ## 接入图传
 

@@ -34,7 +34,7 @@ ColumnLayout {
   }
   readonly property string conditionText: {
     if (posture)
-      return "已核实当前姿态与切换冷却"
+      return operation.poweredPosture ? "已核实冷却和本局强化余量" : "已核实当前姿态与切换冷却"
     if (operation.respawn)
       return operation.needsCost ? "已核实付费复活资格与原价" : "已核实复活进度及资格"
     if (heal)
