@@ -9,6 +9,7 @@ Item {
   required property ClientViewModel viewModel
   required property QtObject simulationVideo
   required property QtObject controller
+  required property bool settingsKeyEnabled
   required property int footerHeight
   required property string identityText
   readonly property alias indicators: devices
@@ -225,6 +226,7 @@ Item {
   }
   DeviceStrip {
     id: devices
+    settingsKeyEnabled: root.settingsKeyEnabled
     anchors.top: parent.top
     anchors.right: parent.right
     anchors.rightMargin: 5

@@ -9,6 +9,7 @@ Rectangle {
   required property QtObject video
   required property QtObject controller
   required property real hudScale
+  required property bool settingsKeyEnabled
   readonly property alias linkText: link.text
   readonly property alias videoText: camera.text
   signal showDetails()
@@ -47,7 +48,8 @@ Rectangle {
     readonly property color tint: !good ? Theme.amber : glyph === "gear" ? Theme.white : "#75ffce"
     Accessible.id: objectName
     Accessible.name: text
-    Accessible.description: glyph === "pad" ? "打开控制器明细" : "按 P 查看运行信息"
+    Accessible.description: glyph === "pad" ? "打开控制器明细"
+                            : root.settingsKeyEnabled ? "按 P 查看设置" : "点击打开设置并离开当前任务"
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
     width: Math.round(30 * root.sizeFactor)
@@ -211,7 +213,7 @@ Rectangle {
     Device {
       objectName: "settingsButton"
       glyph: "gear"
-      text: "运行信息 · P"
+      text: root.settingsKeyEnabled ? "设置 · P" : "设置"
     }
   }
 }

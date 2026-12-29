@@ -26,8 +26,11 @@ ApplicationWindow {
   property string sheet: ""
   property bool returnToSettings: false
   readonly property bool operatorSeat: viewModel.heavySeat || viewModel.commanderSeat
-  readonly property bool shortcutFocus: active && !displays.choosing && !(activeFocusItem instanceof TextInput)
-                                        && !(activeFocusItem instanceof TextEdit) && !(activeFocusItem instanceof ComboBox)
+  // 编辑和确认时只留本任务的快捷键。点击设置仍可主动离开并清空未发输入。
+  readonly property bool settingsKeyEnabled: !battle.taskOpen && !displays.choosing
+                                            && !(activeFocusItem instanceof TextInput)
+                                            && !(activeFocusItem instanceof TextEdit)
+                                            && !(activeFocusItem instanceof ComboBox)
   readonly property bool canShowPermissions: operatorSeat && !battle.taskOpen && (!sheet || sheet === "settings")
 
   function openSheet(name) {
@@ -64,7 +67,7 @@ ApplicationWindow {
   Shortcut {
     sequence: "P"
     autoRepeat: false
-    enabled: root.shortcutFocus
+    enabled: root.active && root.settingsKeyEnabled
     onActivated: root.toggleDetails()
   }
   Loader {
@@ -73,7 +76,7 @@ ApplicationWindow {
       Shortcut {
         sequence: "F6"
         autoRepeat: false
-        enabled: root.shortcutFocus && root.canShowPermissions
+        enabled: root.active && root.settingsKeyEnabled && root.canShowPermissions
         onActivated: root.showPermissions()
       }
     }
@@ -82,6 +85,7 @@ ApplicationWindow {
   // 工作台保留唯一的图传播放端。打开设置禁用工作台交互，让任务页收回草稿。
   BattlePage {
     id: battle
+    settingsKeyEnabled: root.settingsKeyEnabled
     anchors.fill: parent
     visible: !root.viewModel.preview
     enabled: visible && !root.sheet

@@ -24,13 +24,16 @@ Item {
   readonly property bool canInspect: ready && viewModel.techCoreReading.hasMatchClock === true
                                      && (viewModel.staticReading.reportsAlive === true || withdrawing)
   readonly property bool canSupply: ready && viewModel.staticReading.reportsAlive === true
-  readonly property bool hotkeys: visible && enabled && !editing
   onCanSupplyChanged: if (!canSupply && task === "supply") close()
   onDeadChanged: close()
   readonly property bool editing: Window.window?.activeFocusItem instanceof TextInput
                                   || Window.window?.activeFocusItem instanceof TextEdit
   readonly property real offset: Math.max(bottomInset + 6, 53 * hudScale)
   readonly property real panelScale: Math.min(1.5, Math.max(0.92, hudScale))
+
+  function canToggle(name) {
+    return visible && enabled && !editing && (!opened || task === name)
+  }
 
   function close() {
     task = ""
@@ -58,19 +61,19 @@ Item {
 
   Shortcut {
     sequence: "G"
-    enabled: root.canInspect && root.hotkeys
+    enabled: root.canInspect && root.canToggle("assembly")
     autoRepeat: false
     onActivated: root.toggleAssembly()
   }
   Shortcut {
     sequence: "B"
-    enabled: root.canSupply && root.hotkeys
+    enabled: root.canSupply && root.canToggle("supply")
     autoRepeat: false
     onActivated: root.task = root.task === "supply" ? "" : "supply"
   }
   Shortcut {
     sequence: "R"
-    enabled: root.canRespawn && root.hotkeys
+    enabled: root.canRespawn && root.canToggle("respawn")
     autoRepeat: false
     onActivated: root.toggleRespawn()
   }

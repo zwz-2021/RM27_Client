@@ -223,7 +223,9 @@ Rectangle {
     }
     BarAction {
       objectName: "sessionDetails"
-      text: root.detailsOpen ? "P　返回" : root.viewModel.preview ? "P　运行诊断" : "P　设置"
+      text: (root.indicators.settingsKeyEnabled ? "P　" : "")
+            + (root.detailsOpen ? "返回" : root.viewModel.preview ? "运行诊断" : "设置")
+      Layout.minimumWidth: 74
       onClicked: root.toggleDetails()
     }
     BarAction {
