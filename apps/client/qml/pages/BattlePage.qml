@@ -14,10 +14,13 @@ Item {
 
   // 工作台生命周期内只有这一处绑定播放端，开关运行信息不改变视频的接收和解码。
   Loader {
+    id: videoLayer
     anchors.fill: parent
     active: root.simulationVideo !== null && root.viewModel.videoReception
     sourceComponent: SimulationVideoPreview {
       simulationVideo: root.simulationVideo
+      trusted: root.viewModel.sessionReading.identityReady === true
+      roundNumber: root.viewModel.gameReading.currentRound ?? -1
       sourceLabel: (root.viewModel.commanderSeat ? "指挥席收到的图传 · " : "")
                    + root.simulationVideo.sourceLabel
     }
@@ -58,20 +61,26 @@ Item {
   Label {
     objectName: "sessionNotices"
     Accessible.id: objectName
+    readonly property string videoWarning: videoLayer.item?.warning ?? ""
     readonly property var important: root.viewModel.sessionNotices.filter(row =>
                                      row.warning && row.key !== "paused" && row.key !== "game")
     anchors.horizontalCenter: parent.horizontalCenter
-    y: root.topHeight + 4
+    y: root.topHeight + 12
     visible: text.length > 0
     width: Math.min(implicitWidth, root.width - 60)
     text: root.viewModel.startupError ? "启动异常 · 按 P 查看原因"
-          : important.length ? important[0].text : root.viewModel.logWriteError ? "日志已停写 · 按 P 查看原因" : ""
-    padding: 6
+          : important.length ? important[0].text
+          : videoWarning.length ? videoWarning
+          : root.viewModel.logWriteError ? "日志已停写 · 按 P 查看原因" : ""
+    padding: 8
+    leftPadding: 15
+    rightPadding: 15
     color: Theme.amber
-    font.pixelSize: 15
+    font.pixelSize: 16
+    font.family: Theme.bodyFont
     font.bold: true
     horizontalAlignment: Text.AlignHCenter
     wrapMode: Text.Wrap
-    background: Rectangle { color: "#df151818"; border.color: "#8dffcf71" }
+    background: Rectangle { color: "#eb282319"; border.color: "#d8b165"; radius: 3 }
   }
 }

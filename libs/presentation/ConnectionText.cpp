@@ -55,7 +55,8 @@ void ClientViewModel::refreshSessionReading()
             reading.insert(QStringLiteral("team"), blue ? QStringLiteral("blue") : QStringLiteral("red"));
             reading.insert(QStringLiteral("target"), QString::fromUtf8(target->title));
         }
-        reading.insert(QStringLiteral("identity"), identityState(session_));
+        const auto identity = identityState(session_);
+        reading.insert(QStringLiteral("identity"), identity);
         reading.insert(QStringLiteral("game"), sampleState(state.game));
         // 公开每项通用阻断原因，空串仍需在下单时检查业务条件。步兵为空表。
         QVariantMap accessErrors;
@@ -68,7 +69,11 @@ void ClientViewModel::refreshSessionReading()
         if (commanderSeat()) {
             reading.insert(QStringLiteral("mapClickError"), session_.mapClickPrerequisiteError(session_.draftGeneration()));
         }
-        if (const auto *robot = fresh(state.robotStatic)) {
+        const auto *robot = fresh(state.robotStatic);
+        // 只供本机读数和画面选择展示时机，不授予任何操作权限。
+        reading.insert(QStringLiteral("identityReady"), connection == domain::ConnectionState::Connected
+                       && identity == QStringLiteral("matched") && robot && !robot->hasTypeMismatch());
+        if (robot) {
             addField(reading, QStringLiteral("reportedRobotId"), robot->robot_id);
             reading.insert(QStringLiteral("typeMismatch"), robot->hasTypeMismatch());
         } else {

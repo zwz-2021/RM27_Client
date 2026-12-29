@@ -69,7 +69,7 @@ Column {
 
 | 需要的内容 | 读取方式 | 解释和修改位置 |
 | --- | --- | --- |
-| 连接和身份 | `vm.sessionReading`、`vm.topicStates` | `mode`、`seat`、`active`、`connection` 和 `subscriptionsReady` 分开判断。[部分订阅就绪](Subscriptions.md#从工作台判断数据有没有到)时仍能收数，按 `topicStates[].subscription` 判断单项结果。MQTT 另有 `configuredRobotId`、可选 `reportedRobotId`、`identity`、`typeMismatch`、`game`。身份状态有 `missing`、`missing_id`、`mismatch`、`stale`、`matched`。见 `ConnectionText.cpp`。 |
+| 连接和身份 | `vm.sessionReading`、`vm.topicStates` | `mode`、`seat`、`active`、`connection` 和 `subscriptionsReady` 分开判断。[部分订阅就绪](Subscriptions.md#从工作台判断数据有没有到)时仍能收数，按 `topicStates[].subscription` 判断单项结果。MQTT 另有 `configuredRobotId`、可选 `reportedRobotId`、`identity`、`typeMismatch`、`game`。身份状态有 `missing`、`missing_id`、`mismatch`、`stale`、`matched`。`identityReady` 仅表示连接、实收编号和类型可用于本机画面展示，不能代替操作许可。见 `ConnectionText.cpp`。 |
 | 比赛时钟 | `vm.gameReading`、`vm.mechanismReading` | `currentRound`、`currentStage`、`isPaused` 和有符号 `stageElapsedSec`、`stageCountdownSec`。机制 `timers` 中的 `id` 可重复，`seconds` 保留正负。见 `MatchReadings.cpp`。 |
 | 双方状态与经济 | `vm.unitsReading`、`vm.logisticsReading` | 基地分己方和敌方，按 `alliedBlue` 映射到固定红左蓝右，`baseFullHealth` 为规则满值。前哨按固定红蓝。全局队列缺少各车实时上限，只列血量。`robotHealth` 和 `robotBullets` 是带 `robotId`、`value` 的表，弹量有符号。`remainingEconomy` 与 `totalEconomyObtained` 分开，不能从按钮点击本地扣款。 |
 | 机器人 | `vm.staticReading`、`vm.dynamicReading`、`vm.injuryReading`、`vm.respawnReading` | `maxPowerWatts` 为瓦，`currentBufferEnergyJoules` 为焦耳。伤害按类别读取。检查 `currentLife` 后使用当前存活的动态数据。复活进度、`canFreeRespawn` 和 `canPayForRespawn` 各自可缺。见 `RobotReadings.cpp`。 |
@@ -108,7 +108,7 @@ Loader {
 ```
 
 - `pages/BattlePage.qml` 承载公共赛场。`components/MatchClock.qml` 只格式化实收秒数。图传参考 `SimulationVideoPreview.qml`。用一个 `VideoOutput`，等比显示，将 `output.videoSink` 绑定给播放对象的 `videoSink`。控件拥有接收端，播放对象持弱引用。切页保留控件可以维持交付统计。控件销毁后解绑，重挂同一帧不会算作新帧。
-- 解码在后台进行，交付在 UI 线程。通过播放对象的 `statusText` 和 `stale` 显示无帧或过期。切勿用画面仍存在来判定机器人在线。
+- 解码在后台进行，交付在 UI 线程。`hasFrame` 表示当前接收段已有帧，`stale` 表示旧画面，`statusText` 只作说明。身份失效先撤下画面，新身份或换局后等新的控件交付。切勿用画面仍存在来判定机器人在线。
 - 需要诊断时主动调用 `vm.videoReading()`，方法返回当前副本，调用本身不写文件。`available` 表明可以采样。依次看 `udp`、`assembly`、`decode`、`delivery`。后者为 `detached`、`waiting`、`fresh` 或 `stale`。`lastFrameAgeMs` 是距完成组帧的毫秒数，可缺。交付计数表示新帧到达控件，无法据此量出屏幕刷新率或端到端时延。
 - `vm.saveDiagnosticSnapshot()` 异步保存到 `vm.logPath` 同目录的 `link-snapshot.json`。写入中忽略重复请求，观察 `vm.snapshotSaving` 和 `vm.snapshotSaveFeedback`。保存将替换上一次快照，需保留多份时先复制旧文件。快照字段由 `apps/client/LinkDiagnostics.cpp` 的白名单决定。
 - `vm.saveLinkSeries()` 与单次快照共用忙状态及反馈。文件 `link-series.json`（最多 256 KiB）记录版本、视频启用状态及 6 份脱敏状态。按 `samples[].offset_ms`（采集开始后的实际单调毫秒）查看各段计数和时效。主动停源会取消尚未完成的采样，重连后计数可能重置。不能用它还原视频。

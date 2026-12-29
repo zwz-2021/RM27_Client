@@ -33,6 +33,7 @@ class VideoPlayback final : public QObject {
     Q_PROPERTY(QString sourceLabel READ sourceLabel CONSTANT)
     Q_PROPERTY(QVideoSink *videoSink READ videoSink WRITE setVideoSink NOTIFY videoSinkChanged)
     Q_PROPERTY(QString statusText READ displayStatus NOTIFY displayStateChanged)
+    Q_PROPERTY(bool hasFrame READ hasFrame NOTIFY displayStateChanged)
     Q_PROPERTY(bool stale READ stale NOTIFY displayStateChanged)
 public:
     enum class Trace { Off, Prefix, Replay, Timeline };
@@ -51,6 +52,11 @@ public:
     QString displayStatus() const
     {
         return displayStatus_;
+    }
+    // 当前接收段有可交付的像素帧。旧帧也保留，需同时读取 stale。
+    bool hasFrame() const
+    {
+        return currentFrame_.isValid();
     }
     bool stale() const
     {
