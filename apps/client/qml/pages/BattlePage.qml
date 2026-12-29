@@ -211,7 +211,16 @@ Item {
     onShowDetails: root.showDetails()
   }
 
+  MatchEvent {
+    viewModel: root.viewModel
+    hudScale: root.hudScale
+    x: Math.round(20 * root.hudScale)
+    y: root.topHeight + 12
+    maxWidth: Math.min(440 * hudScale, root.width * 0.4)
+    enabled: !root.mapExpanded && !sideMessages.opened && !notice.visible
+  }
   Label {
+    id: notice
     objectName: "sessionNotices"
     Accessible.id: objectName
     readonly property string videoWarning: videoLayer.item?.warning ?? ""

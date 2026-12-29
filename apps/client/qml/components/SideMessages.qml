@@ -23,8 +23,10 @@ Item {
   function systemLines() {
     const lines = [linkText, identityText, videoText]
     const history = viewModel.eventReading.history
-    if (ready && history?.length)
-      lines.push("最近通知 · " + history[history.length - 1].text)
+    if (ready && history?.length) {
+      for (let i = history.length - 1; i >= 0; --i)
+        lines.push("· " + history[i].text)
+    }
     return lines
   }
 
@@ -103,33 +105,44 @@ Item {
     visible: root.opened
     x: root.width - 1
     width: Math.min(root.parent.width / 2 - x - 18, Math.round(285 * root.hudScale))
-    height: parent.height
+    readonly property int margin: Math.round(12 * root.hudScale)
+    readonly property real maxExtra: Math.max(0, root.y - 132 * root.hudScale)
+    height: Math.max(root.height, Math.min(history.implicitHeight + 18, root.height + maxExtra))
+    y: root.height - height
     color: "#dc0c1014"
     border.color: "#accae1e4"
 
-    Column {
-      anchors.verticalCenter: parent.verticalCenter
-      x: Math.round(12 * root.hudScale)
+    FocusScroll {
+      x: panel.margin
+      y: 9
       width: panel.width - x * 2
-      spacing: Math.round(5 * root.hudScale)
-      Repeater {
-        model: !root.opened ? [] : root.section === "system" ? root.systemLines() : root.robotLines()
-        delegate: Text {
-          required property int index
-          required property string modelData
-          objectName: "sideMessage" + index
-          Accessible.id: objectName
-          Accessible.name: modelData
-          width: parent.width
-          font.family: Theme.bodyFont
-          font.pixelSize: Math.round(14 * root.hudScale)
-          font.bold: index === 0
-          text: modelData
-          textFormat: Text.PlainText
-          color: index === 0 ? Theme.aqua : Theme.white
-          elide: Text.ElideRight
-          maximumLineCount: index === 3 ? 2 : 1
-          wrapMode: Text.Wrap
+      height: parent.height - 2 * y
+      contentHeight: history.implicitHeight
+      onVisibleChanged: if (visible) contentY = 0
+      Column {
+        id: history
+        width: parent.width - 4
+        y: Math.max(0, (panel.height - height) / 2 - 9)
+        spacing: Math.round(5 * root.hudScale)
+        Repeater {
+          model: !root.opened ? [] : root.section === "system" ? root.systemLines() : root.robotLines()
+          delegate: Text {
+            required property int index
+            required property string modelData
+            objectName: "sideMessage" + index
+            Accessible.id: objectName
+            Accessible.name: modelData
+            width: parent.width
+            font.family: Theme.bodyFont
+            font.pixelSize: Math.round(14 * root.hudScale)
+            font.bold: index === 0
+            text: modelData
+            textFormat: Text.PlainText
+            color: index === 0 ? Theme.aqua : index > 3 ? Theme.muted : Theme.white
+            elide: Text.ElideRight
+            maximumLineCount: index >= 3 ? 3 : 1
+            wrapMode: Text.Wrap
+          }
         }
       }
     }
