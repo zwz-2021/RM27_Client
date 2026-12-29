@@ -70,7 +70,9 @@ Item {
     viewModel: root.viewModel
   }
   InfantryIndicators {
-    visible: root.viewModel.infantrySeat && vitals.visible && !vitals.dead
+    id: infantryInfo
+    dead: vitals.dead
+    visible: root.viewModel.infantrySeat && vitals.visible
              && (!sideMessages.opened || y > sideMessages.y + sideMessages.height)
     x: Math.round(31 * root.hudScale)
     y: root.height - vitals.anchors.bottomMargin - (vitals.height + 12 + height) * scale
@@ -115,7 +117,8 @@ Item {
     Accessible.id: objectName
     readonly property string videoWarning: videoLayer.item?.warning ?? ""
     readonly property var important: root.viewModel.sessionNotices.filter(row =>
-                                     row.warning && row.key !== "paused" && row.key !== "game")
+                                     row.warning && row.key !== "paused" && row.key !== "game"
+                                     && !(row.key === "respawn" && infantryInfo.visible && vitals.dead))
     anchors.horizontalCenter: parent.horizontalCenter
     y: root.topHeight + 12
     visible: text.length > 0

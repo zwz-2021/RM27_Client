@@ -81,7 +81,9 @@ Item {
       anchors.centerIn: parent
       width: 204
       height: parent.height
-      text: root.dead ? "战亡" : (root.health ?? (root.current ? "未提供" : root.pending))
+      // 读条满不代表复活。只有静态确认后才恢复本次存活读数。
+      text: root.dead ? (root.viewModel.respawnProgressRatio >= 1 ? "读条已满 · 等待确认" : "战亡")
+            : (root.health ?? (root.current ? "未提供" : root.pending))
             + " / " + (root.robot.maxHealth ?? "未提供")
       font.pixelSize: 18
       color: root.dead ? Theme.amber : Theme.white

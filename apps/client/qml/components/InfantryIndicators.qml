@@ -6,6 +6,8 @@ Column {
   id: root
   required property ClientViewModel viewModel
   required property real maxLineWidth
+  required property bool dead
+  readonly property var respawn: viewModel.respawnReading
   readonly property var rune: viewModel.runeReading
   readonly property var buffs: viewModel.buffRows
   readonly property var priorityBuff: selectBuff(buffs)
@@ -37,6 +39,19 @@ Column {
       time = row.estimatedSeconds === 0 ? "估计已到期 · 待同步" : "估计剩余 " + row.estimatedSeconds + " 秒"
     const count = buffs.length > 1 ? "　共 " + buffs.length + " 项记录" : ""
     return row.label + " " + row.level + "　·　" + time + count
+  }
+
+  function qualification(value) {
+    return value === undefined ? "未提供" : value ? "有" : "无"
+  }
+
+  function respawnText() {
+    if (!respawn.available)
+      return respawn.stale ? "复活资格已过期" : "复活资格等待同步"
+    const coins = respawn.goldCostForRespawn
+    return "免费资格 " + qualification(respawn.canFreeRespawn)
+           + "　·　付费资格 " + qualification(respawn.canPayForRespawn)
+           + "　·　" + (coins === undefined ? "费用未提供" : coins + " 金币")
   }
 
   function runeText() {
@@ -82,14 +97,29 @@ Column {
   }
   Strip {
     objectName: "hudBuff"
-    visible: root.buffs.length > 0
+    visible: !root.dead && root.buffs.length > 0
     attention: !root.priorityBuff || root.priorityBuff.levelValue < 0
                || root.priorityBuff.estimatedSeconds === 0
     summary: root.buffText()
   }
   Strip {
     objectName: "hudRune"
+    visible: !root.dead
     attention: root.rune.stale === true || root.rune.invalidArms === true
     summary: root.runeText()
+  }
+  Strip {
+    objectName: "infantryRespawnEligibility"
+    visible: root.dead
+    attention: root.respawn.stale === true
+    summary: root.respawnText()
+  }
+  Strip {
+    objectName: "infantryRespawnGuidance"
+    visible: root.dead
+    attention: true
+    summary: root.respawn.isPendingRespawn === true ? "待复活　·　请在官方端操作"
+             : root.respawn.isPendingRespawn === false ? "非待复活状态　·　请核对官方端"
+             : "待复活状态未知　·　请核对官方端"
   }
 }
