@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>RM27 客户端测试台</title>
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cpath fill='%2372e6be' d='M1 35 15 5h23l-7 15-8 3 6 12h-8l-7-15h10l4-8h-8L9 35Z'/%3E%3C/svg%3E">
+    <link rel="icon" type="image/svg+xml" href="/robomaster-r.svg">
     <link rel="stylesheet" href="style.css?v=rm27">
     <script src="/vendor/socket.io.min.js" defer></script>
     <script src="/vendor/vue.min.js" defer></script>
@@ -50,9 +50,7 @@
     <div id="app" v-cloak>
         <aside class="rail">
             <a class="wordmark" href="#home" @click.prevent="navigate('home')">
-                <svg width="37" height="37" viewBox="0 0 40 40" aria-hidden="true">
-                    <path fill="currentColor" d="M1 35 15 5h23l-7 15-8 3 6 12h-8l-7-15h10l4-8h-8L9 35Z"/>
-                </svg>
+                <img src="/robomaster-r.svg" width="37" height="37" alt="">
                 <span>RM<span>27</span><small>客户端测试台</small></span>
             </a>
             <nav aria-label="测试功能">

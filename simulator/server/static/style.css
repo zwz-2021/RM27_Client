@@ -2133,7 +2133,7 @@ canvas:active {
     #app { display: block; }
     .rail { height: auto; padding: 12px 16px 4px; gap: 8px; position: static; border: 0; }
     .wordmark { margin-left: 0; }
-    .wordmark svg { width: 26px; height: 26px; }
+    .wordmark img { width: 26px; height: 26px; }
     .wordmark > span { font-size: 18px; }
     .wordmark small { display: inline-block; margin-left: 8px; font-size: 12px; }
     .rail-links { position: absolute; top: 12px; right: 16px; display: flex; border: 0; padding: 0; gap: 10px; font-size: 12px; }

@@ -31,6 +31,7 @@ CHECK_MODULES = (
 CHECK_ASSETS = (
     "server/config.json",
     "server/static/index.html",
+    "server/static/robomaster-r.svg",
     "server/static/app.js",
     "server/static/rune_scenario.js",
     "server/static/console_bench.js",
