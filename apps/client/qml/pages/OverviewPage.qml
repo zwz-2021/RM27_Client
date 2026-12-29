@@ -155,20 +155,6 @@ ScrollView {
     }
 
     SeatPanel {
-      active: root.viewModel.sentryReading.freshness !== undefined
-      sourceComponent: SentryPanel {
-        reading: root.viewModel.sentryReading
-        effectText: root.viewModel.sentryEffectText
-      }
-    }
-
-    Notice {
-      objectName: "sentryPositionLabel"
-      text: root.viewModel.sentryPositionText
-      color: "#31435f"
-    }
-
-    SeatPanel {
       active: root.viewModel.dartReading.freshness !== undefined
       sourceComponent: DartPanel { reading: root.viewModel.dartReading }
     }

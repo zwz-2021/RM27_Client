@@ -95,6 +95,10 @@ Column {
 
 [许可与参数](../configs/Permissions.md#指挥标记)通过后，操作手确认一次才调用 `sendMapClick`。本地拒绝时保留原因，重新核对后再操作。`draftField.recipients` 给出当前己方地面编号，选择次序就是发送顺序。`draftField.opponents` 是可选对方地面编号，编号没有位置，不能据此落图。`draftField.icons` 仅列规则允许的字母，`label` 显示字母和编码，`glyph` 是要传给核对和发送接口的单个字母。`reviewMapDraft` 通过时取 `parameters.summary` 和 `parameters.recipientHex` 核对显示。用 `commandStates.mapClick.requestId` 识别同一请求，从同一行的 `parameters` 回看真正交接的字段，`fieldMapClick` 只读实际下行，不能用上行内容补齐。
 
+### 指挥席哨兵姿态
+
+[姿态详情](../apps/client/qml/components/SentryPanel.qml)从 `sentryReading` 读取实收姿态、强化、弱化。仅在 `hasReport` 为真时有新鲜样本，缺项和未知值按对应字段显示。单项姿态效果由 `sentryEffectText` 判读，位置来自独立的 `sentryPositionText`。`weakenedAfterSeconds`、`poweredLimitSeconds`、`cooldownSeconds` 是规则中的秒数，不能用收包时间估算已用或剩余时间。
+
 ### 指挥席哨兵方式
 
 - `vm.commandStates.sentryMode` 只在本机提交后出现。`mode` 和 `modeLabel` 是上次提交的键和名称，另查 `delivery`、`observation` 和 `text`。同步相符记作 `observed`，不填结果码。拒订或观察超时为 `unknown`。换局、断线、身份失效清理请求。

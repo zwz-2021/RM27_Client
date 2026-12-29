@@ -3,6 +3,7 @@
 #include "DisplayText.h"
 #include "SentryModeText.h"
 #include "domain/SentryEffect.h"
+#include "domain/SentryTiming.h"
 
 #include <utility>
 
@@ -103,8 +104,14 @@ void ClientViewModel::refreshSentryReading()
         const auto issue = seatIdentityIssue();
         const auto generation = session_.draftGeneration();
         // 过期样本仅供诊断。收到新包但未填某个标志时，单独提示该项未提供。
-        const auto *raw = fresh(sample);
+        const auto *raw = issue.isEmpty() ? fresh(sample) : nullptr;
+        // 同步没有累计或切换时间，阈值仅用于对照，不能按收包时间启动倒计时。
+        using Timing = domain::SentryTiming;
         next = {
+            {QStringLiteral("hasReport"), raw != nullptr},
+            {QStringLiteral("weakenedAfterSeconds"), Timing::weakenedAfterMs / 1000},
+            {QStringLiteral("poweredLimitSeconds"), Timing::poweredLimitMs / 1000},
+            {QStringLiteral("cooldownSeconds"), Timing::cooldownSeconds},
             {QStringLiteral("freshness"), issue.isEmpty() ? status(sample) : issue},
             {QStringLiteral("attention"), !issue.isEmpty() || sample.stale},
             {QStringLiteral("selectionWindow"), sentrySelectionLabel(session_.sentrySelectionWindow())},

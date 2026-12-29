@@ -1,73 +1,64 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
+import RM27.Client 1.0
+import "Theme.js" as Theme
 
-Frame {
+ColumnLayout {
   id: root
   objectName: "sentryPanel"
-  required property var reading
-  property string effectText: ""
-  padding: 16
+  required property ClientViewModel viewModel
+  readonly property var reading: viewModel.sentryReading
+  signal back()
+  spacing: 8
 
-  background: Rectangle {
-    color: "#ffffff"
-    radius: 8
-    border.color: "#dde3ec"
+  TaskValue {
+    caption: "哨兵姿态"
+    objectName: "sentryFreshness"
+    value: root.reading.freshness || "等待同步"
+    ink: root.reading.attention ? Theme.amber : Theme.aqua
   }
-
-  GridLayout {
-    id: grid
-    anchors.fill: parent
-    columns: root.availableWidth >= 500 ? 4 : root.availableWidth >= 340 ? 2 : 1
-    columnSpacing: 16
-    rowSpacing: 12
-
-    ReadingHeader {
-      Layout.preferredWidth: 120
-      title: "哨兵姿态"
-      statusKey: "sentryFreshness"
-      freshness: root.reading.freshness ?? ""
-      attention: root.reading.attention === true
-    }
-
-    ReadingValue {
-      Layout.preferredWidth: 196
-      caption: "当前姿态"
-      key: "sentryPosture"
-      value: root.reading.posture ?? ""
-    }
-    ReadingValue {
-      Layout.preferredWidth: 96
-      caption: "弱化"
-      key: "sentryWeakened"
-      value: root.reading.weakened ?? ""
-    }
-    ReadingValue {
-      Layout.preferredWidth: 96
-      caption: "强化"
-      key: "sentryPowered"
-      value: root.reading.powered ?? ""
-    }
-    Label {
-      Layout.fillWidth: true
-      Layout.columnSpan: grid.columns
-      objectName: "sentryEffect"
-      Accessible.id: objectName
-      Accessible.name: text
-      visible: text.length > 0
-      text: root.effectText
-      wrapMode: Text.Wrap
-      color: "#304d70"
-    }
-    Label {
-      Layout.fillWidth: true
-      Layout.columnSpan: grid.columns
-      objectName: "sentrySelectionWindow"
-      Accessible.id: objectName
-      text: "哨兵控制方式选择 · " + (root.reading.selectionWindow ?? "时段未知")
-      color: "#304d70"
-      font.pixelSize: 14
-      wrapMode: Text.Wrap
-    }
+  TaskText {
+    objectName: "sentryPositionLabel"
+    text: root.viewModel.sentryPositionText
+    color: Theme.muted
+    font.pixelSize: 14
+  }
+  Rectangle { Layout.fillWidth: true; height: 1; color: Theme.rule }
+  TaskValue { objectName: "sentryPosture"; caption: "当前姿态"; value: root.reading.posture ?? "—" }
+  RowLayout {
+    Layout.fillWidth: true
+    spacing: 18
+    TaskValue { objectName: "sentryPowered"; caption: "强化"; value: root.reading.powered ?? "—" }
+    TaskValue { objectName: "sentryWeakened"; caption: "弱化"; value: root.reading.weakened ?? "—" }
+  }
+  TaskText {
+    objectName: "sentryEffect"
+    text: root.viewModel.sentryEffectText
+    visible: !!text
+  }
+  Rectangle { Layout.fillWidth: true; height: 1; color: Theme.rule }
+  TaskValue {
+    objectName: "sentrySelectionWindow"
+    caption: "方式选择"
+    value: root.reading.selectionWindow ?? "时段未知"
+  }
+  TaskText {
+    objectName: "sentryPostureLimits"
+    visible: root.reading.weakenedAfterSeconds !== undefined
+    text: "同一姿态累计超过 " + root.reading.weakenedAfterSeconds + " 秒后弱化。各姿态强化累计上限 "
+          + root.reading.poweredLimitSeconds + " 秒，切换冷却 " + root.reading.cooldownSeconds + " 秒。"
+    font.pixelSize: 14
+    color: Theme.muted
+  }
+  TaskText {
+    text: "同步未提供累计时长和上次切换时间，剩余时间待现场核对。"
+    color: Theme.amber
+    font.pixelSize: 14
+  }
+  GlassButton {
+    objectName: "backFromPosture"
+    Layout.fillWidth: true
+    text: "返回哨兵"
+    onClicked: root.back()
   }
 }
