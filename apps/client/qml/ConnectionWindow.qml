@@ -229,6 +229,7 @@ ApplicationWindow {
           spacing: 12
           Layout.alignment: Qt.AlignRight
           GlassButton {
+            id: advanced
             objectName: "openConnectionSettings"
             text: "高级设置"
             enabled: root.choice.canEdit
@@ -256,7 +257,6 @@ ApplicationWindow {
     }
   }
 
-  Rectangle { anchors.fill: parent; visible: editor.active; color: "#f3f5f9" }
   Loader {
     id: editor
     anchors.fill: parent
@@ -264,7 +264,10 @@ ApplicationWindow {
     focus: active
     sourceComponent: ConnectionSettings {
       picker: root.picker
-      onFinished: editor.active = false
+      onFinished: {
+        editor.active = false
+        advanced.forceActiveFocus(Qt.TabFocusReason)
+      }
     }
   }
 }
