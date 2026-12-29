@@ -17,6 +17,9 @@ Item {
   readonly property string owner: commander ? "己方哨兵 " + (viewModel.draftField.sentryId ?? "—")
                                            : "本机 " + viewModel.configuredRobotId
   property var picked: null
+  readonly property bool drafting: commandSide.item?.editingMark ?? false
+  readonly property var focusPoint: drafting ? commandSide.item?.draftPoint ?? null : picked
+  onDraftingChanged: picked = null
   readonly property bool radarOpen: radar.visible
   signal collapse()
 
@@ -37,9 +40,12 @@ Item {
   Shortcut {
     sequence: "Esc"
     autoRepeat: false
-    enabled: root.visible && root.enabled && !root.radarOpen && (!root.commander || root.picked != null)
+    enabled: root.visible && root.enabled && !root.radarOpen && !commandSide.item?.popupOpen
+             && (!root.commander || root.picked != null || !!commandSide.item?.busy)
     onActivated: {
-      if (root.picked != null)
+      if (commandSide.item?.busy)
+        commandSide.item.close()
+      else if (root.picked != null)
         root.picked = null
       else if (!root.commander)
         root.collapse()
@@ -86,11 +92,16 @@ Item {
       GlassButton {
         objectName: "clearMapPick"
         visible: root.commander
-        enabled: !!root.picked
+        enabled: !!root.focusPoint
         Layout.preferredHeight: 29
-        text: "清除点选"
+        text: root.drafting ? "清除坐标" : "清除点选"
         font.pixelSize: 14
-        onClicked: root.picked = null
+        onClicked: {
+          if (root.drafting)
+            commandSide.item.pick(null)
+          else
+            root.picked = null
+        }
       }
     }
     Item {
@@ -103,8 +114,16 @@ Item {
         id: board
         viewModel: root.viewModel
         radarRows: radar.showMap ? radar.plottable : []
-        picked: root.picked
-        onPointSelected: metres => root.picked = metres
+        picked: root.focusPoint
+        drafting: root.drafting
+        onPointSelected: metres => {
+          if (root.drafting) {
+            if (metres != null)
+              commandSide.item.pick(metres)
+          } else {
+            root.picked = metres
+          }
+        }
       }
     }
     RowLayout {
@@ -121,7 +140,7 @@ Item {
       }
       MapText { text: "◆ 实收标记"; font.pixelSize: 14; color: Theme.amber; visible: fieldPanel.width > 480 }
       MapText { text: "━ 路径"; font.pixelSize: 14; color: Theme.aqua; visible: !root.commander && fieldPanel.width > 570 }
-      MapText { text: "◇ 本地点选"; font.pixelSize: 14; visible: fieldPanel.width > 675 }
+      MapText { text: root.drafting ? "◇ 本地草稿" : "◇ 本地点选"; font.pixelSize: 14; visible: fieldPanel.width > 675 }
       MapText {
         objectName: "localMapPoint"
         Layout.fillWidth: true
@@ -131,8 +150,11 @@ Item {
         wrapMode: Text.NoWrap
         fontSizeMode: Text.HorizontalFit
         minimumPixelSize: 12
-        text: !board.ready ? "" : !root.picked ? "点图查看坐标"
-              : "本地查看   " + root.picked.x.toFixed(2) + ",  " + root.picked.y.toFixed(2) + " m"
+        text: !board.ready ? ""
+              : root.drafting && !commandSide.item?.picking ? "请先选择目标"
+              : !root.focusPoint ? (root.drafting ? "点图填写坐标" : "点图查看坐标")
+              : (root.drafting ? "未发送   " : "本地查看   ")
+                + root.focusPoint.x.toFixed(2) + ",  " + root.focusPoint.y.toFixed(2) + " m"
       }
     }
   }

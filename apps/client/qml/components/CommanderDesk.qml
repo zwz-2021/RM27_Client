@@ -13,7 +13,44 @@ ColumnLayout {
   readonly property var sentry: viewModel.sentryReading
   readonly property var dart: viewModel.dartReading
   property int section: 0
+  property string task: ""
+  property string markSummary: ""
+  property string markRequest: ""
+  readonly property bool busy: task !== ""
+  readonly property bool editingMark: markEditor.active
+  readonly property bool picking: markEditor.item?.picking ?? false
+  readonly property var draftPoint: markEditor.item?.point ?? null
+  readonly property bool popupOpen: markEditor.item?.popupOpen ?? false
+  readonly property var lastMark: viewModel.commandStates.mapClick
+  readonly property string markAccess: viewModel.sessionReading.mapClickError ?? "请等待当前指挥席身份。"
   spacing: 10
+
+  function pick(metres) {
+    if (picking)
+      markEditor.item.pick(metres)
+  }
+
+  function close() {
+    task = ""
+    scroll.contentY = 0
+  }
+
+  onTaskChanged: scroll.contentY = 0
+  onSectionChanged: close()
+  onEnabledChanged: if (!enabled) close()
+  onVisibleChanged: if (!visible) close()
+  Connections {
+    target: root.Window.window
+    function onActiveChanged() { if (!root.Window.window.active) root.close() }
+  }
+  Connections {
+    target: root.viewModel
+    function onDraftContextChanged() {
+      root.markSummary = ""
+      root.markRequest = ""
+      root.close()
+    }
+  }
 
   RowLayout {
     Layout.fillWidth: true
@@ -79,8 +116,8 @@ ColumnLayout {
       spacing: 9
       ColumnLayout {
         Layout.fillWidth: true
-        visible: root.section === 0
-        spacing: 9
+        visible: root.section === 0 && !root.busy
+        spacing: 8
         TaskValue {
           caption: "最近实收"
           value: root.target.kindText || root.target.state || "等待身份"
@@ -100,9 +137,71 @@ ColumnLayout {
         }
         Rectangle { Layout.fillWidth: true; height: 1; color: Theme.rule }
         TaskText {
-          text: "点图只查看坐标。白色十字为本地点选，金色菱形为实收标记。"
+          text: root.markAccess || "点图只查看坐标。新建草稿后再选目标。"
+          color: root.markAccess ? Theme.amber : Theme.muted
+          font.pixelSize: 14
+        }
+        RowLayout {
+          Layout.fillWidth: true
+          spacing: 8
+          GlassButton {
+            objectName: "createMark"
+            Layout.fillWidth: true
+            highlighted: true
+            enabled: !root.markAccess
+            text: root.lastMark ? "新建标记" : "新建标记草稿"
+            onClicked: root.task = "editMark"
+          }
+          GlassButton {
+            objectName: "reviewMark"
+            visible: !!root.lastMark
+            text: "回执"
+            onClicked: root.task = "markReceipt"
+          }
+        }
+      }
+      Loader {
+        id: markEditor
+        Layout.fillWidth: true
+        active: root.task === "editMark"
+        visible: active
+        sourceComponent: MarkEditor {
+          viewModel: root.viewModel
+          accessError: root.markAccess
+          onAbandon: root.close()
+          onSubmitted: summary => {
+            root.markSummary = summary
+            root.markRequest = root.lastMark?.requestId ?? ""
+            root.task = "markReceipt"
+          }
+        }
+      }
+      ColumnLayout {
+        visible: root.task === "markReceipt"
+        Layout.fillWidth: true
+        spacing: 12
+        TaskValue { caption: "标记"; value: "已提交"; ink: Theme.aqua }
+        CommandReceipt {
+          command: root.lastMark
+          actionText: root.lastMark?.requestId === root.markRequest ? root.markSummary : ""
+        }
+        Rectangle { Layout.fillWidth: true; height: 1; color: Theme.rule }
+        TaskText {
+          text: "最近实收  ·  " + [root.target.kindText, root.target.target].filter(Boolean).join("  ")
+          visible: !!root.target.kindText
+          color: Theme.amber
+        }
+        TaskText {
+          visible: root.lastMark?.observation !== "observed"
+          text: "同步只用于比对内容，无法确认对方是否已读。"
           color: Theme.muted
           font.pixelSize: 14
+        }
+        GlassButton {
+          objectName: "backToMarks"
+          Layout.fillWidth: true
+          text: "返回标记"
+          onClicked: root.close()
         }
       }
       ColumnLayout {
@@ -129,7 +228,7 @@ ColumnLayout {
 
   MapText {
     Layout.fillWidth: true
-    visible: !!root.video
+    visible: !!root.video && !root.busy
     text: root.video?.showingFrame ? "指挥席收到的图传  ·  图源待核"
                                    : root.video?.warning ?? ""
     color: root.video?.expired ? Theme.amber : Theme.muted
@@ -139,7 +238,7 @@ ColumnLayout {
   }
   Item {
     id: preview
-    visible: root.video?.showingFrame === true
+    visible: !root.busy && root.video?.showingFrame === true
     Layout.fillWidth: true
     Layout.preferredHeight: Math.min(Math.floor(width * 9 / 16), Math.floor(root.height * 0.32))
     Layout.minimumHeight: 0

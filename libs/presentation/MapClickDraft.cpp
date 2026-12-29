@@ -170,7 +170,9 @@ QVariantMap ClientViewModel::mapTargetMarker(const QString &x, const QString &y)
     if (!xMetres || !yMetres) {
         return {};
     }
-    return imagePoint(*xMetres, *yMetres);
+    auto marker = imagePoint(*xMetres, *yMetres);
+    marker.insert(QStringLiteral("point"), QPointF(*xMetres, *yMetres));
+    return marker;
 }
 
 QVariantMap ClientViewModel::sentryMapMarker() const

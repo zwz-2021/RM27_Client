@@ -8,6 +8,7 @@ FieldSurface {
   property bool miniature: false
   property bool interactive: !miniature
   property var picked: null
+  property bool drafting: false
   property var radarRows: []
   readonly property int fieldView: viewModel.fieldView
   readonly property bool blue: fieldView === ClientViewModel.FieldBlue
@@ -85,6 +86,7 @@ FieldSurface {
     }
     targetPixel: surface.projectMetres(surface.viewModel.fieldMapClick.point)
     pickPixel: surface.projectMetres(surface.picked)
+    drafting: surface.drafting
     glyphText: surface.viewModel.fieldMapClick.glyph || ""
   }
 

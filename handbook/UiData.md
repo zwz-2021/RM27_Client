@@ -89,6 +89,12 @@ Column {
 - `vm.commandStates.assembly` 给出本机最近提交的 `requestId`、`operation`、`operationText` 和 `difficulty`。`delivery` 追踪 MQTT，`observation` 追踪观察状态。开始后看到运动或到位只说明观察到核心变化。确认或取消后，即使收到了“成功”，也不能直接将其归为本次成功。
 - `vm.techCoreReading` 的 `position`、`putin`、`move`、`rotate` 来自核心报告。`motionReported` 表示正在运动或已到位，`opponentApplicable` 表示己方报告的最高可选难度为四级。没有本机难度时由操作手核实。只在适用时查看 `total`、`step`，不按本地时间倒推。`assemblyResultCode` 仅在实收有效事件 15 时存在，0 表示成功，1～8 的解释见 `assemblyResult`。`bufferEntry` 单独表示本局是否收到事件 14，`bufferEntryReported` 为显示这条历史通知的布尔值，不能据此计算撤离剩余秒数。通知不含本机请求编号，界面应分别展示本次请求和本局最近结果。
 
+### 指挥席地图标记
+
+[场地图](../apps/client/qml/pages/TacticalMap.qml)的浏览点只供本地查看。[标记草稿](../apps/client/qml/components/MarkEditor.qml)使用同一个 `fieldMetresAt` 反算场地米值。`mapTargetMarker(x, y)` 接收 X、Y 米值文本，返回的 `point` 用于主图投影，`u`、`v` 供图片局部坐标使用。输入越界、身份失效就返回空，界面不落点。点图、改值和放弃都不发送。
+
+[许可与参数](../configs/Permissions.md#指挥标记)通过后，操作手确认一次才调用 `sendMapClick`。本地拒绝时保留原因，重新核对后再操作。用 `commandStates.mapClick.requestId` 识别同一请求，`fieldMapClick` 只读实际下行，不能用上行内容补齐。
+
 ### 指挥席哨兵方式
 
 - `vm.commandStates.sentryMode` 只在本机提交后出现。`mode` 和 `modeLabel` 是上次提交的键和名称，另查 `delivery`、`observation` 和 `text`。同步相符记作 `observed`，不填结果码。拒订或观察超时为 `unknown`。换局、断线、身份失效清理请求。

@@ -7,6 +7,7 @@ Item {
   required property int robotId
   property bool sentry: false
   property bool miniature: false
+  property bool drafting: false
   property bool blue: false
   required property var ownPose
   required property var targetPixel
@@ -164,8 +165,10 @@ Item {
     dpr: layer.dpr
     width: 48
 
-    // 本地点选为空心白色十字圈，与实收标记同点时仍能看清内层。
+    // 浏览用十字圈，编辑用空心虚线菱形。同点时仍能看到实收图标。
     Canvas {
+      readonly property bool draft: layer.drafting
+      onDraftChanged: requestPaint()
       anchors.fill: parent
       smooth: false
       antialiasing: true
@@ -176,10 +179,17 @@ Item {
         ctx.translate(width / 2, height / 2)
         ctx.beginPath()
         for (let i = 0; i < 4; ++i) {
-          ctx.moveTo(11, 0)
-          ctx.lineTo(24, 0)
-          ctx.moveTo(18 * Math.cos(0.15), 18 * Math.sin(0.15))
-          ctx.arc(0, 0, 18, 0.15, Math.PI / 2 - 0.15)
+          if (draft) {
+            for (let offset = 0; offset < 22; offset += 5.5) {
+              ctx.moveTo(22 - offset, offset)
+              ctx.lineTo(18.5 - offset, offset + 3.5)
+            }
+          } else {
+            ctx.moveTo(11, 0)
+            ctx.lineTo(24, 0)
+            ctx.moveTo(18 * Math.cos(0.15), 18 * Math.sin(0.15))
+            ctx.arc(0, 0, 18, 0.15, Math.PI / 2 - 0.15)
+          }
           ctx.rotate(Math.PI / 2)
         }
         ctx.lineWidth = 4
