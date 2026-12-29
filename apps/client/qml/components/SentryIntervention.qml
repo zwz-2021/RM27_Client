@@ -15,7 +15,12 @@ ColumnLayout {
   readonly property bool heal: operation.id === ClientViewModel.SentryRemoteHeal
   readonly property string baseInput: operation.needsCost ? cost.text : ""
   readonly property string action: operation.label ?? ""
+  readonly property string confirmation: operation.respawn
+                                         ? (operation.needsCost ? "确认付费复活" : "确认复活")
+                                         : "确认" + (operation.name ?? "")
   readonly property string feeHint: {
+    if (operation.respawn)
+      return "零血量不能证明已取得复活资格。请核对官方端。"
     if (heal)
       return "成功后 " + (reading.healDelaySeconds ?? "—") + " 秒生效，以官方实际结果为准。"
     if (operation.id === ClientViewModel.SentryRemoteAmmo)
@@ -23,6 +28,8 @@ ColumnLayout {
     return "指令不带发数，实际发数须核实。"
   }
   readonly property string conditionText: {
+    if (operation.respawn)
+      return operation.needsCost ? "已核实付费复活资格与原价" : "已核实复活进度及资格"
     if (heal)
       return "已核实哨兵脱战且可远程回血"
     if (operation.id === ClientViewModel.SentryRemoteAmmo)
@@ -44,7 +51,6 @@ ColumnLayout {
                                    || (request?.observation === "waiting" ? "上次同号指令仍在等待同步。" : "")
                                    || (reading.health === undefined ? "请等待有效的己方哨兵血量。" : "")
                                    || (!mode ? "请在官方端核对当前控制方式。" : "")
-                                   || (operation.needsCost && !baseInput ? "请输入现场原价，不含附加费。" : "")
                                    || quote.error || ""
   readonly property bool allowed: !submitted && !blocker && quote.totalCoins !== undefined
 
@@ -69,10 +75,13 @@ ColumnLayout {
       return
     }
     const error = viewModel.sendSentryControl(checked.context, operation.id, mode, baseInput, true)
-    if (error)
-      refusal = "本次未发送  ·  " + error
-    else
-      submitted = checked
+    // 报文可能在核对后到达。撤回方式和资格确认，保留原价供复核，不自动补发。
+    if (error) {
+      mode = ""
+      refusal = "本次未发送  ·  " + error + " 请重新核实方式和条件。"
+      return
+    }
+    submitted = checked
   }
 
   TaskValue {
@@ -152,7 +161,7 @@ ColumnLayout {
     GlassButton {
       objectName: "confirmSentryOrder"
       Layout.fillWidth: true
-      text: "确认" + (root.operation.name ?? "") + (root.allowed && root.width >= 215
+      text: root.confirmation + (root.allowed && root.width >= 215
               ? "  ·  " + root.quote.totalCoins + " 金币" : "")
       highlighted: true
       enabled: root.allowed && conditions.checked

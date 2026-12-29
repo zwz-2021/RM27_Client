@@ -125,6 +125,11 @@ struct SentryIntervention {
         return totals(*cost);
     }
 
+    static constexpr bool requestsRespawn(std::uint32_t id)
+    {
+        return id == sentryCommand::respawn || id == sentryCommand::paidRespawn;
+    }
+
     // §2.2.31 不带发数，只能估算 17 mm 补弹的最小一档。
     struct AmmoQuote {
         std::uint32_t rounds;
@@ -224,7 +229,7 @@ struct SentryIntervention {
         }
 
         // 血量只能排除明显冲突。零血量不能单独证明已部署、可复活或进度已满。
-        const bool reviving = id == sentryCommand::respawn || id == sentryCommand::paidRespawn;
+        const bool reviving = requestsRespawn(id);
         if (reviving && *stock->health > 0) {
             return Block::StillAlive;
         }

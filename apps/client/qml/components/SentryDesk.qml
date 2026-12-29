@@ -90,8 +90,7 @@ ColumnLayout {
       font.pixelSize: 14
     }
     Repeater {
-      model: root.viewModel.sentryCommands.filter(entry => entry.minimumRounds !== undefined
-                                                  || entry.id === ClientViewModel.SentryRemoteHeal)
+      model: root.viewModel.sentryCommands.filter(entry => !entry.posture)
       delegate: GlassButton {
         required property var modelData
         objectName: "sentryOrder" + modelData.id

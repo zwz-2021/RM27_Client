@@ -143,6 +143,7 @@ QVariantList ClientViewModel::sentryCommands() const
                         {QStringLiteral("name"), commandName(id)},
                         {QStringLiteral("id"), id}, {QStringLiteral("detail"), detail},
                         {QStringLiteral("posture"), Policy::switchesPosture(id)},
+                        {QStringLiteral("respawn"), Policy::requestsRespawn(id)},
                         {QStringLiteral("needsCost"), ammo.has_value() || id == command::paidRespawn}};
         // 指令中没有发数。这里的最小档只给操作手作参考，不能自动填到实际原价。
         if (ammo) {
