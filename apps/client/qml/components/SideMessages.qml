@@ -45,6 +45,8 @@ Item {
     const permission = viewModel.moduleRows.find(row => row.field === "modular_42mm")
     const lines = ["重装 · 等级 " + (viewModel.staticReading.level ?? "未提供"),
                    "42 mm 安装权限 · " + (permission?.text ?? "等待同步")]
+    if (viewModel.staticReading.reportsAlive === true)
+      lines.push("G  核对装配    ·    B  资源补给")
     const respawn = viewModel.sessionNotices.find(row => row.key === "respawn")
     if (respawn)
       lines.push(respawn.text)

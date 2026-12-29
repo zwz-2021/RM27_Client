@@ -123,9 +123,7 @@ ColumnLayout {
     Layout.minimumWidth: 0
   }
 
-  AmmoExchange {
-    viewModel: root.viewModel
-    Layout.fillWidth: true
-    Layout.minimumWidth: 0
+  ResourceLine {
+    text: "返回图传，按 B 查看普通兑换与本机回执。"
   }
 }

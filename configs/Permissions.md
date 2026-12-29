@@ -95,9 +95,9 @@ UI 读取 `respawnOffer` 后冻结当次 `draftContext`、`key` 和 `price`，�
 
 ## 普通兑换
 
-重装按实际获准的口径登记 `exchange17mm` 或 `exchange42mm`。在工作台填写**本次发数**，点对应口径核对报价。17 mm 每 10 发 10 金币，42 mm 每 1 发 10 金币。按官方记录填写本局该口径**全队还能兑换的发数**，包括本次。不能用自己的余弹、增益数值或全队上限代填。核实已在允许兑换的增益点且当前口径有资格，点“已核实增益点和额度”，再确认兑换。缺少依据时保留报价即可。
+重装按实际获准的口径登记 `exchange17mm` 或 `exchange42mm`。在重装图传中按 B 打开「普通兑换」，选本次口径后填写**本次发数**，核对报价。17 mm 每 10 发 10 金币，42 mm 每 1 发 10 金币。按官方记录填写本局该口径**全队还能兑换的发数**，包括本次。不能用自己的余弹、增益数值或全队上限代填。核实已在允许兑换的增益点且当前口径有资格，点左侧「核实增益点与额度」，再点右侧「确认兑换」。缺少依据时保留报价即可。
 
-UI 线程先用 `checkAmmoExchange(calibreMm, rounds)` 核价，确认后调用 `requestAmmoExchange(draftContext, calibreMm, rounds, teamRoundsLeft, fieldConfirmed)`。口径传整数 17 或 42，两个发数传十进制文本，最后一项仅在现场已核实时传真。空串表示已提交，其他文字为本地拒绝原因。通过 `commandStates.exchange17mm` 或 `commandStates.exchange42mm` 观察后续同步。当前允许发弹量没有口径和请求号，数值吻合也要核对官方账目。两种口径共用等待状态，未知结果不自动重发。
+UI 线程先用 `checkAmmoExchange(calibreMm, rounds)` 核价。操作手核实增益点后用 `verifyAmmoExchange(calibreMm, rounds, teamRoundsLeft)` 预检，返回空串才显示可提交。条件变化撤销核实，最后确认调用 `requestAmmoExchange(draftContext, calibreMm, rounds, teamRoundsLeft, fieldConfirmed)`。口径传整数 17 或 42，两个发数传十进制文本，最后一项仅在现场已核实时传真。空串表示已提交，其他文字为本地拒绝原因。通过 `commandStates.exchange17mm` 或 `commandStates.exchange42mm` 观察后续同步。当前允许发弹量没有口径和请求号，数值吻合也要核对官方账目。两种口径共用等待状态，未知结果不自动重发。
 
 ## 远程补弹
 

@@ -116,5 +116,6 @@
     <file alias="components/AssemblyStart.qml">qml/components/AssemblyStart.qml</file>
     <file alias="components/AssemblySubmission.qml">qml/components/AssemblySubmission.qml</file>
     <file alias="components/AssemblyFollowup.qml">qml/components/AssemblyFollowup.qml</file>
+    <file alias="components/SupplyTask.qml">qml/components/SupplyTask.qml</file>
   </qresource>
 </RCC>

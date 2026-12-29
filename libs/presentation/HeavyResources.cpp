@@ -165,6 +165,12 @@ QVariantMap currentRespawn(const application::ClientSession &session,
             {QStringLiteral("error"), session.operationAccessError(action)}};
 }
 
+domain::AmmoOrder ordinaryOrder(int calibreMm, const QString &rounds, const QString &teamRoundsLeft,
+                                bool fieldConfirmed)
+{
+    return {calibreMm, decimalInput(rounds).value_or(0), decimalInput(teamRoundsLeft), fieldConfirmed};
+}
+
 domain::AmmoOrder remoteOrder(int calibreMm, const QString &teamRoundsLeft)
 {
     return {calibreMm, domain::RemoteAmmo::roundsFor(calibreMm).value_or(0),
@@ -278,17 +284,22 @@ QString ClientViewModel::checkAmmoExchange(int calibreMm, const QString &roundsT
     if (!price) {
         return QStringLiteral("%1 mm 普通兑换须为 %2 发的整数倍。").arg(calibreMm).arg(rule->unit);
     }
-    return QStringLiteral("%1 mm 普通兑换 %2 发需 %3 金币，%4。全队上限 %5 发，剩余额度未知。")
+    return QStringLiteral("%1 mm 普通兑换 %2 发需 %3 金币，%4。全队上限 %5 发，余量须人工核实。")
         .arg(calibreMm).arg(rounds).arg(*price).arg(funding(*resources, *price)).arg(rule->teamCap);
+}
+
+QString ClientViewModel::verifyAmmoExchange(int calibreMm, const QString &rounds,
+                                            const QString &teamRoundsLeft) const
+{
+    return session_.checkAmmoExchange(draftContext_.toULongLong(),
+                                      ordinaryOrder(calibreMm, rounds, teamRoundsLeft, true));
 }
 
 QString ClientViewModel::requestAmmoExchange(const QString &context, int calibreMm, const QString &rounds,
                                              const QString &teamRoundsLeft, bool fieldConfirmed)
 {
-    const domain::AmmoOrder order{
-        calibreMm, decimalInput(rounds).value_or(0), decimalInput(teamRoundsLeft), fieldConfirmed
-    };
-    return session_.exchangeAmmo(context.toULongLong(), order);
+    return session_.exchangeAmmo(context.toULongLong(),
+                                 ordinaryOrder(calibreMm, rounds, teamRoundsLeft, fieldConfirmed));
 }
 
 } // namespace rm27::presentation

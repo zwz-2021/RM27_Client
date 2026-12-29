@@ -379,6 +379,9 @@ public:
 
     // calibre 为 17 或 42（毫米），rounds 为十进制发数。只返回报价或失败原因，不发布请求。
     Q_INVOKABLE QString checkAmmoExchange(int calibre, const QString &rounds) const;
+    // UI 线程，仅在操作手已确认增益点后预检本次额度和实收条件。空串表示此刻可提交，不锁定资格。
+    Q_INVOKABLE QString verifyAmmoExchange(int calibreMm, const QString &rounds,
+                                          const QString &teamRoundsLeft) const;
     // 逐单核实场地与本口径的全队剩余额度（十进制发数），不沿用上一笔。
     // UI 线程，空串表示已提交。非空是拒绝原因，到账观察见 commandStates。
     Q_INVOKABLE QString requestAmmoExchange(const QString &context, int calibreMm, const QString &rounds,

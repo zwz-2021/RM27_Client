@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 import RM27.Client 1.0
 import "Theme.js" as Theme
 
@@ -17,6 +18,9 @@ Item {
   readonly property bool withdrawing: dead && viewModel.techCoreReading.motionReported === true
   readonly property bool canInspect: ready && viewModel.techCoreReading.hasMatchClock === true
                                      && (viewModel.staticReading.reportsAlive === true || withdrawing)
+  readonly property bool canSupply: ready && viewModel.staticReading.reportsAlive === true
+  readonly property bool hotkeys: visible && enabled && !editing
+  onCanSupplyChanged: if (!canSupply && task === "supply") close()
   onDeadChanged: close()
   readonly property bool editing: Window.window?.activeFocusItem instanceof TextInput
                                   || Window.window?.activeFocusItem instanceof TextEdit
@@ -44,9 +48,15 @@ Item {
 
   Shortcut {
     sequence: "G"
-    enabled: root.canInspect && root.visible && root.enabled && !root.editing
+    enabled: root.canInspect && root.hotkeys
     autoRepeat: false
     onActivated: root.toggleAssembly()
+  }
+  Shortcut {
+    sequence: "B"
+    enabled: root.canSupply && root.hotkeys
+    autoRepeat: false
+    onActivated: root.task = root.task === "supply" ? "" : "supply"
   }
   Shortcut {
     sequence: "Esc"
@@ -71,7 +81,7 @@ Item {
     onClicked: root.toggleAssembly()
   }
   Loader {
-    active: root.task === "assembly"
+    active: root.opened
     anchors.right: parent.right
     anchors.rightMargin: Math.round(24 * root.hudScale)
     anchors.bottom: parent.bottom
@@ -79,11 +89,16 @@ Item {
     transformOrigin: Item.BottomRight
     scale: root.panelScale
     sourceComponent: TaskWindow {
-      title: "科技核心装配"
+      title: root.task === "assembly" ? "科技核心装配" : "资源补给"
       width: 325
       maxHeight: Math.min(538, (root.height - root.topInset - root.offset - 6) / root.panelScale)
       onDismissed: root.close()
-      AssemblyTask { viewModel: root.viewModel }
+      Loader {
+        Layout.fillWidth: true
+        sourceComponent: root.task === "assembly" ? assembly : root.task === "supply" ? supply : null
+        Component { id: assembly; AssemblyTask { viewModel: root.viewModel } }
+        Component { id: supply; SupplyTask { viewModel: root.viewModel } }
+      }
     }
   }
 }
