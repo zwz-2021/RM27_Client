@@ -24,8 +24,11 @@ ColumnLayout {
   readonly property string opponent: byNumber && opponentId ? String(opponentId) : ""
   readonly property string targetHint: !byNumber ? "请先选择目标"
                                       : opponent ? "未发送   对方 ID " + opponent : "请选择对方编号"
-  readonly property var review: viewModel.reviewMapDraft(viewModel.draftContext, scopeCode, receivers,
-                                                         kindCode, icon, targetCode, xInput.text, yInput.text, opponent)
+  // 只保存打开本次表单的代次。失焦或换局时，即使界面尚在收起也不能借用新代次。
+  property string context: ""
+  Component.onCompleted: context = viewModel.draftContext
+  readonly property bool current: !!context && context === viewModel.draftContext
+  readonly property var review: reviewInput()
   readonly property string hint: scopeCode < 0 ? "请选择接收范围。"
                                  : designated && !receivers ? "请选择己方接收编号。"
                                  : !kindCode ? "请选择标记类型。"
@@ -34,13 +37,32 @@ ColumnLayout {
                                  : byNumber && !opponent ? "请选择对方地面机器人编号。"
                                  : picking && !xInput.text && !yInput.text ? "点图选择坐标，或直接填写米值。"
                                  : review.error
-  readonly property bool ready: !accessError && !hint && !popupOpen && !sending && !refusal
+  readonly property bool ready: current && !!review.parameters && !accessError && !hint
+                                && !popupOpen && !sending && (!refusal || rechecked)
+  property bool rechecked: false
   property bool sending: false
   property string refusal: ""
   signal abandon()
   signal submitted()
   spacing: 8
-  onReviewChanged: refusal = ""
+  onReviewChanged: {
+    refusal = ""
+    rechecked = false
+  }
+
+  function reviewInput() {
+    return viewModel.reviewMapDraft(context, scopeCode, receivers, kindCode, icon,
+                                    targetCode, xInput.text, yInput.text, opponent)
+  }
+
+  function recheck() {
+    if (!current || accessError || sending)
+      return
+    const result = reviewInput()
+    rechecked = !!result.parameters
+    if (!rechecked)
+      refusal = result.error
+  }
 
   component RobotOptions: RowLayout {
     id: options
@@ -85,7 +107,8 @@ ColumnLayout {
     if (!ready)
       return
     sending = true
-    refusal = viewModel.sendMapClick(viewModel.draftContext, scopeCode, receivers, kindCode, icon,
+    rechecked = false
+    refusal = viewModel.sendMapClick(context, scopeCode, receivers, kindCode, icon,
                                      targetCode, xInput.text, yInput.text, opponent)
     // 到达传输层时若有新状态待处理，保留原草稿并要求重新核对，不自动重试。
     if (refusal) {
@@ -205,7 +228,7 @@ ColumnLayout {
   TaskText {
     objectName: "markerRefusal"
     visible: !!root.refusal
-    text: "本次未发送  ·  " + root.refusal
+    text: "上次未发送  ·  " + root.refusal
     color: Theme.amber
     font.pixelSize: 14
   }
@@ -214,19 +237,20 @@ ColumnLayout {
     spacing: 9
     GlassButton {
       objectName: "cancelMark"
+      visible: !root.refusal
       text: "放弃草稿"
       onClicked: root.abandon()
     }
     GlassButton {
+      // 重核始终在左侧，完成后仍占原位，连续点击不能落到右侧发布键。
       objectName: "recheckMark"
       visible: !!root.refusal
-      Layout.fillWidth: true
-      text: "重新核对"
-      onClicked: root.refusal = ""
+      enabled: root.current && !root.accessError && !root.rechecked
+      text: root.rechecked ? "已重核" : "重新核对"
+      onClicked: root.recheck()
     }
     GlassButton {
       objectName: "publishMark"
-      visible: !root.refusal
       Layout.fillWidth: true
       text: root.icon ? "发布 " + root.icon + " 标记"
                       : style.currentText ? "发布" + style.currentText + "标记" : "发布标记"
@@ -234,5 +258,12 @@ ColumnLayout {
       highlighted: true
       onClicked: root.publish()
     }
+  }
+  GlassButton {
+    objectName: "abandonRefusedMark"
+    visible: !!root.refusal
+    Layout.fillWidth: true
+    text: "放弃草稿  Esc"
+    onClicked: root.abandon()
   }
 }
