@@ -320,7 +320,7 @@ public:
               return captureLinkDiagnostics(session_, settings_.mode, udp_.diagnosticStatus(),
                   decoder_ ? decoder_->diagnosticSnapshot() : QJsonObject{},
                   settings_.video.operatorVideoEnabled());
-          }), monitor_(serial_)
+          }), monitor_(serial_, session_)
     {
         bindSessionLog(session_, log);
         log.bindErrors(viewModel_);

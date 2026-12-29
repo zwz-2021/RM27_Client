@@ -64,6 +64,11 @@ ApplicationWindow {
     anchors.bottom: parent.bottom
     overlay: !root.detailsOpen
     viewModel: root.viewModel
+    controller: root.controller
+    onShowController: {
+      tabs.currentIndex = 0
+      root.detailsOpen = true
+    }
     detailsOpen: root.viewModel.preview ? tabs.currentIndex !== 0 : root.detailsOpen
     onToggleDetails: root.toggleDetails()
   }

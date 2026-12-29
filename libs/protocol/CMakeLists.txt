@@ -10,6 +10,7 @@ add_custom_command(
     VERBATIM
 )
 add_library(rm27_protocol STATIC
+    BoardLinkParser.cpp BoardLinkParser.h
     ProtobufFieldReader.cpp ProtobufFieldReader.h
     WireValidation.cpp WireValidation.h
     EventValidation.cpp EventValidation.h

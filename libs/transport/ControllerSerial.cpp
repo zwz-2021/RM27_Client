@@ -1,5 +1,8 @@
 #include "ControllerSerial.h"
 
+#include <QLibrary>
+
+#include <algorithm>
 #include <memory>
 #include <utility>
 
@@ -70,6 +73,35 @@ ControllerSerial::~ControllerSerial()
     }
 }
 
+QStringList ControllerSerial::portNames() const
+{
+    QStringList names;
+#ifdef Q_OS_WIN
+    // 较旧系统没有 GetCommPorts，仍保留手填端口。枚举期间插拔时允许按新数量再取一次。
+    using GetPorts = ULONG (WINAPI *)(PULONG, ULONG, PULONG);
+    const auto getPorts = reinterpret_cast<GetPorts>(
+        QLibrary::resolve(QStringLiteral("kernel32"), "GetCommPorts"));
+    if (!getPorts) {
+        return names;
+    }
+    ULONG count = 0;
+    QList<ULONG> numbers(16);
+    auto result = getPorts(numbers.data(), static_cast<ULONG>(numbers.size()), &count);
+    if (result == ERROR_MORE_DATA) {
+        numbers.resize(count);
+        result = getPorts(numbers.data(), static_cast<ULONG>(numbers.size()), &count);
+    }
+    if (result == ERROR_SUCCESS) {
+        numbers.resize(count);
+        std::sort(numbers.begin(), numbers.end());
+        for (auto number : numbers) {
+            names.append(QStringLiteral("COM%1").arg(number));
+        }
+    }
+#endif
+    return names;
+}
+
 QString ControllerSerial::start(application::SerialSettings settings)
 {
     if (reader_) {
@@ -84,6 +116,7 @@ QString ControllerSerial::start(application::SerialSettings settings)
     const auto error = std::make_shared<QString>();
     reader_ = QThread::create([this, error, settings] {
         *error = readPort(settings);
+        receiving_ = false;
     });
     connect(reader_, &QThread::finished, this, [this, error] {
         reader_->deleteLater();
@@ -98,25 +131,31 @@ void ControllerSerial::stop()
 {
     if (reader_ && !closing_) {
         closing_ = true;
+        receiving_ = false;
         reader_->requestInterruption();
     }
 }
 
-bool ControllerSerial::deliver(QByteArray bytes)
+void ControllerSerial::discardBufferedInput()
+{
+    ++generation_;
+}
+
+bool ControllerSerial::deliver(QByteArray bytes, quint64 generation, Clock::time_point capturedAt)
 {
     if (!freeSlots_.tryAcquire()) {
         return false;
     }
     // opened、数据和 finished 从同一线程顺序投递。停用后丢弃仍在排队的旧输入。
-    QMetaObject::invokeMethod(this, [this, bytes = std::move(bytes)] {
+    QMetaObject::invokeMethod(this, [this, bytes = std::move(bytes), generation, capturedAt] {
         freeSlots_.release();
-        if (closing_) {
+        if (closing_ || !receiving() || generation != generation_.load()) {
             return;
         }
         if (bytes.isEmpty()) {
             emit opened();
         } else {
-            emit chunkReceived(bytes);
+            emit chunkReceived(bytes, capturedAt);
         }
     }, Qt::QueuedConnection);
     return true;
@@ -135,10 +174,19 @@ QString ControllerSerial::readPort(application::SerialSettings settings)
     if (const auto error = configure(port.get(), settings); !error.isEmpty()) {
         return error;
     }
-    if (!deliver({})) {
+    auto generation = generation_.load();
+    receiving_ = true;
+    if (!deliver({}, generation, Clock::now())) {
         return QStringLiteral("串口接收队列未清空。");
     }
     while (!QThread::currentThread()->isInterruptionRequested()) {
+        const auto requested = generation_.load();
+        if (generation != requested) {
+            if (!PurgeComm(port.get(), PURGE_RXCLEAR)) {
+                return ioError(QStringLiteral("清理转发前串口数据"), GetLastError());
+            }
+            generation = requested;
+        }
         DWORD errors = 0;
         COMSTAT state{};
         if (!ClearCommError(port.get(), &errors, &state)) {
@@ -154,12 +202,13 @@ QString ControllerSerial::readPort(application::SerialSettings settings)
 
         QByteArray buffer(readCapacityBytes, Qt::Uninitialized);
         DWORD receivedBytes = 0;
+        const auto capturedAt = Clock::now();
         if (!ReadFile(port.get(), buffer.data(), readCapacityBytes, &receivedBytes, nullptr)) {
             return ioError(QStringLiteral("读取串口"), GetLastError());
         }
         if (receivedBytes > 0) {
             buffer.resize(receivedBytes);
-            if (!deliver(std::move(buffer))) {
+            if (!deliver(std::move(buffer), generation, capturedAt)) {
                 return QStringLiteral("串口接收队列已满，已停止读取，请检查界面响应。");
             }
         } else {

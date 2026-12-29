@@ -8,6 +8,7 @@ ColumnLayout {
   required property ClientViewModel viewModel
   required property bool showBusinessAction
   required property bool editingMark
+  property bool controllerForwarding: false
   signal toggleMark()
   signal showBuffs()
 
@@ -77,7 +78,8 @@ ColumnLayout {
       Layout.fillWidth: true
       Layout.minimumWidth: 0
       visible: root.viewModel.heavySeat
-      text: "重装控制 · " + root.viewModel.heavyControlText
+      text: root.controllerForwarding ? "重装控制 · 控制器转发已启用，手动输入已锁定"
+                                      : "重装控制 · " + root.viewModel.heavyControlText
       color: "#29486b"
       wrapMode: Text.Wrap
     }
@@ -106,7 +108,8 @@ ColumnLayout {
   ColumnLayout {
     id: manual
     Layout.fillWidth: true
-    visible: root.viewModel.canSendHeavyControl && root.viewModel.draftContext.length > 0
+    visible: !root.controllerForwarding && root.viewModel.canSendHeavyControl
+             && root.viewModel.draftContext.length > 0
     property string context: ""
     property string feedback: ""
 

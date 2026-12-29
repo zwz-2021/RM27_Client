@@ -8,6 +8,7 @@ Rectangle {
   id: root
   required property ClientViewModel viewModel
   required property bool detailsOpen
+  property QtObject controller: null
   property bool overlay: false
   readonly property var session: viewModel.sessionReading
   readonly property bool compact: width < 880
@@ -17,6 +18,7 @@ Rectangle {
                                         || session.identity === "stale" || !!session.typeMismatch
   readonly property string team: session.team === "blue" ? "蓝方" : "红方"
   signal toggleDetails()
+  signal showController()
 
   function identityText() {
     switch (session.identity) {
@@ -49,6 +51,7 @@ Rectangle {
 
   component BarAction: Button {
     id: barButton
+    property color labelColor: Theme.white
     Accessible.id: objectName
     hoverEnabled: true
     implicitHeight: 36
@@ -56,7 +59,7 @@ Rectangle {
     padding: 0
     contentItem: Status {
       text: barButton.text
-      color: barButton.hovered ? Theme.aqua : "white"
+      color: barButton.hovered ? Theme.aqua : barButton.labelColor
       verticalAlignment: Text.AlignVCenter
       horizontalAlignment: Text.AlignHCenter
     }
@@ -120,6 +123,16 @@ Rectangle {
       }
     }
     Item { Layout.fillWidth: true }
+    BarAction {
+      objectName: "controllerDetails"
+      visible: root.controller !== null && root.viewModel.heavySeat
+      readonly property bool sending: !!root.controller?.forwarding
+      readonly property bool receiving: !!root.controller?.validFrame
+      text: sending ? "控制器 · 转发中" : receiving ? "控制器 · 只读"
+                    : root.controller?.online ? "控制器 · 等待帧" : "控制器"
+      labelColor: sending ? Theme.aqua : receiving ? Theme.white : Theme.amber
+      onClicked: root.showController()
+    }
     BarAction {
       objectName: "sessionDetails"
       text: root.detailsOpen ? "P　返回" : "P　运行信息"

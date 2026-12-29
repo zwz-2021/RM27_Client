@@ -95,7 +95,13 @@ Column {
 
 [哨兵方式](../configs/Permissions.md#哨兵控制方式)只在三分钟准备阶段开始后、十五秒自检开始前选择。初始无选择，确认自动要显式写 `sentry_control = 0`，半自动写 1。客户端只编码该字段，未选择、取消、切页以及收到同步都不发。赛中干预单独核对 `vm.sentryReading.interventionError`，没有可归属的实收结果时保持未知。
 
-重装根窗口还注入 `controller`。可调 `controller.open(name, baud, dataBits, parity, stopBits)` 和 `controller.close()`，用 `controller.busy`、`controller.online`、`controller.status` 了解收数。波特率用十进制文本，校验用 N、O、E。串口按原始分段只读。队内的帧长、校验、静默判据和机端保护待定，程序不会将串口分段直接发送给机器人。
+## 重装有线控制器
+
+只在重装窗口的 UI 线程借用 `controller`，换机即失效。接线、格式和停发条件见[重装有线控制器](../configs/Permissions.md#重装有线控制器)。
+
+- `portNames()` 列出 Windows COM 名。`openBoardLink(name, baud, dataBits, parity, stopBits, header, tail, timeoutMs)` 异步只读打开。波特率和超时毫秒数为十进制文本，校验用 N、O、E，头尾各填一个十六进制字节或都留空。旧接口 `open(name, baud, dataBits, parity, stopBits)` 使用自动识别和 `defaultTimeoutMs`。重建面板时从 `settings` 回填。
+- `busy` 包括打开和关闭过程，`online` 表示串口已开，`status` 显示收数和驱动错误。`validFrame` 表示当前有未过期的有效帧，`frameStatus` 和 `dataPreview` 用于人工核对。无有效帧时显示的串口末段只用于排查。
+- 由操作手确认后调用 `startForwarding()`，以 `canForward` 提示可用性，以 `forwarding`、`forwardStatus` 查看结果及阻断原因。转发期间停用手动字节入口。`stopForwarding()` 退回只读，`close()` 同时释放串口，等 `busy` 变假再开。均无返回值。不可在连接、切页或恢复信号中自动启用。
 
 ## 回执与限频
 

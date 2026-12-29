@@ -28,7 +28,17 @@ void HeavyControlInput::setReceiver(std::function<void(QByteArray)> receiver,
     }
 }
 
-void HeavyControlInput::clear()
+bool HeavyControlInput::enableController(std::function<bool()> live)
+{
+    if (enabled_ || available_ || !live || !scheduler_ || !scheduler_->hasReceiver()) {
+        return false;
+    }
+    enabled_ = available_ = true;
+    controllerLive_ = std::move(live);
+    return revalidate();
+}
+
+void HeavyControlInput::discardSample()
 {
     ++generation_;
     if (scheduler_) {
@@ -36,6 +46,15 @@ void HeavyControlInput::clear()
     }
     collecting_.reset();
     pending_.reset();
+}
+
+void HeavyControlInput::clear()
+{
+    discardSample();
+    if (controllerLive_) {
+        controllerLive_ = {};
+        enabled_ = available_ = false;
+    }
 }
 
 void HeavyControlInput::setFocusProbe(std::function<bool()> hasFocus)
@@ -75,7 +94,9 @@ bool HeavyControlInput::revalidate()
     if (beforeProbe != generation_) {
         return false;
     }
-    if (!ready || session_.heavyControlState() != HeavyControlState::MatchInProgress) {
+    // 取样时也检查串口线程是否已退出、最后一帧是否已过期，不能只依赖界面定时器。
+    if (!ready || (controllerLive_ && !controllerLive_())
+        || session_.heavyControlState() != HeavyControlState::MatchInProgress) {
         clear();
         return false;
     }

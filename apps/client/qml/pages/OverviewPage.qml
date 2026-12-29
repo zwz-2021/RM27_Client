@@ -45,10 +45,19 @@ ScrollView {
     SessionControls {
       Layout.fillWidth: true
       viewModel: root.viewModel
+      controllerForwarding: root.controller !== null && root.controller.forwarding
       showBusinessAction: root.showBusinessAction
       editingMark: markEditor.editing
       onToggleMark: markEditor.editing = !markEditor.editing
       onShowBuffs: buffs.showReadings()
+    }
+
+    SeatPanel {
+      active: root.controller !== null && root.viewModel.heavySeat
+      sourceComponent: ControllerPanel {
+        monitor: root.controller
+        sessionActive: root.viewModel.active
+      }
     }
 
     SeatPanel {
@@ -59,14 +68,6 @@ ScrollView {
     SeatPanel {
       active: root.viewModel.commanderSeat
       sourceComponent: SentryModeControl { viewModel: root.viewModel }
-    }
-
-    SeatPanel {
-      active: root.controller !== null && root.viewModel.heavySeat
-      sourceComponent: ControllerPanel {
-        monitor: root.controller
-        sessionActive: root.viewModel.active
-      }
     }
 
     Notice {

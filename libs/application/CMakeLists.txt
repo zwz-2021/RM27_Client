@@ -1,5 +1,7 @@
 add_library(rm27_application STATIC
     ControllerPort.h
+    ControllerRelay.h
+    ControllerRelay.cpp
     IDataSource.h
     SubscriptionReply.h
     ClientSession.cpp

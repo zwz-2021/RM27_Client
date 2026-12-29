@@ -9,6 +9,7 @@
 namespace rm27::application {
 
 class ClientSession;
+class ControllerRelay;
 class HeavyControlScheduler;
 class HeavyControlWriteClock;
 
@@ -45,10 +46,14 @@ public:
 
 private:
     friend class ClientSession;
+    friend class ControllerRelay;
     explicit HeavyControlInput(const ClientSession &session);
     HeavyControlInput(const HeavyControlInput &) = delete;
     HeavyControlInput &operator=(const HeavyControlInput &) = delete;
 
+    // 控制器独占从操作手确认到下一次输入失效之间的时段。失效后需要重新确认。
+    bool enableController(std::function<bool()> live);
+    void discardSample();
     void clear();
     void updateCondition(bool &condition, bool satisfied);
     bool revalidate();
@@ -56,6 +61,7 @@ private:
 
     const ClientSession &session_;
     std::function<bool()> focusProbe_;
+    std::function<bool()> controllerLive_;
     bool focused_ = false;
     bool enabled_ = false;
     bool available_ = false;
