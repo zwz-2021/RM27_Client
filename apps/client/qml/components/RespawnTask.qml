@@ -10,6 +10,8 @@ ColumnLayout {
   required property bool showWithdrawal
   signal withdraw()
   readonly property var offer: viewModel.respawnOffer
+  readonly property bool immediate: offer.key === "immediateRespawn"
+  readonly property var cost: viewModel.respawnReading.goldCostForRespawn
   readonly property var free: viewModel.commandStates.confirmRespawn
   readonly property var paid: viewModel.commandStates.immediateRespawn
   readonly property bool pending: [free, paid].some(command =>
@@ -43,6 +45,11 @@ ColumnLayout {
   // 读条走满不代表复活。新生命由静态存活上报触发，届时整个窗随草稿一起回收。
   onOfferChanged: reset()
   onPendingChanged: reset()
+  Connections {
+    target: root.viewModel
+    function onHeavyBalanceChanged() { if (root.immediate) root.reset() }
+    function onPaidRespawnChanged() { if (root.immediate) root.reset() }
+  }
 
   TaskText {
     text: "战亡   ·   等待复活"
@@ -77,28 +84,41 @@ ColumnLayout {
     color: Theme.muted
     font.pixelSize: 14
   }
+  TaskValue {
+    caption: "立即复活"
+    readonly property var allowed: root.viewModel.respawnReading.canPayForRespawn
+    value: allowed !== true ? (allowed === false ? "暂未许可" : "许可未提供")
+           : root.cost !== undefined ? "实收报价 " + root.cost + " 金币" : "报价未提供"
+    ink: root.immediate ? Theme.aqua : Theme.muted
+  }
+  TaskText {
+    text: root.viewModel.paidRespawnText
+    font.pixelSize: 14
+    color: Theme.muted
+  }
   TaskValue { caption: "现有金币"; value: root.viewModel.heavyBalance; ink: Theme.amber }
   Rectangle { Layout.fillWidth: true; height: 1; color: Theme.rule }
   TaskText {
     objectName: "respawnRefusal"
     visible: !!text
-    text: root.refusal || (root.offer.key === "confirmRespawn" ? root.offer.error : "")
+    text: root.refusal || root.offer.error || ""
     color: Theme.amber
     font.pixelSize: 14
   }
   RowLayout {
     Layout.fillWidth: true
-    visible: root.offer.key === "confirmRespawn" && !root.offer.error && !root.pending
+    visible: (root.immediate || root.offer.key === "confirmRespawn") && !root.offer.error && !root.pending
     GlassButton {
       objectName: "reviewRespawn"
-      text: "核对免费资格"
+      text: root.immediate ? "核对实收价" : "核对免费资格"
       Layout.fillWidth: true
       enabled: !root.approval
       onClicked: root.review()
     }
     GlassButton {
       objectName: "confirmRespawn"
-      text: "确认免费复活"
+      text: root.immediate ? "确认支付 " + root.offer.price + " 金币" : "确认免费复活"
+      font.pixelSize: root.immediate ? 14 : 15
       Layout.fillWidth: true
       enabled: !!root.approval
       highlighted: enabled
@@ -112,6 +132,7 @@ ColumnLayout {
       onCanceled: pressedChoice = null
     }
   }
+  CommandReceipt { command: root.paid; actionText: "立即复活" }
   CommandReceipt { command: root.free; actionText: "免费复活" }
   GlassButton {
     visible: root.showWithdrawal

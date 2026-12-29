@@ -6,36 +6,6 @@ import RM27.Client 1.0
 ColumnLayout {
   id: root
   required property ClientViewModel viewModel
-  readonly property var offer: viewModel.respawnOffer
-  property var approval: null
-  property string refusal: ""
-
-  function clearRespawn()
-  {
-    approval = null
-    refusal = ""
-  }
-
-  function submitRespawn()
-  {
-    const choice = approval
-    clearRespawn()
-    if (choice) {
-      refusal = viewModel.requestRespawn(choice.context, choice.key, choice.price)
-    }
-  }
-
-  onOfferChanged: clearRespawn()
-  onVisibleChanged: if (!visible) clearRespawn()
-
-  Connections {
-    target: root.viewModel
-    function onDraftContextChanged()
-    {
-      root.clearRespawn()
-    }
-  }
-
   component ResourceLine: Label {
     Accessible.id: objectName
     Layout.fillWidth: true
@@ -75,36 +45,6 @@ ColumnLayout {
     objectName: "heavyPaidRespawn"
     text: "付费复活 · " + root.viewModel.paidRespawnText
   }
-  RowLayout {
-    visible: root.offer.key === "immediateRespawn"
-    Layout.fillWidth: true
-    Button {
-      objectName: "reviewRespawn"
-      Accessible.id: objectName
-      text: root.offer.title ? "核对" + root.offer.title : ""
-      enabled: !root.offer.error && !root.approval
-      onClicked: {
-        root.refusal = ""
-        root.approval = {context: root.viewModel.draftContext, key: root.offer.key, price: root.offer.price}
-      }
-    }
-    Button {
-      objectName: "confirmRespawn"
-      Accessible.id: objectName
-      text: "确认复活"
-      enabled: !!root.approval
-      onClicked: root.submitRespawn()
-    }
-    ResourceLine {
-      text: root.offer.error || ""
-    }
-  }
-  ResourceLine {
-    objectName: "respawnRefusal"
-    visible: text.length > 0
-    text: root.refusal
-    color: "#8B3B0F"
-  }
   ResourceLine {
     objectName: "freeRespawnProgress"
     Accessible.name: text
@@ -118,6 +58,6 @@ ColumnLayout {
     text: root.viewModel.commandStates.immediateRespawn?.text ?? ""
   }
   ResourceLine {
-    text: "返回图传，按 B 查看普通兑换、远程补弹、回血与本机回执。"
+    text: "返回图传，按 B 查看补给与回执。战亡且待复活时按 R 核对复活。"
   }
 }

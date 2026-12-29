@@ -89,7 +89,7 @@ UI 可先调 `inspectHeavyControl(hex)`，再在 `canSendHeavyControl` 有效且
 
 ## 重装复活
 
-免费复活使用 `confirmRespawn`，立即复活使用 `immediateRespawn`。重装战亡且收到待复活状态后，按 R 查看实收读条。免费操作先核对资格，再点「确认免费复活」。立即复活先核对价格，再点确认。条件变化、换局或失焦会撤回本地确认。付费只认服务器当前报价，即便本地规则估算不同。
+免费复活使用 `confirmRespawn`，立即复活使用 `immediateRespawn`。重装战亡且收到待复活状态后，按 R 查看实收读条。免费操作先核对资格，再点「确认免费复活」。立即复活先点「核对实收价」，再按确认按钮显示的本次金币付款。条件变化、换局或失焦会撤回本地确认。付费只认服务器当前报价，即便本地规则估算不同。
 
 UI 读取 `respawnOffer` 后冻结当次 `draftContext`、`key` 和 `price`，确认时调用 `requestRespawn(context, key, price)`。免费报价为空字符串，付费传十进制整金币字符串。非空返回值是拒绝原因。通过 `commandStates[key]` 分开查看传输与存活同步，进度读满和 MQTT 回执都不能认定已存活。
 
