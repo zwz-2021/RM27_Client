@@ -11,11 +11,12 @@ ColumnLayout {
   readonly property string terms: [viewModel.draftContext, reading.targetId, reading.gateCode,
                                     reading.reviewLaunch, accessError,
                                     viewModel.commandStates.dartTarget?.requestId].join("|")
+  readonly property bool retargeting: draft?.action === "retarget"
   property var draft: null
   property string refusal: ""
   signal submitted()
   signal back()
-  spacing: 8
+  spacing: 6
 
   function clear() {
     draft = null
@@ -48,13 +49,14 @@ ColumnLayout {
 
   onTermsChanged: clear()
 
+  // 闭闸时五个试选位置保持不动。连点只更新高亮，确认永远在目标清单下方。
   ColumnLayout {
     Layout.fillWidth: true
-    visible: !root.draft
-    spacing: 8
+    visible: !root.retargeting
+    spacing: 5
     TaskText {
-      text: root.refusal || root.accessError || "试选目标  ·  确认前不会发送"
-      color: root.refusal || root.accessError ? Theme.amber : Theme.muted
+      text: "试选目标　·　确认只选目标，不开闸"
+      color: Theme.muted
       font.pixelSize: 14
     }
     Repeater {
@@ -63,51 +65,43 @@ ColumnLayout {
         required property int index
         required property string modelData
         Layout.fillWidth: true
+        Layout.preferredHeight: 34
         objectName: "dartPick" + (index + 1)
         text: (index + 1) + "  ·  " + modelData
+        selected: root.draft?.id === index + 1
         onClicked: root.choose(index)
       }
     }
   }
-  ColumnLayout {
+  TaskValue {
+    visible: root.retargeting
+    caption: "拟改选"
+    value: root.draft?.label ?? ""
+    ink: Theme.aqua
+  }
+  TaskText {
+    objectName: "dartTargetCheck"
+    text: root.refusal || root.accessError || root.draft?.detail || "未试选　·　请核对上方实收目标"
+    color: root.refusal || root.accessError || (root.draft && !root.draft.action) ? Theme.amber : Theme.muted
+    font.pixelSize: 14
+  }
+  GlassButton {
+    objectName: "sendDartTarget"
     Layout.fillWidth: true
-    visible: !!root.draft
-    spacing: 10
-    TaskValue { caption: "试选目标"; value: root.draft?.label ?? ""; ink: Theme.aqua }
-    TaskText {
-      objectName: "dartTargetCheck"
-      text: root.draft?.detail ?? ""
-      color: root.draft?.action ? Theme.muted : Theme.amber
-    }
-    TaskText {
-      visible: !!root.accessError
-      text: root.accessError
-      color: Theme.amber
-      font.pixelSize: 14
-    }
-    TaskText {
-      visible: root.draft?.action === "select"
-      text: "本次只选目标，开闸与发射需分别确认。"
-      color: Theme.muted
-      font.pixelSize: 14
-    }
-    GlassButton {
-      objectName: "sendDartTarget"
-      Layout.fillWidth: true
-      visible: root.draft?.action === "select"
-      enabled: visible && !root.accessError
-      highlighted: true
-      text: (root.width < 215 ? "确认 · " : "确认选择 · ") + (root.draft?.label ?? "")
-      onClicked: root.submit("select", "", false, false)
-    }
-    Loader {
-      Layout.fillWidth: true
-      active: root.draft?.action === "retarget" && !root.accessError
-      visible: active
-      sourceComponent: DartRetarget {
-        targetName: root.draft?.label ?? ""
-        onConfirmed: (seconds, hit, unused) => root.submit("retarget", seconds, hit, unused)
-      }
+    visible: !root.retargeting
+    enabled: root.draft?.action === "select" && !root.accessError
+    highlighted: enabled
+    text: enabled ? (root.width < 215 ? "确认 · " : "确认选择 · ") + root.draft.label : "确认选择"
+    onClicked: root.submit("select", "", false, false)
+  }
+  // 同次开闸改选仍需逐项核实。重新试选即销毁本次填写的时刻、命中和余次。
+  Loader {
+    Layout.fillWidth: true
+    active: root.retargeting && !root.accessError
+    visible: active
+    sourceComponent: DartRetarget {
+      targetName: root.draft?.label ?? ""
+      onConfirmed: (seconds, hit, unused) => root.submit("retarget", seconds, hit, unused)
     }
   }
   RowLayout {
@@ -117,7 +111,7 @@ ColumnLayout {
       visible: !!root.draft
       objectName: "reviseDartTarget"
       Layout.fillWidth: true
-      text: "重新试选"
+      text: root.retargeting ? "重新试选" : "清空试选"
       onClicked: root.clear()
     }
     GlassButton {
