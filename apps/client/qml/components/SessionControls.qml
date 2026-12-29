@@ -50,22 +50,9 @@ ColumnLayout {
     }
     Label {
       Layout.fillWidth: true
-      visible: !root.viewModel.infantrySeat && !root.viewModel.heavySeat
+      visible: !root.viewModel.heavySeat
       text: root.connectionHint()
       color: "#526078"
-      wrapMode: Text.Wrap
-    }
-    Label {
-      Layout.fillWidth: true
-      Layout.minimumWidth: 0
-      visible: root.viewModel.infantrySeat
-      objectName: "customByteSummary"
-      Accessible.id: objectName
-      text: "自定义下行 · " + root.viewModel.customByteSummary
-      textFormat: Text.PlainText
-      color: "#334155"
-      font.weight: Font.DemiBold
-      horizontalAlignment: Text.AlignRight
       wrapMode: Text.Wrap
     }
   }

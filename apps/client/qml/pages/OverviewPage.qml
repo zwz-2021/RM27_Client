@@ -52,13 +52,6 @@ ScrollView {
       sourceComponent: AssemblyActions { viewModel: root.viewModel }
     }
 
-    Notice {
-      objectName: "operatorByteSummary"
-      visible: root.viewModel.heavySeat || root.viewModel.commanderSeat
-      text: "自定义下行 · " + root.viewModel.customByteSummary
-      color: "#334155"
-    }
-
     SeatPanel {
       active: root.viewModel.heavySeat && root.viewModel.draftContext.length > 0
       sourceComponent: HeavyResources { viewModel: root.viewModel }

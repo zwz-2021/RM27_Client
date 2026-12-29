@@ -88,4 +88,29 @@ GridLayout {
       }
     }
   }
+
+  // 仅订阅长度摘要。逐帧复制队内字节既无展示用途，也不应写入读数。
+  RowLayout {
+    Layout.columnSpan: root.columns
+    Layout.fillWidth: true
+    Layout.leftMargin: 15
+    Layout.rightMargin: 15
+    spacing: 12
+    TaskText {
+      Layout.fillWidth: false
+      text: "自定义下行"
+      font.bold: true
+    }
+    TaskText {
+      text: "CustomByteBlock"
+      color: Theme.muted
+      font.pixelSize: 14
+    }
+    TaskText {
+      objectName: "customByteSummary"
+      text: root.matched ? root.viewModel.customByteSummary : "等待本机身份"
+      horizontalAlignment: Text.AlignRight
+      font.bold: true
+    }
+  }
 }
