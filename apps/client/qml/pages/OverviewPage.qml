@@ -164,11 +164,6 @@ ScrollView {
       sourceComponent: DartCheck { viewModel: root.viewModel }
     }
 
-    SeatPanel {
-      active: root.viewModel.sentryResultReading.freshness !== undefined
-      sourceComponent: SentryResultPanel { reading: root.viewModel.sentryResultReading }
-    }
-
     BasicReadings {
       Layout.fillWidth: true
       visible: !root.viewModel.preview

@@ -1,146 +1,125 @@
-pragma ComponentBehavior: Bound
-
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
+import RM27.Client 1.0
+import "Theme.js" as Theme
 
-Frame {
+ColumnLayout {
   id: root
   objectName: "sentryResultPanel"
-  required property var reading
+  required property ClientViewModel viewModel
+  readonly property var reading: viewModel.sentryResultReading
   readonly property var rows: reading.items ?? []
-  readonly property bool wide: rows.length > 0 && availableWidth >= 780
-  padding: 16
+  readonly property var requests: viewModel.sentryCommands.filter(row =>
+                                  viewModel.sentryCommandStates[String(row.id)]?.requestId)
+  property bool local: false
+  signal back()
+  spacing: 10
 
-  function outcomeColor(outcome)
-  {
-    switch (outcome) {
-    case "success": return "#067647"
-    case "failure": return "#a33622"
-    default: return "#526078"
+  TaskValue {
+    caption: "哨兵干预结果"
+    value: root.reading.freshness || "等待同步"
+    ink: root.reading.attention ? Theme.amber : Theme.muted
+  }
+  RowLayout {
+    spacing: 8
+    Layout.fillWidth: true
+    GlassButton {
+      objectName: "sentryResultCount"
+      Layout.fillWidth: true
+      selected: !root.local
+      text: "实收 " + (root.reading.count ?? "0") + " 份"
+      onClicked: root.local = false
+    }
+    GlassButton {
+      objectName: "localSentryOrders"
+      Layout.fillWidth: true
+      selected: root.local
+      text: "本机 " + root.requests.length + " 项"
+      onClicked: root.local = true
     }
   }
 
-  // 同一条回报的操作和结果保持在同一行。只有最上方这一行使用粗体。
-  component ReportCell: Label {
-    required property bool latest
-    Accessible.id: objectName
-    font.pixelSize: 15
-    font.bold: latest
-  }
-
-  background: Rectangle {
-    color: "#ffffff"
-    radius: 8
-    border.color: "#dde3ec"
-  }
-
-  GridLayout {
-    anchors.fill: parent
-    columns: root.wide ? 2 : 1
-    columnSpacing: 32
-    rowSpacing: 8
-
-    ColumnLayout {
-      Layout.alignment: Qt.AlignTop
-      Layout.fillWidth: true
-      Layout.preferredWidth: 320
-      spacing: 6
-
-      RowLayout {
-        Layout.fillWidth: true
-        spacing: 12
-
-        Label {
-          text: "哨兵干预结果"
-          color: "#17243b"
-          font.pixelSize: 17
-          font.bold: true
-        }
-        Label {
-          objectName: "sentryResultFreshness"
-          Accessible.id: objectName
-          text: root.reading.freshness ?? ""
-          color: root.reading.attention ? "#9a4a07" : "#526078"
-          font.pixelSize: 14
-        }
-        Label {
-          objectName: "sentryResultCount"
-          Accessible.id: objectName
-          Layout.fillWidth: true
-          horizontalAlignment: root.wide ? Text.AlignLeft : Text.AlignRight
-          text: "共 " + (root.reading.count ?? "0") + " 份"
-          color: "#334765"
-          font.pixelSize: 14
-        }
-      }
-
-      Label {
-        objectName: "sentryResultNote"
-        Accessible.id: objectName
-        text: "最新在上，最多 5 份。回执未标明发起方。"
-        color: "#526078"
-        font.pixelSize: 14
-      }
+  // 报文没有发起方。同号实收不能归到某一笔本机操作。
+  ColumnLayout {
+    visible: !root.local
+    Layout.fillWidth: true
+    spacing: 9
+    TaskText {
+      objectName: "sentryResultNote"
+      text: "最新在上，最多 5 份。报文未标明发起方。"
+      color: Theme.muted
+      font.pixelSize: 14
     }
-
-    ColumnLayout {
-      id: table
-      readonly property real commandWidth: Math.min(300, root.availableWidth * (root.wide ? 0.27 : 0.54))
+    RowLayout {
       Layout.fillWidth: true
-      Layout.preferredWidth: 460
       visible: root.rows.length > 0
-      spacing: 6
-
-      RowLayout {
+      TaskText { text: "指令号与操作"; color: Theme.muted; font.pixelSize: 14 }
+      TaskText { text: "结果码与含义"; color: Theme.muted; font.pixelSize: 14; horizontalAlignment: Text.AlignRight }
+    }
+    TaskText {
+      visible: !root.rows.length
+      text: "暂无干预结果"
+      color: Theme.muted
+    }
+    Repeater {
+      model: root.rows
+      delegate: ColumnLayout {
+        id: row
+        required property int index
+        required property var modelData
         Layout.fillWidth: true
-        spacing: 12
-
-        Label {
-          Layout.preferredWidth: table.commandWidth
-          text: "指令号与操作"
-          color: "#526078"
-          font.pixelSize: 13
-        }
-        Label {
+        spacing: 8
+        Rectangle { Layout.fillWidth: true; height: 1; color: Theme.rule }
+        RowLayout {
           Layout.fillWidth: true
-          text: "结果码与含义"
-          color: "#526078"
-          font.pixelSize: 13
-        }
-      }
-
-      Rectangle {
-        Layout.fillWidth: true
-        implicitHeight: 1
-        color: "#dde3ec"
-      }
-
-      Repeater {
-        model: root.rows.length
-        delegate: RowLayout {
-          id: row
-          required property int index
-          readonly property var report: root.rows[index]
-          Layout.fillWidth: true
-          spacing: 12
-
-          ReportCell {
+          spacing: 10
+          TaskText {
             objectName: "sentryResultCommand" + row.index
-            latest: row.index === 0
-            Layout.preferredWidth: table.commandWidth
-            text: row.report?.command ?? ""
-            color: "#17243b"
+            Layout.preferredWidth: 14
+            text: row.modelData.command
+            font.bold: row.index === 0
           }
-          ReportCell {
+          TaskText {
             objectName: "sentryResultCode" + row.index
-            latest: row.index === 0
-            Layout.fillWidth: true
-            text: row.report?.result ?? ""
-            color: root.outcomeColor(row.report?.outcome)
+            Layout.preferredWidth: 10
+            horizontalAlignment: Text.AlignRight
+            text: row.modelData.result
+            font.bold: row.index === 0
+            color: row.modelData.outcome === "success" ? Theme.aqua
+                 : row.modelData.outcome === "failure" ? Theme.amber : Theme.muted
           }
         }
       }
     }
+  }
+
+  ColumnLayout {
+    Layout.fillWidth: true
+    visible: root.local
+    spacing: 10
+    TaskText {
+      text: root.requests.length ? "按指令号列出本机最近一笔申请。" : "本局暂无本机干预申请。"
+      color: Theme.muted
+    }
+    Repeater {
+      model: root.requests
+      delegate: ColumnLayout {
+        id: record
+        required property var modelData
+        Layout.fillWidth: true
+        spacing: 9
+        Rectangle { Layout.fillWidth: true; height: 1; color: Theme.rule }
+        CommandReceipt {
+          command: root.viewModel.sentryCommandStates[String(record.modelData.id)]
+          actionText: record.modelData.label
+        }
+      }
+    }
+  }
+  GlassButton {
+    objectName: "backFromSentryResults"
+    Layout.fillWidth: true
+    text: "返回哨兵"
+    onClicked: root.back()
   }
 }

@@ -15,7 +15,7 @@ ColumnLayout {
   ColumnLayout {
     visible: !root.task
     Layout.fillWidth: true
-    spacing: 8
+    spacing: 6
     TaskValue { caption: "己方哨兵"; value: String(root.viewModel.draftField.sentryId ?? "—") }
     TaskValue {
       caption: "实收方式"
@@ -29,10 +29,10 @@ ColumnLayout {
     }
     TaskValue { caption: "强化 / 弱化"; value: (root.sentry.powered ?? "—") + " / " + (root.sentry.weakened ?? "—") }
     Rectangle { Layout.fillWidth: true; height: 1; color: Theme.rule }
-    TaskText {
-      text: root.sentry.modeSelectionError || root.sentry.selectionWindow || "等待本席身份"
-      color: Theme.muted
-      font.pixelSize: 14
+    TaskValue {
+      caption: "方式选择"
+      value: root.sentry.selectionWindow ?? "时段未知"
+      ink: Theme.muted
     }
     RowLayout {
       Layout.fillWidth: true
@@ -50,6 +50,23 @@ ColumnLayout {
         text: "姿态详情"
         onClicked: root.showTask("posture")
       }
+    }
+    GlassButton {
+      objectName: "openSentryResults"
+      Layout.fillWidth: true
+      Layout.topMargin: 2
+      text: "干预结果  ·  " + (root.viewModel.sentryResultReading.count ?? "0")
+      onClicked: root.showTask("sentryResults")
+    }
+  }
+
+  Loader {
+    Layout.fillWidth: true
+    active: root.task === "sentryResults"
+    visible: active
+    sourceComponent: SentryResultPanel {
+      viewModel: root.viewModel
+      onBack: root.showTask("")
     }
   }
 
