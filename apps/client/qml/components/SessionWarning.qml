@@ -78,6 +78,7 @@ Label {
   font.bold: true
   horizontalAlignment: Text.AlignHCenter
   wrapMode: inHeader ? Text.NoWrap : Text.Wrap
+  maximumLineCount: inHeader ? 1 : 2
   elide: Text.ElideRight
   background: Rectangle { color: "#eb282319"; border.color: "#d8b165"; radius: 3 }
   HoverHandler { id: hover }

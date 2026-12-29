@@ -29,7 +29,9 @@ Item {
   readonly property bool editing: Window.window?.activeFocusItem instanceof TextInput
                                   || Window.window?.activeFocusItem instanceof TextEdit
   readonly property real offset: Math.max(bottomInset + 6, 53 * hudScale)
-  readonly property real panelScale: Math.min(1.5, Math.max(0.92, hudScale))
+  readonly property real panelScale: Math.min(1.5, Math.max(1, hudScale))
+  // 右下角缩放的原点是任务窗右下。外部提示按可见左边界让位，按钮保留原始尺寸。
+  readonly property real panelLeft: opened ? width - panel.anchors.rightMargin - panel.width * panel.scale : width
 
   function canToggle(name) {
     return visible && enabled && !editing && (!opened || task === name)
@@ -100,9 +102,10 @@ Item {
     onClicked: root.canRespawn ? root.toggleRespawn() : root.toggleAssembly()
   }
   Loader {
+    id: panel
     active: root.opened
     anchors.right: parent.right
-    anchors.rightMargin: Math.round(24 * root.hudScale)
+    anchors.rightMargin: root.width < 780 ? 10 : Math.round(24 * root.hudScale)
     anchors.bottom: parent.bottom
     anchors.bottomMargin: root.offset
     transformOrigin: Item.BottomRight

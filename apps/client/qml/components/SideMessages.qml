@@ -12,6 +12,7 @@ Item {
   required property real hudScale
   readonly property bool ready: viewModel.sessionReading.identityReady === true
   readonly property bool opened: section !== ""
+  readonly property real panelRight: opened ? x + panel.x + panel.width : 0
   property string section: ""
   width: Math.round(24 * hudScale)
   height: Math.round(131 * hudScale)

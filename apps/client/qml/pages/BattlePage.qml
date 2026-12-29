@@ -242,10 +242,18 @@ Item {
   Item {
     id: alerts
     readonly property Item mount: fieldLoader.item?.eventMount ?? null
+    // 先居中，只有靠近任务窗或侧边消息时才平移、换行。告警不会推移操作按钮。
+    readonly property real leftLimit: Math.max(16, sideMessages.panelRight + 8)
+    readonly property real rightLimit: Math.min(root.width - 16, (heavyLayer.item?.panelLeft ?? root.width) - 10)
+    readonly property real labelWidth: notice.text ? measure(warningFont, notice) : measure(penaltyFont, penalty)
+    function measure(metrics, label) {
+      return Math.ceil(metrics.advanceWidth(label.text)) + label.leftPadding + label.rightPadding + 2
+    }
     parent: mount ?? root
-    width: mount ? mount.width : root.width - 48
-    height: mount ? mount.height : Math.max(notice.implicitHeight, penalty.implicitHeight)
-    x: mount ? 0 : 24
+    width: Math.min(labelWidth, mount ? mount.width : Math.max(0, rightLimit - leftLimit))
+    height: mount ? mount.height : notice.text ? notice.implicitHeight : penalty.implicitHeight
+    x: mount ? Math.round((mount.width - width) / 2)
+             : Math.round(Math.max(leftLimit, Math.min((root.width - width) / 2, rightLimit - width)))
     y: mount ? 0 : root.topHeight + 12
 
     // 省略号和换行会随宽度变化。按原文测量，避免标签反过来改变自身宽度。
@@ -255,7 +263,7 @@ Item {
       id: penalty
       viewModel: root.viewModel
       anchors.centerIn: parent
-      width: Math.min(parent.width, Math.ceil(penaltyFont.advanceWidth(text)) + leftPadding + rightPadding + 2)
+      width: parent.width
       enabled: !notice.text
       inHeader: !!alerts.mount
     }
@@ -265,7 +273,7 @@ Item {
       indicators: devices
       respawnVisible: vitals.dead && (infantryInfo.visible || heavyLayer.item?.canRespawn === true)
       anchors.centerIn: parent
-      width: Math.min(parent.width, Math.ceil(warningFont.advanceWidth(text)) + leftPadding + rightPadding + 2)
+      width: parent.width
       inHeader: !!alerts.mount
     }
   }
