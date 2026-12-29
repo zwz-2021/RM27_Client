@@ -91,7 +91,7 @@ Item {
       }
       GlassButton {
         objectName: "clearMapPick"
-        visible: root.commander
+        visible: root.commander && (!root.drafting || !!commandSide.item?.picking)
         enabled: !!root.focusPoint
         Layout.preferredHeight: 29
         text: root.drafting ? "清除坐标" : "清除点选"
@@ -140,7 +140,11 @@ Item {
       }
       MapText { text: "◆ 实收标记"; font.pixelSize: 14; color: Theme.amber; visible: fieldPanel.width > 480 }
       MapText { text: "━ 路径"; font.pixelSize: 14; color: Theme.aqua; visible: !root.commander && fieldPanel.width > 570 }
-      MapText { text: root.drafting ? "◇ 本地草稿" : "◇ 本地点选"; font.pixelSize: 14; visible: fieldPanel.width > 675 }
+      MapText {
+        visible: fieldPanel.width > 675 && (!root.drafting || !!commandSide.item?.picking)
+        text: root.drafting ? "◇ 本地草稿" : "◇ 本地点选"
+        font.pixelSize: 14
+      }
       MapText {
         objectName: "localMapPoint"
         Layout.fillWidth: true
@@ -151,7 +155,7 @@ Item {
         fontSizeMode: Text.HorizontalFit
         minimumPixelSize: 12
         text: !board.ready ? ""
-              : root.drafting && !commandSide.item?.picking ? "请先选择目标"
+              : root.drafting && !commandSide.item?.picking ? commandSide.item.targetHint
               : !root.focusPoint ? (root.drafting ? "点图填写坐标" : "点图查看坐标")
               : (root.drafting ? "未发送   " : "本地查看   ")
                 + root.focusPoint.x.toFixed(2) + ",  " + root.focusPoint.y.toFixed(2) + " m"

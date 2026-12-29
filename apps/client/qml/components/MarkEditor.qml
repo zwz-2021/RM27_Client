@@ -16,12 +16,18 @@ ColumnLayout {
   readonly property string receivers: designated ? receiverIds.join(",") : ""
   readonly property int kindCode: style.currentIndex + 1
   readonly property int targetCode: target.currentIndex + 1
+  readonly property bool byNumber: targetCode === 2
+  property int opponentId: 0
+  readonly property string opponent: byNumber && opponentId ? String(opponentId) : ""
+  readonly property string targetHint: !byNumber ? "请先选择目标"
+                                      : opponent ? "未发送   对方 ID " + opponent : "请选择对方编号"
   readonly property var review: viewModel.reviewMapDraft(viewModel.draftContext, scopeCode, receivers,
-                                                         kindCode, "", targetCode, xInput.text, yInput.text, "")
+                                                         kindCode, "", targetCode, xInput.text, yInput.text, opponent)
   readonly property string hint: scopeCode < 0 ? "请选择接收范围。"
                                  : designated && !receivers ? "请选择己方接收编号。"
                                  : !kindCode ? "请选择标记类型。"
                                  : !targetCode ? "请选择标记目标。"
+                                 : byNumber && !opponent ? "请选择对方地面机器人编号。"
                                  : picking && !xInput.text && !yInput.text ? "点图选择坐标，或直接填写米值。"
                                  : review.error
   readonly property bool ready: !accessError && !hint && !popupOpen && !sending && !refusal
@@ -31,6 +37,31 @@ ColumnLayout {
   signal submitted()
   spacing: 8
   onReviewChanged: refusal = ""
+
+  component RobotOptions: RowLayout {
+    id: options
+    required property var choices
+    required property var selectedIds
+    required property string prefix
+    required property string label
+    signal chosen(int robotId)
+    Layout.fillWidth: true
+    spacing: 8
+    Repeater {
+      model: options.choices
+      delegate: GlassButton {
+        required property int modelData
+        objectName: options.prefix + modelData
+        Accessible.name: options.label + " " + text + (selected ? " 已选" : "")
+        Layout.fillWidth: true
+        Layout.preferredWidth: 1
+        Layout.minimumWidth: 0
+        text: String(modelData)
+        selected: options.selectedIds.includes(modelData)
+        onClicked: options.chosen(modelData)
+      }
+    }
+  }
 
   function toggleReceiver(id) {
     // 保留操作手的选择次序。补零、阵营及投递资格都交给原来的会话校验。
@@ -51,7 +82,7 @@ ColumnLayout {
       return
     sending = true
     refusal = viewModel.sendMapClick(viewModel.draftContext, scopeCode, receivers, kindCode, "",
-                                     targetCode, xInput.text, yInput.text, "")
+                                     targetCode, xInput.text, yInput.text, opponent)
     // 到达传输层时若有新状态待处理，保留原草稿并要求重新核对，不自动重试。
     if (refusal) {
       sending = false
@@ -74,25 +105,14 @@ ColumnLayout {
       model: ["指定己方编号", "广播不含哨兵", "广播含哨兵"]
       onActivated: if (!root.designated) root.receiverIds = []
     }
-    RowLayout {
+    RobotOptions {
       visible: root.designated
       Layout.columnSpan: 2
-      Layout.fillWidth: true
-      spacing: 8
-      Repeater {
-        model: root.viewModel.draftField.recipients ?? []
-        delegate: GlassButton {
-          required property int modelData
-          objectName: "markReceiver" + modelData
-          Accessible.name: "己方接收编号 " + text + (selected ? " 已选" : "")
-          Layout.fillWidth: true
-          Layout.preferredWidth: 1
-          Layout.minimumWidth: 0
-          text: String(modelData)
-          selected: root.receiverIds.includes(modelData)
-          onClicked: root.toggleReceiver(modelData)
-        }
-      }
+      choices: root.viewModel.draftField.recipients ?? []
+      selectedIds: root.receiverIds
+      prefix: "markReceiver"
+      label: "己方接收编号"
+      onChosen: id => root.toggleReceiver(id)
     }
     TaskText { text: "类型"; Layout.fillWidth: false; color: Theme.muted }
     GlassChoice {
@@ -106,8 +126,24 @@ ColumnLayout {
       id: target
       objectName: "markerTarget"
       Accessible.name: "标记目标"
-      model: ["地图坐标"]
+      model: ["地图坐标", "对方编号"]
+      onActivated: {
+        if (root.picking) {
+          root.opponentId = 0
+        } else {
+          xInput.clear()
+          yInput.clear()
+        }
+      }
     }
+  }
+  RobotOptions {
+    visible: root.byNumber
+    choices: root.viewModel.draftField.opponents ?? []
+    selectedIds: [root.opponentId]
+    prefix: "markOpponent"
+    label: "对方目标编号"
+    onChosen: id => root.opponentId = id
   }
   RowLayout {
     visible: root.picking
@@ -133,7 +169,7 @@ ColumnLayout {
   Rectangle { Layout.fillWidth: true; height: 1; color: Theme.rule }
   TaskText {
     visible: !root.designated
-    text: "白虚线为草稿，金色为实收。"
+    text: root.byNumber ? "编号目标没有坐标，不在图上落点。" : "白虚线为草稿，金色为实收。"
     font.pixelSize: 14
     color: Theme.muted
   }

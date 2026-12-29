@@ -93,7 +93,7 @@ Column {
 
 [场地图](../apps/client/qml/pages/TacticalMap.qml)的浏览点只供本地查看。[标记草稿](../apps/client/qml/components/MarkEditor.qml)使用同一个 `fieldMetresAt` 反算场地米值。`mapTargetMarker(x, y)` 接收 X、Y 米值文本，返回的 `point` 用于主图投影，`u`、`v` 供图片局部坐标使用。输入越界、身份失效就返回空，界面不落点。点图、改值和放弃都不发送。
 
-[许可与参数](../configs/Permissions.md#指挥标记)通过后，操作手确认一次才调用 `sendMapClick`。本地拒绝时保留原因，重新核对后再操作。`draftField.recipients` 给出当前己方地面编号，选择次序就是发送顺序。`reviewMapDraft` 通过时取 `parameters.summary` 和 `parameters.recipientHex` 核对显示。用 `commandStates.mapClick.requestId` 识别同一请求，从同一行的 `parameters` 回看真正交接的字段，`fieldMapClick` 只读实际下行，不能用上行内容补齐。
+[许可与参数](../configs/Permissions.md#指挥标记)通过后，操作手确认一次才调用 `sendMapClick`。本地拒绝时保留原因，重新核对后再操作。`draftField.recipients` 给出当前己方地面编号，选择次序就是发送顺序。`draftField.opponents` 是可选对方地面编号，编号没有位置，不能据此落图。`reviewMapDraft` 通过时取 `parameters.summary` 和 `parameters.recipientHex` 核对显示。用 `commandStates.mapClick.requestId` 识别同一请求，从同一行的 `parameters` 回看真正交接的字段，`fieldMapClick` 只读实际下行，不能用上行内容补齐。
 
 ### 指挥席哨兵方式
 

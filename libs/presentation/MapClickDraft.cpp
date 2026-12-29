@@ -141,11 +141,16 @@ QVariantMap ClientViewModel::draftField() const
         return {};
     }
     const auto robot = session_.basicState().robotStatic.value->identity();
-    QVariantList recipients;
-    for (const int id : domain::fieldRobotIds(robot->team)) {
-        recipients.append(id);
-    }
-    return {{QStringLiteral("recipients"), recipients},
+    const auto groundIds = [](domain::Team team) {
+        QVariantList ids;
+        for (const int id : domain::fieldRobotIds(team)) {
+            ids.append(id);
+        }
+        return ids;
+    };
+    const auto opponent = robot->team == domain::Team::Red ? domain::Team::Blue : domain::Team::Red;
+    return {{QStringLiteral("recipients"), groundIds(robot->team)},
+            {QStringLiteral("opponents"), groundIds(opponent)},
             {QStringLiteral("width"), domain::fieldWidthMetres},
             {QStringLiteral("height"), domain::fieldHeightMetres},
             {QStringLiteral("sentryId"), domain::sentryRobotId(robot->team)},

@@ -17,6 +17,7 @@ ColumnLayout {
   readonly property bool busy: task !== ""
   readonly property bool editingMark: markEditor.active
   readonly property bool picking: markEditor.item?.picking ?? false
+  readonly property string targetHint: markEditor.item?.targetHint ?? ""
   readonly property var draftPoint: markEditor.item?.point ?? null
   readonly property bool popupOpen: markEditor.item?.popupOpen ?? false
   readonly property var lastMark: viewModel.commandStates.mapClick
