@@ -292,6 +292,7 @@ void addAssemblyProgress(QVariantMap &reading, const std::optional<AssemblyProgr
         reading.insert(QStringLiteral("assemblyResultCode"), static_cast<int>(*result));
     }
     reading.insert(QStringLiteral("bufferEntry"), progress ? entry : missing);
+    reading.insert(QStringLiteral("bufferEntryReported"), progress && state.receivedHeavyBufferEntry);
 }
 
 } // namespace

@@ -9,12 +9,15 @@ ColumnLayout {
   required property ClientViewModel viewModel
   readonly property var command: viewModel.commandStates.assembly
   readonly property var core: viewModel.techCoreReading
-  readonly property bool retry: command?.operation === 1
+  required property bool cancelling
+  readonly property bool withdrawal: cancelling && viewModel.staticReading.reportsDeath === true
+  readonly property bool retry: !cancelling && command?.operation === 1
+  readonly property bool needsTime: retry || withdrawal
   readonly property int fixedLevel: command?.difficulty ?? 0
   property int selectedLevel: 0
   readonly property int level: fixedLevel || selectedLevel
   readonly property var step: core.steps?.[level - 1]
-  readonly property bool dual: step?.dualCore === true
+  readonly property bool dual: !cancelling && step?.dualCore === true
   readonly property string reportedSteps: step?.text ?? ""
   signal back()
   Layout.fillWidth: true
@@ -23,7 +26,7 @@ ColumnLayout {
   AssemblySubmission {
     id: submission
     viewModel: root.viewModel
-    action: "confirm"
+    action: root.cancelling ? "cancel" : "confirm"
   }
 
   function resetChecks() {
@@ -61,7 +64,7 @@ ColumnLayout {
     }
   }
   TaskText {
-    visible: !!root.step
+    visible: !root.cancelling && !!root.step
     text: root.reportedSteps
     font.pixelSize: 14
     color: Theme.muted
@@ -82,38 +85,40 @@ ColumnLayout {
     onToggled: root.resetChecks()
   }
   TaskText {
-    visible: root.retry
-    text: "仅现场确认失败后重试。请填失败时的比赛已用毫秒，满 1 秒才可再确认。"
+    visible: root.needsTime
+    text: root.withdrawal ? "按本局时钟填实际战亡毫秒，须在 15 秒内撤离。不能用收到通知的时刻代替。"
+                          : "仅现场确认失败后重试。请填失败时的比赛已用毫秒，满 1 秒才可再确认。"
     font.pixelSize: 14
     color: Theme.amber
   }
   GlassField {
-    id: failedAt
+    id: actualTime
     Layout.fillWidth: true
-    objectName: "assemblyFailedAt"
-    visible: root.retry
-    placeholderText: "确认失败时刻（毫秒）"
+    objectName: root.withdrawal ? "assemblyDeathAt" : "assemblyFailedAt"
+    visible: root.needsTime
+    placeholderText: root.withdrawal ? "战亡时的比赛已用毫秒" : "确认失败时刻（毫秒）"
     inputMethodHints: Qt.ImhDigitsOnly
     validator: RegularExpressionValidator { regularExpression: /[0-9]{0,10}/ }
-    onTextEdited: root.resetChecks()
+    onTextChanged: if (submission.ready) root.resetChecks()
   }
   GlassCheck {
     id: checkedSite
     objectName: "verifyAssemblyConditions"
     Layout.fillWidth: true
     Layout.minimumWidth: 0
-    enabled: root.level > 0 && (!root.dual || pair.checked) && (!root.retry || !!failedAt.text)
-    text: root.step?.rotation && root.step.rotation !== "notRequired"
+    enabled: root.level > 0 && (!root.dual || pair.checked) && (!root.needsTime || !!actualTime.text)
+    text: root.cancelling ? "已核实本次难度，仍需取消且允许回收"
+          : root.step?.rotation && root.step.rotation !== "notRequired"
           ? "已核实难度、检卡和全部步骤，含 P、Q 两轴旋转"
           : "已核实本次难度、检卡和全部步骤"
     onToggled: {
-      submission.verify(root.level, checked, pair.checked, failedAt.text)
+      submission.verify(root.level, checked, pair.checked, actualTime.text)
       if (!submission.ready)
         checked = false
     }
   }
   TaskText {
-    text: submission.refusal || "确认后不得再干预能量单元。"
+    text: submission.refusal || (root.cancelling ? "取消请求不能证明核心已回收。" : "确认后不得再干预能量单元。")
     color: Theme.amber
     font.pixelSize: 14
   }
@@ -126,11 +131,13 @@ ColumnLayout {
       onClicked: root.back()
     }
     GlassButton {
-      objectName: "finishAssembly"
+      objectName: root.cancelling ? "cancelAssembly" : "finishAssembly"
       Layout.fillWidth: true
       enabled: submission.ready && checkedSite.checked
       highlighted: enabled
-      text: root.level ? "确认装配  ·  " + root.level + " 级" : "请核实难度"
+      accent: root.cancelling ? Theme.amber : Theme.aqua
+      text: root.level ? (root.cancelling ? "取消装配" : "确认装配") + "  ·  " + root.level + " 级"
+                       : "请核实难度"
       onClicked: {
         checkedSite.checked = false
         submission.submit()

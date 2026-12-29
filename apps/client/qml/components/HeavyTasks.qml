@@ -13,8 +13,11 @@ Item {
   readonly property bool opened: task !== ""
   readonly property bool ready: viewModel.heavySeat && viewModel.sessionReading.identityReady === true
                                 && !!viewModel.draftContext
-  readonly property bool canInspect: ready && viewModel.staticReading.reportsAlive === true
-                                     && viewModel.techCoreReading.hasMatchClock === true
+  readonly property bool dead: viewModel.staticReading.reportsDeath === true
+  readonly property bool withdrawing: dead && viewModel.techCoreReading.motionReported === true
+  readonly property bool canInspect: ready && viewModel.techCoreReading.hasMatchClock === true
+                                     && (viewModel.staticReading.reportsAlive === true || withdrawing)
+  onDeadChanged: close()
   readonly property bool editing: Window.window?.activeFocusItem instanceof TextInput
                                   || Window.window?.activeFocusItem instanceof TextEdit
   readonly property real offset: Math.max(bottomInset + 6, 53 * hudScale)
@@ -61,9 +64,10 @@ Item {
     anchors.bottomMargin: Math.max(root.bottomInset + 6, Math.round(62 * root.hudScale))
     transformOrigin: Item.BottomRight
     scale: root.panelScale
-    lead: "检卡待核"
+    lead: root.withdrawing ? "战亡 · 撤离待核" : "检卡待核"
     keyHint: "G"
-    text: "打开装配"
+    accent: root.withdrawing ? Theme.amber : "#aaf5ff"
+    text: root.withdrawing ? "查看装配" : "打开装配"
     onClicked: root.toggleAssembly()
   }
   Loader {
