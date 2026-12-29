@@ -44,14 +44,14 @@ QString radarMapLabel(const domain::RadarTarget &target)
     return label;
 }
 
-QString markerScope(const domain::MapClickReading &reading)
+QString markerScope(std::optional<std::uint32_t> scope)
 {
     using Scope = domain::MarkerScope;
-    switch (reading.scope()) {
+    switch (domain::mapClickScope(scope)) {
     case Scope::Designated: return QStringLiteral("指定客户端");
     case Scope::WithoutSentry: return QStringLiteral("广播（不含哨兵）");
     case Scope::WithSentry: return QStringLiteral("广播（含哨兵）");
-    case Scope::Unknown: return QStringLiteral("未知（%1）").arg(*reading.raw.is_send_all);
+    case Scope::Unknown: return QStringLiteral("未知（%1）").arg(*scope);
     case Scope::Missing: return missing;
     }
     return missing;
@@ -76,15 +76,15 @@ QString markerRecipients(const domain::MapClickReading &reading)
     return QStringLiteral("%1（%2）").arg(ids.join(QStringLiteral(", ")), layout);
 }
 
-QString markerKind(const domain::MapClickReading &reading)
+QString markerKind(std::optional<std::uint32_t> mode)
 {
     using Kind = domain::MarkerKind;
-    switch (reading.kind()) {
+    switch (domain::mapClickKind(mode)) {
     case Kind::Attack: return QStringLiteral("攻击");
     case Kind::Defense: return QStringLiteral("防御");
     case Kind::Alert: return QStringLiteral("警戒");
     case Kind::Custom: return QStringLiteral("自定义");
-    case Kind::Unknown: return QStringLiteral("未知（%1）").arg(*reading.raw.mode);
+    case Kind::Unknown: return QStringLiteral("未知（%1）").arg(*mode);
     case Kind::Missing: return missing;
     }
     return missing;
@@ -209,6 +209,37 @@ QVariantList fieldRadarReadout(const domain::BasicSample<domain::RadarReading> &
     return rows;
 }
 
+QString mapRecipientHex(const std::string &bytes)
+{
+    return QString::fromLatin1(QByteArray::fromStdString(bytes).toHex(' ').toUpper());
+}
+
+QVariantMap mapClickParameters(const domain::MapClickCmd &mark)
+{
+    QString scope = markerScope(mark.is_send_all);
+    QString bytes;
+    if (mark.robot_id) {
+        QStringList ids;
+        for (const unsigned char id : *mark.robot_id) {
+            if (id == 0) {
+                break;
+            }
+            ids.append(QString::number(id));
+        }
+        scope = QStringLiteral("接收  %1").arg(ids.join(QStringLiteral("、")));
+        bytes = mapRecipientHex(*mark.robot_id);
+    }
+    auto kind = markerKind(mark.mode);
+    if (mark.ascii) {
+        kind += QStringLiteral(" %1").arg(QLatin1Char(static_cast<char>(*mark.ascii)));
+    }
+    const auto target = mark.enemy_id
+        ? QStringLiteral("对方 ID %1").arg(*mark.enemy_id)
+        : QStringLiteral("(%1, %2) m").arg(float32Text(mark.map_x), float32Text(mark.map_y));
+    return {{QStringLiteral("summary"), QStringLiteral("%1 · %2\n%3").arg(kind, target, scope)},
+            {QStringLiteral("recipientHex"), bytes}};
+}
+
 QVariantMap fieldMapClickReadout(const domain::BasicSample<domain::MapClickReading> &sample)
 {
     if (!sample.value) {
@@ -227,11 +258,11 @@ QVariantMap fieldMapClickReadout(const domain::BasicSample<domain::MapClickReadi
     const auto glyph = reading.customIcon();
     QVariantMap row{
         {QStringLiteral("state"), status(sample)},
-        {QStringLiteral("scopeText"), markerScope(reading)},
-        {QStringLiteral("kindText"), markerKind(reading)},
-        {QStringLiteral("scope"), QStringLiteral("范围 %1").arg(markerScope(reading))},
+        {QStringLiteral("scopeText"), markerScope(reading.raw.is_send_all)},
+        {QStringLiteral("kindText"), markerKind(reading.raw.mode)},
+        {QStringLiteral("scope"), QStringLiteral("范围 %1").arg(markerScope(reading.raw.is_send_all))},
         {QStringLiteral("recipients"), QStringLiteral("编号 %1").arg(markerRecipients(reading))},
-        {QStringLiteral("kind"), QStringLiteral("类型 %1").arg(markerKind(reading))},
+        {QStringLiteral("kind"), QStringLiteral("类型 %1").arg(markerKind(reading.raw.mode))},
         {QStringLiteral("icon"), markerIcon(reading)},
         {QStringLiteral("target"), markerTarget(reading, issue)},
         {QStringLiteral("badPadding"), reading.recipientLayout() == domain::RecipientLayout::InvalidPadding},

@@ -330,6 +330,9 @@ public:
     // 使用当前草稿代次和场地米值。空串表示提交成功，失败不排队，需人工重新确认。
     QString sendMapClick(quint64 generation, domain::MapClickCmd draft,
                          const std::vector<std::uint32_t> &recipients);
+    // 会话线程取实际已交接的最近一份标记。与 commandStatus(MapClick) 一起失效，不从下行补字段。
+    std::optional<domain::MapClickCmd> lastMapClickRequest() const;
+
     // 会话线程取最近一次已提交操作的值副本。换身份、换局、重连后返回空闲状态。
     CommandStatus commandStatus(domain::Operation action,
                                 std::optional<quint32> commandId = std::nullopt) const;

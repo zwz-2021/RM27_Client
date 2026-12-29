@@ -174,6 +174,11 @@ QString ClientSession::sendMapClick(quint64 generation, domain::MapClickCmd draf
     return {};
 }
 
+std::optional<domain::MapClickCmd> ClientSession::lastMapClickRequest() const
+{
+    return confirmedReadTimeMs() ? lastMapClick_ : std::nullopt;
+}
+
 void ClientSession::observeMapClick(const domain::MapClickInfo &report, qint64 receivedAtMs)
 {
     if (lastMapClick_ && markFields(report) == markFields(*lastMapClick_)) {

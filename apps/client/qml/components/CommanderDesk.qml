@@ -14,8 +14,6 @@ ColumnLayout {
   readonly property var dart: viewModel.dartReading
   property int section: 0
   property string task: ""
-  property string markSummary: ""
-  property string markRequest: ""
   readonly property bool busy: task !== ""
   readonly property bool editingMark: markEditor.active
   readonly property bool picking: markEditor.item?.picking ?? false
@@ -45,11 +43,7 @@ ColumnLayout {
   }
   Connections {
     target: root.viewModel
-    function onDraftContextChanged() {
-      root.markSummary = ""
-      root.markRequest = ""
-      root.close()
-    }
+    function onDraftContextChanged() { root.close() }
   }
 
   RowLayout {
@@ -169,11 +163,7 @@ ColumnLayout {
           viewModel: root.viewModel
           accessError: root.markAccess
           onAbandon: root.close()
-          onSubmitted: summary => {
-            root.markSummary = summary
-            root.markRequest = root.lastMark?.requestId ?? ""
-            root.task = "markReceipt"
-          }
+          onSubmitted: root.task = "markReceipt"
         }
       }
       ColumnLayout {
@@ -183,7 +173,13 @@ ColumnLayout {
         TaskValue { caption: "标记"; value: "已提交"; ink: Theme.aqua }
         CommandReceipt {
           command: root.lastMark
-          actionText: root.lastMark?.requestId === root.markRequest ? root.markSummary : ""
+          actionText: root.lastMark?.parameters?.summary ?? ""
+        }
+        TaskText {
+          visible: !!root.lastMark?.parameters?.recipientHex
+          text: "发送字节   " + (root.lastMark?.parameters?.recipientHex ?? "")
+          color: Theme.muted
+          font.pixelSize: 14
         }
         Rectangle { Layout.fillWidth: true; height: 1; color: Theme.rule }
         TaskText {

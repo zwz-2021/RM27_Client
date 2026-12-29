@@ -10,12 +10,16 @@ ColumnLayout {
   readonly property bool popupOpen: scope.popup.visible || style.popup.visible || target.popup.visible
   readonly property bool picking: target.currentIndex === 0
   readonly property var point: picking ? viewModel.mapTargetMarker(xInput.text, yInput.text).point ?? null : null
-  readonly property int scopeCode: scope.currentIndex < 0 ? -1 : scope.currentIndex + 1
+  readonly property int scopeCode: scope.currentIndex
+  readonly property bool designated: scopeCode === 0
+  property var receiverIds: []
+  readonly property string receivers: designated ? receiverIds.join(",") : ""
   readonly property int kindCode: style.currentIndex + 1
   readonly property int targetCode: target.currentIndex + 1
-  readonly property var review: viewModel.reviewMapDraft(viewModel.draftContext, scopeCode, "",
+  readonly property var review: viewModel.reviewMapDraft(viewModel.draftContext, scopeCode, receivers,
                                                          kindCode, "", targetCode, xInput.text, yInput.text, "")
   readonly property string hint: scopeCode < 0 ? "请选择接收范围。"
+                                 : designated && !receivers ? "请选择己方接收编号。"
                                  : !kindCode ? "请选择标记类型。"
                                  : !targetCode ? "请选择标记目标。"
                                  : picking && !xInput.text && !yInput.text ? "点图选择坐标，或直接填写米值。"
@@ -24,9 +28,15 @@ ColumnLayout {
   property bool sending: false
   property string refusal: ""
   signal abandon()
-  signal submitted(string summary)
-  spacing: 10
+  signal submitted()
+  spacing: 8
   onReviewChanged: refusal = ""
+
+  function toggleReceiver(id) {
+    // 保留操作手的选择次序。补零、阵营及投递资格都交给原来的会话校验。
+    receiverIds = receiverIds.includes(id) ? receiverIds.filter(value => value !== id)
+                                          : receiverIds.concat([id])
+  }
 
   function pick(metres) {
     if (!picking || popupOpen)
@@ -40,15 +50,14 @@ ColumnLayout {
     if (!ready)
       return
     sending = true
-    const summary = scope.currentText + " · " + style.currentText + "\n" + xInput.text + ", " + yInput.text + " m"
-    refusal = viewModel.sendMapClick(viewModel.draftContext, scopeCode, "", kindCode, "",
+    refusal = viewModel.sendMapClick(viewModel.draftContext, scopeCode, receivers, kindCode, "",
                                      targetCode, xInput.text, yInput.text, "")
     // 到达传输层时若有新状态待处理，保留原草稿并要求重新核对，不自动重试。
     if (refusal) {
       sending = false
       return
     }
-    submitted(summary)
+    submitted()
   }
 
   TaskValue { caption: "标记草稿"; value: "未发送"; ink: Theme.aqua }
@@ -62,7 +71,28 @@ ColumnLayout {
       id: scope
       objectName: "markerScope"
       Accessible.name: "接收范围"
-      model: ["广播不含哨兵", "广播含哨兵"]
+      model: ["指定己方编号", "广播不含哨兵", "广播含哨兵"]
+      onActivated: if (!root.designated) root.receiverIds = []
+    }
+    RowLayout {
+      visible: root.designated
+      Layout.columnSpan: 2
+      Layout.fillWidth: true
+      spacing: 8
+      Repeater {
+        model: root.viewModel.draftField.recipients ?? []
+        delegate: GlassButton {
+          required property int modelData
+          objectName: "markReceiver" + modelData
+          Accessible.name: "己方接收编号 " + text + (selected ? " 已选" : "")
+          Layout.fillWidth: true
+          Layout.preferredWidth: 1
+          Layout.minimumWidth: 0
+          text: String(modelData)
+          selected: root.receiverIds.includes(modelData)
+          onClicked: root.toggleReceiver(modelData)
+        }
+      }
     }
     TaskText { text: "类型"; Layout.fillWidth: false; color: Theme.muted }
     GlassChoice {
@@ -102,15 +132,23 @@ ColumnLayout {
   }
   Rectangle { Layout.fillWidth: true; height: 1; color: Theme.rule }
   TaskText {
+    visible: !root.designated
     text: "白虚线为草稿，金色为实收。"
     font.pixelSize: 14
     color: Theme.muted
   }
   TaskText {
     objectName: "markerReview"
-    text: root.accessError || root.hint || root.review.text
+    text: root.accessError || root.hint || root.review.parameters?.summary || root.review.text
     color: root.accessError || (!!root.review.error && root.picking && !!xInput.text)
            ? Theme.amber : Theme.white
+  }
+  TaskText {
+    objectName: "markerBytes"
+    visible: !!root.review.parameters?.recipientHex
+    text: "字节   " + (root.review.parameters?.recipientHex ?? "")
+    color: Theme.muted
+    font.pixelSize: 14
   }
   TaskText {
     objectName: "markerRefusal"

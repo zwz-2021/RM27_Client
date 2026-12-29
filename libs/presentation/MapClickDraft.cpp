@@ -1,5 +1,6 @@
 #include "ClientViewModel.h"
 
+#include "FieldReadings.h"
 #include "domain/FieldBounds.h"
 #include "domain/PositionAccess.h"
 
@@ -87,8 +88,7 @@ QString readTarget(domain::MapClickCmd &draft, const QString &x, const QString &
 QString checkedScopeText(const domain::MapClickCmd &mark)
 {
     if (mark.robot_id) {
-        const auto bytes = QByteArray::fromStdString(*mark.robot_id).toHex(' ').toUpper();
-        return QStringLiteral("指定编号 %1").arg(QString::fromLatin1(bytes));
+        return QStringLiteral("指定编号 %1").arg(mapRecipientHex(*mark.robot_id));
     }
     return domain::mapClickScope(mark.is_send_all) == domain::MarkerScope::WithoutSentry
         ? QStringLiteral("广播，不含哨兵") : QStringLiteral("广播，含哨兵");
@@ -141,7 +141,12 @@ QVariantMap ClientViewModel::draftField() const
         return {};
     }
     const auto robot = session_.basicState().robotStatic.value->identity();
-    return {{QStringLiteral("width"), domain::fieldWidthMetres},
+    QVariantList recipients;
+    for (const int id : domain::fieldRobotIds(robot->team)) {
+        recipients.append(id);
+    }
+    return {{QStringLiteral("recipients"), recipients},
+            {QStringLiteral("width"), domain::fieldWidthMetres},
             {QStringLiteral("height"), domain::fieldHeightMetres},
             {QStringLiteral("sentryId"), domain::sentryRobotId(robot->team)},
             {QStringLiteral("blue"), robot->team == domain::Team::Blue}};
@@ -225,8 +230,13 @@ QVariantMap ClientViewModel::reviewMapDraft(const QString &context, int scope, c
     }
     auto &mark = std::get<domain::MapClickCmd>(checked);
     // 原接口保留格式核对结果。诊断编号即便符合格式，也不能据此启用发送。
-    return {{QStringLiteral("text"), checkedDraftText(mark)},
-            {QStringLiteral("error"), application::ClientSession::prepareMapClick(mark)}};
+    const auto text = checkedDraftText(mark);
+    const auto error = application::ClientSession::prepareMapClick(mark);
+    QVariantMap review{{QStringLiteral("text"), text}, {QStringLiteral("error"), error}};
+    if (error.isEmpty()) {
+        review.insert(QStringLiteral("parameters"), mapClickParameters(mark));
+    }
+    return review;
 }
 
 QString ClientViewModel::sendMapClick(const QString &context, int scope, const QString &recipients,
