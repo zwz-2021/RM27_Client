@@ -139,8 +139,8 @@ QString ClientSession::openDartGate(quint64 generation, const domain::DartGateOr
     return submitCommand(action, protocol::encodeDartCommand(request), order.expectedTarget);
 }
 
-QString ClientSession::confirmDartLaunch(quint64 generation, quint64 previousLaunchId,
-                                         const domain::DartLaunchOrder &order)
+QString ClientSession::checkDartLaunch(quint64 generation, quint64 previousLaunchId,
+                                       const domain::DartLaunchOrder &order) const
 {
     constexpr auto action = domain::Operation::DartLaunch;
     const auto error = dartPrerequisiteError(action, generation);
@@ -164,9 +164,19 @@ QString ClientSession::confirmDartLaunch(quint64 generation, quint64 previousLau
     case Block::Stock: return QStringLiteral("请核实剩余飞镖数量，本局最多 4 枚。");
     }
 
+    return {};
+}
+
+QString ClientSession::confirmDartLaunch(quint64 generation, quint64 previousLaunchId,
+                                         const domain::DartLaunchOrder &order)
+{
+    const auto error = checkDartLaunch(generation, previousLaunchId, order);
+    if (!error.isEmpty()) {
+        return error;
+    }
     domain::DartCommand request;
     request.launch_confirm = true;
-    return submitCommand(action, protocol::encodeDartCommand(request), order.expectedTarget);
+    return submitCommand(domain::Operation::DartLaunch, protocol::encodeDartCommand(request), order.expectedTarget);
 }
 
 void ClientSession::observeDartStatus(const domain::DartSelectTargetStatusSync &report, qint64 receivedAtMs)

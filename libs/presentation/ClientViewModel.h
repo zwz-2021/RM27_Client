@@ -631,6 +631,10 @@ public:
 
     // target 是协议编号 1～5。返回改选条件或无法判读的原因，不发请求。
     Q_INVOKABLE QString checkDartTarget(int target) const;
+    // QML 线程用现场目标编号、完全开闸时的比赛已过秒数和余镖枚数试核。非空给出阻断原因。
+    // 不发送也不保留资格，比赛时钟或表单变化后重新读取。
+    Q_INVOKABLE QString reviewDartLaunch(int target, const QString &openedAtSeconds,
+                                         const QString &remainingDarts) const;
     // 在 QML 线程点击确认时提交。previousId 为核实时的发射请求号，首次用 "0"。
     // openedAtSeconds 为完全开闸时的比赛已过秒数。核实值只用一次，拒绝时返回原因。
     Q_INVOKABLE QString confirmDartLaunch(const QString &context, const QString &previousId, int target,

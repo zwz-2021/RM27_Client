@@ -148,11 +148,6 @@ ScrollView {
       sourceComponent: PerformancePanel { reading: root.viewModel.performanceReading }
     }
 
-    SeatPanel {
-      active: root.viewModel.commanderSeat && root.viewModel.draftContext.length > 0
-      sourceComponent: DartLaunchControl { viewModel: root.viewModel }
-    }
-
     BasicReadings {
       Layout.fillWidth: true
       visible: !root.viewModel.preview

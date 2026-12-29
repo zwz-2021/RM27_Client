@@ -23,7 +23,7 @@ ColumnLayout {
   DartPanel {
     Layout.fillWidth: true
     reading: root.reading
-    showOpportunities: root.task !== "dartTarget"
+    showOpportunities: root.task !== "dartTarget" && root.task !== "dartLaunch"
   }
   Rectangle { Layout.fillWidth: true; height: 1; color: Theme.rule }
   ColumnLayout {
@@ -40,15 +40,27 @@ ColumnLayout {
       spacing: 8
       GlassButton {
         objectName: "openDartTarget"
+        Layout.minimumWidth: 0
+        Layout.preferredWidth: 1
         Layout.fillWidth: true
-        text: "选目标"
+        text: root.width >= 225 ? "选目标" : "目标"
         onClicked: root.showTask("dartTarget")
       }
       GlassButton {
         objectName: "openDartGate"
+        Layout.minimumWidth: 0
+        Layout.preferredWidth: 1
         Layout.fillWidth: true
-        text: "申请开闸"
+        text: root.width >= 225 ? "申请开闸" : "开闸"
         onClicked: root.showTask("dartGate")
+      }
+      GlassButton {
+        objectName: "openDartLaunch"
+        Layout.minimumWidth: 0
+        Layout.preferredWidth: 1
+        Layout.fillWidth: true
+        text: root.width >= 225 ? "单次发射" : "单发"
+        onClicked: root.showTask("dartLaunch")
       }
     }
     RowLayout {
@@ -86,6 +98,16 @@ ColumnLayout {
     sourceComponent: DartGateControl {
       viewModel: root.viewModel
       onSubmitted: root.showReceipt("dartGate")
+      onBack: root.showTask("")
+    }
+  }
+  Loader {
+    Layout.fillWidth: true
+    active: root.task === "dartLaunch"
+    visible: active
+    sourceComponent: DartLaunchControl {
+      viewModel: root.viewModel
+      onSubmitted: root.showReceipt("dartLaunch")
       onBack: root.showTask("")
     }
   }

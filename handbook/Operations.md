@@ -86,7 +86,7 @@ Column {
 | `dartTarget` | `vm.dartTargetAction(target)`、`vm.checkDartTarget(target)` → `vm.selectDartTarget(ctx, target)` | 目标 1～5。普通选择对应 `select`，闭闸后按实收目标核对。 |
 | `dartTarget` 改选 | `vm.retargetDartAfterHit(ctx, target, openedAt, hit, unused)` | `retarget` 时[分别核实](../apps/client/qml/components/DartRetarget.qml)同次完全开启的比赛已过秒数、命中前哨和未使用改选机会。 |
 | `dartGate` | `vm.openDartGate(ctx, target, remaining, cooldownClear)` | 目标用实收编号。剩余机会是整数，冷却解除须另行核实。 |
-| `dartLaunch` | `vm.confirmDartLaunch(ctx, previousId, target, openedAt, remainingDarts, checked)` | 保存上一笔请求号，首次传字符串 `"0"`。完全开启的比赛已过秒数与实际余镖都用十进制文本。 |
+| `dartLaunch` | `vm.reviewDartLaunch(target, openedAt, remainingDarts)` → `vm.confirmDartLaunch(ctx, previousId, target, openedAt, remainingDarts, checked)` | 保存上一笔请求号，首次传字符串 `"0"`。完全开启的比赛已过秒数与实际余镖都用十进制文本。 |
 | `assembly` | `vm.checkAssemblyOrder(ctx, previousId, action, level, checked, paired, timeMs)` → `vm.submitAssemblyOrder(…)` | 保存核对时的全部参数，提交时原样传入。`previousId` 取上笔装配请求号字符串，首笔用 `"0"`。`start`、`confirm`、`cancel` 分别发操作 0、1、2，均带实际等级 1～4。 |
 | `assembly` 时限 | `vm.reviewAssemblyTiming(ctx, rule, firstMs, secondMs, step)` | 只读核对。同次动作的时间取比赛已用毫秒。 |
 | `sentryMode` | `vm.reviewSentryMode(mode)` → `vm.selectSentryMode(ctx, previousId, mode)` | 指挥席 6/106 主动选择 `automatic` 或 `semiAutomatic`。核对有 `error` 就停下。显示 `label`，确认时原样传回 `context`、`previousId` 和 `mode`。查看[方式反馈和附加费](UiData.md#指挥席哨兵方式)。 |

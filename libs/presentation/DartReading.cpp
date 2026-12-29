@@ -21,6 +21,17 @@ std::optional<std::int32_t> openingSeconds(const QString &input)
     return std::nullopt;
 }
 
+domain::DartLaunchOrder launchOrder(int target, const QString &openedAtSeconds,
+                                    const QString &remainingDarts, bool confirmed)
+{
+    domain::DartLaunchOrder order;
+    order.expectedTarget = static_cast<quint32>(target);
+    order.fullyOpenedAtSeconds = openingSeconds(openedAtSeconds);
+    order.verifiedRemainingDarts = decimalInput(remainingDarts);
+    order.confirmed = confirmed;
+    return order;
+}
+
 QString phaseNotice(Limits::Phase phase)
 {
     using Phase = Limits::Phase;
@@ -154,6 +165,15 @@ QString ClientViewModel::openDartGate(const QString &context, int target, int re
     return session_.openDartGate(context.toULongLong(), order);
 }
 
+QString ClientViewModel::reviewDartLaunch(int target, const QString &openedAtSeconds,
+                                          const QString &remainingDarts) const
+{
+    // 试算若操作手此刻确认，时刻和数量能否通过。本方法没有提交路径。
+    const auto previous = session_.commandStatus(domain::Operation::DartLaunch).requestId;
+    return session_.checkDartLaunch(session_.draftGeneration(), previous,
+                                    launchOrder(target, openedAtSeconds, remainingDarts, true));
+}
+
 QString ClientViewModel::confirmDartLaunch(const QString &context, const QString &previousId, int target,
                                           const QString &openedAtSeconds, const QString &remainingDarts,
                                           bool confirmed)
@@ -163,12 +183,8 @@ QString ClientViewModel::confirmDartLaunch(const QString &context, const QString
     if (!ok || previousId != QString::number(previous)) {
         return QStringLiteral("请重新核对前次发射结果。");
     }
-    domain::DartLaunchOrder order;
-    order.expectedTarget = static_cast<quint32>(target);
-    order.fullyOpenedAtSeconds = openingSeconds(openedAtSeconds);
-    order.verifiedRemainingDarts = decimalInput(remainingDarts);
-    order.confirmed = confirmed;
-    return session_.confirmDartLaunch(context.toULongLong(), previous, order);
+    return session_.confirmDartLaunch(context.toULongLong(), previous,
+                                      launchOrder(target, openedAtSeconds, remainingDarts, confirmed));
 }
 
 QString ClientViewModel::checkDartTarget(int target) const

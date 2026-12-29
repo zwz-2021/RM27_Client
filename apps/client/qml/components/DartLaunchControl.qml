@@ -1,108 +1,122 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 import RM27.Client 1.0
+import "Theme.js" as Theme
 
 ColumnLayout {
   id: root
   required property ClientViewModel viewModel
   readonly property var reading: viewModel.dartReading
-  readonly property var lastLaunch: viewModel.commandStates.dartLaunch
-  readonly property string lastId: lastLaunch?.requestId ?? "0"
-  readonly property int targetId: reading.targetId ?? 0
-  readonly property string accessError: viewModel.draftContext
-                                        ? viewModel.operationAccessError("dartLaunch") : "请等待本局身份。"
-  readonly property bool canReview: !accessError && targetId > 0 && reading.reviewLaunch === true
+  readonly property string accessError: viewModel.sessionReading.dartErrors?.dartLaunch ?? "请等待本局身份。"
+  readonly property string previousId: viewModel.commandStates.dartLaunch?.requestId ?? "0"
+  readonly property bool available: !accessError && reading.reviewLaunch === true && !!reading.targetId
+  readonly property var elapsed: viewModel.gameReading.stageElapsedSec
+  readonly property string terms: [viewModel.draftContext, previousId, reading.targetId,
+                                    reading.gateCode, available, accessError].join("|")
+  readonly property string blocker: {
+    if (!available)
+      return accessError || viewModel.dartLimitsText || "请等待有效目标和完全开启的闸门。"
+    if (elapsed === undefined)
+      return "请等待比赛已过秒数。"
+    if (!opened.text || !stock.text)
+      return "请向官方端核实本次完全开启时刻和余镖。"
+    return viewModel.reviewDartLaunch(reading.targetId, opened.text, stock.text)
+  }
+
   property var review: null
   property string refusal: ""
+  signal submitted()
+  signal back()
+  spacing: 9
 
-  function clearReview()
-  {
+  function invalidate() {
+    if (verification)
+      verification.checked = false
     review = null
     refusal = ""
+  }
+
+  function clear() {
+    invalidate()
     opened.clear()
     stock.clear()
   }
 
-  function submit()
-  {
+  // 核实时冻结局次、前次请求和现场值。提交前先撤销核实，失败也不能复用。
+  function submit() {
+    if (!review || blocker || !verification.checked)
+      return
     const order = review
-    clearReview()
-    if (order) {
-      refusal = viewModel.confirmDartLaunch(order.context, order.previousId, order.target,
-                                            order.opened, order.stock, true)
-    }
+    clear()
+    const error = viewModel.confirmDartLaunch(order.context, order.previousId, order.target,
+                                              order.opened, order.stock, true)
+    if (error)
+      refusal = "本次未发送  ·  " + error
+    else
+      submitted()
   }
 
-  onVisibleChanged: if (!visible) clearReview()
-  onCanReviewChanged: clearReview()
-  onTargetIdChanged: clearReview()
-  onLastIdChanged: clearReview()
-  Connections {
-    target: root.viewModel
-    function onDraftContextChanged()
-    {
-      root.clearReview()
-    }
-  }
+  onTermsChanged: if (opened && stock) clear()
+  onBlockerChanged: if (blocker && review) invalidate()
 
-  Label {
-    Layout.fillWidth: true
-    wrapMode: Text.Wrap
-    color: "#526078"
-    text: root.accessError || (root.canReview
-      ? "发射前核实官方时刻、当前窗口和余镖。请填完全开闸时比赛已过的秒数，不能填倒计时或本机收包时间。"
-      : "发射确认需有效目标及闸门完全开启。")
+  TaskText {
+    text: root.refusal || root.blocker || "仅确认发射一枚，实际出镖须另核。"
+    color: root.refusal || !root.available || (root.blocker && opened.text && stock.text)
+           ? Theme.amber : Theme.muted
+    font.pixelSize: 14
   }
-  Flow {
+  ColumnLayout {
     Layout.fillWidth: true
-    visible: root.canReview
-    spacing: 6
-    TextField {
+    visible: root.available
+    spacing: 8
+    TaskValue { caption: "比赛已过"; value: (root.elapsed ?? "—") + " 秒" }
+    TaskText { text: "完全开闸时  ·  比赛已过秒数"; color: Theme.muted; font.pixelSize: 14 }
+    GlassField {
       id: opened
       objectName: "dartOpenedSeconds"
-      Accessible.id: objectName
       Accessible.name: "完全开启时比赛已过秒数"
-      placeholderText: "完全开启时已过秒数"
+      Layout.fillWidth: true
+      Layout.minimumWidth: 0
+      placeholderText: "填官方记录，勿填倒计时"
       inputMethodHints: Qt.ImhDigitsOnly
-      onTextChanged: root.review = null
+      onTextChanged: root.invalidate()
     }
-    TextField {
+    TaskText { text: "官方端核实的实际余镖（枚）"; color: Theme.muted; font.pixelSize: 14 }
+    GlassField {
       id: stock
       objectName: "dartRemainingStock"
-      Accessible.id: objectName
       Accessible.name: "实际剩余飞镖枚数"
-      placeholderText: "实际余镖（枚）"
+      Layout.fillWidth: true
+      Layout.minimumWidth: 0
+      placeholderText: "实际余镖"
       inputMethodHints: Qt.ImhDigitsOnly
-      onTextChanged: root.review = null
+      onTextChanged: root.invalidate()
     }
-    Button {
+    GlassCheck {
+      id: verification
       objectName: "reviewDartLaunch"
-      Accessible.id: objectName
-      text: "已核实当前窗口与余镖"
-      enabled: opened.text.length > 0 && stock.text.length > 0
-      onClicked: {
-        root.refusal = ""
-        root.review = { context: root.viewModel.draftContext, previousId: root.lastId,
-                        target: root.targetId, opened: opened.text, stock: stock.text }
-      }
+      Layout.fillWidth: true
+      Layout.minimumWidth: 0
+      text: "已核实本次发射窗和余镖"
+      enabled: !root.blocker
+      onClicked: root.review = checked ? {
+        context: root.viewModel.draftContext, previousId: root.previousId,
+        target: root.reading.targetId, opened: opened.text, stock: stock.text
+      } : null
     }
-    Button {
+    GlassButton {
       objectName: "confirmDartLaunch"
-      Accessible.id: objectName
-      text: "确认发射一次 · " + (root.reading.target ?? "")
-      enabled: !!root.review
+      Layout.fillWidth: true
+      enabled: !!root.review && !root.blocker && verification.checked
+      highlighted: true
+      text: (root.width < 221 ? "单发 · " : "确认单发 · ") + (root.reading.target ?? "—")
       onClicked: root.submit()
     }
   }
-  Label {
-    objectName: "dartLaunchProgress"
-    Accessible.id: objectName
-    Accessible.name: text
+  GlassButton {
+    objectName: "backFromDartLaunch"
     Layout.fillWidth: true
-    wrapMode: Text.Wrap
-    visible: text.length > 0
-    color: root.refusal ? "#8b3b0f" : "#304d70"
-    text: root.refusal || root.lastLaunch?.text || ""
+    text: root.available ? "放弃并返回" : "返回飞镖"
+    onClicked: root.back()
   }
 }

@@ -305,6 +305,8 @@ public:
     QString retargetDartAfterHit(quint64 generation, const domain::DartRetargetOrder &order);
     // 每次提交需重新从官方端核对机会和冷却。返回值与 selectDartTarget 相同，不推定扣次成功。
     QString openDartGate(quint64 generation, const domain::DartGateOrder &order);
+    // 会话线程按当前实收条件检查单次确认。空串仅表示暂可提交，不占用发射窗。
+    QString checkDartLaunch(quint64 generation, quint64 previousLaunchId, const domain::DartLaunchOrder &order) const;
     // 上次发射请求号取自开始核对时的 commandStatus，无记录传 0。已用确认不可重放。
     // 仅在会话线程提交，空串只说明已提交。协议不含执行回执，必须另核实际结果。
     QString confirmDartLaunch(quint64 generation, quint64 previousLaunchId, const domain::DartLaunchOrder &order);

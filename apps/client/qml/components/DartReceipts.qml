@@ -9,7 +9,8 @@ ColumnLayout {
   required property string initialKey
   readonly property var actions: [
     { key: "dartTarget", name: "目标", hint: "实收目标独立更新。相符不能证明由本机触发。" },
-    { key: "dartGate", name: "开闸", hint: "开启中与完全开启分开看，实际余量和发射窗须另核。" }
+    { key: "dartGate", name: "开闸", hint: "开启中与完全开启分开看，实际余量和发射窗须另核。" },
+    { key: "dartLaunch", name: "发射", hint: "命中事件无法关联本次发射。请核对官方记录。" }
   ]
   property string selectedKey: initialKey
   readonly property var selection: actions.find(entry => entry.key === selectedKey)
