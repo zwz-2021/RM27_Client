@@ -92,8 +92,7 @@ p[role="status"]:not(:empty) { color: var(--accent-strong); }
 }
 .wordmark { display: flex; align-items: center; gap: 11px; margin-left: 10px; text-decoration: none; }
 .wordmark > span { font: 750 23px/1 var(--display-font); color: white; letter-spacing: 1px; }
-.wordmark > span span { color: var(--accent-color); }
-.wordmark small { display: block; margin-top: 6px; font-family: var(--body-font); }
+.wordmark small { display: block; margin-top: 6px; color: inherit; font-family: var(--body-font); }
 nav, .rail-links { display: grid; gap: 6px; }
 nav button {
     display: flex;

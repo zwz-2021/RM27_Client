@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>RM27 客户端测试台</title>
-    <link rel="icon" type="image/svg+xml" href="/robomaster-r.svg">
+    <link rel="icon" type="image/svg+xml" href="/robomaster-r.svg?v=2">
     <link rel="stylesheet" href="style.css?v=rm27">
     <script src="/vendor/socket.io.min.js" defer></script>
     <script src="/vendor/vue.min.js" defer></script>
@@ -50,8 +50,8 @@
     <div id="app" v-cloak>
         <aside class="rail">
             <a class="wordmark" href="#home" @click.prevent="navigate('home')">
-                <img src="/robomaster-r.svg" width="37" height="37" alt="">
-                <span>RM<span>27</span><small>客户端测试台</small></span>
+                <img src="/robomaster-r.svg?v=2" width="37" height="37" alt="">
+                <span>RM27<small>客户端测试台</small></span>
             </a>
             <nav aria-label="测试功能">
                 <button v-for="(item, i) in nav" :key="item[0]" :aria-current="page === item[0] ? 'page' : null"
