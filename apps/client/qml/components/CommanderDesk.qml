@@ -226,9 +226,10 @@ ColumnLayout {
   MapText {
     Layout.fillWidth: true
     visible: !!root.video && !root.busy
-    text: root.video?.showingFrame ? "指挥席收到的图传  ·  图源待核"
-                                   : root.video?.warning ?? ""
-    color: root.video?.expired ? Theme.amber : Theme.muted
+    objectName: "commanderVideoState"
+    text: root.video?.warning || "指挥席收到的图传  ·  图源待核"
+    color: root.video?.warning ? Theme.amber : Theme.muted
+    font.bold: root.video?.expired === true
     font.pixelSize: 14
     maximumLineCount: 2
     elide: Text.ElideRight

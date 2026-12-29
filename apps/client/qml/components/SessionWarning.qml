@@ -9,6 +9,7 @@ Label {
   required property ClientViewModel viewModel
   required property QtObject indicators
   required property bool respawnVisible
+  required property bool inHeader
   readonly property var session: viewModel.sessionReading
   readonly property var issues: orderedWarnings()
   readonly property string details: issues.map(item => item.full).join("\n")
@@ -68,17 +69,18 @@ Label {
   visible: text.length > 0
   text: summary()
   textFormat: Text.PlainText
-  padding: 8
-  leftPadding: 15
-  rightPadding: 15
+  padding: inHeader ? 4 : 8
+  leftPadding: inHeader ? 7 : 15
+  rightPadding: leftPadding
   color: Theme.amber
-  font.pixelSize: 16
+  font.pixelSize: inHeader ? 14 : 16
   font.family: Theme.bodyFont
   font.bold: true
   horizontalAlignment: Text.AlignHCenter
-  wrapMode: Text.Wrap
+  wrapMode: inHeader ? Text.NoWrap : Text.Wrap
+  elide: Text.ElideRight
   background: Rectangle { color: "#eb282319"; border.color: "#d8b165"; radius: 3 }
   HoverHandler { id: hover }
-  ToolTip.visible: visible && hover.hovered && issues.length > 1
+  ToolTip.visible: visible && hover.hovered && (truncated || issues.length > 1)
   ToolTip.text: details
 }

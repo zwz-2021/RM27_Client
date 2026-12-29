@@ -9,6 +9,7 @@ Item {
   id: root
   required property ClientViewModel viewModel
   required property real hudScale
+  required property bool alerting
   readonly property int gap: Math.round(Math.max(8, Math.min(16 * hudScale, width * 0.014)))
   readonly property bool compact: width < 970
   property QtObject video: null
@@ -70,8 +71,13 @@ Item {
       height: 32
       width: parent.width - 2 * x
       spacing: 12
-      MapText { text: "场地地图"; font.pixelSize: 17; font.bold: true }
       MapText {
+        text: fieldPanel.width < 510 ? "地图" : "场地地图"
+        font.pixelSize: 17
+        font.bold: true
+      }
+      MapText {
+        visible: !root.alerting || fieldPanel.width >= 700
         Layout.fillWidth: true
         color: Theme.muted
         font.pixelSize: 14
@@ -81,13 +87,13 @@ Item {
               : (board.blue ? "蓝方 · 原点右上" : "红方 · 原点左下")
                 + (fieldPanel.width < 610 ? "" : "     28 × 15 m  示意图")
       }
-      // 指挥席没有图传左上空白，事件使用地图标题和点选按钮之间的剩余宽度。
+      // 先收起可选说明，保留场地图名和点选按钮。提示与短事件共用空位。
       Item {
         id: eventSpace
-        visible: root.commander
+        visible: root.commander || root.alerting
         Layout.fillWidth: true
         Layout.minimumWidth: 0
-        Layout.preferredWidth: root.compact ? 124 : 430
+        Layout.preferredWidth: root.alerting ? 460 : root.compact ? 124 : 430
         Layout.preferredHeight: 32
         clip: true
       }

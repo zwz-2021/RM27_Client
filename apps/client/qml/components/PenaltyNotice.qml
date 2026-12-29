@@ -7,23 +7,33 @@ import "Theme.js" as Theme
 Label {
   id: root
   required property ClientViewModel viewModel
+  required property bool inHeader
+  readonly property var sample: viewModel.penaltyReading
   readonly property bool trusted: viewModel.sessionReading.identityReady === true
-  readonly property bool received: trusted && viewModel.penaltyReading.received === true
+  readonly property bool received: trusted && sample.received === true
 
   objectName: "penaltyNotice"
   Accessible.id: objectName
-  visible: enabled && received && displayTime.running
-  text: received ? "最近判罚  ·  " + viewModel.penaltyStatusText + "    "
-                   + viewModel.penaltySummary + "    ·    对象未知" : ""
+  readonly property bool pending: received && displayTime.running
+  readonly property string fullText: received ? "最近判罚  ·  " + viewModel.penaltyStatusText + "    "
+                                               + viewModel.penaltySummary + "    ·    对象未知" : ""
+  visible: enabled && pending
+  text: !received || !inHeader ? fullText : "判罚 · " + viewModel.penaltyStatusText
+        + "　对象未知　" + (sample.penaltyEffectSec ?? "—") + " 秒　数量 " + (sample.totalPenaltyNum ?? "—")
+  Accessible.description: fullText
+  HoverHandler { id: hover }
+  ToolTip.visible: visible && hover.hovered && root.inHeader
+  ToolTip.text: fullText
   textFormat: Text.PlainText
   horizontalAlignment: Text.AlignHCenter
-  wrapMode: Text.Wrap
-  padding: 7
-  leftPadding: 14
-  rightPadding: 14
+  wrapMode: inHeader ? Text.NoWrap : Text.Wrap
+  elide: Text.ElideRight
+  padding: inHeader ? 4 : 7
+  leftPadding: inHeader ? 7 : 14
+  rightPadding: leftPadding
   font.family: Theme.bodyFont
   font.bold: true
-  font.pixelSize: 15
+  font.pixelSize: inHeader ? 14 : 15
   color: Theme.amber
   background: Rectangle {
     color: "#ed211e19"

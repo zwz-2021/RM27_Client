@@ -205,6 +205,7 @@ Item {
     height: parent.height - y - root.footerHeight - 1
     sourceComponent: TacticalMap {
       video: videoLayer.item
+      alerting: !!notice.text || penalty.pending
       hudScale: root.hudScale
       viewModel: root.viewModel
       onCollapse: root.mapExpanded = false
@@ -235,13 +236,36 @@ Item {
     onShowDetails: root.showDetails()
   }
 
-  PenaltyNotice {
-    id: penalty
-    anchors.horizontalCenter: parent.horizontalCenter
-    y: root.topHeight + 12
-    width: Math.min(implicitWidth, root.width - 48)
-    enabled: !notice.visible && !root.mapExpanded
-    viewModel: root.viewModel
+  // 展开地图时提示只使用标题空位。收发消息不能移动坐标面，也不能盖住点选与收回按钮。
+  Item {
+    id: alerts
+    readonly property Item mount: fieldLoader.item?.eventMount ?? null
+    parent: mount ?? root
+    width: mount ? mount.width : root.width - 48
+    height: mount ? mount.height : Math.max(notice.implicitHeight, penalty.implicitHeight)
+    x: mount ? 0 : 24
+    y: mount ? 0 : root.topHeight + 12
+
+    // 省略号和换行会随宽度变化。按原文测量，避免标签反过来改变自身宽度。
+    FontMetrics { id: penaltyFont; font: penalty.font }
+    FontMetrics { id: warningFont; font: notice.font }
+    PenaltyNotice {
+      id: penalty
+      viewModel: root.viewModel
+      anchors.centerIn: parent
+      width: Math.min(parent.width, Math.ceil(penaltyFont.advanceWidth(text)) + leftPadding + rightPadding + 2)
+      enabled: !notice.text
+      inHeader: !!alerts.mount
+    }
+    SessionWarning {
+      id: notice
+      viewModel: root.viewModel
+      indicators: devices
+      respawnVisible: vitals.dead && (infantryInfo.visible || heavyLayer.item?.canRespawn === true)
+      anchors.centerIn: parent
+      width: Math.min(parent.width, Math.ceil(warningFont.advanceWidth(text)) + leftPadding + rightPadding + 2)
+      inHeader: !!alerts.mount
+    }
   }
   MatchEvent {
     viewModel: root.viewModel
@@ -252,14 +276,5 @@ Item {
     y: root.commander ? Math.round((parent.height - height) / 2) : root.topHeight + 12
     maxWidth: root.commander ? parent.width : Math.min(440 * hudScale, root.width * 0.4)
     enabled: !root.mapExpanded && !sideMessages.opened && !notice.visible && !penalty.visible
-  }
-  SessionWarning {
-    id: notice
-    viewModel: root.viewModel
-    indicators: devices
-    respawnVisible: vitals.dead && (infantryInfo.visible || heavyLayer.item?.canRespawn === true)
-    anchors.horizontalCenter: parent.horizontalCenter
-    y: root.topHeight + 12
-    width: Math.min(implicitWidth, root.width - 60)
   }
 }
