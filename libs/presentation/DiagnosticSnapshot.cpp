@@ -37,6 +37,7 @@ void ClientViewModel::beginDiagnosticSave(bool series)
 
     // 写入和短段采样共用一个入口，一次只接受一个请求。回调可能同步返回。
     snapshotSaving_ = true;
+    snapshotSaveFailed_ = false;
     savingSeries_ = series;
     snapshotSaveFeedback_ = series ? QStringLiteral("正在采样，请保持数据源运行……")
                                    : QStringLiteral("正在保存本次采样……");
@@ -47,6 +48,7 @@ void ClientViewModel::beginDiagnosticSave(bool series)
 void ClientViewModel::finishDiagnosticSnapshotSave(bool success, const QString &detail)
 {
     snapshotSaving_ = false;
+    snapshotSaveFailed_ = !success;
     const auto title = savingSeries_ ? QStringLiteral("已保存链路记录：\n")
                                      : QStringLiteral("已保存诊断快照：\n");
     savingSeries_ = false;

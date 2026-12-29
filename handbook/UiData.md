@@ -132,5 +132,5 @@ Loader {
 - `pages/BattlePage.qml` 承载公共赛场。`components/MatchClock.qml` 只格式化实收秒数。图传参考 `SimulationVideoPreview.qml`。用一个 `VideoOutput`，等比显示，将 `output.videoSink` 绑定给播放对象的 `videoSink`。控件拥有接收端，播放对象持弱引用。切页保留控件可以维持交付统计。控件销毁后解绑，重挂同一帧不会算作新帧。
 - 解码在后台进行，交付在 UI 线程。`hasFrame` 表示当前接收段已有帧，`stale` 表示旧画面，`statusText` 只作说明。身份失效先撤下画面，新身份或换局后等新的控件交付。切勿用画面仍存在来判定机器人在线。
 - 需要诊断时主动调用 `vm.videoReading()`，方法返回当前副本，调用本身不写文件。`available` 表明可以采样。依次看 `udp`、`assembly`、`decode`、`delivery`。后者为 `detached`、`waiting`、`fresh` 或 `stale`。`lastFrameAgeMs` 是距完成组帧的毫秒数，可缺。交付计数表示新帧到达控件，无法据此量出屏幕刷新率或端到端时延。
-- `vm.saveDiagnosticSnapshot()` 异步保存到 `vm.logPath` 同目录的 `link-snapshot.json`。写入中忽略重复请求，观察 `vm.snapshotSaving` 和 `vm.snapshotSaveFeedback`。保存将替换上一次快照，需保留多份时先复制旧文件。快照字段由 `apps/client/LinkDiagnostics.cpp` 的白名单决定。
+- `vm.saveDiagnosticSnapshot()` 异步保存到 `vm.logPath` 同目录的 `link-snapshot.json`。写入中忽略重复请求，观察 `vm.snapshotSaving`、`vm.snapshotSaveFailed` 和 `vm.snapshotSaveFeedback`。失败标志随下一次保存开始复位，反馈提供进度、路径或失败原因。保存将替换上一次快照，需保留多份时先复制旧文件。快照字段由 `apps/client/LinkDiagnostics.cpp` 的白名单决定。
 - `vm.saveLinkSeries()` 与单次快照共用忙状态及反馈。文件 `link-series.json`（最多 256 KiB）记录版本、视频启用状态及 6 份脱敏状态。按 `samples[].offset_ms`（采集开始后的实际单调毫秒）查看各段计数和时效。主动停源会取消尚未完成的采样，重连后计数可能重置。不能用它还原视频。

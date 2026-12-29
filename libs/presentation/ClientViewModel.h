@@ -36,6 +36,7 @@ class ClientViewModel : public QObject {
     Q_PROPERTY(QString logPath READ logPath CONSTANT)
     Q_PROPERTY(QString logWriteError READ logWriteError NOTIFY logWriteErrorChanged)
     Q_PROPERTY(bool snapshotSaving READ snapshotSaving NOTIFY snapshotSaveChanged)
+    Q_PROPERTY(bool snapshotSaveFailed READ snapshotSaveFailed NOTIFY snapshotSaveChanged)
     Q_PROPERTY(QString snapshotSaveFeedback READ snapshotSaveFeedback NOTIFY snapshotSaveChanged)
     Q_PROPERTY(bool preview READ preview CONSTANT)
     Q_PROPERTY(QString sourceText READ sourceText NOTIFY identityChanged)
@@ -271,6 +272,12 @@ public:
     bool snapshotSaving() const
     {
         return snapshotSaving_;
+    }
+
+    // UI 线程读取最近一次导出是否失败，新请求开始即复位。原因由 snapshotSaveFeedback 返回。
+    bool snapshotSaveFailed() const
+    {
+        return snapshotSaveFailed_;
     }
 
     QString snapshotSaveFeedback() const
@@ -851,6 +858,7 @@ private:
     std::function<QVariantMap()> readVideo_;
     bool snapshotSaving_ = false;
     bool savingSeries_ = false;
+    bool snapshotSaveFailed_ = false;
     QString snapshotSaveFeedback_;
     QString personalConfigPath_;
     std::function<QString(int)> saveConfig_;

@@ -160,9 +160,24 @@ ApplicationWindow {
       onDismissed: root.toggleDetails()
       onShowController: root.showController()
       onShowDetails: index => {
+        if (index === 1) {
+          root.openSheet("diagnostics")
+          return
+        }
         tabs.currentIndex = index
         root.settingsFront = false
       }
+    }
+  }
+
+  Loader {
+    anchors.fill: parent
+    anchors.bottomMargin: sessionBar.height
+    active: root.sheet === "diagnostics"
+    focus: active
+    sourceComponent: DiagnosticsPage {
+      viewModel: root.viewModel
+      onDismissed: root.closeSheet()
     }
   }
 
@@ -304,7 +319,10 @@ ApplicationWindow {
       }
       Loader {
         active: root.detailsVisible && tabs.currentIndex === 1
-        sourceComponent: DiagnosticsPage { viewModel: root.viewModel }
+        sourceComponent: DiagnosticsPage {
+          viewModel: root.viewModel
+          onDismissed: tabs.currentIndex = 0
+        }
       }
       Loader {
         active: root.detailsVisible && root.hasField && tabs.currentIndex === root.fieldPageIndex
