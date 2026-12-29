@@ -4,11 +4,12 @@ Canvas {
   id: route
   required property var viewModel
   required property rect field
+  property bool miniature: false
   objectName: "fieldPathOverlay"
   Accessible.id: objectName
   Accessible.role: Accessible.Graphic
   Accessible.name: visible ? "最近路径 · 起点和 49 个路径点" : ""
-  readonly property color ink: "#f49bff"
+  readonly property color ink: miniature ? "#69f1e6" : "#f49bff"
   readonly property color outline: "#210f33"
   antialiasing: true
   smooth: false
@@ -61,7 +62,7 @@ Canvas {
   {
     const start = pixels[0]
     // 起点描边放在线段下方，后续折返经过起点时不能被截断。
-    paintStart(context, start, 6, outline)
+    paintStart(context, start, miniature ? 3 : 6, outline)
     context.lineJoin = "round"
     context.lineCap = "round"
     context.beginPath()
@@ -69,14 +70,14 @@ Canvas {
     for (let i = 1; i < pixels.length; ++i) {
       context.lineTo(pixels[i].x, pixels[i].y)
     }
-    context.lineWidth = 5
+    context.lineWidth = miniature ? 3 : 5
     context.strokeStyle = outline
     context.stroke()
-    context.lineWidth = 2.5
+    context.lineWidth = miniature ? 1.6 : 2.5
     context.strokeStyle = ink
     context.stroke()
     // 49 对增量全零也要留下起点。
-    paintStart(context, start, 4.5, ink)
+    paintStart(context, start, miniature ? 2 : 4.5, ink)
   }
 
   onPaint: {

@@ -191,8 +191,7 @@ Frame {
     }
     Label {
       visible: root.picking
-      text: draftField.loadFailed ? "地图无法加载，请手填坐标。"
-            : (root.field.blue ? "蓝方视角 · 原点在右上" : "红方视角 · 原点在左下")
+      text: "场地示意 · " + (root.field.blue ? "蓝方视角 · 原点在右上" : "红方视角 · 原点在左下")
               + " · 点选地图填写坐标。7 为己方哨兵，黄点为本地目标。"
       Layout.fillWidth: true
       color: "#304d70"

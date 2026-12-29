@@ -20,7 +20,6 @@
     <file alias="components/RunePanel.qml">qml/components/RunePanel.qml</file>
     <file alias="components/PerformancePanel.qml">qml/components/PerformancePanel.qml</file>
     <file alias="components/TechCorePanel.qml">qml/components/TechCorePanel.qml</file>
-    <file alias="images/mark-field.png">../../simulator/server/static/minimap_bg.png</file>
     <file alias="components/MapClickDraft.qml">qml/components/MapClickDraft.qml</file>
     <file alias="components/SentryPanel.qml">qml/components/SentryPanel.qml</file>
     <file alias="components/DartPanel.qml">qml/components/DartPanel.qml</file>
@@ -34,7 +33,6 @@
     <file alias="components/ReadingValue.qml">qml/components/ReadingValue.qml</file>
     <file alias="components/InfoCard.qml">qml/components/InfoCard.qml</file>
     <file alias="components/SimulationVideoPreview.qml">qml/components/SimulationVideoPreview.qml</file>
-    <file alias="images/field.png">../../simulator/server/static/minimap_bg.png</file>
     <file alias="pages/FieldPage.qml">qml/pages/FieldPage.qml</file>
     <file alias="components/FieldToolbar.qml">qml/components/FieldToolbar.qml</file>
     <file alias="components/FieldSurface.qml">qml/components/FieldSurface.qml</file>
@@ -101,5 +99,7 @@
     <file alias="images/blue-hp.png">../../UI设计/素材/blue_statusbar_blood_slid.png</file>
     <file alias="components/AmmoReadout.qml">qml/components/AmmoReadout.qml</file>
     <file alias="components/InfantryIndicators.qml">qml/components/InfantryIndicators.qml</file>
+    <file alias="components/FieldBackdrop.qml">qml/components/FieldBackdrop.qml</file>
+    <file alias="components/FieldBoard.qml">qml/components/FieldBoard.qml</file>
   </qresource>
 </RCC>

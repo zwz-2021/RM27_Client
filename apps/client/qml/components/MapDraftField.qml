@@ -10,14 +10,13 @@ Item {
   required property bool picking
   required property string xMetres
   required property string yMetres
-  readonly property bool loadFailed: map.status === Image.Error
   signal pointSelected(string fieldX, string fieldY)
 
   objectName: "markField"
   Accessible.id: objectName
   Accessible.role: Accessible.Graphic
   Accessible.name: field.blue ? "蓝方标记地图" : "红方标记地图"
-  visible: picking && map.status === Image.Ready
+  visible: picking
   Layout.preferredHeight: picking ? width * field.height / field.width : 0
 
   // P-004 点击坐标相对底图。Qt 已还原蓝方旋转，交给界面模型换算成米即可。
@@ -31,13 +30,10 @@ Item {
     }
   }
 
-  Image {
+  FieldBackdrop {
     id: map
     anchors.fill: parent
-    source: root.picking ? "qrc:/RM27/Client/images/mark-field.png" : ""
     rotation: root.field.blue ? 180 : 0
-    fillMode: Image.Stretch
-    smooth: true
     TapHandler {
       acceptedButtons: Qt.LeftButton
       onTapped: point => root.pickPoint(point.position)

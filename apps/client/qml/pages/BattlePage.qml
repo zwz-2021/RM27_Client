@@ -90,6 +90,41 @@ Item {
     sample: vitals.sample
     maxHeat: vitals.robot.maxHeat
   }
+  Loader {
+    id: miniMap
+    active: root.viewModel.infantrySeat && root.viewModel.sessionReading.identityReady
+    width: Math.min(Math.floor(root.width * 0.36), Math.round(268 * root.hudScale))
+    height: Math.round(144 * width / 268)
+    anchors.right: parent.right
+    anchors.rightMargin: Math.round(36 * root.hudScale)
+    anchors.bottom: parent.bottom
+    anchors.bottomMargin: Math.max(root.footerHeight + 22, Math.round(58 * root.hudScale))
+    sourceComponent: Item {
+      Rectangle {
+        anchors.fill: parent
+        anchors.margins: -1
+        color: "#e00d1215"
+        border.color: "#9096a8a9"
+      }
+      FieldBoard {
+        id: mini
+        viewModel: root.viewModel
+        miniature: true
+      }
+      Text {
+        anchors.top: parent.bottom
+        anchors.right: parent.right
+        anchors.topMargin: 2
+        visible: mini.ready
+        text: "只读示意图"
+        color: Theme.white
+        style: Text.Outline
+        styleColor: "#061116"
+        font.family: Theme.bodyFont
+        font.pixelSize: 13
+      }
+    }
+  }
   SideMessages {
     id: sideMessages
     visible: !root.viewModel.commanderSeat

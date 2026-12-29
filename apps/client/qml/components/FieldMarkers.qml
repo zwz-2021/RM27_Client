@@ -1,14 +1,17 @@
 import QtQuick
+import "Theme.js" as Theme
 
 Item {
   id: layer
   required property real dpr
   required property int robotId
+  property bool miniature: false
+  property bool blue: false
   required property var ownPose
   required property var targetPixel
   required property var pickPixel
   required property string glyphText
-  readonly property color targetInk: "#ff8448"
+  readonly property color targetInk: miniature ? Theme.amber : "#ff8448"
   readonly property bool targetVisible: receivedTarget.visible
   readonly property bool pickVisible: selection.visible
 
@@ -32,8 +35,25 @@ Item {
     pixel: layer.targetPixel
     dpr: layer.dpr
 
+    Rectangle {
+      visible: layer.miniature
+      anchors.centerIn: parent
+      width: 11
+      height: 11
+      rotation: 45
+      color: "#5c3912"
+      border.width: 2
+      border.color: layer.targetInk
+      Rectangle {
+        anchors.centerIn: parent
+        width: 3
+        height: 3
+        color: layer.targetInk
+      }
+    }
     // 四角避开朝向箭头，同点时仍可区分目标和本机。
     Canvas {
+      visible: !layer.miniature
       anchors.fill: parent
       antialiasing: true
       smooth: false
@@ -60,6 +80,7 @@ Item {
     }
     Text {
       id: glyph
+      visible: !layer.miniature
       anchors.centerIn: parent
       text: layer.glyphText
       font.pixelSize: 14
@@ -72,6 +93,7 @@ Item {
 
   Marker {
     id: ownMarker
+    scale: layer.miniature ? 0.64 : 1
     objectName: "fieldOwnMarker"
     Accessible.id: objectName
     Accessible.role: Accessible.Graphic
@@ -132,7 +154,7 @@ Item {
         width: 12
         height: width
         radius: width / 2
-        color: "#34e6ee"
+        color: layer.miniature ? (layer.blue ? Theme.blue : Theme.red) : "#34e6ee"
       }
     }
   }
