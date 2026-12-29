@@ -6,7 +6,7 @@
 
 [打开离线界面预览](界面预览.html) · [旧版依据](#旧版依据) · [分席布局](#分席布局) · [异常与回执](#异常与回执) · [实施顺序](#实施顺序)
 
-保留整个 `UI设计` 文件夹，双击 [界面预览.html](界面预览.html)。页顶可以切换席位、模拟现场情况或全屏看图。产品内换机始终走「断开并重选」。图稿的数值、检卡、设备和图传均为离线示意，不联网、不发指令。正式客户端由 Codex 在现有 Qt/QML 工程中按[开发计划](../docs/04_Development_Plan.md#正式-ui-实施顺序)逐项接入真实接口。
+保留整个 `UI设计` 文件夹，双击 [界面预览.html](界面预览.html)。页顶可以切换席位、模拟现场情况或全屏看图。产品内换机始终走「断开并重选」。图稿的数值、检卡、设备和图传均为离线示意，不联网、不发指令。Codex 在现有 Qt/QML 工程中按[开发计划](../docs/04_Development_Plan.md#正式-ui-实施顺序)交付基础界面和真实业务接入。后续设计、视觉细化和屏幕适配交由队友按实际设备决定，接手位置见[交接说明](../handbook/Handoff.md#后续界面设计与适配)。
 
 **换重装队图**　把队里机器人的 PNG 照片命名为 `重装.png`，替换与 HTML 同目录的同名透明文件，刷新页面。选机和左下本机头像共用这一张图，建议透明底、主体居中、去掉赞助商标识。未提供照片时选机留空，本机头像显示编号。图片不影响选机与权限。
 
@@ -153,7 +153,7 @@
 
 ## 尺寸与视觉
 
-**以下数值是设计起点。** 按 16∶9 屏幕构图。1920×1080 实屏在 100%、125%、150% 下分别约有 1920×1080、1536×864、1280×720 个 Qt 逻辑像素。以下给出全屏紧凑稿，窗口化按实际可用区域重排。
+**以下数值供后续适配参考，目标屏效果待队友实测。** 按 16∶9 屏幕构图。1920×1080 实屏在 100%、125%、150% 下分别约有 1920×1080、1536×864、1280×720 个 Qt 逻辑像素。以下给出全屏紧凑稿，窗口化按实际可用区域重排。
 
 | 区域 | 1280×720 逻辑像素建议 | 放大、缩小与留白 |
 | --- | --- | --- |
@@ -178,7 +178,7 @@
 | 2　先做步兵只读首屏 · 019、020、029、048、055～060 | [图传](../apps/client/qml/components/SimulationVideoPreview.qml)、`gameReading`、`unitsReading`、`staticReading`、`dynamicReading`、`runeReading`、`performanceReading` | 两台步兵分别核对缺项、零值、旧帧和恢复。包含准备期、键鼠、外设、直接接口和重连在内，两种环境均零赛事业务发布。 |
 | 3　重装按需开窗 · 030～035、037～038、046、047 | [装配](../apps/client/qml/components/AssemblyTask.qml)、[补给](../apps/client/qml/components/SupplyTask.qml)、[复活](../apps/client/qml/components/RespawnTask.qml)、`techCoreReading`、`commandStates.assembly`、`controller` | 正常行驶无侧栏，模块在线不冒充检卡。G、B、R 只开关对应界面。战亡、离区、错号不误发。收起后仍可查看本局装配回执。 |
 | 4　共用地图与指挥 · 040～045、049～051 | [战术地图](../apps/client/qml/pages/TacticalMap.qml)、[只读场地页](../apps/client/qml/pages/FieldPage.qml)、[投影](../libs/presentation/FieldProjection.h)、[标记](../apps/client/qml/components/MarkEditor.qml)、`sentryReading`、`sentryCommandStates`、`dartReading` | 红蓝同点反算，往返误差至多 1 个显示像素。点图不发布。哨兵未选与显式自动分开。选目标、开闸、发射必须独立确认。 |
-| 5　复合故障与目标屏 · 059、060、067、070、073、080 | [运行信息](../apps/client/qml/pages/DiagnosticsPage.qml)、[选屏](../apps/client/qml/components/DisplayControls.qml)、`sessionNotices`、`selfCheckRows`、`topicStates`、`videoReading()` | 暂停、错号与断流叠加仍可辨认。静音、失焦、编辑、缩放、拔插显示器时不误发。检查两席 HDMI 输出和步兵辅助屏可读性。 |
+| 5　复合故障与目标屏（适配由队友负责） · 059、060、067、070、073、080 | [运行信息](../apps/client/qml/pages/DiagnosticsPage.qml)、[选屏](../apps/client/qml/components/DisplayControls.qml)、`sessionNotices`、`selfCheckRows`、`topicStates`、`videoReading()` | 暂停、错号与断流叠加仍可辨认。静音、失焦、编辑、缩放、拔插显示器时不误发。检查两席 HDMI 输出和步兵辅助屏可读性。 |
 
 每轮交付一项，界面变化在同次操作中截取真实窗口并与原图对照。保持 [ClientViewModel](../libs/presentation/ClientViewModel.h) 的公开语义，QML 负责排版、焦点和本次选择。时限、报价、逐项许可和发送继续交给现有业务层。保留 `objectName`、无障碍名称、单一视频接收端和工作台销毁时的解绑逻辑。
 
