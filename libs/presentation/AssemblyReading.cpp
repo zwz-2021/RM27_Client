@@ -97,13 +97,18 @@ QVariantMap rewardRow(unsigned level, domain::NextAssemblyReward next)
     return row;
 }
 
-void addDifficultyChecks(QVariantMap &reading, const std::optional<AssemblyProgress> &progress)
+void addDifficultyChecks(QVariantMap &reading, const std::optional<AssemblyProgress> &progress,
+                         const domain::TechCoreMotionStateSync *core)
 {
     // 无身份时保留各档占位，便于界面按难度编号取值。限时、前置和本局限次各自独立。
     QStringList prerequisites;
     QStringList restrictions;
+    QStringList selectionBlocks;
     QVariantList rewards;
     for (unsigned level = 1; level <= domain::maxAssemblyDifficulty; ++level) {
+        selectionBlocks << (progress
+            ? application::ClientSession::assemblyLevelRestriction(level, *progress, core)
+            : QStringLiteral("等待本席身份。"));
         rewards.append(rewardRow(level, progress ? progress->rewardFor(level) : domain::NextAssemblyReward::Unknown));
         prerequisites << (progress ? prerequisiteLabel(progress->prerequisites[level - 1]) : missing);
         const auto limits = progress ? progress->restrictionsFor(level) : std::nullopt;
@@ -112,6 +117,7 @@ void addDifficultyChecks(QVariantMap &reading, const std::optional<AssemblyProgr
     reading.insert(QStringLiteral("rewards"), rewards);
     reading.insert(QStringLiteral("prerequisites"), prerequisites);
     reading.insert(QStringLiteral("limits"), restrictions);
+    reading.insert(QStringLiteral("selectionBlocks"), selectionBlocks);
 }
 
 QString assemblyUpgradeLabel(const std::optional<AssemblyProgress> &progress)
@@ -265,7 +271,6 @@ void addCoreStatus(QVariantMap &reading, const domain::TechCoreMotionStateSync *
 void addAssemblyProgress(QVariantMap &reading, const std::optional<AssemblyProgress> &progress,
                          const domain::BasicState &state)
 {
-    addDifficultyChecks(reading, progress);
     const auto timeLimit = progress ? progress->timeLimit : std::nullopt;
     // 只控制比赛中人工核对入口的显示，时钟有效不代表检卡或允许提交。
     reading.insert(QStringLiteral("hasMatchClock"), timeLimit.has_value());
@@ -300,7 +305,9 @@ void ClientViewModel::refreshTechCoreReading()
         addCoreStatus(next, core);
         addStepRows(next, core);
         addOpponentLimit(next, core);
-        addAssemblyProgress(next, session_.assemblyProgress(), state);
+        const auto progress = session_.assemblyProgress();
+        addDifficultyChecks(next, progress, core);
+        addAssemblyProgress(next, progress, state);
         next.insert(QStringLiteral("protectionReview"), assemblyProtectionReview());
     }
     if (next == techCoreReading_) {

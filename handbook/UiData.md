@@ -83,6 +83,9 @@ Column {
 
 ### 重装装配的请求与实收
 
+- `techCoreReading.selectionBlocks` 按 1～4 级排列。每项给出该档已知限制，空串仅表示可选。还要操作手核实并调用 `checkAssemblyOrder`，保存当时的 `draftContext`、前次请求号和等级，点击确认才调用 `submitAssemblyOrder`。提交时会话再次复核。
+- `commandStates` 的每行可用 `deliveryText`、`observationText` 分列传输与业务状态。`businessText` 提供补充原因或延时说明，与观察状态相同时只显示一次。
+
 - `vm.commandStates.assembly` 给出本机最近提交的 `requestId`、`operation`、`operationText` 和 `difficulty`。`delivery` 追踪 MQTT，`observation` 追踪观察状态。开始后看到运动或到位只说明观察到核心变化。确认或取消后，即使收到了“成功”，也不能直接将其归为本次成功。
 - `vm.techCoreReading` 的 `position`、`putin`、`move`、`rotate` 来自核心报告。`assemblyResultCode` 仅在实收有效事件 15 时存在，0 表示成功，1～8 的解释见 `assemblyResult`。`bufferEntry` 单独表示本局是否收到事件 14。通知不含本机请求编号，界面应分别展示本次请求和本局最近结果。
 

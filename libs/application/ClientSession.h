@@ -249,6 +249,10 @@ public:
     // targetDifficulty 为 1～4，超范围或缺少必要的成功记录时前置状态为 Unknown。
     std::optional<domain::AssemblyPrerequisite> assemblyPrerequisite(std::uint32_t targetDifficulty) const;
 
+    // 只读检查一档（1～4）的已知限制。输入借用同一次刷新中的读数，空串仍需现场核实和发送前复核。
+    static QString assemblyLevelRestriction(unsigned level, const AssemblyProgress &progress,
+                                            const domain::TechCoreMotionStateSync *core);
+
     // 会话线程同步核对。previousRequestId 取自核对开始时的 commandStatus(Assembly)，首笔传 0。
     // 仅在操作手确认 1～4 级和现场条件后提交。空串为通过或已提交，非空为拒绝原因。
     QString checkAssemblyStart(quint64 generation, quint64 previousRequestId,

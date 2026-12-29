@@ -112,5 +112,7 @@
     <file alias="components/TaskWindow.qml">qml/components/TaskWindow.qml</file>
     <file alias="components/AssemblyTask.qml">qml/components/AssemblyTask.qml</file>
     <file alias="components/HeavyTasks.qml">qml/components/HeavyTasks.qml</file>
+    <file alias="components/CommandReceipt.qml">qml/components/CommandReceipt.qml</file>
+    <file alias="components/AssemblyStart.qml">qml/components/AssemblyStart.qml</file>
   </qresource>
 </RCC>

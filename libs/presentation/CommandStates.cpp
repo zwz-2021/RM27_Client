@@ -59,6 +59,9 @@ QVariantMap commandRow(const application::CommandStatus &command)
         {QStringLiteral("requestId"), QString::number(command.requestId)},
         {QStringLiteral("delivery"), delivery.code},
         {QStringLiteral("observation"), observation.code},
+        {QStringLiteral("deliveryText"), delivery.text},
+        {QStringLiteral("observationText"), observation.text},
+        {QStringLiteral("businessText"), detail},
         {QStringLiteral("delayRemainingSeconds"), command.delayRemainingSeconds},
         {QStringLiteral("detail"), command.detail},
         {QStringLiteral("text"), QStringLiteral("%1 · %2").arg(delivery.text, detail)}

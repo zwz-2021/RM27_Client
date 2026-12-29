@@ -64,6 +64,15 @@ QString cancellationError(domain::AssemblyCancelBlock block)
 
 } // namespace
 
+QString ClientSession::assemblyLevelRestriction(unsigned level, const AssemblyProgress &progress,
+                                                const domain::TechCoreMotionStateSync *core)
+{
+    using Block = domain::AssemblyStartBlock;
+    const auto block = domain::assemblyStartBlock({level}, progress, core);
+    // 操作手可先选档，再核实区域和对方状态。这里不代填任何一项核实结果。
+    return block == Block::VerifyOpponent || block == Block::VerifyZone ? QString{} : startError(block);
+}
+
 std::optional<domain::AssemblyRequest> ClientSession::lastAssemblyRequest() const
 {
     return confirmedReadTimeMs() ? lastAssembly_ : std::nullopt;
