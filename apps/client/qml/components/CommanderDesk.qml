@@ -10,7 +10,6 @@ ColumnLayout {
   required property QtObject video
   readonly property alias videoMount: preview
   readonly property var target: viewModel.fieldMapClick
-  readonly property var sentry: viewModel.sentryReading
   readonly property var dart: viewModel.dartReading
   property int section: 0
   property string task: ""
@@ -202,15 +201,15 @@ ColumnLayout {
           onClicked: root.close()
         }
       }
-      ColumnLayout {
+      Loader {
         Layout.fillWidth: true
-        visible: root.section === 1
-        spacing: 9
-        TaskValue { caption: "己方哨兵"; value: String(root.viewModel.draftField.sentryId ?? "—") }
-        TaskValue { caption: "姿态"; value: root.sentry.posture ?? "等待同步" }
-        TaskValue { caption: "强化 / 弱化"; value: (root.sentry.powered ?? "—") + " / " + (root.sentry.weakened ?? "—") }
-        TaskText { text: root.sentry.modeReport?.text ?? "等待方式同步"; color: Theme.muted }
-        TaskText { text: root.viewModel.sentryPositionText; color: Theme.muted; font.pixelSize: 14 }
+        active: root.section === 1
+        visible: active
+        sourceComponent: SentryDesk {
+          viewModel: root.viewModel
+          task: root.task
+          onShowTask: name => root.task = name
+        }
       }
       ColumnLayout {
         Layout.fillWidth: true

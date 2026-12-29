@@ -121,5 +121,6 @@
     <file alias="components/CommanderDesk.qml">qml/components/CommanderDesk.qml</file>
     <file alias="components/GlassChoice.qml">qml/components/GlassChoice.qml</file>
     <file alias="components/MarkEditor.qml">qml/components/MarkEditor.qml</file>
+    <file alias="components/SentryDesk.qml">qml/components/SentryDesk.qml</file>
   </qresource>
 </RCC>

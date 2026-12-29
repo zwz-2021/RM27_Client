@@ -55,11 +55,6 @@ ScrollView {
       sourceComponent: AssemblyActions { viewModel: root.viewModel }
     }
 
-    SeatPanel {
-      active: root.viewModel.commanderSeat
-      sourceComponent: SentryModeControl { viewModel: root.viewModel }
-    }
-
     Notice {
       objectName: "groundHeat"
       text: root.viewModel.groundHeatText
