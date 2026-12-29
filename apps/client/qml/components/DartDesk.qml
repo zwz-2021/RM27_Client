@@ -8,6 +8,7 @@ ColumnLayout {
   required property ClientViewModel viewModel
   required property string task
   readonly property var reading: viewModel.dartReading
+  readonly property var targetRequest: viewModel.commandStates.dartTarget
   readonly property bool details: task === "dartDetails"
   readonly property bool configured: viewModel.operationPermissions.some(entry =>
     entry.configured && ["dartTarget", "dartGate", "dartLaunch"].includes(entry.key))
@@ -17,6 +18,7 @@ ColumnLayout {
   DartPanel {
     Layout.fillWidth: true
     reading: root.reading
+    showOpportunities: root.task !== "dartTarget"
   }
   Rectangle { Layout.fillWidth: true; height: 1; color: Theme.rule }
   ColumnLayout {
@@ -28,11 +30,59 @@ ColumnLayout {
       color: Theme.muted
       font.pixelSize: 14
     }
-    GlassButton {
-      objectName: "openDartDetails"
+    RowLayout {
       Layout.fillWidth: true
-      text: "窗口与事件"
-      onClicked: root.showTask("dartDetails")
+      spacing: 8
+      GlassButton {
+        objectName: "openDartTarget"
+        Layout.fillWidth: true
+        text: "选目标"
+        onClicked: root.showTask("dartTarget")
+      }
+      GlassButton {
+        objectName: "openDartDetails"
+        Layout.fillWidth: true
+        text: "窗口与事件"
+        onClicked: root.showTask("dartDetails")
+      }
+    }
+    GlassButton {
+      objectName: "reviewDartTarget"
+      Layout.fillWidth: true
+      visible: !!root.targetRequest
+      text: "目标回执"
+      onClicked: root.showTask("dartTargetReceipt")
+    }
+  }
+
+  Loader {
+    Layout.fillWidth: true
+    active: root.task === "dartTarget"
+    visible: active
+    sourceComponent: DartTarget {
+      viewModel: root.viewModel
+      onSubmitted: root.showTask("dartTargetReceipt")
+      onBack: root.showTask("")
+    }
+  }
+  ColumnLayout {
+    Layout.fillWidth: true
+    visible: root.task === "dartTargetReceipt"
+    spacing: 10
+    CommandReceipt {
+      command: root.targetRequest
+      actionText: "目标  ·  " + (root.viewModel.dartTargets[(root.targetRequest?.commandId ?? 0) - 1] ?? "—")
+    }
+    TaskText {
+      text: "实收目标独立更新。相符不能证明由本机触发。"
+      color: Theme.muted
+      font.pixelSize: 14
+    }
+    GlassButton {
+      objectName: "backFromDartReceipt"
+      Layout.fillWidth: true
+      text: "返回飞镖"
+      onClicked: root.showTask("")
     }
   }
 

@@ -37,6 +37,10 @@ domain::DartTargetChange ClientSession::dartTargetChange(std::uint32_t target) c
 
 QString ClientSession::dartPrerequisiteError(domain::Operation action, quint64 generation) const
 {
+    using Action = domain::Operation;
+    if (action != Action::DartTarget && action != Action::DartGate && action != Action::DartLaunch) {
+        return QStringLiteral("请指定一项飞镖操作。");
+    }
     const auto error = commandPrerequisiteError(action, generation);
     if (!error.isEmpty()) {
         return error;

@@ -67,7 +67,15 @@ void ClientViewModel::refreshSessionReading()
         }
         reading.insert(QStringLiteral("accessErrors"), accessErrors);
         if (commanderSeat()) {
-            reading.insert(QStringLiteral("mapClickError"), session_.mapClickPrerequisiteError(session_.draftGeneration()));
+            const auto generation = session_.draftGeneration();
+            reading.insert(QStringLiteral("mapClickError"), session_.mapClickPrerequisiteError(generation));
+            using Action = domain::Operation;
+            QVariantMap dartErrors;
+            for (const auto action : {Action::DartTarget, Action::DartGate, Action::DartLaunch}) {
+                const auto *spec = domain::operationSpec(action);
+                dartErrors.insert(QString::fromLatin1(spec->key), session_.dartPrerequisiteError(action, generation));
+            }
+            reading.insert(QStringLiteral("dartErrors"), dartErrors);
         }
         const auto *robot = fresh(state.robotStatic);
         // 只供本机读数和画面选择展示时机，不授予任何操作权限。

@@ -6,6 +6,7 @@ ColumnLayout {
   id: root
   objectName: "dartPanel"
   required property var reading
+  property bool showOpportunities: true
   spacing: 6
 
   TaskValue {
@@ -30,11 +31,13 @@ ColumnLayout {
   // 时钟只能给出累计产生的次数，不能从本机提交或最近门态扣算剩余。
   TaskValue {
     objectName: "dartGenerated"
+    visible: root.showOpportunities
     caption: "开闸机会"
     value: root.reading.generated ?? "累计产生未知"
   }
   TaskValue {
     objectName: "dartRemaining"
+    visible: root.showOpportunities
     caption: "实际剩余机会"
     value: "待核实"
     ink: Theme.amber

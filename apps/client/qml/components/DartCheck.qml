@@ -38,14 +38,6 @@ ColumnLayout {
     refresh()
   }
 
-  function submitTarget()
-  {
-    const candidate = target
-    const draft = context
-    selectTarget(0)
-    refusal = viewModel.selectDartTarget(draft, candidate)
-  }
-
   function submitRetarget()
   {
     const draft = context
@@ -93,7 +85,7 @@ ColumnLayout {
     color: "#694510"
   }
   Label {
-    text: "试选飞镖目标 · 确认前不发送"
+    text: "闭闸选目标请到主图「飞镖」。此处核实同次开闸改选。"
     color: "#526078"
   }
   Flow {
@@ -122,14 +114,6 @@ ColumnLayout {
     wrapMode: Text.Wrap
     visible: text.length > 0
     text: root.result
-  }
-  Button {
-    objectName: "sendDartTarget"
-    Accessible.id: objectName
-    visible: root.action === "select" && !root.accessError
-    enabled: visible && root.targetState?.observation !== "waiting"
-    text: root.target ? "确认选择 · " + root.viewModel.dartTargets[root.target - 1] : ""
-    onClicked: root.submitTarget()
   }
   Flow {
     Layout.fillWidth: true

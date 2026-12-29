@@ -99,6 +99,8 @@ Column {
 
 [右栏](../apps/client/qml/components/DartDesk.qml)读 `vm.dartReading`。使用 `gate`、`target` 和 `freshness` 展示，`gateCode` 和 `targetId` 只在可用时提供。门态 0 表示关闭，目标 0 保留未知。累计产生次数 `generatedCount` 可以为 0，缺失时未知，不能推算实际剩余。规则提示看 `vm.dartLimitsText`，本局最近命中和对方开闸通知看 `vm.dartNotices`。
 
+指挥席 `vm.sessionReading.dartErrors` 按 `dartTarget`、`dartGate`、`dartLaunch` 读取本局操作前提，包含逐项许可与三项共用的等待反馈限制。空串仍需核对具体操作条件，缺键时不可确认。实收门态、目标、操作前提或会话变化后重新试选。
+
 ### 指挥席哨兵姿态
 
 [姿态详情](../apps/client/qml/components/SentryPanel.qml)从 `sentryReading` 读取实收姿态、强化、弱化。仅在 `hasReport` 为真时有新鲜样本，缺项和未知值按对应字段显示。单项姿态效果由 `sentryEffectText` 判读，位置来自独立的 `sentryPositionText`。`weakenedAfterSeconds`、`poweredLimitSeconds`、`cooldownSeconds` 是规则中的秒数，不能用收包时间估算已用或剩余时间。

@@ -125,5 +125,6 @@
     <file alias="components/SentryIntervention.qml">qml/components/SentryIntervention.qml</file>
     <file alias="components/SentryTimingReview.qml">qml/components/SentryTimingReview.qml</file>
     <file alias="components/DartDesk.qml">qml/components/DartDesk.qml</file>
+    <file alias="components/DartTarget.qml">qml/components/DartTarget.qml</file>
   </qresource>
 </RCC>

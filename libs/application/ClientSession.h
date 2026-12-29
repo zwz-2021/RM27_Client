@@ -297,6 +297,8 @@ public:
     // target 为协议目标编号 1～5。非法编号或缺少当前同步时返回 Unknown。
     domain::DartTargetChange dartTargetChange(std::uint32_t target) const;
     domain::DartLimits dartLimits() const;
+    // 仅限会话线程。按飞镖操作检查许可、局次、阶段和共用的待回执请求；空串仍需核实目标与现场条件。
+    QString dartPrerequisiteError(domain::Operation action, quint64 generation) const;
     // 在会话线程按当前输入代次申请选目标。空串仅表示已提交，目标以周期实收为准。
     QString selectDartTarget(quint64 generation, quint32 target);
     // 仅在本次开启期间核实前哨命中后改选。核实时刻以比赛已过秒数计，拒绝返回原因。
@@ -382,7 +384,6 @@ private:
     void observeSentryMode(qint64 receivedAtMs);
     void observeSentryResult(const domain::SentryCtrlResult &result, qint64 receivedAtMs);
     QString submitDartTarget(quint32 target);
-    QString dartPrerequisiteError(domain::Operation action, quint64 generation) const;
     void observeDartStatus(const domain::DartSelectTargetStatusSync &report, qint64 receivedAtMs);
     void finishMapClickInterval();
     void observeMapClick(const domain::MapClickInfo &report, qint64 receivedAtMs);
