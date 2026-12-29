@@ -29,18 +29,15 @@
     <file alias="components/AmmoExchange.qml">qml/components/AmmoExchange.qml</file>
     <file alias="components/HeavyResources.qml">qml/components/HeavyResources.qml</file>
     <file alias="components/SentryResultPanel.qml">qml/components/SentryResultPanel.qml</file>
-    <file alias="components/InfoCard.qml">qml/components/InfoCard.qml</file>
     <file alias="components/SimulationVideoPreview.qml">qml/components/SimulationVideoPreview.qml</file>
     <file alias="pages/FieldPage.qml">qml/pages/FieldPage.qml</file>
     <file alias="components/FieldToolbar.qml">qml/components/FieldToolbar.qml</file>
     <file alias="components/FieldSurface.qml">qml/components/FieldSurface.qml</file>
     <file alias="components/SelfCheckPanel.qml">qml/components/SelfCheckPanel.qml</file>
     <file alias="components/VideoDiagnostics.qml">qml/components/VideoDiagnostics.qml</file>
-    <file alias="components/SessionControls.qml">qml/components/SessionControls.qml</file>
     <file alias="components/AssemblyProtectionReview.qml">qml/components/AssemblyProtectionReview.qml</file>
     <file alias="components/AssemblyTimingReview.qml">qml/components/AssemblyTimingReview.qml</file>
     <file alias="components/AssemblyLimits.qml">qml/components/AssemblyLimits.qml</file>
-    <file alias="components/AssemblyActions.qml">qml/components/AssemblyActions.qml</file>
     <file alias="components/SentryFees.qml">qml/components/SentryFees.qml</file>
     <file alias="components/SentryModeControl.qml">qml/components/SentryModeControl.qml</file>
     <file alias="components/EventHistoryPanel.qml">qml/components/EventHistoryPanel.qml</file>
@@ -48,7 +45,7 @@
     <file alias="components/ModuleStatusPanel.qml">qml/components/ModuleStatusPanel.qml</file>
     <file alias="components/TopicStatusPanel.qml">qml/components/TopicStatusPanel.qml</file>
     <file alias="components/BasicReadings.qml">qml/components/BasicReadings.qml</file>
-    <file alias="pages/OverviewPage.qml">qml/pages/OverviewPage.qml</file>
+    <file alias="pages/PreviewPage.qml">qml/pages/PreviewPage.qml</file>
     <file alias="pages/DiagnosticsPage.qml">qml/pages/DiagnosticsPage.qml</file>
     <file alias="components/Theme.js">qml/components/Theme.js</file>
     <file alias="components/GlassButton.qml">qml/components/GlassButton.qml</file>

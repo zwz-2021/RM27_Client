@@ -1,6 +1,7 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Layouts
 import RM27.Client 1.0
 import "pages"
 import "components"
@@ -12,7 +13,6 @@ ApplicationWindow {
   property QtObject controller: null
   property QtObject displayMetrics: null
   property var connectionParameters: ({})
-  readonly property bool hasStartupError: viewModel.startupError.length > 0
 
   width: 1280
   height: 800
@@ -21,38 +21,27 @@ ApplicationWindow {
   visible: true
   title: "RM27 Client"
   color: "#111923"
-  palette.windowText: "#17243b"
-  palette.text: "#17243b"
-  palette.buttonText: "#17243b"
-  palette.highlight: "#2563eb"
 
-  property bool detailsOpen: viewModel.preview
-  property bool settingsFront: !viewModel.preview
-  readonly property bool detailsVisible: detailsOpen && !settingsFront
-
-  property bool controllerOpen: false
+  // 一次只挂一个设置页。从 P 进入的明细返回设置，直接用 F6 进入则回工作台。
   property string sheet: ""
   property bool returnToSettings: false
   readonly property bool operatorSeat: viewModel.heavySeat || viewModel.commanderSeat
   readonly property bool shortcutFocus: active && !displays.choosing && !(activeFocusItem instanceof TextInput)
                                         && !(activeFocusItem instanceof TextEdit) && !(activeFocusItem instanceof ComboBox)
-  onDetailsOpenChanged: if (!detailsOpen) sheet = ""
+  readonly property bool canShowPermissions: operatorSeat && !battle.taskOpen && (!sheet || sheet === "settings")
 
   function openSheet(name) {
-    returnToSettings = detailsOpen
+    returnToSettings = sheet === "settings"
     sheet = name
-    settingsFront = true
-    detailsOpen = true
   }
 
   function closeSheet() {
-    sheet = ""
-    if (!returnToSettings)
-      detailsOpen = false
+    sheet = returnToSettings ? "settings" : ""
+    returnToSettings = false
   }
 
   function showPermissions() {
-    if (!operatorSeat || controllerOpen || sheet || battle.taskOpen)
+    if (!canShowPermissions)
       return
     viewModel.requestBusinessAction()
     openSheet("permissions")
@@ -61,22 +50,15 @@ ApplicationWindow {
   function showController() {
     if (!controller || !viewModel.heavySeat)
       return
-    detailsOpen = false
-    controllerOpen = !controllerOpen
+    if (sheet === "controller")
+      closeSheet()
+    else
+      openSheet("controller")
   }
 
   function toggleDetails() {
-    if (controllerOpen) {
-      controllerOpen = false
-      return
-    }
-    if (viewModel.preview) {
-      tabs.currentIndex = tabs.currentIndex === 0 ? 1 : 0
-      return
-    }
-    if (!detailsOpen)
-      settingsFront = true
-    detailsOpen = !detailsOpen
+    returnToSettings = false
+    sheet = sheet ? "" : viewModel.preview ? "diagnostics" : "settings"
   }
 
   Shortcut {
@@ -85,26 +67,24 @@ ApplicationWindow {
     enabled: root.shortcutFocus
     onActivated: root.toggleDetails()
   }
-
-  // 步兵不实例化本席许可快捷键。编辑与确认期间不切走当前操作。
   Loader {
     active: root.operatorSeat
     sourceComponent: Item {
       Shortcut {
         sequence: "F6"
         autoRepeat: false
-        enabled: root.shortcutFocus && !root.controllerOpen && !root.detailsVisible
-                 && !root.sheet && !battle.taskOpen
+        enabled: root.shortcutFocus && root.canShowPermissions
         onActivated: root.showPermissions()
       }
     }
   }
 
+  // 工作台保留唯一的图传播放端。打开设置禁用工作台交互，让任务页收回草稿。
   BattlePage {
     id: battle
     anchors.fill: parent
     visible: !root.viewModel.preview
-    enabled: !root.detailsOpen && !root.controllerOpen
+    enabled: visible && !root.sheet
     controller: root.controller
     onShowController: root.showController()
     onShowDetails: root.toggleDetails()
@@ -119,28 +99,40 @@ ApplicationWindow {
     anchors.left: parent.left
     anchors.right: parent.right
     anchors.bottom: parent.bottom
-    overlay: !root.detailsOpen
+    overlay: !root.viewModel.preview && !root.sheet
     viewModel: root.viewModel
     controller: root.controller
     onShowController: root.showController()
-    detailsOpen: root.controllerOpen || (root.viewModel.preview ? tabs.currentIndex !== 0 : root.detailsOpen)
+    detailsOpen: !!root.sheet
     onToggleDetails: root.toggleDetails()
   }
 
   // 保留同一组选屏控件，关闭设置再打开时仍能恢复进入全屏前的窗口状态。
+  Item { id: parkedControls; visible: false }
   DisplayControls {
     id: displays
-    parent: settings.item?.displaySlot ?? previewDisplay
+    parent: settings.item?.displaySlot ?? preview.item?.displaySlot ?? parkedControls
     targetWindow: root
     displayMetrics: root.displayMetrics
   }
 
-  Loader {
-    id: settings
+  component PageLoader: Loader {
     anchors.fill: parent
     anchors.bottomMargin: sessionBar.height
-    active: root.detailsOpen && root.settingsFront && !root.sheet
     focus: active
+    visible: active
+  }
+  PageLoader {
+    id: preview
+    active: root.viewModel.preview && !root.sheet
+    sourceComponent: PreviewPage {
+      viewModel: root.viewModel
+      onDiagnosticsRequested: root.toggleDetails()
+    }
+  }
+  PageLoader {
+    id: settings
+    active: root.sheet === "settings"
     sourceComponent: RuntimeSettings {
       viewModel: root.viewModel
       choosingDisplay: displays.choosing
@@ -159,171 +151,45 @@ ApplicationWindow {
       onShowDiagnostics: root.openSheet("diagnostics")
     }
   }
-
-  Loader {
-    anchors.fill: parent
-    anchors.bottomMargin: sessionBar.height
+  PageLoader {
     active: root.sheet === "readings"
-    focus: active
     sourceComponent: WorkbenchDetails {
       viewModel: root.viewModel
       identity: sessionBar.identityText()
       onDismissed: root.closeSheet()
-      onShowMore: {
-        tabs.currentIndex = 0
-        root.settingsFront = false
-        root.sheet = ""
-      }
     }
   }
-
-  Loader {
-    anchors.fill: parent
-    anchors.bottomMargin: sessionBar.height
+  PageLoader {
     active: root.sheet === "diagnostics"
-    focus: active
     sourceComponent: DiagnosticsPage {
       viewModel: root.viewModel
       onDismissed: root.closeSheet()
     }
   }
-
-  Loader {
-    anchors.fill: parent
-    anchors.bottomMargin: sessionBar.height
+  PageLoader {
     active: root.sheet === "checks"
-    focus: active
     sourceComponent: SelfCheckPanel {
       indicators: battle.indicators
       viewModel: root.viewModel
       onDismissed: root.closeSheet()
     }
   }
-
-  Loader {
-    anchors.fill: parent
-    anchors.bottomMargin: sessionBar.height
+  PageLoader {
     active: root.operatorSeat && root.sheet === "permissions"
-    focus: active
     sourceComponent: PermissionSheet {
       viewModel: root.viewModel
       identity: sessionBar.identityText()
       onDismissed: root.closeSheet()
     }
   }
-
-  Rectangle {
-    anchors.fill: parent
-    anchors.bottomMargin: sessionBar.height
-    visible: root.detailsVisible
-    color: "#f3f5f9"
-  }
-
-  ColumnLayout {
-    visible: root.detailsVisible
-    anchors.fill: parent
-    anchors.leftMargin: 24
-    anchors.rightMargin: 24
-    anchors.topMargin: 24
-    anchors.bottomMargin: sessionBar.height + 6
-    spacing: 16
-
-    RowLayout {
-      Layout.fillWidth: true
-      Label {
-        visible: root.width >= 1000
-        text: "RM27 Client"
-        font.pixelSize: 28
-        font.bold: true
-      }
-      Item { Layout.fillWidth: true }
-      Rectangle {
-        visible: root.viewModel.preview
-        Layout.preferredWidth: 310
-        Layout.preferredHeight: previewDisplay.implicitHeight + 12
-        color: "#1e2427"
-        ColumnLayout {
-          id: previewDisplay
-          anchors.fill: parent
-          anchors.margins: 6
-        }
-      }
-    }
-
-    Label {
-      Layout.fillWidth: true
-      objectName: "startupErrorLabel"
-      visible: root.hasStartupError
-      text: "启动配置或日志错误：\n" + root.viewModel.startupError
-      color: "#b42318"
-      wrapMode: Text.WrapAnywhere
-      // 异常路径可能很长，限制占用高度，避免把导航挤出窗口。
-      maximumLineCount: 4
-      elide: Text.ElideRight
-      ToolTip.visible: errorMouse.containsMouse && visible
-      ToolTip.text: root.viewModel.startupError
-      MouseArea {
-        id: errorMouse
-        anchors.fill: parent
-        hoverEnabled: true
-      }
-    }
-
-    Label {
-      objectName: "logWriteWarning"
-      Accessible.id: objectName
-      visible: root.viewModel.logWriteError.length > 0
-      text: "日志已停写，仍可操作。请在运行信息查看原因。"
-      color: "#b42318"
-      font.bold: true
-    }
-
-    TabBar {
-      id: tabs
-      Layout.fillWidth: true
-      TabButton {
-        objectName: "overviewTab"
-        text: "工作台明细"
-      }
-      TabButton {
-        objectName: "diagnosticsTab"
-        text: "运行信息"
-      }
-    }
-    StackLayout {
-      Layout.fillWidth: true
-      Layout.fillHeight: true
-      currentIndex: tabs.currentIndex
-      // 收起后释放编辑态，任何页面均不得自行创建视频接收端。
-      Loader {
-        active: root.detailsVisible && tabs.currentIndex === 0
-        sourceComponent: OverviewPage {
-          viewModel: root.viewModel
-          simulationVideo: root.simulationVideo
-          controller: root.controller
-        }
-      }
-      Loader {
-        active: root.detailsVisible && tabs.currentIndex === 1
-        sourceComponent: DiagnosticsPage {
-          viewModel: root.viewModel
-          onDismissed: tabs.currentIndex = 0
-        }
-      }
-    }
-  }
-
-  Loader {
-    anchors.fill: parent
-    anchors.bottomMargin: sessionBar.height
-    active: root.controllerOpen && root.viewModel.heavySeat && root.controller !== null
-    focus: active
+  PageLoader {
+    active: root.sheet === "controller" && root.viewModel.heavySeat && root.controller !== null
     sourceComponent: Rectangle {
       color: "#82050a10"
       Shortcut {
         sequence: "Esc"
         autoRepeat: false
-        onActivated: root.controllerOpen = false
+        onActivated: root.closeSheet()
       }
       FocusScroll {
         anchors.centerIn: parent
@@ -337,7 +203,7 @@ ApplicationWindow {
           width: parent.width - 24
           monitor: root.controller
           viewModel: root.viewModel
-          onDismissed: root.controllerOpen = false
+          onDismissed: root.closeSheet()
         }
       }
     }

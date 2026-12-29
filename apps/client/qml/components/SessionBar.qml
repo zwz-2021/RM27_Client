@@ -151,7 +151,7 @@ Rectangle {
     }
     BarAction {
       objectName: "sessionDetails"
-      text: root.detailsOpen ? "P　返回" : "P　运行信息"
+      text: root.detailsOpen ? "P　返回" : root.viewModel.preview ? "P　运行诊断" : "P　设置"
       onClicked: root.toggleDetails()
     }
     BarAction {

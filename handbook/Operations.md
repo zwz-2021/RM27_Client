@@ -117,7 +117,7 @@ Column {
 
 | 入口 | 页面与会话 | 结果去向 |
 | --- | --- | --- |
-| 装配 | `AssemblyActions.qml` → `SessionAssemblyOrders.cpp`、`SessionAssembly.cpp` | `vm.commandStates.assembly` 和 `vm.techCoreReading`，事件 15 不含本机请求号 |
+| 装配 | `AssemblyTask.qml`、`AssemblySubmission.qml` → `SessionAssemblyOrders.cpp`、`SessionAssembly.cpp` | `vm.commandStates.assembly` 和 `vm.techCoreReading`，事件 15 不含本机请求号 |
 | 哨兵 | `SentryModeControl.qml` → `SessionSentryMode.cpp`，`SentryIntervention.qml` → `SessionCommander.cpp` | 方式查 `vm.sentryReading.modeReport`，干预按编号查 `vm.sentryCommandStates`，另看 `vm.sentryResultReading` |
 | 指挥标记与飞镖 | `MarkEditor.qml` → `MapClickValidation.cpp`，从 `DartDesk.qml` 进入操作，`SessionDart.cpp` 复核与提交，`DartReceipts.qml` 回看 | 提交状态查 `vm.commandStates`。收到标记或飞镖状态时单独显示实际数据 |
 | 重装资源与输入 | B 进入 `SupplyTask.qml`，R 进入 `RespawnTask.qml`，经 `HeavyResources.cpp` → `SessionAmmo.cpp`、`SessionResources.cpp`，`ControllerPanel.qml`、`ManualControl.qml` → `HeavyControlInput.cpp` | 申请和报价分开。单次控制另看 `vm.heavyControlText` 和返回提示 |

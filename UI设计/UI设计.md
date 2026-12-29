@@ -99,7 +99,7 @@
 | 本机战亡且待复活 | 「战亡 · 进度　R　查看复活」 | R 打开进度、资格与报价。实收存活后收起，旧生命报价作废。进行中装配的战亡取消按原撤离规则另核。 |
 | 检卡信号缺失或过期 | 「检卡待核　G　打开装配」 | G 进入人工核对页。没有现场核实就不提交。身份错号、失效时收起表单，保留连接管理。 |
 
-**检卡信号从哪里来。** RM27 通信协议表 1-19 的机器人串口下行 `0x0209` 中，bit 0 是己方补给区卡，bit 1 是己方装配区卡。自定义端目前订阅的 `RobotModuleStatus.rfid`（§2.2.12）只报告模块在线、离线或安装异常。两者分开处理。预览的到区事件由场景选择器提供。正式端有经确认的检卡来源后才显示对应区域，未接入时沿用[装配核对](../apps/client/qml/components/AssemblyActions.qml)。不从模块在线、地图位置或收到增益推断到区，不自行约定队内字节格式。
+**检卡信号从哪里来。** RM27 通信协议表 1-19 的机器人串口下行 `0x0209` 中，bit 0 是己方补给区卡，bit 1 是己方装配区卡。自定义端目前订阅的 `RobotModuleStatus.rfid`（§2.2.12）只报告模块在线、离线或安装异常。两者分开处理。预览的到区事件由场景选择器提供。正式端有经确认的检卡来源后才显示对应区域，未接入时沿用[装配核对](../apps/client/qml/components/AssemblyTask.qml)。不从模块在线、地图位置或收到增益推断到区，不自行约定队内字节格式。
 
 **操作资格另行核对。** 复活入口取本机有效的存活状态和 `RobotRespawnStatus`，不能只看血量为零。快捷键只开关界面。切换场景、失焦和身份失效丢弃未提交输入，不补发、不自动扣费。原有业务流程保持以下分工。
 
@@ -170,14 +170,14 @@
 
 ## 实施顺序
 
-原联调版 [Main.qml](../apps/client/qml/Main.qml) 按工作台、运行信息和适用的场地页组织。[OverviewPage.qml](../apps/client/qml/pages/OverviewPage.qml) 把多个读数与表单纵向排布。正式 UI 先把常看信息移到首屏，再迁移确认流程。以下为实施顺序，完成范围按客户端实测记录认定。编号与项目 REQ、T、AT 同号。
+正式客户端由 [Main.qml](../apps/client/qml/Main.qml) 组织[比赛主屏](../apps/client/qml/pages/BattlePage.qml)和按 P 打开的[设置](../apps/client/qml/components/RuntimeSettings.qml)。[工作台明细](../apps/client/qml/pages/WorkbenchDetails.qml)分席提供按需读数和本机核对，场地明细只读。[离线心跳](../apps/client/qml/pages/PreviewPage.qml)仅在明确指定开发预览配置时载入。以下为实施顺序，完成范围按客户端实测记录认定。编号与项目 REQ、T、AT 同号。
 
 | 顺序与范围 | 从哪里接 | 本步通过条件 |
 | --- | --- | --- |
 | 1　选机与身份栏 · 001、002、057、058 | [选机页](../apps/client/qml/ConnectionWindow.qml) 的 `picker.targets / selection / choose / confirm`，工作台的 `sessionReading` 和 `disconnectAndReselect()` | 选机前不联网。四对象与红蓝编号相符。从红 4 换蓝 103，旧帧、许可、输入、提示和草稿均不残留。 |
 | 2　先做步兵只读首屏 · 019、020、029、048、055～060 | [图传](../apps/client/qml/components/SimulationVideoPreview.qml)、`gameReading`、`unitsReading`、`staticReading`、`dynamicReading`、`runeReading`、`performanceReading` | 两台步兵分别核对缺项、零值、旧帧和恢复。包含准备期、键鼠、外设、直接接口和重连在内，两种环境均零赛事业务发布。 |
-| 3　重装按需开窗 · 030～035、037～038、046、047 | [装配](../apps/client/qml/components/AssemblyActions.qml)、[资源](../apps/client/qml/components/HeavyResources.qml)、[复活](../apps/client/qml/components/RespawnPanel.qml)、`techCoreReading`、`commandStates.assembly`、`controller` | 正常行驶无侧栏，模块在线不冒充检卡。G、B、R 只开关对应界面。战亡、离区、错号不误发。收起后仍可查看本局装配回执。 |
-| 4　共用地图与指挥 · 040～045、049～051 | [场地页](../apps/client/qml/pages/FieldPage.qml)、[投影](../libs/presentation/FieldProjection.h)、[标记](../apps/client/qml/components/MarkEditor.qml)、`sentryReading`、`sentryCommandStates`、`dartReading` | 红蓝同点反算，往返误差至多 1 个显示像素。点图不发布。哨兵未选与显式自动分开。选目标、开闸、发射必须独立确认。 |
+| 3　重装按需开窗 · 030～035、037～038、046、047 | [装配](../apps/client/qml/components/AssemblyTask.qml)、[补给](../apps/client/qml/components/SupplyTask.qml)、[复活](../apps/client/qml/components/RespawnTask.qml)、`techCoreReading`、`commandStates.assembly`、`controller` | 正常行驶无侧栏，模块在线不冒充检卡。G、B、R 只开关对应界面。战亡、离区、错号不误发。收起后仍可查看本局装配回执。 |
+| 4　共用地图与指挥 · 040～045、049～051 | [战术地图](../apps/client/qml/pages/TacticalMap.qml)、[只读场地页](../apps/client/qml/pages/FieldPage.qml)、[投影](../libs/presentation/FieldProjection.h)、[标记](../apps/client/qml/components/MarkEditor.qml)、`sentryReading`、`sentryCommandStates`、`dartReading` | 红蓝同点反算，往返误差至多 1 个显示像素。点图不发布。哨兵未选与显式自动分开。选目标、开闸、发射必须独立确认。 |
 | 5　复合故障与目标屏 · 059、060、067、070、073、080 | [运行信息](../apps/client/qml/pages/DiagnosticsPage.qml)、[选屏](../apps/client/qml/components/DisplayControls.qml)、`sessionNotices`、`selfCheckRows`、`topicStates`、`videoReading()` | 暂停、错号与断流叠加仍可辨认。静音、失焦、编辑、缩放、拔插显示器时不误发。检查两席 HDMI 输出和步兵辅助屏可读性。 |
 
 每轮交付一项，界面变化在同次操作中截取真实窗口并与原图对照。保持 [ClientViewModel](../libs/presentation/ClientViewModel.h) 的公开语义，QML 负责排版、焦点和本次选择。时限、报价、逐项许可和发送继续交给现有业务层。保留 `objectName`、无障碍名称、单一视频接收端和工作台销毁时的解绑逻辑。

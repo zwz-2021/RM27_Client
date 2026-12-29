@@ -22,7 +22,7 @@
 
 | 入口 | 规则与提交 | 联调时观察什么 |
 | --- | --- | --- |
-| [重装装配](../configs/Permissions.md#重装装配) · `AssemblyActions.qml` | `libs/presentation/AssemblyActions.cpp` 核对表单，`libs/domain/AssemblyOrders.h` 判步骤、协作与撤离，`libs/application/SessionAssemblyOrders.cpp` 再核对身份、难度与时序。 | `AssemblyCommand` 的操作 0、1、2 分别为开始、确认、取消。以一级为例，载荷依次为 `08 00 10 01`、`08 01 10 01`、`08 02 10 01`。三者均带本次难度。观察 `commandStates.assembly`、核心状态和本局事件 15，不用事件 14 推算战亡时刻。 |
+| [重装装配](../configs/Permissions.md#重装装配) · `AssemblyTask.qml`、`AssemblySubmission.qml` | `libs/presentation/AssemblyActions.cpp` 核对表单，`libs/domain/AssemblyOrders.h` 判步骤、协作与撤离，`libs/application/SessionAssemblyOrders.cpp` 再核对身份、难度与时序。 | `AssemblyCommand` 的操作 0、1、2 分别为开始、确认、取消。以一级为例，载荷依次为 `08 00 10 01`、`08 01 10 01`、`08 02 10 01`。三者均带本次难度。观察 `commandStates.assembly`、核心状态和本局事件 15，不用事件 14 推算战亡时刻。 |
 | [哨兵方式](../configs/Permissions.md#哨兵控制方式) · `SentryModeControl.qml` | `libs/presentation/SentryCommandText.cpp` 返回待确认的选择，`libs/application/SessionSentryMode.cpp` 核对时段和回包，`libs/domain/SentryControlMode.h` 解释码值，`SentryIntervention.h` 核对干预附加费。 | `RobotPerformanceSelectionCommand` 只带字段 3。自动 `18 00`、半自动 `18 01`，未选不发。对照 `commandStates.sentryMode` 和 `sentryReading.modeReport`。进入自检即截止。即使订阅被拒也要保留请求结果未知。 |
 
 两个控件都在 `apps/client/qml/components`。共用入口依次是 `libs/application/SessionCommands.cpp`、`SessionActions.cpp` 和 `libs/transport/MqttDataSource.cpp`。协议字段在 `libs/protocol/proto/rm27_base.proto`，编码在 `libs/protocol/UplinkCodec.cpp`。上行均为 QoS 1，各主题最高 10 Hz。同步按席位由 `libs/application/SessionSeatReports.cpp` 分发。部分订阅被拒时先查[逐项回执](Subscriptions.md#从工作台判断数据有没有到)，仍可观察其他获准主题。
