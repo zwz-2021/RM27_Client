@@ -99,5 +99,6 @@
     <file alias="images/blue-empty.png">../../UI设计/素材/blue_statusbar_avatar_empty.png</file>
     <file alias="images/blue-life.png">../../UI设计/素材/blue_statusbar_blood_background.png</file>
     <file alias="images/blue-hp.png">../../UI设计/素材/blue_statusbar_blood_slid.png</file>
+    <file alias="components/AmmoReadout.qml">qml/components/AmmoReadout.qml</file>
   </qresource>
 </RCC>

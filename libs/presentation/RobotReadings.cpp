@@ -1,6 +1,7 @@
 #include "ClientViewModel.h"
 
 #include "ReadingFields.h"
+#include "domain/ShotHeat.h"
 
 namespace rm27::presentation {
 
@@ -37,6 +38,15 @@ QVariantMap ClientViewModel::dynamicReading() const
         fields.insert(QStringLiteral("currentLife"), session_.hasCurrentLifeDynamic());
         addField(fields, QStringLiteral("currentHealth"), robot.current_health);
         addField(fields, QStringLiteral("currentHeat"), robot.current_heat);
+        if (robot.current_heat) {
+            fields.insert(QStringLiteral("currentHeatText"), float32Text(robot.current_heat, true));
+        }
+        if (const auto heat = session_.groundHeat()) {
+            const auto relation = heat->relation();
+            if (relation != domain::ShotHeat::Relation::Unknown) {
+                fields.insert(QStringLiteral("heatAboveLimit"), relation == domain::ShotHeat::Relation::AboveLimit);
+            }
+        }
         addField(fields, QStringLiteral("lastProjectileFireRate"), robot.last_projectile_fire_rate);
         addField(fields, QStringLiteral("reserved"), robot.reserved);
         addField(fields, QStringLiteral("currentBufferEnergyJoules"), robot.current_buffer_energy);

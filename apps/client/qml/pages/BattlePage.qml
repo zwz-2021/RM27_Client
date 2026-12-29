@@ -61,12 +61,22 @@ Item {
   }
 
   LocalVitals {
+    id: vitals
     x: Math.round(25 * root.hudScale)
     anchors.bottom: parent.bottom
     anchors.bottomMargin: Math.max(root.footerHeight + 4, Math.round(57 * root.hudScale))
     transformOrigin: Item.BottomLeft
     scale: root.hudScale
     viewModel: root.viewModel
+  }
+  AmmoReadout {
+    visible: root.viewModel.infantrySeat && vitals.visible && !vitals.dead
+    x: Math.min(root.width - width * scale - 12, root.width / 2 + 252 * scale)
+    y: root.height / 2 - 52 * scale
+    transformOrigin: Item.TopLeft
+    scale: root.hudScale
+    sample: vitals.sample
+    maxHeat: vitals.robot.maxHeat
   }
   SideMessages {
     id: sideMessages
