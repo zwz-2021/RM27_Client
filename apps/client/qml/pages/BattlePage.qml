@@ -177,7 +177,7 @@ Item {
     }
     SideMessages {
       id: sideMessages
-      visible: !root.viewModel.commanderSeat
+      visible: !root.viewModel.commanderSeat && !heavyLayer.item?.opened
       x: Math.round(10 * root.hudScale)
       y: Math.round(root.height * 0.57 - height / 2)
       hudScale: Math.max(0.92, root.hudScale)
@@ -198,6 +198,18 @@ Item {
       hudScale: root.hudScale
       viewModel: root.viewModel
       onCollapse: root.mapExpanded = false
+    }
+  }
+  Loader {
+    id: heavyLayer
+    anchors.fill: parent
+    // 步兵会话不创建任何重装控件和快捷键。打开运行信息即回收本次草稿。
+    active: root.visible && root.enabled && root.viewModel.heavySeat
+    sourceComponent: HeavyTasks {
+      viewModel: root.viewModel
+      hudScale: root.hudScale
+      topInset: root.topHeight
+      bottomInset: root.footerHeight
     }
   }
   DeviceStrip {

@@ -77,6 +77,7 @@ Column {
 | 事件和判罚 | `vm.eventReading`、`vm.penaltyReading` | `history` 最近 5 条按接收顺序排列，`byId["5"]` 取该类别最近一条，`count` 为累计数。`sequence` 仅用于本地到达排序，跨会话去重仍需官方依据。见 `EventText.cpp`。 |
 | 增益和透传 | `vm.buffReadings`、`vm.customByteReading` | 按类型字符串取增益，如 `["2"]`。`reportedSeconds` 为实收秒数，`estimatedSeconds` 是本地估计。字节块用 `hasData`、`dataBytes`、`data` 区分缺失和零长度。`data` 是二进制 QByteArray，未定义队内结构。 |
 | 三席位置 | `vm.positionReading` | `robotId` 是实际归属，`xMetres`、`yMetres`、`zMetres` 为米，`yawDegrees` 正北为 0 度。画点需同时有 X、Y 且 `outsideField` 为假。`rejection` 和 `rejectedRobotId` 描述后到的拒收包，不能覆盖上一条有效值。见 `PositionText.cpp`。 |
+| 重装图传操作 | `vm.techCoreReading`、`vm.draftContext` | `HeavyTasks.qml` 按席位创建。字段 `hasMatchClock` 只表示有可核对的本局比赛时钟。检卡、许可、可选难度和已装好分别核对。 |
 | 地图 | `vm.fieldView`、`vm.fieldRadar`、`vm.fieldMapClick`、`vm.fieldPath`、`vm.fieldPathPoints` | 仅在 `ClientViewModel.FieldRed` 或 `ClientViewModel.FieldBlue` 下绘制。沿用 `FieldProjection.cpp` 和 `qml/components/FieldBoard.qml`，勿再次翻转坐标。大图由 `qml/pages/TacticalMap.qml` 保存本地点选，`fieldMetresAt()` 按控件内坐标反算，空值表示未命中。实地标定后只需替换底图层 `FieldBackdrop.qml`。 |
 | 分席状态 | `vm.performanceReading`、`vm.runeReading`、`vm.techCoreReading`、`vm.sentryReading`、`vm.sentryResultReading`、`vm.dartReading` | 按席位读取，先检查对应读数的时效、可选字段与提示。步兵只读 `runeReading`，`armCount` 是实收灯臂数，`sizeKnown` 表示本次激活大小可判，`scoreApplicable` 与 `validScore` 分别表示适用和有效。形状参见 `InfantryReadings.cpp`、`AssemblyReading.cpp`、`SentryReading.cpp`、`DartReading.cpp`。 |
 

@@ -267,6 +267,8 @@ void addAssemblyProgress(QVariantMap &reading, const std::optional<AssemblyProgr
 {
     addDifficultyChecks(reading, progress);
     const auto timeLimit = progress ? progress->timeLimit : std::nullopt;
+    // 只控制比赛中人工核对入口的显示，时钟有效不代表检卡或允许提交。
+    reading.insert(QStringLiteral("hasMatchClock"), timeLimit.has_value());
     reading.insert(QStringLiteral("timeLimit"), timeLimit ? QStringLiteral("%1 级").arg(*timeLimit) : missing);
     reading.insert(QStringLiteral("changeLimits"), assemblyChangeLabel(progress));
     reading.insert(QStringLiteral("upgrade"), assemblyUpgradeLabel(progress));

@@ -106,5 +106,11 @@
     <file alias="pages/TacticalMap.qml">qml/pages/TacticalMap.qml</file>
     <file alias="components/MatchEvent.qml">qml/components/MatchEvent.qml</file>
     <file alias="components/PenaltyNotice.qml">qml/components/PenaltyNotice.qml</file>
+    <file alias="components/TaskText.qml">qml/components/TaskText.qml</file>
+    <file alias="components/TaskValue.qml">qml/components/TaskValue.qml</file>
+    <file alias="components/TaskPrompt.qml">qml/components/TaskPrompt.qml</file>
+    <file alias="components/TaskWindow.qml">qml/components/TaskWindow.qml</file>
+    <file alias="components/AssemblyTask.qml">qml/components/AssemblyTask.qml</file>
+    <file alias="components/HeavyTasks.qml">qml/components/HeavyTasks.qml</file>
   </qresource>
 </RCC>
