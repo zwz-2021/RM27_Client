@@ -22,7 +22,7 @@
     <file alias="components/TechCorePanel.qml">qml/components/TechCorePanel.qml</file>
     <file alias="components/SentryPanel.qml">qml/components/SentryPanel.qml</file>
     <file alias="components/DartPanel.qml">qml/components/DartPanel.qml</file>
-    <file alias="components/DartCheck.qml">qml/components/DartCheck.qml</file>
+    <file alias="components/DartRetarget.qml">qml/components/DartRetarget.qml</file>
     <file alias="components/DartLaunchControl.qml">qml/components/DartLaunchControl.qml</file>
     <file alias="components/DartGateControl.qml">qml/components/DartGateControl.qml</file>
     <file alias="components/RemoteHeal.qml">qml/components/RemoteHeal.qml</file>

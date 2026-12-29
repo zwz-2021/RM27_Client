@@ -131,7 +131,7 @@ UI 线程用 `dartTargets` 的下标加一得到目标编号，试选时保存 `
 
 ## 同次开闸命中后改选
 
-目标仍是前哨站且闸门已开启时，试选一个基地目标。取得本次完全开启的比赛已过秒数，核实己方在本次开闸期间已命中前哨站，且尚未改选，再确认。此项也需要 `dartTarget`。每次开启只允许一次改选。上次提交结果不明时，先核对官方记录。
+实收目标仍是前哨站且闸门已开启时，在「飞镖 → 选目标」试选一个基地目标。按官方记录填写本次完全开启时比赛已过的整数秒数，分开勾选本次己方已命中前哨站和本次尚未改选，再点写有目标的确认改选按钮。修改时刻后重新勾选。此项也需要 `dartTarget`。每次开启只允许一次改选。上次提交结果不明时，先核对官方记录。
 
 UI 用 `dartTargetAction(target)` 区分普通选择 `select` 和本项 `retarget`，空串表示暂不提供入口。确认时用 `retargetDartAfterHit(context, target, openedAtSeconds, verifiedOutpostHit, verifiedUnused)`，时刻传十进制文本，最后两项分别为当次命中与未用改选机会的核实结论。结果仍看 `commandStates.dartTarget`。
 

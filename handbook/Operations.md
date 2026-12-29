@@ -84,7 +84,7 @@ Column {
 | `sentryControl` | `vm.sendSentryControl(ctx, id, mode, baseCoins, checked)` | 指令 1、3～6。方式为 `automatic` 或 `semiAutomatic`。1、3、6 填不含附加费的原价文本。 |
 | `sentryControl` 姿态 | `vm.reviewSentryTiming(id, postureMs, poweredMs, sinceSwitchMs)` → `vm.sendSentryPosture(ctx, id, mode, checked, postureMs, poweredMs, sinceSwitchMs)` | 指令 7～12，填该姿态累计、该姿态强化累计、距上次生效的毫秒文本。未知留空，核实依据后才可确认。 |
 | `dartTarget` | `vm.dartTargetAction(target)`、`vm.checkDartTarget(target)` → `vm.selectDartTarget(ctx, target)` | 目标 1～5。普通选择对应 `select`，闭闸后按实收目标核对。 |
-| `dartTarget` 改选 | `vm.retargetDartAfterHit(ctx, target, openedAt, hit, unused)` | `retarget` 时核实同次完全开启的比赛已过秒数、命中前哨和未使用改选机会。 |
+| `dartTarget` 改选 | `vm.retargetDartAfterHit(ctx, target, openedAt, hit, unused)` | `retarget` 时[分别核实](../apps/client/qml/components/DartRetarget.qml)同次完全开启的比赛已过秒数、命中前哨和未使用改选机会。 |
 | `dartGate` | `vm.openDartGate(ctx, target, remaining, cooldownClear)` | 目标用实收编号。剩余机会是整数，冷却解除须另行核实。 |
 | `dartLaunch` | `vm.confirmDartLaunch(ctx, previousId, target, openedAt, remainingDarts, checked)` | 保存上一笔请求号，首次传字符串 `"0"`。完全开启的比赛已过秒数与实际余镖都用十进制文本。 |
 | `assembly` | `vm.checkAssemblyOrder(ctx, previousId, action, level, checked, paired, timeMs)` → `vm.submitAssemblyOrder(…)` | 保存核对时的全部参数，提交时原样传入。`previousId` 取上笔装配请求号字符串，首笔用 `"0"`。`start`、`confirm`、`cancel` 分别发操作 0、1、2，均带实际等级 1～4。 |

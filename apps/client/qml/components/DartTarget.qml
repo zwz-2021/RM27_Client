@@ -32,12 +32,14 @@ ColumnLayout {
     }
   }
 
-  function submit() {
+  function submit(action, openedAt, hit, unused) {
     const checked = draft
-    if (!checked || accessError || checked.action !== "select")
+    if (!checked || accessError || checked.action !== action)
       return
     clear()
-    const error = viewModel.selectDartTarget(checked.context, checked.id)
+    const error = action === "retarget"
+      ? viewModel.retargetDartAfterHit(checked.context, checked.id, openedAt, hit, unused)
+      : viewModel.selectDartTarget(checked.context, checked.id)
     if (error)
       refusal = "本次未发送  ·  " + error + " 请重新试选。"
     else
@@ -96,19 +98,33 @@ ColumnLayout {
       enabled: visible && !root.accessError
       highlighted: true
       text: (root.width < 215 ? "确认 · " : "确认选择 · ") + (root.draft?.label ?? "")
-      onClicked: root.submit()
+      onClicked: root.submit("select", "", false, false)
     }
+    Loader {
+      Layout.fillWidth: true
+      active: root.draft?.action === "retarget" && !root.accessError
+      visible: active
+      sourceComponent: DartRetarget {
+        targetName: root.draft?.label ?? ""
+        onConfirmed: (seconds, hit, unused) => root.submit("retarget", seconds, hit, unused)
+      }
+    }
+  }
+  RowLayout {
+    Layout.fillWidth: true
+    spacing: 8
     GlassButton {
+      visible: !!root.draft
       objectName: "reviseDartTarget"
       Layout.fillWidth: true
       text: "重新试选"
       onClicked: root.clear()
     }
-  }
-  GlassButton {
-    objectName: "backFromDartTarget"
-    Layout.fillWidth: true
-    text: "放弃并返回"
-    onClicked: root.back()
+    GlassButton {
+      objectName: "backFromDartTarget"
+      Layout.fillWidth: true
+      text: "放弃并返回"
+      onClicked: root.back()
+    }
   }
 }
