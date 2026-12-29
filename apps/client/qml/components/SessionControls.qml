@@ -7,7 +7,6 @@ ColumnLayout {
   id: root
   required property ClientViewModel viewModel
   property bool controllerForwarding: false
-  signal showBuffs()
 
   spacing: 16
 
@@ -37,13 +36,6 @@ ColumnLayout {
         anchors.margins: 5
         viewModel: root.viewModel
       }
-    }
-    Button {
-      objectName: "buffDetailsButton"
-      Accessible.id: objectName
-      text: "查看增益"
-      visible: root.viewModel.infantrySeat
-      onClicked: root.showBuffs()
     }
     Label {
       objectName: "heavyControlLabel"

@@ -45,7 +45,6 @@ ScrollView {
       Layout.fillWidth: true
       viewModel: root.viewModel
       controllerForwarding: root.controller !== null && root.controller.forwarding
-      onShowBuffs: buffs.showReadings()
     }
 
     SeatPanel {
@@ -70,14 +69,6 @@ ScrollView {
       text: root.viewModel.diagnosticText
       color: "#b42318"
       wrapMode: Text.WrapAnywhere
-    }
-
-    BuffPanel {
-      id: buffs
-      Layout.fillWidth: true
-      visible: root.viewModel.infantrySeat
-      rows: root.viewModel.buffRows
-      viewport: root.contentItem
     }
 
     SeatPanel {

@@ -18,7 +18,9 @@ SettingsSheet {
     SheetTabs {
       id: tabs
       prefix: "readingTab"
-      labels: ["本机状态", "赛况与经济", root.viewModel.commanderSeat ? "受伤统计" : "受伤与复活", "通知与判罚"]
+      readonly property var shared: ["本机状态", "赛况与经济",
+                                     root.viewModel.commanderSeat ? "受伤统计" : "受伤与复活", "通知与判罚"]
+      labels: root.viewModel.infantrySeat ? shared.concat("本机增益") : shared
       onCurrentIndexChanged: root.viewport.contentY = 0
     }
     GlassButton {
@@ -51,5 +53,11 @@ SettingsSheet {
     active: tabs.currentIndex === 3
     visible: active
     sourceComponent: EventHistoryPanel { viewModel: root.viewModel }
+  }
+  Loader {
+    Layout.fillWidth: true
+    active: tabs.currentIndex === 4 && root.viewModel.infantrySeat
+    visible: active
+    sourceComponent: BuffPanel { viewModel: root.viewModel }
   }
 }
