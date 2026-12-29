@@ -3,12 +3,25 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import RM27.Client 1.0
 import "Theme.js" as Theme
 
 Pane {
   id: root
   required property QtObject monitor
-  required property bool sessionActive
+  required property ClientViewModel viewModel
+  readonly property bool canUseManual: !monitor.forwarding && viewModel.canSendHeavyControl
+                                       && !!viewModel.draftContext && viewModel.heavySeat
+  property bool manualOpen: false
+  onCanUseManualChanged: if (!canUseManual) manualOpen = false
+  Connections {
+    target: root.viewModel
+    function onDraftContextChanged() { root.manualOpen = false }
+  }
+  Connections {
+    target: root.Window.window
+    function onActiveChanged() { if (!root.Window.window.active) root.manualOpen = false }
+  }
   property bool portListEmpty: false
   signal dismissed()
   readonly property bool wide: availableWidth >= 970
@@ -209,7 +222,7 @@ Pane {
           Layout.fillWidth: true
           text: root.monitor.busy ? "关闭串口" : "只读打开"
           highlighted: !root.monitor.busy
-          enabled: root.sessionActive || root.monitor.busy
+          enabled: root.viewModel.active || root.monitor.busy
           onClicked: {
             root.portListEmpty = false
             if (root.monitor.busy) {
@@ -282,7 +295,7 @@ Pane {
           objectName: "controllerStart"
           Layout.fillWidth: true
           visible: !root.monitor.forwarding
-          enabled: root.monitor.canForward
+          enabled: root.monitor.canForward && !root.manualOpen
           highlighted: enabled
           text: "确认头尾并转发"
           onClicked: root.monitor.startForwarding()
@@ -307,6 +320,32 @@ Pane {
       text: root.monitor.dataPreview
       font.family: Theme.bodyFont
       font.pixelSize: 15
+    }
+
+    Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.rule }
+    RowLayout {
+      Layout.fillWidth: true
+      spacing: 14
+      GlassButton {
+        objectName: "toggleManualControl"
+        enabled: root.canUseManual
+        text: root.manualOpen ? "收起并清空" : "手动联调"
+        selected: root.manualOpen
+        onClicked: root.manualOpen = !root.manualOpen
+      }
+      Line {
+        text: root.monitor.forwarding ? "控制器正在转发，手动输入已锁定。"
+              : root.manualOpen ? "仅供已隔离机械动作的联调使用。核对后单发一次，收起后方可启用串口转发。"
+              : root.viewModel.heavyControlText
+        color: root.manualOpen ? Theme.amber : Theme.muted
+      }
+    }
+    Loader {
+      Layout.fillWidth: true
+      Layout.minimumWidth: 0
+      active: root.manualOpen && root.canUseManual
+      visible: active
+      sourceComponent: ManualControl { viewModel: root.viewModel }
     }
   }
 }

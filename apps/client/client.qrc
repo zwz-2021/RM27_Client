@@ -119,5 +119,6 @@
     <file alias="components/SupplyTask.qml">qml/components/SupplyTask.qml</file>
     <file alias="components/RemoteAmmo.qml">qml/components/RemoteAmmo.qml</file>
     <file alias="components/RespawnTask.qml">qml/components/RespawnTask.qml</file>
+    <file alias="components/ManualControl.qml">qml/components/ManualControl.qml</file>
   </qresource>
 </RCC>

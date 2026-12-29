@@ -227,7 +227,7 @@ ApplicationWindow {
           y: 12
           width: parent.width - 24
           monitor: root.controller
-          sessionActive: root.viewModel.active
+          viewModel: root.viewModel
           onDismissed: root.controllerOpen = false
         }
       }
