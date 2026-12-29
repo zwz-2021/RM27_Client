@@ -26,7 +26,7 @@
     <file alias="components/DartCheck.qml">qml/components/DartCheck.qml</file>
     <file alias="components/DartLaunchControl.qml">qml/components/DartLaunchControl.qml</file>
     <file alias="components/DartGateControl.qml">qml/components/DartGateControl.qml</file>
-    <file alias="components/RemoteSupply.qml">qml/components/RemoteSupply.qml</file>
+    <file alias="components/RemoteHeal.qml">qml/components/RemoteHeal.qml</file>
     <file alias="components/AmmoExchange.qml">qml/components/AmmoExchange.qml</file>
     <file alias="components/HeavyResources.qml">qml/components/HeavyResources.qml</file>
     <file alias="components/SentryResultPanel.qml">qml/components/SentryResultPanel.qml</file>

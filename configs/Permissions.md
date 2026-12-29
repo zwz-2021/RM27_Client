@@ -107,9 +107,9 @@ UI 调 `reviewRemoteAmmo(calibreMm, teamRoundsLeft)`，输入口径整数和额�
 
 ## 远程回血
 
-重装获准后登记 `remoteHeal`。在工作台查看远程回血的费用和按当前基地、血量上限估算的效果，点“核对远程回血”，确认本次金额。费用会随比赛时间变化，报价改变后须重新核对。操作要求本机存活、脱战、获准远程回血且余额充足。
+重装获准后登记 `remoteHeal`。在 B 窗选「远程回血」，查看按当前基地、血量上限估算的效果，点「核对回血」，再确认本次金额。费用会随比赛时间变化，报价改变后须重新核对。操作要求本机存活、脱战、获准远程回血且余额充足。
 
-UI 在同一线程调用 `reviewRemoteHeal()`。有 `error` 就显示原因，操作手核对后按原值调用 `requestRemoteHeal(context, coins)`，空串表示已提交。观察 `commandStates.remoteHeal` 和动态血量。请求传基准 60%，服务器按生效时的后勤和血量条件结算。成功确认后 6 秒内战亡则失效，不退金币。单次血量增加不能证明来自本次兑换。
+UI 在同一线程调用 `reviewRemoteHeal()`。有 `error` 就显示原因。核对页使用同一快照的 `coins`（金币）和 `delaySeconds`（秒），比例 `percent`、预计回升点数 `gain` 和恢复后血量 `after` 仅在可估算时提供。操作手核对后按原值调用 `requestRemoteHeal(context, coins)`，空串表示已提交。观察 `commandStates.remoteHeal` 和动态血量。请求传基准 60%，服务器按生效时的后勤和血量条件结算。成功确认后 6 秒内战亡则失效，不退金币。单次血量增加不能证明来自本次兑换。
 
 ## 选择飞镖目标
 

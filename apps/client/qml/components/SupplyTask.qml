@@ -13,7 +13,8 @@ ColumnLayout {
     exchange17mm: "普通兑换  ·  17 mm",
     exchange42mm: "普通兑换  ·  42 mm",
     remoteAmmo17mm: "远程补弹  ·  17 mm",
-    remoteAmmo42mm: "远程补弹  ·  42 mm"
+    remoteAmmo42mm: "远程补弹  ·  42 mm",
+    remoteHeal: "远程回血"
   })
   // 本机请求号递增，最近一笔优先。每项仍可独立查传输和实收。
   readonly property var receipts: Object.keys(actions).filter(key => !!commands[key]?.requestId)
@@ -54,6 +55,12 @@ ColumnLayout {
       text: "远程补弹   ·   17 / 42 mm"
       onClicked: root.page = "ammo"
     }
+    GlassButton {
+      objectName: "remoteHealSupply"
+      Layout.fillWidth: true
+      text: "远程回血"
+      onClicked: root.page = "heal"
+    }
     Repeater {
       model: root.receipts
       delegate: CommandReceipt {
@@ -64,11 +71,20 @@ ColumnLayout {
     }
   }
   TaskValue {
-    visible: root.page === "ammo"
+    visible: root.page === "ammo" || root.page === "heal"
     caption: "脱战状态"
     value: !root.current || root.sample.isOutOfCombat === undefined ? "未提供"
            : root.sample.isOutOfCombat ? "已脱战" : "未脱战"
     ink: root.current && root.sample.isOutOfCombat === true ? Theme.aqua : Theme.amber
+  }
+  Loader {
+    Layout.fillWidth: true
+    visible: active
+    active: root.page === "heal"
+    sourceComponent: RemoteHeal {
+      viewModel: root.viewModel
+      onFinished: root.page = ""
+    }
   }
   Loader {
     Layout.fillWidth: true

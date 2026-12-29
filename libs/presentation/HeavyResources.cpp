@@ -209,7 +209,20 @@ QVariantMap ClientViewModel::reviewRemoteHeal() const
     if (!error.isEmpty()) {
         return {{QStringLiteral("error"), error}};
     }
-    return {{QStringLiteral("context"), draftContext_}, {QStringLiteral("coins"), QString::number(*coins)}};
+    // 与费用使用同一次快照，估算只供核对，不能按预估点数覆盖实收血量。
+    QVariantMap review{
+        {QStringLiteral("context"), draftContext_},
+        {QStringLiteral("coins"), QString::number(*coins)},
+        {QStringLiteral("delaySeconds"), domain::RemoteHeal::delaySeconds}
+    };
+    if (const auto percent = resources->heal.percent()) {
+        review.insert(QStringLiteral("percent"), QString::number(*percent, 'g', 5));
+    }
+    if (const auto estimate = resources->healEstimate()) {
+        review.insert(QStringLiteral("gain"), estimate->gain);
+        review.insert(QStringLiteral("after"), estimate->after);
+    }
+    return review;
 }
 
 QString ClientViewModel::requestRemoteHeal(const QString &context, const QString &coins)

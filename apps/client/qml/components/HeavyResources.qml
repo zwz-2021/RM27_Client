@@ -117,13 +117,7 @@ ColumnLayout {
     visible: text.length > 0
     text: root.viewModel.commandStates.immediateRespawn?.text ?? ""
   }
-  RemoteSupply {
-    viewModel: root.viewModel
-    Layout.fillWidth: true
-    Layout.minimumWidth: 0
-  }
-
   ResourceLine {
-    text: "返回图传，按 B 查看普通兑换、远程补弹与本机回执。"
+    text: "返回图传，按 B 查看普通兑换、远程补弹、回血与本机回执。"
   }
 }
