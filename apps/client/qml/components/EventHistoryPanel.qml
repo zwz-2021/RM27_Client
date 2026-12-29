@@ -1,118 +1,113 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 import RM27.Client 1.0
+import "Theme.js" as Theme
 
-Frame {
+GridLayout {
   id: root
   required property ClientViewModel viewModel
+  readonly property bool ready: viewModel.sessionReading.identityReady === true
+  readonly property var events: ready ? viewModel.eventReading : ({})
+  readonly property var penalty: ready ? viewModel.penaltyReading : ({})
+  property bool byKind: false
 
-  padding: 20
+  // 最近五条来自实收队列。同类同参也可能是两次独立通知。
+  readonly property var rows: {
+    if (!byKind)
+      return events.history ?? []
+    const latest = events.byId ?? {}
+    return Object.keys(latest).map(key => latest[key]).sort((a, b) => b.sequence - a.sequence)
+  }
+
+  columns: width >= 805 ? 2 : 1
+  columnSpacing: 14
+  rowSpacing: 14
+
+  ReadingGroup {
+    Layout.preferredWidth: 5
+    heading: "本局通知"
+    summary: root.ready ? "已收 " + (root.events.count ?? 0) + " 条" : "等待身份"
+
+    RowLayout {
+      Layout.fillWidth: true
+      TaskText {
+        text: root.byKind ? "各类最后一次　·　新到旧" : "最近五条　·　旧到新"
+        color: Theme.muted
+      }
+      GlassButton {
+        objectName: "toggleEventKinds"
+        text: root.byKind ? "看最近五条" : "按类别查看"
+        implicitWidth: 120
+        onClicked: root.byKind = !root.byKind
+      }
+    }
+    TaskText {
+      visible: root.rows.length === 0
+      text: root.ready ? "本局尚未收到有效通知" : "等待本机身份确认"
+      color: Theme.muted
+    }
+    Repeater {
+      model: root.rows
+      delegate: ColumnLayout {
+        required property var modelData
+        Layout.fillWidth: true
+        spacing: 3
+        Rectangle { Layout.fillWidth: true; height: 1; color: Theme.rule }
+        RowLayout {
+          Layout.fillWidth: true
+          TaskText {
+            Layout.fillWidth: false
+            Layout.alignment: Qt.AlignTop
+            text: "#" + modelData.sequence
+            font.bold: true
+            color: Theme.aqua
+          }
+          TaskText {
+            objectName: "eventMessage" + modelData.sequence
+            text: modelData.text
+            font.bold: true
+          }
+        }
+        TaskText {
+          readonly property string parameter: modelData.param ?? ""
+          text: "事件 " + modelData.eventId + (parameter.length ? "　·　参数 " + parameter : "")
+          font.pixelSize: 14
+          color: Theme.muted
+        }
+      }
+    }
+  }
 
   ColumnLayout {
-    anchors.fill: parent
-    spacing: 10
-
-    StatusSummary {
-      key: "eliminationEvent"
-      heading: "最近一次比赛淘汰"
-      status: root.viewModel.eliminationEventStatus
-      summary: root.viewModel.eliminationEventSummary
+    Layout.fillWidth: true
+    Layout.preferredWidth: 3
+    Layout.minimumWidth: 0
+    Layout.alignment: Qt.AlignTop
+    spacing: 14
+    ReadingGroup {
+      heading: "最近一次判罚"
+      summaryId: "penaltyStatus"
+      summary: root.ready ? root.viewModel.penaltyStatusText : "等待身份"
+      summaryColor: root.penalty.received ? Theme.amber : Theme.muted
+      TaskText {
+        visible: root.penalty.received === true
+        text: "类型 " + (root.penalty.penaltyType ?? "—") + "　·　" + root.viewModel.penaltySummary
+      }
+      TaskText {
+        text: "报文未指定受罚对象。效果时长按原值显示，起止时间以裁判系统为准。"
+        color: Theme.muted
+        font.pixelSize: 14
+      }
     }
-    StatusSummary {
-      key: "heavyBufferEvent"
-      heading: "最近一次进入强制退出缓冲期"
-      status: root.viewModel.heavyBufferEventStatus
-      summary: root.viewModel.heavyBufferEventSummary
-    }
-    StatusSummary {
-      key: "assemblyResultEvent"
-      heading: "最近一次装配结果"
-      status: root.viewModel.assemblyResultEventStatus
-      summary: root.viewModel.assemblyResultEventSummary
-    }
-    StatusSummary {
-      key: "moduleInstalledEvent"
-      heading: "最近一次重装安装 42 mm 模块"
-      status: root.viewModel.moduleInstalledEventStatus
-      summary: root.viewModel.moduleInstalledEventSummary
-    }
-    StatusSummary {
-      key: "destroyedOutpostEvent"
-      heading: "最近一次前哨站被摧毁"
-      status: root.viewModel.destroyedOutpostEventStatus
-      summary: root.viewModel.destroyedOutpostEventSummary
-    }
-    StatusSummary {
-      key: "stoppedOutpostEvent"
-      heading: "最近一次对方前哨站停转"
-      status: root.viewModel.stoppedOutpostEventStatus
-      summary: root.viewModel.stoppedOutpostEventSummary
-    }
-    StatusSummary {
-      key: "baseArmorEvent"
-      heading: "最近一次对方基地护甲展开"
-      status: root.viewModel.baseArmorEventStatus
-      summary: root.viewModel.baseArmorEventSummary
-    }
-    StatusSummary {
-      key: "dartHitEvent"
-      heading: "最近一次飞镖命中"
-      status: root.viewModel.dartHitEventStatus
-      summary: root.viewModel.dartHitEventSummary
-    }
-    StatusSummary {
-      key: "dartGateEvent"
-      heading: "最近一次对方飞镖闸门开启"
-      status: root.viewModel.dartGateEventStatus
-      summary: root.viewModel.dartGateEventSummary
-    }
-    StatusSummary {
-      key: "baseAttackedEvent"
-      heading: "最近一次己方基地遭到攻击"
-      status: root.viewModel.baseAttackedEventStatus
-      summary: root.viewModel.baseAttackedEventSummary
-    }
-
-    // 本局历史按实收顺序展示，不能用各类最近一条拼接。
-    Label {
-      Layout.fillWidth: true
-      text: "本局比赛通知（最近 5 条，旧到新）"
-      font.bold: true
-      wrapMode: Text.Wrap
-    }
-    Label {
-      Layout.fillWidth: true
-      objectName: "eventHistorySummary"
-      Accessible.id: objectName
-      text: root.viewModel.eventHistorySummary
-      textFormat: Text.PlainText
-      wrapMode: Text.Wrap
-    }
-
-    StatusSummary {
-      key: "outpostEvent"
-      heading: "最近一次前哨阵地控制变化"
-      status: root.viewModel.outpostEventStatus
-      summary: root.viewModel.outpostEventSummary
-    }
-    StatusSummary {
-      key: "baseEvent"
-      heading: "最近一次基地阵地控制变化"
-      status: root.viewModel.baseEventStatus
-      summary: root.viewModel.baseEventSummary
-    }
-    StatusSummary {
-      key: "runeEvent"
-      heading: "最近一次能量机关激活"
-      status: root.viewModel.runeEventStatus
-      summary: root.viewModel.runeEventSummary
-    }
-    StatusSummary {
-      key: "runeResultEvent"
-      heading: "最近一次大能量机关成功激活结果"
-      status: root.viewModel.runeResultEventStatus
-      summary: root.viewModel.runeResultEventSummary
+    ReadingGroup {
+      heading: "全局特殊机制"
+      summaryId: "mechanismStatus"
+      summary: root.ready ? root.viewModel.mechanismStatusText : "等待身份"
+      TaskText {
+        objectName: "mechanismSummary"
+        text: root.ready ? root.viewModel.mechanismSummary : ""
+        visible: text.length > 0
+      }
     }
   }
 }

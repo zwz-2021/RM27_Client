@@ -60,28 +60,9 @@ ScrollView {
       color: "#334155"
     }
 
-    Notice {
-      objectName: "operatorPenaltyNotice"
-      text: root.viewModel.operatorPenaltyNotice
-      color: "#8B3B0F"
-    }
-
     SeatPanel {
       active: root.viewModel.heavySeat && root.viewModel.draftContext.length > 0
       sourceComponent: HeavyResources { viewModel: root.viewModel }
-    }
-
-    Frame {
-      Layout.fillWidth: true
-      visible: !root.viewModel.preview && root.viewModel.infantrySeat
-      padding: 20
-      StatusSummary {
-        anchors.fill: parent
-        key: "penalty"
-        heading: "最近一次判罚"
-        status: root.viewModel.penaltyStatusText
-        summary: root.viewModel.penaltySummary
-      }
     }
 
     Notice {
@@ -97,13 +78,6 @@ ScrollView {
       visible: root.viewModel.infantrySeat
       rows: root.viewModel.buffRows
       viewport: root.contentItem
-    }
-
-    Notice {
-      objectName: "operatorEventHistory"
-      visible: root.viewModel.operatorEventHistory.length > 0
-      text: "本局比赛通知（最近 5 条，旧到新）\n" + root.viewModel.operatorEventHistory
-      color: "#29486b"
     }
 
     SeatPanel {
@@ -132,25 +106,6 @@ ScrollView {
     SeatPanel {
       active: root.viewModel.performanceReading.freshness !== undefined
       sourceComponent: PerformancePanel { reading: root.viewModel.performanceReading }
-    }
-
-    Frame {
-      Layout.fillWidth: true
-      visible: !root.viewModel.preview && root.viewModel.infantrySeat
-      padding: 20
-      StatusSummary {
-        anchors.fill: parent
-        key: "mechanism"
-        heading: "全局特殊机制"
-        status: root.viewModel.mechanismStatusText
-        summary: root.viewModel.mechanismSummary
-      }
-    }
-
-    EventHistoryPanel {
-      Layout.fillWidth: true
-      visible: !root.viewModel.preview && root.viewModel.infantrySeat
-      viewModel: root.viewModel
     }
 
     GridLayout {
