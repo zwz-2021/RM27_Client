@@ -24,12 +24,13 @@ SettingsSheet {
   SheetTabs {
     id: tabs
     prefix: "selfCheckTab"
-    labels: ["接收链路", "机器人模块", "现场核验", "逐项订阅"]
+    labels: ["接收链路", "机器人模块", "现场核验", "逐项订阅"].concat(
+              root.viewModel.videoReception ? ["图传诊断"] : [])
     onCurrentIndexChanged: root.viewport.contentY = 0
   }
   TaskText {
     objectName: "selfCheckSummary"
-    visible: tabs.currentIndex !== 3
+    visible: tabs.currentIndex < 3
     text: root.viewModel.selfCheckSummary
     color: Theme.muted
     font.pixelSize: 14
@@ -81,6 +82,15 @@ SettingsSheet {
     active: tabs.currentIndex === 3
     visible: active
     sourceComponent: TopicStatusPanel { indicators: root.indicators }
+  }
+  Loader {
+    Layout.fillWidth: true
+    active: tabs.currentIndex === 4 && root.viewModel.videoReception
+    visible: active
+    sourceComponent: VideoDiagnostics {
+      viewModel: root.viewModel
+      indicators: root.indicators
+    }
   }
   ModuleStatusPanel {
     visible: tabs.currentIndex === 1

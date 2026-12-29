@@ -9,7 +9,6 @@ ScrollView {
   required property ClientViewModel viewModel
   contentWidth: availableWidth
   clip: true
-  readonly property bool wide: availableWidth >= 900
   readonly property var session: viewModel.sessionReading
 
   function sourceHint()
@@ -108,12 +107,6 @@ ScrollView {
           wrapMode: TextEdit.WrapAnywhere
         }
       }
-    }
-
-    VideoDiagnostics {
-      Layout.fillWidth: true
-      viewModel: root.viewModel
-      wide: root.wide
     }
 
     InfoCard {

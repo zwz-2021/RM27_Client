@@ -71,13 +71,6 @@ ScrollView {
       color: "#8B3B0F"
     }
 
-    Notice {
-      objectName: "videoLogistics"
-      text: root.viewModel.videoLogisticsText
-      visible: root.simulationVideo !== null && text.length > 0
-      color: "#526078"
-    }
-
     SeatPanel {
       active: root.viewModel.heavySeat && root.viewModel.draftContext.length > 0
       sourceComponent: HeavyResources { viewModel: root.viewModel }

@@ -1,96 +1,126 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 import RM27.Client 1.0
+import "Theme.js" as Theme
 
-Frame {
+ColumnLayout {
   id: root
   required property ClientViewModel viewModel
-  required property bool wide
+  required property QtObject indicators
+  readonly property bool wide: width >= 942
+  Layout.fillWidth: true
+  spacing: 14
 
-  visible: root.viewModel.videoReception
-  padding: 20
-
-  // 空串表示当前链路无此读数。显式的零速率仍要显示。
-  component MetricLabel: Label {
+  // 接收、组帧、解码、交付各自使用同一份自检结论。速率为零时仍展示。
+  component Stage: Rectangle {
+    id: stage
+    required property string stageId
+    required property string rate
+    required property string rateId
+    readonly property var check: root.viewModel.selfCheckRows.find(row => row.id === stageId)
+    readonly property color ink: check?.state === "ready" ? Theme.aqua
+                                 : check?.state === "stopped" ? Theme.muted : Theme.amber
     Layout.fillWidth: true
-    visible: text.length > 0
-    wrapMode: Text.Wrap
+    Layout.fillHeight: true
+    Layout.preferredWidth: 1
+    implicitHeight: fields.implicitHeight + 24
+    color: "#3d080c10"
+    Rectangle { width: parent.width; height: 2; color: stage.ink }
+    ColumnLayout {
+      id: fields
+      x: 12
+      y: 12
+      width: parent.width - 24
+      spacing: 6
+      TaskValue {
+        caption: stage.check?.label ?? "图传"
+        value: stage.check?.stateText ?? "等待同步"
+        ink: stage.ink
+      }
+      TaskText {
+        objectName: stage.rateId
+        visible: !!text
+        text: stage.rate
+        font.pixelSize: 14
+      }
+      TaskText {
+        text: stage.check?.reason ?? ""
+        color: Theme.muted
+        font.pixelSize: 14
+      }
+    }
   }
 
-  ColumnLayout {
-    anchors.fill: parent
-    spacing: 8
-    Label { text: "图传 UDP 收包"; font.bold: true }
-    Label {
-      objectName: "udpBindingLabel"
+  component Reading: TaskText {
+    visible: !!text
+    wrapMode: Text.Wrap
+    font.pixelSize: 14
+  }
+
+  TaskText {
+    text: "MQTT " + root.indicators.brokerText + "　·　订阅 " + root.indicators.subscriptionText
+          + "　　" + root.indicators.videoText
+    color: root.indicators.videoLive ? Theme.white : Theme.amber
+    font.bold: true
+  }
+  GridLayout {
+    Layout.fillWidth: true
+    columns: root.wide ? 4 : 2
+    uniformCellWidths: true
+    columnSpacing: 10
+    rowSpacing: 10
+    Stage {
+      stageId: "udp"
+      rateId: "udpPacketRateLabel"
+      rate: root.viewModel.udpPacketRateText
+    }
+    Stage {
+      stageId: "assembly"
+      rateId: "udpFrameRateLabel"
+      rate: root.viewModel.udpFrameRateText
+    }
+    Stage {
+      stageId: "decode"
+      rateId: "videoDecodeRateLabel"
+      rate: root.viewModel.videoDecodeRateText
+    }
+    Stage {
+      stageId: "delivery"
+      rateId: "videoPresentationRateLabel"
+      rate: root.viewModel.videoPresentationRateText
+    }
+  }
+
+  GridLayout {
+    Layout.fillWidth: true
+    columns: root.wide ? 2 : 1
+    uniformCellWidths: true
+    columnSpacing: 30
+    rowSpacing: 14
+    ColumnLayout {
       Layout.fillWidth: true
-      text: root.viewModel.udpBindingText
-      wrapMode: Text.WrapAnywhere
+      Layout.alignment: Qt.AlignTop
+      spacing: 8
+      TaskText { text: "本机收包"; font.bold: true; font.pixelSize: 17 }
+      Reading { objectName: "udpBindingLabel"; text: root.viewModel.udpBindingText }
+      Reading { objectName: "udpPacketAgeLabel"; text: root.viewModel.udpPacketAgeText }
+      Reading { objectName: "udpCountersLabel"; text: root.viewModel.udpCountersText }
+      Reading { objectName: "udpHeaderLabel"; text: root.viewModel.udpHeaderText }
     }
-    Label {
-      objectName: "udpCountersLabel"
+    ColumnLayout {
       Layout.fillWidth: true
-      text: root.viewModel.udpCountersText
-      wrapMode: Text.Wrap
+      Layout.alignment: Qt.AlignTop
+      spacing: 8
+      TaskText { text: "帧与画面"; font.bold: true; font.pixelSize: 17 }
+      Reading { objectName: "udpAssemblyLabel"; text: root.viewModel.udpAssemblyText }
+      Reading { objectName: "udpLastFrameLabel"; text: root.viewModel.udpLastFrameText }
+      Reading { objectName: "videoDecodeLabel"; text: root.viewModel.videoDecodeText }
     }
-    GridLayout {
-      Layout.fillWidth: true
-      visible: packetRate.text.length > 0 || frameRate.text.length > 0
-      columns: root.wide ? 4 : 2
-      columnSpacing: 16
-      rowSpacing: 8
-      MetricLabel {
-        id: packetRate
-        objectName: "udpPacketRateLabel"
-        text: root.viewModel.udpPacketRateText
-      }
-      MetricLabel {
-        id: frameRate
-        objectName: "udpFrameRateLabel"
-        text: root.viewModel.udpFrameRateText
-      }
-      MetricLabel {
-        objectName: "videoDecodeRateLabel"
-        text: root.viewModel.videoDecodeRateText
-      }
-      MetricLabel {
-        objectName: "videoPresentationRateLabel"
-        text: root.viewModel.videoPresentationRateText
-      }
-    }
-    Label {
-      Layout.fillWidth: true
-      visible: root.viewModel.videoPresentationRateText.length > 0
-      text: "控件交付统计首次交给视频控件的新帧；切页后继续交付，不代表物理屏幕刷新率。"
-      color: "#526078"
-      wrapMode: Text.Wrap
-    }
-    MetricLabel {
-      objectName: "udpPacketAgeLabel"
-      text: root.viewModel.udpPacketAgeText
-    }
-    Label {
-      objectName: "udpHeaderLabel"
-      Layout.fillWidth: true
-      text: root.viewModel.udpHeaderText
-      wrapMode: Text.WrapAnywhere
-    }
-    Label {
-      objectName: "udpAssemblyLabel"
-      Layout.fillWidth: true
-      text: root.viewModel.udpAssemblyText
-      wrapMode: Text.Wrap
-    }
-    MetricLabel {
-      objectName: "udpLastFrameLabel"
-      text: root.viewModel.udpLastFrameText
-      wrapMode: Text.WrapAnywhere
-    }
-    MetricLabel {
-      objectName: "videoDecodeLabel"
-      text: root.viewModel.videoDecodeText
-      wrapMode: Text.WrapAnywhere
-    }
+  }
+  Rectangle { Layout.fillWidth: true; height: 1; color: Theme.rule }
+  Reading { objectName: "videoLogistics"; text: root.viewModel.videoLogisticsText }
+  Reading {
+    color: Theme.muted
+    text: "交付只计新帧首次到达控件。本机收包间隔不能推算端到端时延，屏幕刷新率需现场核实。"
   }
 }
