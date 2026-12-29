@@ -255,7 +255,7 @@ struct SentryIntervention {
         return total > balance.value_or(0) ? Block::InsufficientCoins : Block::None;
     }
 
-private:
+    // 只读操作原价（整金币），供报价和提交共用。未知返回空，尚未包含干预附加费。
     std::optional<std::uint32_t> interventionBaseCost(const SentryOrder &order) const
     {
         const auto id = order.commandId;

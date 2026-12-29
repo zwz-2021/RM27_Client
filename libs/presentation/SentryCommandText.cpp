@@ -24,6 +24,20 @@ domain::SentryOrder sentryOrder(int commandId, const QString &verifiedMode, bool
     return order;
 }
 
+QString readBaseCoins(domain::SentryOrder &order, const QString &baseCoins)
+{
+    if (!baseCoins.isEmpty()) {
+        static const QRegularExpression digits(QStringLiteral("^[0-9]+$"));
+        bool ok = false;
+        const auto amount = baseCoins.toUInt(&ok);
+        if (!ok || !digits.match(baseCoins).hasMatch()) {
+            return QStringLiteral("请输入核对后的实际原价，单位为整金币。");
+        }
+        order.verifiedBaseCoins = amount;
+    }
+    return {};
+}
+
 std::optional<domain::SentryTiming> parseTiming(const QString &postureMs, const QString &poweredMs,
                                                 const QString &sinceSwitchMs)
 {
@@ -177,18 +191,50 @@ QString ClientViewModel::sendSentryPosture(const QString &context, int commandId
     return session_.sendSentryControl(context.toULongLong(), order);
 }
 
+QVariantMap ClientViewModel::reviewSentryControl(int commandId, const QString &verifiedMode,
+                                                 const QString &baseCoins) const
+{
+    const auto generation = session_.draftGeneration();
+    const auto policy = session_.sentryIntervention();
+    if (!generation || !policy) {
+        return {{QStringLiteral("error"), QStringLiteral("请等待当前指挥席身份。")}};
+    }
+
+    // 这里只试算现场条件满足时的开销。是否已在官方侧核实，仍由确认入口单独传入。
+    auto order = sentryOrder(commandId, verifiedMode, true);
+    const auto inputError = readBaseCoins(order, baseCoins);
+    if (!inputError.isEmpty()) {
+        return {{QStringLiteral("error"), inputError}};
+    }
+    const auto previous = session_.commandStatus(domain::Operation::SentryControl, order.commandId);
+    QVariantMap quote{
+        {QStringLiteral("context"), QString::number(generation)},
+        {QStringLiteral("previousId"), QString::number(previous.requestId)},
+        {QStringLiteral("error"), session_.checkSentryControl(generation, order)}
+    };
+    if (policy->balance) {
+        quote.insert(QStringLiteral("balance"), *policy->balance);
+    }
+    const auto base = policy->interventionBaseCost(order);
+    const auto extra = Policy::surcharge(order.verifiedMode);
+    if (base) {
+        quote.insert(QStringLiteral("baseCoins"), *base);
+    }
+    if (extra) {
+        quote.insert(QStringLiteral("surchargeCoins"), *extra);
+    }
+    if (base && extra) {
+        quote.insert(QStringLiteral("totalCoins"), static_cast<qulonglong>(*base) + *extra);
+    }
+    return quote;
+}
+
 QString ClientViewModel::sendSentryControl(const QString &context, int commandId, const QString &verifiedMode,
                                            const QString &baseCoins, bool conditionsChecked)
 {
     auto order = sentryOrder(commandId, verifiedMode, conditionsChecked);
-    if (!baseCoins.isEmpty()) {
-        static const QRegularExpression digits(QStringLiteral("^[0-9]+$"));
-        bool ok = false;
-        const auto amount = baseCoins.toUInt(&ok);
-        if (!ok || !digits.match(baseCoins).hasMatch()) {
-            return QStringLiteral("请输入核对后的实际原价，单位为整金币。");
-        }
-        order.verifiedBaseCoins = amount;
+    if (const auto error = readBaseCoins(order, baseCoins); !error.isEmpty()) {
+        return error;
     }
     return session_.sendSentryControl(context.toULongLong(), order);
 }

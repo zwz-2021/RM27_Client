@@ -106,6 +106,7 @@ Column {
 ## 回执与限频
 
 - `delivery` 分为 `submitted`、`acknowledged`、`failed`。MQTT 确认只反映传输。`observation` 单独给出 `waiting`、`observed`、`confirmed`、`rejected` 或 `unknown`。`observed` 表示看到了匹配同步，仍须核对归属。`text` 用于直接展示，`detail` 保留原因。
+- 主图[干预表单](../apps/client/qml/components/SentryIntervention.qml)在 QML 线程调用 `vm.reviewSentryControl(id, mode, baseCoins)`。这是现场条件满足时的试算。原价为不含附加费的整金币文本，自动计价传空。读取 `baseCoins`、`surchargeCoins`、`totalCoins` 和 `balance`，金额均为金币。错误、失效或报价变化时重新核对。提交前再次核对 `context`、`previousId` 和金额，操作手主动核实资格后才能走原提交接口。
 - 哨兵各指令按十进制编号字符串查 `vm.sentryCommandStates`。同编号串行。[干预结果](../apps/client/qml/components/SentryResultPanel.qml)把本机请求与 `vm.sentryResultReading.items` 的实收历史分开显示。`resultCode` 缺失时保持未知，显式 0 与缺项须区分。
 - `CommonCommand` 下的不同业务共享 10 Hz 上限。`AssemblyCommand`、`RobotPerformanceSelectionCommand`、`DartCommand` 和 `SentryCtrlCommand` 各自按整条 Topic 限制为 10 Hz。当前指挥标记提交按枪手来源保持至少 500 ms 间隔。`CustomControl` 另走重装控制调度。UI 不要另建补发队列。
 - 客户端从最早可能生效的时刻起观察 3 秒，`delayRemainingSeconds` 归零后仍要等实收。超时保留未知结果，请先查询官方记录。不可依据超时推断扣费、复活、开闸或物理发射。

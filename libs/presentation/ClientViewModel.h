@@ -594,6 +594,10 @@ public:
     QVariantList sentryCommands() const;
     // 按十进制指令号查最近一次提交，缺失的结果码不填零。
     QVariantMap sentryCommandStates() const;
+    // QML 线程按当前方式试算干预。baseCoins 为现场原价文本，非手填项传空。
+    // 金额为整金币。error 非空禁止提交。输入、计价、会话或本机请求变化需重新核对。
+    Q_INVOKABLE QVariantMap reviewSentryControl(int commandId, const QString &verifiedMode,
+                                                const QString &baseCoins) const;
     // 仅当次确认后调用。方式 automatic/semiAutomatic，原价为不含附加费的金币文本。
     // 返回非空表示本地拒绝，空串表示已提交。确认信息不写入协议。
     Q_INVOKABLE QString sendSentryControl(const QString &context, int commandId, const QString &verifiedMode,

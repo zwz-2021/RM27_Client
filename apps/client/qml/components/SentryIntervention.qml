@@ -1,0 +1,147 @@
+import QtQuick
+import QtQuick.Layouts
+import RM27.Client 1.0
+import "Theme.js" as Theme
+
+ColumnLayout {
+  id: root
+  required property ClientViewModel viewModel
+  required property var operation
+  readonly property var reading: viewModel.sentryReading
+  readonly property var request: viewModel.sentryCommandStates[String(operation.id)]
+  readonly property string accessError: reading.interventionError ?? "请等待本席有效身份。"
+  readonly property string syncedMode: reading.modeReport?.comparableMode ?? ""
+  readonly property string baseInput: ""
+  readonly property string action: operation.label
+  property string mode: ""
+  property string refusal: ""
+  property var submitted: null
+  signal back()
+  spacing: 8
+
+  readonly property var quote: {
+    if (accessError || !mode || reading.health === undefined || request?.observation === "waiting")
+      return {}
+    return viewModel.reviewSentryControl(operation.id, mode, baseInput)
+  }
+  readonly property string blocker: accessError
+                                   || (request?.observation === "waiting" ? "上次同号指令仍在等待同步。" : "")
+                                   || (reading.health === undefined ? "请等待有效的己方哨兵血量。" : "")
+                                   || (!mode ? "请在官方端核对当前控制方式。" : "")
+                                   || quote.error || ""
+  readonly property bool allowed: !submitted && !blocker && quote.totalCoins !== undefined
+
+  // 任一已核对的金额、读数或本机请求改变都需重新确认。方式实收不会替操作手勾选。
+  readonly property string terms: [mode, baseInput, reading.health, quote.context, quote.previousId,
+                                    quote.balance, quote.baseCoins, quote.surchargeCoins, blocker].join("|")
+  onTermsChanged: {
+    conditions.checked = false
+    refusal = ""
+  }
+  onSyncedModeChanged: mode = ""
+  onAccessErrorChanged: mode = ""
+
+  function submit() {
+    if (!allowed || !conditions.checked)
+      return
+    conditions.checked = false
+    const checked = viewModel.reviewSentryControl(operation.id, mode, baseInput)
+    if (checked.error || checked.context !== quote.context || checked.previousId !== quote.previousId
+        || checked.totalCoins !== quote.totalCoins || checked.balance !== quote.balance) {
+      refusal = checked.error || "费用或本机申请已变化，请重新核对。"
+      return
+    }
+    const error = viewModel.sendSentryControl(checked.context, operation.id, mode, baseInput, true)
+    if (error)
+      refusal = "本次未发送  ·  " + error
+    else
+      submitted = checked
+  }
+
+  TaskValue {
+    caption: "己方哨兵 " + (root.viewModel.draftField.sentryId ?? "—")
+    value: root.submitted ? "已提交" : root.action
+    ink: Theme.aqua
+  }
+  ColumnLayout {
+    Layout.fillWidth: true
+    visible: !root.submitted
+    spacing: 8
+    TaskValue {
+      caption: "血量 / 金币"
+      value: (root.reading.health ?? "—") + "  /  " + (root.reading.balance ?? "—")
+    }
+    TaskValue { caption: "实收方式"; value: root.reading.modeReport?.text ?? "等待同步" }
+    RowLayout {
+      Layout.fillWidth: true
+      spacing: 8
+      GlassButton {
+        objectName: "verifySentryAuto"
+        Layout.fillWidth: true
+        text: "核实为自动"
+        enabled: !root.accessError && (!root.syncedMode || root.syncedMode === "automatic")
+        selected: root.mode === "automatic"
+        onClicked: root.mode = selected ? "" : "automatic"
+      }
+      GlassButton {
+        objectName: "verifySentrySemi"
+        Layout.fillWidth: true
+        text: "核实为半自动"
+        enabled: !root.accessError && (!root.syncedMode || root.syncedMode === "semiAutomatic")
+        selected: root.mode === "semiAutomatic"
+        onClicked: root.mode = selected ? "" : "semiAutomatic"
+      }
+    }
+    Rectangle { Layout.fillWidth: true; height: 1; color: Theme.rule }
+    TaskValue {
+      caption: "基础费 + 附加费"
+      value: (root.quote.baseCoins ?? root.reading.healBaseCoins ?? "—") + " + "
+             + (root.quote.surchargeCoins ?? "—")
+    }
+    TaskValue {
+      caption: "预计合计"
+      value: (root.quote.totalCoins ?? "—") + " 金币"
+      ink: root.allowed ? Theme.aqua : Theme.muted
+    }
+    TaskText {
+      text: root.refusal || root.blocker
+            || "成功后 " + (root.reading.healDelaySeconds ?? "—") + " 秒生效，以官方实际结果为准。"
+      color: root.refusal || root.blocker ? Theme.amber : Theme.muted
+      font.pixelSize: 14
+    }
+    GlassCheck {
+      id: conditions
+      objectName: "sentryConditions"
+      Layout.fillWidth: true
+      Layout.minimumWidth: 0
+      enabled: root.allowed
+      text: "已核实哨兵脱战且可远程回血"
+    }
+    GlassButton {
+      objectName: "confirmSentryOrder"
+      Layout.fillWidth: true
+      text: root.allowed ? "确认回血  ·  " + root.quote.totalCoins + " 金币" : "确认远程回血"
+      highlighted: true
+      enabled: root.allowed && conditions.checked
+      onClicked: root.submit()
+    }
+  }
+  ColumnLayout {
+    visible: !!root.submitted
+    Layout.fillWidth: true
+    spacing: 10
+    TaskValue { caption: "提交时估价"; value: (root.submitted?.totalCoins ?? "—") + " 金币" }
+    CommandReceipt { command: root.request; actionText: root.action }
+    TaskText {
+      text: "按指令号比对，同号回报不能证明由本机触发。"
+      color: Theme.muted
+      font.pixelSize: 14
+    }
+  }
+  GlassButton {
+    objectName: "backFromSentryOrder"
+    Layout.fillWidth: true
+    text: root.submitted ? "返回哨兵" : "放弃并返回"
+    onClicked: root.back()
+  }
+}

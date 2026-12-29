@@ -76,7 +76,7 @@ QString ClientSession::sentryInterventionError(quint64 generation) const
     return commandPrerequisiteError(domain::Operation::SentryControl, generation);
 }
 
-QString ClientSession::sendSentryControl(quint64 generation, const domain::SentryOrder &order)
+QString ClientSession::checkSentryControl(quint64 generation, const domain::SentryOrder &order) const
 {
     constexpr auto action = domain::Operation::SentryControl;
     if (const auto error = sentryInterventionError(generation); !error.isEmpty()) {
@@ -102,9 +102,18 @@ QString ClientSession::sendSentryControl(quint64 generation, const domain::Sentr
         return QStringLiteral("距本机上次姿态请求不足 %1 秒。").arg(Policy::postureCooldownSeconds);
     }
 
+    return {};
+}
+
+QString ClientSession::sendSentryControl(quint64 generation, const domain::SentryOrder &order)
+{
+    if (const auto error = checkSentryControl(generation, order); !error.isEmpty()) {
+        return error;
+    }
+
     const auto packet = protocol::encodeSentryCtrlCommand(order.commandId);
-    const auto error = submitCommand(action, packet, order.commandId);
-    if (switching && error.isEmpty()) {
+    const auto error = submitCommand(domain::Operation::SentryControl, packet, order.commandId);
+    if (domain::SentryIntervention::switchesPosture(order.commandId) && error.isEmpty()) {
         lastPostureRequest_ = CommandClock::now();
     }
     return error;

@@ -122,6 +122,18 @@ void ClientViewModel::refreshSentryReading()
             {QStringLiteral("weakened"), raw ? flagLabel(raw->is_weakened) : missing},
             {QStringLiteral("powered"), raw ? flagLabel(raw->is_powered) : missing}
         };
+        if (const auto policy = session_.sentryIntervention()) {
+            if (policy->stock && policy->stock->health) {
+                next.insert(QStringLiteral("health"), *policy->stock->health);
+            }
+            if (policy->balance) {
+                next.insert(QStringLiteral("balance"), *policy->balance);
+            }
+            if (const auto price = policy->heal.price()) {
+                next.insert(QStringLiteral("healBaseCoins"), *price);
+            }
+            next.insert(QStringLiteral("healDelaySeconds"), domain::RemoteHeal::delaySeconds);
+        }
     }
     if (next != sentryReading_) {
         sentryReading_ = std::move(next);

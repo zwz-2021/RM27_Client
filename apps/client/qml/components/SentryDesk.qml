@@ -9,7 +9,9 @@ ColumnLayout {
   required property string task
   readonly property var sentry: viewModel.sentryReading
   readonly property var mode: sentry.modeReport
+  property var operation: null
   signal showTask(string name)
+  onTaskChanged: if (task !== "sentryOrder") operation = null
   spacing: 9
 
   ColumnLayout {
@@ -51,12 +53,60 @@ ColumnLayout {
         onClicked: root.showTask("posture")
       }
     }
-    GlassButton {
-      objectName: "openSentryResults"
+    RowLayout {
       Layout.fillWidth: true
       Layout.topMargin: 2
-      text: "干预结果  ·  " + (root.viewModel.sentryResultReading.count ?? "0")
-      onClicked: root.showTask("sentryResults")
+      spacing: 8
+      GlassButton {
+        objectName: "openSentryOrders"
+        Layout.fillWidth: true
+        highlighted: root.sentry.interventionError === ""
+        text: "赛中干预"
+        onClicked: root.showTask("sentryActions")
+      }
+      GlassButton {
+        objectName: "openSentryResults"
+        Layout.fillWidth: true
+        text: "干预结果 · " + (root.viewModel.sentryResultReading.count ?? "0")
+        onClicked: root.showTask("sentryResults")
+      }
+    }
+  }
+
+  ColumnLayout {
+    Layout.fillWidth: true
+    visible: root.task === "sentryActions"
+    spacing: 10
+    TaskValue { caption: "赛中干预"; value: "己方哨兵 " + (root.viewModel.draftField.sentryId ?? "—") }
+    TaskText {
+      text: root.sentry.interventionError || "选择指令后核对方式、费用和现场条件。"
+      color: root.sentry.interventionError ? Theme.amber : Theme.muted
+      font.pixelSize: 14
+    }
+    Repeater {
+      model: root.viewModel.sentryCommands.filter(entry => entry.id === ClientViewModel.SentryRemoteHeal)
+      delegate: GlassButton {
+        required property var modelData
+        objectName: "sentryOrder" + modelData.id
+        Layout.fillWidth: true
+        text: modelData.label
+        onClicked: {
+          root.operation = modelData
+          root.showTask("sentryOrder")
+        }
+      }
+    }
+    GlassButton { Layout.fillWidth: true; text: "返回哨兵"; onClicked: root.showTask("") }
+  }
+
+  Loader {
+    Layout.fillWidth: true
+    active: root.task === "sentryOrder" && !!root.operation
+    visible: active
+    sourceComponent: SentryIntervention {
+      viewModel: root.viewModel
+      operation: root.operation ?? ({})
+      onBack: root.showTask("")
     }
   }
 
