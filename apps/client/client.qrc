@@ -90,5 +90,14 @@
     <file alias="images/blue-post.png">../../UI设计/素材/blue_outpost_avatar.png</file>
     <file alias="components/DeviceStrip.qml">qml/components/DeviceStrip.qml</file>
     <file alias="components/SideMessages.qml">qml/components/SideMessages.qml</file>
+    <file alias="components/LocalVitals.qml">qml/components/LocalVitals.qml</file>
+    <file alias="images/red-portrait.png">../../UI设计/素材/red_statusbar_avatar_infantry.png</file>
+    <file alias="images/red-empty.png">../../UI设计/素材/red_statusbar_avatar_empty.png</file>
+    <file alias="images/red-life.png">../../UI设计/素材/red_statusbar_blood_background.png</file>
+    <file alias="images/red-hp.png">../../UI设计/素材/red_statusbar_blood_slid.png</file>
+    <file alias="images/blue-portrait.png">../../UI设计/素材/blue_statusbar_avatar_infantry.png</file>
+    <file alias="images/blue-empty.png">../../UI设计/素材/blue_statusbar_avatar_empty.png</file>
+    <file alias="images/blue-life.png">../../UI设计/素材/blue_statusbar_blood_background.png</file>
+    <file alias="images/blue-hp.png">../../UI设计/素材/blue_statusbar_blood_slid.png</file>
   </qresource>
 </RCC>

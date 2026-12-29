@@ -10,6 +10,8 @@ QVariantMap ClientViewModel::staticReading() const
         addField(fields, QStringLiteral("connectionState"), robot.connection_state);
         addField(fields, QStringLiteral("fieldState"), robot.field_state);
         addField(fields, QStringLiteral("aliveState"), robot.alive_state);
+        fields.insert(QStringLiteral("reportsDeath"), robot.reportsDeath());
+        fields.insert(QStringLiteral("reportsAlive"), robot.reportsAlive());
         addField(fields, QStringLiteral("robotId"), robot.robot_id);
         addField(fields, QStringLiteral("robotType"), robot.robot_type);
         addField(fields, QStringLiteral("performanceSystemShooter"), robot.performance_system_shooter);

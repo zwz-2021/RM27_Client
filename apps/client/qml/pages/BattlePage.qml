@@ -60,6 +60,14 @@ Item {
     }
   }
 
+  LocalVitals {
+    x: Math.round(25 * root.hudScale)
+    anchors.bottom: parent.bottom
+    anchors.bottomMargin: Math.max(root.footerHeight + 4, Math.round(57 * root.hudScale))
+    transformOrigin: Item.BottomLeft
+    scale: root.hudScale
+    viewModel: root.viewModel
+  }
   SideMessages {
     id: sideMessages
     visible: !root.viewModel.commanderSeat
