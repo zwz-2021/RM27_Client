@@ -95,6 +95,10 @@ Column {
 
 [许可与参数](../configs/Permissions.md#指挥标记)通过后，操作手确认一次才调用 `sendMapClick`。本地拒绝时保留原因，重新核对后再操作。`draftField.recipients` 给出当前己方地面编号，选择次序就是发送顺序。`draftField.opponents` 是可选对方地面编号，编号没有位置，不能据此落图。`draftField.icons` 仅列规则允许的字母，`label` 显示字母和编码，`glyph` 是要传给核对和发送接口的单个字母。`reviewMapDraft` 通过时取 `parameters.summary` 和 `parameters.recipientHex` 核对显示。用 `commandStates.mapClick.requestId` 识别同一请求，从同一行的 `parameters` 回看真正交接的字段，`fieldMapClick` 只读实际下行，不能用上行内容补齐。
 
+### 指挥席飞镖
+
+[右栏](../apps/client/qml/components/DartDesk.qml)读 `vm.dartReading`。使用 `gate`、`target` 和 `freshness` 展示，`gateCode` 和 `targetId` 只在可用时提供。门态 0 表示关闭，目标 0 保留未知。累计产生次数 `generatedCount` 可以为 0，缺失时未知，不能推算实际剩余。规则提示看 `vm.dartLimitsText`，本局最近命中和对方开闸通知看 `vm.dartNotices`。
+
 ### 指挥席哨兵姿态
 
 [姿态详情](../apps/client/qml/components/SentryPanel.qml)从 `sentryReading` 读取实收姿态、强化、弱化。仅在 `hasReport` 为真时有新鲜样本，缺项和未知值按对应字段显示。单项姿态效果由 `sentryEffectText` 判读，位置来自独立的 `sentryPositionText`。`weakenedAfterSeconds`、`poweredLimitSeconds`、`cooldownSeconds` 是规则中的秒数，不能用收包时间估算已用或剩余时间。

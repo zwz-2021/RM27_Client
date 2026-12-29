@@ -9,6 +9,7 @@ Rectangle {
   required property real hudScale
   required property real maxWidth
   readonly property bool trusted: viewModel.sessionReading.identityReady === true
+  property bool singleLine: false
   property int arrivals: 0
   property string description: ""
   property int lastId: -1
@@ -69,8 +70,8 @@ Rectangle {
     font.pixelSize: Math.round(15 * root.hudScale)
     font.bold: true
     color: Theme.white
-    wrapMode: Text.Wrap
-    maximumLineCount: 2
+    wrapMode: root.singleLine ? Text.NoWrap : Text.Wrap
+    maximumLineCount: root.singleLine ? 1 : 2
     elide: Text.ElideRight
   }
 }

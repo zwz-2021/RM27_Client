@@ -13,6 +13,7 @@ Item {
   readonly property bool compact: width < 970
   property QtObject video: null
   readonly property bool commander: viewModel.commanderSeat
+  readonly property alias eventMount: eventSpace
   readonly property Item videoMount: commandSide.item?.videoMount ?? null
   readonly property string owner: commander ? "己方哨兵 " + (viewModel.draftField.sentryId ?? "—")
                                            : "本机 " + viewModel.configuredRobotId
@@ -78,6 +79,16 @@ Item {
         text: !board.ready ? "等待身份"
               : (board.blue ? "蓝方 · 原点右上" : "红方 · 原点左下")
                 + (fieldPanel.width < 610 ? "" : "     28 × 15 m  示意图")
+      }
+      // 指挥席没有图传左上空白，事件使用地图标题和点选按钮之间的剩余宽度。
+      Item {
+        id: eventSpace
+        visible: root.commander
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        Layout.preferredWidth: root.compact ? 124 : 430
+        Layout.preferredHeight: 32
+        clip: true
       }
       GlassButton {
         objectName: "collapseInfantryMap"

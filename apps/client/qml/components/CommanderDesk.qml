@@ -10,7 +10,6 @@ ColumnLayout {
   required property QtObject video
   readonly property alias videoMount: preview
   readonly property var target: viewModel.fieldMapClick
-  readonly property var dart: viewModel.dartReading
   property int section: 0
   property string task: ""
   readonly property bool busy: task !== ""
@@ -211,14 +210,15 @@ ColumnLayout {
           onShowTask: name => root.task = name
         }
       }
-      ColumnLayout {
+      Loader {
         Layout.fillWidth: true
-        visible: root.section === 2
-        spacing: 9
-        TaskValue { caption: "闸门状态"; value: root.dart.gate ?? "等待同步" }
-        TaskValue { caption: "实际目标"; value: root.dart.target ?? "等待同步" }
-        TaskText { text: root.dart.generated ?? "等待机会同步"; color: Theme.muted }
-        TaskText { text: root.viewModel.dartLimitsText; color: Theme.muted; font.pixelSize: 14 }
+        active: root.section === 2
+        visible: active
+        sourceComponent: DartDesk {
+          viewModel: root.viewModel
+          task: root.task
+          onShowTask: name => root.task = name
+        }
       }
     }
   }

@@ -1,81 +1,42 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
+import "Theme.js" as Theme
 
-Frame {
+ColumnLayout {
   id: root
   objectName: "dartPanel"
   required property var reading
-  padding: 16
+  spacing: 6
 
-  background: Rectangle {
-    color: "#ffffff"
-    radius: 8
-    border.color: "#dde3ec"
+  TaskValue {
+    objectName: "dartGate"
+    caption: "闸门状态"
+    value: root.reading.gate ?? "等待同步"
+    ink: root.reading.gateCode === undefined ? Theme.amber : Theme.white
   }
-
-  GridLayout {
-    id: grid
-    anchors.fill: parent
-    columns: root.availableWidth >= 800 ? 4 : root.availableWidth >= 520 ? 3
-             : root.availableWidth >= 360 ? 2 : 1
-    columnSpacing: 16
-    rowSpacing: 12
-
-    ReadingHeader {
-      Layout.columnSpan: grid.columns >= 3 ? 1 : grid.columns
-      Layout.preferredWidth: 120
-      sideBySide: grid.columns < 3
-      title: "飞镖状态"
-      statusKey: "dartFreshness"
-      freshness: root.reading.freshness ?? ""
-      attention: root.reading.attention === true
-    }
-
-    ReadingValue {
-      Layout.preferredWidth: 196
-      caption: "当前目标"
-      key: "dartTarget"
-      value: root.reading.target ?? ""
-    }
-    ReadingValue {
-      Layout.preferredWidth: 196
-      caption: "闸门状态"
-      key: "dartGate"
-      value: root.reading.gate ?? ""
-    }
-
-    GridLayout {
-      // 时钟只能给出累计产生的次数，剩余量没有独立同步字段。
-      Layout.columnSpan: grid.columns === 4 ? 1 : grid.columns
-      Layout.preferredWidth: 236
-      Layout.fillWidth: true
-      columns: grid.columns === 4 ? 2 : root.availableWidth >= 304 ? 3 : 1
-      columnSpacing: 12
-      rowSpacing: 4
-
-      Label {
-        Layout.columnSpan: grid.columns === 4 ? 2 : 1
-        text: "开闸机会"
-        color: "#526078"
-        font.pixelSize: 14
-      }
-      Label {
-        objectName: "dartGenerated"
-        Accessible.id: objectName
-        text: root.reading.generated ?? ""
-        color: "#17243b"
-        font.pixelSize: 17
-        font.bold: true
-      }
-      Label {
-        Layout.fillWidth: true
-        objectName: "dartRemaining"
-        Accessible.id: objectName
-        text: "实际剩余未知"
-        color: "#526078"
-        font.pixelSize: 14
-      }
-    }
+  TaskValue {
+    objectName: "dartTarget"
+    caption: "实收目标"
+    value: root.reading.target ?? "等待同步"
+    ink: root.reading.targetId === undefined ? Theme.amber : Theme.white
+  }
+  TaskText {
+    objectName: "dartFreshness"
+    visible: root.reading.gateCode === undefined || root.reading.targetId === undefined
+    text: root.reading.freshness || "等待本局飞镖状态"
+    color: root.reading.attention ? Theme.amber : Theme.muted
+    font.pixelSize: 14
+  }
+  // 时钟只能给出累计产生的次数，不能从本机提交或最近门态扣算剩余。
+  TaskValue {
+    objectName: "dartGenerated"
+    caption: "开闸机会"
+    value: root.reading.generated ?? "累计产生未知"
+  }
+  TaskValue {
+    objectName: "dartRemaining"
+    caption: "实际剩余机会"
+    value: "待核实"
+    ink: Theme.amber
   }
 }

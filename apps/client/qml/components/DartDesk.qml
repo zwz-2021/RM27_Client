@@ -1,0 +1,63 @@
+import QtQuick
+import QtQuick.Layouts
+import RM27.Client 1.0
+import "Theme.js" as Theme
+
+ColumnLayout {
+  id: root
+  required property ClientViewModel viewModel
+  required property string task
+  readonly property var reading: viewModel.dartReading
+  readonly property bool details: task === "dartDetails"
+  readonly property bool configured: viewModel.operationPermissions.some(entry =>
+    entry.configured && ["dartTarget", "dartGate", "dartLaunch"].includes(entry.key))
+  signal showTask(string name)
+  spacing: 9
+
+  DartPanel {
+    Layout.fillWidth: true
+    reading: root.reading
+  }
+  Rectangle { Layout.fillWidth: true; height: 1; color: Theme.rule }
+  ColumnLayout {
+    Layout.fillWidth: true
+    visible: !root.task
+    spacing: 8
+    TaskText {
+      text: root.configured ? "选目标、开闸与发射需分别核对。" : "本机未登记飞镖操作许可。"
+      color: Theme.muted
+      font.pixelSize: 14
+    }
+    GlassButton {
+      objectName: "openDartDetails"
+      Layout.fillWidth: true
+      text: "窗口与事件"
+      onClicked: root.showTask("dartDetails")
+    }
+  }
+
+  ColumnLayout {
+    Layout.fillWidth: true
+    visible: root.details
+    spacing: 10
+    TaskValue {
+      caption: "飞镖同步"
+      value: root.reading.freshness || "等待同步"
+      ink: root.reading.attention ? Theme.amber : Theme.aqua
+    }
+    TaskText { text: root.viewModel.dartLimitsText || "等待条件同步。" }
+    Rectangle { Layout.fillWidth: true; height: 1; color: Theme.rule }
+    TaskText {
+      objectName: "dartNotices"
+      text: root.viewModel.dartNotices || "本局尚无飞镖事件。"
+      color: Theme.muted
+      font.pixelSize: 14
+    }
+    GlassButton {
+      objectName: "backFromDartDetails"
+      Layout.fillWidth: true
+      text: "返回飞镖"
+      onClicked: root.showTask("")
+    }
+  }
+}

@@ -242,10 +242,12 @@ Item {
   }
   MatchEvent {
     viewModel: root.viewModel
-    hudScale: root.hudScale
-    x: Math.round(20 * root.hudScale)
-    y: root.topHeight + 12
-    maxWidth: Math.min(440 * hudScale, root.width * 0.4)
+    parent: root.commander ? (fieldLoader.item?.eventMount ?? root) : root
+    singleLine: root.commander
+    hudScale: root.commander ? 1 : root.hudScale
+    x: root.commander ? 0 : Math.round(20 * root.hudScale)
+    y: root.commander ? Math.round((parent.height - height) / 2) : root.topHeight + 12
+    maxWidth: root.commander ? parent.width : Math.min(440 * hudScale, root.width * 0.4)
     enabled: !root.mapExpanded && !sideMessages.opened && !notice.visible && !penalty.visible
   }
   Label {

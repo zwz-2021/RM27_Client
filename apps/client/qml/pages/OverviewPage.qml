@@ -149,11 +149,6 @@ ScrollView {
     }
 
     SeatPanel {
-      active: root.viewModel.dartReading.freshness !== undefined
-      sourceComponent: DartPanel { reading: root.viewModel.dartReading }
-    }
-
-    SeatPanel {
       active: root.viewModel.commanderSeat && root.viewModel.draftContext.length > 0
       sourceComponent: DartCheck { viewModel: root.viewModel }
     }
