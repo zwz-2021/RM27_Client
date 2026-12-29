@@ -211,13 +211,21 @@ Item {
     onShowDetails: root.showDetails()
   }
 
+  PenaltyNotice {
+    id: penalty
+    anchors.horizontalCenter: parent.horizontalCenter
+    y: root.topHeight + 12
+    width: Math.min(implicitWidth, root.width - 48)
+    enabled: !notice.visible && !root.mapExpanded
+    viewModel: root.viewModel
+  }
   MatchEvent {
     viewModel: root.viewModel
     hudScale: root.hudScale
     x: Math.round(20 * root.hudScale)
     y: root.topHeight + 12
     maxWidth: Math.min(440 * hudScale, root.width * 0.4)
-    enabled: !root.mapExpanded && !sideMessages.opened && !notice.visible
+    enabled: !root.mapExpanded && !sideMessages.opened && !notice.visible && !penalty.visible
   }
   Label {
     id: notice
@@ -225,7 +233,7 @@ Item {
     Accessible.id: objectName
     readonly property string videoWarning: videoLayer.item?.warning ?? ""
     readonly property var important: root.viewModel.sessionNotices.filter(row =>
-                                     row.warning && row.key !== "paused" && row.key !== "game"
+                                     row.warning && row.key !== "paused" && row.key !== "game" && row.key !== "penalty"
                                      && !(row.key === "respawn" && infantryInfo.visible && vitals.dead))
     anchors.horizontalCenter: parent.horizontalCenter
     y: root.topHeight + 12

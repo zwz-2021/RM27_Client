@@ -123,6 +123,20 @@ Rectangle {
       }
     }
     Item { Layout.fillWidth: true }
+    Status {
+      objectName: "lastPenalty"
+      visible: root.session.identityReady === true && root.viewModel.penaltyReading.received === true
+               && (!root.compact || root.width >= 745)
+      text: "最近判罚 · " + root.viewModel.penaltyStatusText
+      color: Theme.amber
+      font.pixelSize: 13
+      Layout.minimumWidth: 0
+      elide: Text.ElideRight
+      Accessible.description: root.viewModel.penaltySummary + " · 对象未知"
+      ToolTip.visible: hover.hovered
+      ToolTip.text: Accessible.description
+      HoverHandler { id: hover }
+    }
     BarAction {
       objectName: "controllerDetails"
       visible: root.controller !== null && root.viewModel.heavySeat

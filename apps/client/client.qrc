@@ -105,5 +105,6 @@
     <file alias="components/InfantryMapInfo.qml">qml/components/InfantryMapInfo.qml</file>
     <file alias="pages/TacticalMap.qml">qml/pages/TacticalMap.qml</file>
     <file alias="components/MatchEvent.qml">qml/components/MatchEvent.qml</file>
+    <file alias="components/PenaltyNotice.qml">qml/components/PenaltyNotice.qml</file>
   </qresource>
 </RCC>

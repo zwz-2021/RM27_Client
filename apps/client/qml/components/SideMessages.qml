@@ -22,6 +22,8 @@ Item {
 
   function systemLines() {
     const lines = [linkText, identityText, videoText]
+    if (ready && viewModel.penaltyReading.received)
+      lines.push("最近判罚 · " + viewModel.penaltyStatusText + " · 对象未知\n" + viewModel.penaltySummary)
     const history = viewModel.eventReading.history
     if (ready && history?.length) {
       for (let i = history.length - 1; i >= 0; --i)
