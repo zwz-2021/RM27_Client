@@ -9,8 +9,8 @@ Canvas {
   Accessible.id: objectName
   Accessible.role: Accessible.Graphic
   Accessible.name: visible ? "最近路径 · 起点和 49 个路径点" : ""
-  readonly property color ink: miniature ? "#69f1e6" : "#f49bff"
-  readonly property color outline: "#210f33"
+  readonly property color ink: "#69f1e6"
+  readonly property color outline: "#07252f"
   antialiasing: true
   smooth: false
   onVisibleChanged: redraw()

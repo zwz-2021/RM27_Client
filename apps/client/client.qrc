@@ -101,5 +101,8 @@
     <file alias="components/InfantryIndicators.qml">qml/components/InfantryIndicators.qml</file>
     <file alias="components/FieldBackdrop.qml">qml/components/FieldBackdrop.qml</file>
     <file alias="components/FieldBoard.qml">qml/components/FieldBoard.qml</file>
+    <file alias="components/MapText.qml">qml/components/MapText.qml</file>
+    <file alias="components/InfantryMapInfo.qml">qml/components/InfantryMapInfo.qml</file>
+    <file alias="pages/TacticalMap.qml">qml/pages/TacticalMap.qml</file>
   </qresource>
 </RCC>

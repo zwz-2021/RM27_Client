@@ -14,6 +14,25 @@ Item {
   readonly property real hudScale: Math.min(1.6, Math.max(0.84, Math.min(width / 1280, height / 720)))
   readonly property int topHeight: Math.ceil(122 * hudScale)
 
+  property bool mapExpanded: false
+  readonly property bool canBrowse: visible && enabled && viewModel.infantrySeat
+                                    && viewModel.sessionReading.identityReady === true
+  onCanBrowseChanged: {
+    if (!canBrowse)
+      mapExpanded = false
+  }
+  onMapExpandedChanged: sideMessages.close()
+  Connections {
+    target: root.viewModel
+    function onDraftContextChanged() { root.mapExpanded = false }
+  }
+  Shortcut {
+    sequence: "M"
+    autoRepeat: false
+    enabled: root.canBrowse
+    onActivated: root.mapExpanded = !root.mapExpanded
+  }
+
   // 工作台生命周期内只有这一处绑定播放端，开关运行信息不改变视频的接收和解码。
   Loader {
     id: videoLayer
@@ -28,6 +47,20 @@ Item {
     }
   }
 
+  Loader {
+    anchors.fill: parent
+    active: root.mapExpanded
+    sourceComponent: Rectangle {
+      color: "#08090d"
+      Image {
+        anchors.fill: parent
+        source: "qrc:/RM27/Client/images/lobby.png"
+        fillMode: Image.PreserveAspectCrop
+        clip: true
+        opacity: 0.35
+      }
+    }
+  }
   Rectangle {
     width: parent.width
     height: root.topHeight + 28
@@ -60,81 +93,111 @@ Item {
     }
   }
 
-  LocalVitals {
-    id: vitals
-    x: Math.round(25 * root.hudScale)
-    anchors.bottom: parent.bottom
-    anchors.bottomMargin: Math.max(root.footerHeight + 4, Math.round(57 * root.hudScale))
-    transformOrigin: Item.BottomLeft
-    scale: root.hudScale
-    viewModel: root.viewModel
-  }
-  InfantryIndicators {
-    id: infantryInfo
-    dead: vitals.dead
-    visible: root.viewModel.infantrySeat && vitals.visible
-             && (!sideMessages.opened || y > sideMessages.y + sideMessages.height)
-    x: Math.round(31 * root.hudScale)
-    y: root.height - vitals.anchors.bottomMargin - (vitals.height + 12 + height) * scale
-    transformOrigin: Item.TopLeft
-    scale: root.hudScale
-    maxLineWidth: Math.min(460, (root.width * 0.5 - x - 8) / scale)
-    viewModel: root.viewModel
-  }
-  AmmoReadout {
-    visible: root.viewModel.infantrySeat && vitals.visible && !vitals.dead
-    x: Math.min(root.width - width * scale - 12, root.width / 2 + 252 * scale)
-    y: root.height / 2 - 52 * scale
-    transformOrigin: Item.TopLeft
-    scale: root.hudScale
-    sample: vitals.sample
-    maxHeat: vitals.robot.maxHeat
-  }
-  Loader {
-    id: miniMap
-    active: root.viewModel.infantrySeat && root.viewModel.sessionReading.identityReady
-    width: Math.min(Math.floor(root.width * 0.36), Math.round(268 * root.hudScale))
-    height: Math.round(144 * width / 268)
-    anchors.right: parent.right
-    anchors.rightMargin: Math.round(36 * root.hudScale)
-    anchors.bottom: parent.bottom
-    anchors.bottomMargin: Math.max(root.footerHeight + 22, Math.round(58 * root.hudScale))
-    sourceComponent: Item {
-      Rectangle {
-        anchors.fill: parent
-        anchors.margins: -1
-        color: "#e00d1215"
-        border.color: "#9096a8a9"
-      }
-      FieldBoard {
-        id: mini
-        viewModel: root.viewModel
-        miniature: true
-      }
-      Text {
-        anchors.top: parent.bottom
-        anchors.right: parent.right
-        anchors.topMargin: 2
-        visible: mini.ready
-        text: "只读示意图"
-        color: Theme.white
-        style: Text.Outline
-        styleColor: "#061116"
-        font.family: Theme.bodyFont
-        font.pixelSize: 13
+  Item {
+    anchors.fill: parent
+    visible: !root.mapExpanded
+    LocalVitals {
+      id: vitals
+      x: Math.round(25 * root.hudScale)
+      anchors.bottom: parent.bottom
+      anchors.bottomMargin: Math.max(root.footerHeight + 4, Math.round(57 * root.hudScale))
+      transformOrigin: Item.BottomLeft
+      scale: root.hudScale
+      viewModel: root.viewModel
+    }
+    InfantryIndicators {
+      id: infantryInfo
+      dead: vitals.dead
+      visible: root.viewModel.infantrySeat && vitals.visible
+               && (!sideMessages.opened || y > sideMessages.y + sideMessages.height)
+      x: Math.round(31 * root.hudScale)
+      y: root.height - vitals.anchors.bottomMargin - (vitals.height + 12 + height) * scale
+      transformOrigin: Item.TopLeft
+      scale: root.hudScale
+      maxLineWidth: Math.min(460, (root.width * 0.5 - x - 8) / scale)
+      viewModel: root.viewModel
+    }
+    AmmoReadout {
+      visible: root.viewModel.infantrySeat && vitals.visible && !vitals.dead
+      x: Math.min(root.width - width * scale - 12, root.width / 2 + 252 * scale)
+      y: root.height / 2 - 52 * scale
+      transformOrigin: Item.TopLeft
+      scale: root.hudScale
+      sample: vitals.sample
+      maxHeat: vitals.robot.maxHeat
+    }
+    Loader {
+      id: miniMap
+      active: root.canBrowse && !root.mapExpanded
+      width: Math.min(Math.floor(root.width * 0.36), Math.round(268 * root.hudScale))
+      height: Math.round(144 * width / 268)
+      anchors.right: parent.right
+      anchors.rightMargin: Math.round(36 * root.hudScale)
+      anchors.bottom: parent.bottom
+      anchors.bottomMargin: Math.max(root.footerHeight + 22, Math.round(58 * root.hudScale))
+      sourceComponent: Item {
+        Rectangle {
+          anchors.fill: parent
+          anchors.margins: -1
+          color: "#e00d1215"
+          border.color: "#9096a8a9"
+        }
+        FieldBoard {
+          id: mini
+          viewModel: root.viewModel
+          miniature: true
+        }
+        AbstractButton {
+          objectName: "expandInfantryMap"
+          Accessible.id: objectName
+          Accessible.name: "展开只读地图"
+          anchors.fill: parent
+          hoverEnabled: true
+          background: Rectangle {
+            color: "transparent"
+            border.color: parent.visualFocus ? Theme.white : Theme.aqua
+            border.width: parent.visualFocus ? 2 : 1
+            visible: parent.hovered || parent.visualFocus
+          }
+          onClicked: root.mapExpanded = true
+        }
+        Text {
+          anchors.top: parent.bottom
+          anchors.right: parent.right
+          anchors.topMargin: 2
+          visible: mini.ready
+          text: "M   只读地图 · 示意"
+          color: Theme.white
+          style: Text.Outline
+          styleColor: "#061116"
+          font.family: Theme.bodyFont
+          font.pixelSize: 13
+        }
       }
     }
+    SideMessages {
+      id: sideMessages
+      visible: !root.viewModel.commanderSeat
+      x: Math.round(10 * root.hudScale)
+      y: Math.round(root.height * 0.57 - height / 2)
+      hudScale: Math.max(0.92, root.hudScale)
+      viewModel: root.viewModel
+      identityText: root.identityText
+      linkText: devices.linkText
+      videoText: devices.videoText
+    }
   }
-  SideMessages {
-    id: sideMessages
-    visible: !root.viewModel.commanderSeat
-    x: Math.round(10 * root.hudScale)
-    y: Math.round(root.height * 0.57 - height / 2)
-    hudScale: Math.max(0.92, root.hudScale)
-    viewModel: root.viewModel
-    identityText: root.identityText
-    linkText: devices.linkText
-    videoText: devices.videoText
+  Loader {
+    active: root.mapExpanded
+    x: Math.round(20 * root.hudScale)
+    y: Math.round(131 * root.hudScale)
+    width: parent.width - 2 * x
+    height: parent.height - y - root.footerHeight - 1
+    sourceComponent: TacticalMap {
+      hudScale: root.hudScale
+      viewModel: root.viewModel
+      onCollapse: root.mapExpanded = false
+    }
   }
   DeviceStrip {
     id: devices

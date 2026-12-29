@@ -11,7 +11,7 @@ Item {
   required property var targetPixel
   required property var pickPixel
   required property string glyphText
-  readonly property color targetInk: miniature ? Theme.amber : "#ff8448"
+  readonly property color targetInk: Theme.amber
   readonly property bool targetVisible: receivedTarget.visible
   readonly property bool pickVisible: selection.visible
 
@@ -36,51 +36,25 @@ Item {
     dpr: layer.dpr
 
     Rectangle {
-      visible: layer.miniature
       anchors.centerIn: parent
-      width: 11
-      height: 11
+      width: layer.miniature ? 11 : 27
+      height: width
       rotation: 45
       color: "#5c3912"
-      border.width: 2
+      border.width: layer.miniature ? 2 : 3
       border.color: layer.targetInk
       Rectangle {
         anchors.centerIn: parent
-        width: 3
-        height: 3
+        visible: !glyph.visible
+        width: layer.miniature ? 3 : 7
+        height: width
+        radius: width / 2
         color: layer.targetInk
-      }
-    }
-    // 四角避开朝向箭头，同点时仍可区分目标和本机。
-    Canvas {
-      visible: !layer.miniature
-      anchors.fill: parent
-      antialiasing: true
-      smooth: false
-      onPaint: {
-        const ctx = getContext("2d")
-        ctx.clearRect(0, 0, width, height)
-        ctx.beginPath()
-        for (const dx of [-1, 1]) {
-          for (const dy of [-1, 1]) {
-            ctx.moveTo(20 + 13 * dx, 20 + 17 * dy)
-            ctx.lineTo(20 + 17 * dx, 20 + 17 * dy)
-            ctx.lineTo(20 + 17 * dx, 20 + 13 * dy)
-          }
-        }
-        ctx.lineJoin = "round"
-        ctx.lineCap = "round"
-        ctx.lineWidth = 5
-        ctx.strokeStyle = "#361808"
-        ctx.stroke()
-        ctx.lineWidth = 3
-        ctx.strokeStyle = layer.targetInk
-        ctx.stroke()
       }
     }
     Text {
       id: glyph
-      visible: !layer.miniature
+      visible: !layer.miniature && text.length > 0
       anchors.centerIn: parent
       text: layer.glyphText
       font.pixelSize: 14
@@ -94,6 +68,7 @@ Item {
   Marker {
     id: ownMarker
     scale: layer.miniature ? 0.64 : 1
+    readonly property color teamColor: layer.blue ? Theme.blue : Theme.red
     objectName: "fieldOwnMarker"
     Accessible.id: objectName
     Accessible.role: Accessible.Graphic
@@ -102,6 +77,24 @@ Item {
     pixel: layer.ownPose.centre
     dpr: layer.dpr
     readonly property bool hasHeading: layer.ownPose.rotation !== undefined
+
+    Rectangle {
+      anchors.centerIn: parent
+      width: layer.miniature ? 18 : 37
+      height: width
+      radius: width / 2
+      color: "#071b2c"
+      border.width: layer.miniature ? 1 : 3
+      border.color: layer.miniature ? "#93c9d0" : ownMarker.teamColor
+      Rectangle {
+        anchors.centerIn: parent
+        visible: layer.miniature || !ownMarker.hasHeading
+        width: 12
+        height: width
+        radius: width / 2
+        color: ownMarker.teamColor
+      }
+    }
 
     // 先旋转路径再绘制，避免对细小的斜向箭头二次采样。
     Canvas {
@@ -128,33 +121,20 @@ Item {
         ctx.translate(width / 2, height / 2)
         ctx.rotate(ownArrow.headingDegrees * Math.PI / 180)
         ctx.beginPath()
-        ctx.moveTo(0, -18.5)
-        ctx.lineTo(7.5, -8)
-        ctx.lineTo(0, -10)
-        ctx.lineTo(-7.5, -8)
+        const base = layer.miniature ? -8 : 11
+        const span = layer.miniature ? 7.5 : 10
+        ctx.moveTo(0, layer.miniature ? -18.5 : -14)
+        ctx.lineTo(span, base)
+        ctx.lineTo(0, layer.miniature ? -10 : 6)
+        ctx.lineTo(-span, base)
         ctx.closePath()
         ctx.lineJoin = "round"
         ctx.lineWidth = 2
         ctx.strokeStyle = "#071b2c"
         ctx.stroke()
-        ctx.fillStyle = "#ecfcff"
+        ctx.fillStyle = layer.miniature ? "#ecfcff" : ownMarker.teamColor
         ctx.fill()
         ctx.restore()
-      }
-    }
-    Rectangle {
-      anchors.centerIn: parent
-      width: 18
-      height: width
-      radius: width / 2
-      color: "#071b2c"
-      border.color: "#93c9d0"
-      Rectangle {
-        anchors.centerIn: parent
-        width: 12
-        height: width
-        radius: width / 2
-        color: layer.miniature ? (layer.blue ? Theme.blue : Theme.red) : "#34e6ee"
       }
     }
   }
@@ -164,9 +144,9 @@ Item {
     objectName: "fieldPick"
     pixel: layer.pickPixel
     dpr: layer.dpr
-    width: 16
+    width: 48
 
-    // 只移动画布，圆环和圆心共享物理像素中心。
+    // 本地点选为空心白色十字圈，与实收标记同点时仍能看清内层。
     Canvas {
       anchors.fill: parent
       smooth: false
@@ -174,15 +154,23 @@ Item {
       onPaint: {
         const ctx = getContext("2d")
         ctx.clearRect(0, 0, width, height)
+        ctx.save()
+        ctx.translate(width / 2, height / 2)
         ctx.beginPath()
-        ctx.arc(8, 8, 7, 0, 2 * Math.PI)
-        ctx.lineWidth = 2
-        ctx.strokeStyle = "#ffdc64"
+        for (let i = 0; i < 4; ++i) {
+          ctx.moveTo(11, 0)
+          ctx.lineTo(24, 0)
+          ctx.moveTo(18 * Math.cos(0.15), 18 * Math.sin(0.15))
+          ctx.arc(0, 0, 18, 0.15, Math.PI / 2 - 0.15)
+          ctx.rotate(Math.PI / 2)
+        }
+        ctx.lineWidth = 4
+        ctx.strokeStyle = "#07131f"
         ctx.stroke()
-        ctx.beginPath()
-        ctx.arc(8, 8, 2, 0, 2 * Math.PI)
-        ctx.fillStyle = "#ffdc64"
-        ctx.fill()
+        ctx.lineWidth = 2
+        ctx.strokeStyle = "#ffffff"
+        ctx.stroke()
+        ctx.restore()
       }
     }
   }
