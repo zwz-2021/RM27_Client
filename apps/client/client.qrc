@@ -68,5 +68,6 @@
     <file alias="images/blue-soldier.png">../../UI设计/素材/blue_teammate_avatar_soldier.png</file>
     <file alias="components/GlassCheck.qml">qml/components/GlassCheck.qml</file>
     <file alias="components/GlassField.qml">qml/components/GlassField.qml</file>
+    <file alias="components/SessionBar.qml">qml/components/SessionBar.qml</file>
   </qresource>
 </RCC>

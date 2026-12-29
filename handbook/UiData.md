@@ -61,7 +61,7 @@ Column {
 
 - 在 Qt 界面线程使用。应用持有会话、展示模型、视频播放对象和控制器。QML 只借用这些对象，创建、销毁和线程调度交给 C++。读数、列表和操作结果均按值读取，更新由 `libs/presentation/ClientViewModel.h` 的 `Q_PROPERTY` 与 `NOTIFY` 驱动。用属性绑定跟随更新，勿把旧对象当成可写业务状态。
 - 数值 0、布尔 false、缺字段和过期分别处理。`ReadingFields.h` 产生的读数包含 `received`、`stale`、`available` 和 `receivedAtMs`。未收到时间为 -1，单位为会话单调时钟毫秒。字段只在样本有效且实际提供时出现。64 位无符号整数按十进制串交付，避免在 JavaScript 中转为浮点后丢精度。
-- 顶栏常显 `vm.modeText`、`vm.seatText` 及 `vm.sessionReading` 的 `team`、`target`、`configuredRobotId`。后者来自选机。实收编号看 `reportedRobotId`，错号时它可能是最近拒收的编号，须同时显示 `identity`。启动错误用 `vm.startupError`，运行中停写原因用 `vm.logWriteError`，最近诊断用 `vm.diagnosticText`。
+- 底部 `SessionBar.qml` 常显环境、席位和接入编号，无障碍名称沿用 `vm.modeText`、`vm.seatText`，身份来自 `vm.sessionReading` 的 `team`、`target`、`configuredRobotId`。后者来自选机。实收编号看 `reportedRobotId`，错号时它可能是最近拒收的编号，须同时显示 `identity`。启动错误用 `vm.startupError`，运行中停写原因用 `vm.logWriteError`，最近诊断用 `vm.diagnosticText`。
 
 ## 查数据
 

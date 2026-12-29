@@ -30,12 +30,41 @@ ApplicationWindow {
   readonly property int fieldPageIndex: 2
   readonly property bool compactField: tabs.currentIndex === root.fieldPageIndex && height < 600
   readonly property bool headerError: compactField && hasStartupError
+  property int returnPage: 0
+
+  function toggleDetails() {
+    if (tabs.currentIndex === 1) {
+      tabs.currentIndex = returnPage
+    } else {
+      returnPage = tabs.currentIndex
+      tabs.currentIndex = 1
+    }
+  }
+
+  Shortcut {
+    sequence: "P"
+    autoRepeat: false
+    enabled: root.active && !(root.activeFocusItem instanceof TextInput)
+             && !(root.activeFocusItem instanceof TextEdit) && !(root.activeFocusItem instanceof ComboBox)
+    onActivated: root.toggleDetails()
+  }
+
+  SessionBar {
+    id: sessionBar
+    anchors.left: parent.left
+    anchors.right: parent.right
+    anchors.bottom: parent.bottom
+    viewModel: root.viewModel
+    detailsOpen: tabs.currentIndex === 1
+    onToggleDetails: root.toggleDetails()
+  }
+
   ColumnLayout {
     anchors.fill: parent
     anchors.leftMargin: 24
     anchors.rightMargin: 24
     anchors.topMargin: root.compactField ? 8 : 24
-    anchors.bottomMargin: root.compactField ? 8 : 24
+    anchors.bottomMargin: sessionBar.height + 6
     spacing: root.compactField ? 6 : 16
 
     RowLayout {
@@ -63,38 +92,6 @@ ApplicationWindow {
       DisplayControls {
         targetWindow: root
         displayMetrics: root.displayMetrics
-      }
-      ColumnLayout {
-        spacing: 2
-        Label {
-          objectName: "sessionTarget"
-          Accessible.id: objectName
-          readonly property var session: root.viewModel.sessionReading
-          visible: !!session.target
-          text: visible ? (session.team === "blue" ? "蓝方" : "红方") + " · " + session.target
-                        + " · 编号 " + session.configuredRobotId : ""
-          font.bold: true
-        }
-        RowLayout {
-          Label {
-            objectName: "seatLabel"
-            text: root.viewModel.seatText
-            visible: text.length > 0
-            font.bold: true
-          }
-          Label {
-            objectName: "modeLabel"
-            text: root.viewModel.modeText
-            color: "#526078"
-          }
-        }
-      }
-      Button {
-        objectName: "disconnectAndReselect"
-        Accessible.id: objectName
-        visible: !root.viewModel.preview
-        text: "断开并重选"
-        onClicked: root.viewModel.disconnectAndReselect()
       }
     }
 
