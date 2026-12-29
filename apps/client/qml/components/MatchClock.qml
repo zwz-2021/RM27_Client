@@ -151,16 +151,17 @@ Item {
   Rectangle {
     anchors.horizontalCenter: parent.horizontalCenter
     y: 59
-    width: 86
+    width: pauseLabel.implicitWidth + 20
     height: 21
     visible: root.paused
     color: "#ea332510"
     border.color: "#b4ffcf71"
     radius: 2
     HudText {
+      id: pauseLabel
       objectName: "hudPaused"
-      anchors.fill: parent
-      text: "比赛暂停"
+      anchors.centerIn: parent
+      text: root.viewModel.infantrySeat ? "比赛暂停" : "比赛暂停 · 恢复后重新核对"
       numeric: false
       color: Theme.amber
     }

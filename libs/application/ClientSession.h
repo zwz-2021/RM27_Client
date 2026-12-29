@@ -323,7 +323,7 @@ public:
     }
     // 无参数入口仅检查通用前提，未指定动作时返回 false，原因写入 actionFeedback。
     bool requestBusinessAction();
-    // 草稿随失焦、换席、换局和身份失效而作废。代次为零时不可用，非零也不代表授权。
+    // 草稿随失焦、换席、换局、暂停状态变化、进出五秒倒计时和身份失效而作废。代次为零时不可用，非零也不代表授权。
     quint64 draftGeneration() const;
     void discardOperatorDrafts();
     // 在会话线程按输入顺序核对十进制编号。返回独立的请求副本或首个失败原因，未发布。
@@ -436,7 +436,7 @@ private:
     void observeLife(const domain::RobotStaticData &robot, qint64 receivedAtMs);
     void clearAttributedReadings();
     void acceptGame(const domain::GameData &game, qint64 receivedAtMs, qint64 nowMs);
-    void updateControlCountdown(const domain::GameData &game, bool roundChanged);
+    void updateDraftWindow(const domain::GameData &game, bool roundChanged);
     void clearPreviousRound();
     std::optional<qint64> confirmedReadTimeMs() const;
     const domain::GameData *freshGameForIdentity() const;

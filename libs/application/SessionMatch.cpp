@@ -17,7 +17,7 @@ void ClientSession::acceptGame(const domain::GameData &game, qint64 receivedAtMs
         lastKnownRound_ = game.current_round;
     }
 
-    updateControlCountdown(game, roundChanged);
+    updateDraftWindow(game, roundChanged);
     auto &sample = basicState_.game;
     sample = {game, false, receivedAtMs};
     refreshAge(sample, nowMs, fastSampleMs);
@@ -34,21 +34,24 @@ void ClientSession::acceptGame(const domain::GameData &game, qint64 receivedAtMs
     }
 }
 
-void ClientSession::updateControlCountdown(const domain::GameData &game, bool roundChanged)
+void ClientSession::updateDraftWindow(const domain::GameData &game, bool roundChanged)
 {
     if (roundChanged) {
         inControlCountdown_ = false;
     }
-    if (!game.current_stage || *game.current_stage > domain::finalStage) {
-        return;
+    // §6.5 进出五秒倒计时都作废试操作。未知阶段不能推断为退出倒计时。
+    const bool before = inControlCountdown_;
+    if (game.current_stage && *game.current_stage <= domain::finalStage) {
+        inControlCountdown_ = *game.current_stage == domain::countdownStage;
     }
 
-    // 规则 §6.5。进入和离开五秒倒计时都作废试操作。换局已作废一次，无需再推进代次。
-    const bool countdown = *game.current_stage == domain::countdownStage;
-    if (!roundChanged && countdown != inControlCountdown_ && domain::isOperatorSeat(seat_, robotId_)) {
+    // 暂停、恢复或暂停位缺失时，先前的核对不能沿用。已提交回执按原局次保留。
+    const auto &previous = basicState_.game.value;
+    const bool pauseChanged = previous && previous->is_paused != game.is_paused;
+    if (!roundChanged && (pauseChanged || before != inControlCountdown_)
+        && domain::isOperatorSeat(seat_, robotId_)) {
         draftGeneration_ = nextLocalId();
     }
-    inControlCountdown_ = countdown;
 }
 
 void ClientSession::clearPreviousRound()
