@@ -265,6 +265,7 @@ Item {
     visible: text.length > 0
     width: Math.min(implicitWidth, root.width - 60)
     text: root.viewModel.startupError ? "启动异常 · 按 P 查看原因"
+          : devices.stopped ? "数据源已停止 · 按 P 重新启动"
           : important.length ? important[0].text
           : videoWarning.length ? videoWarning
           : root.viewModel.logWriteError ? "日志已停写 · 按 P 查看原因" : ""

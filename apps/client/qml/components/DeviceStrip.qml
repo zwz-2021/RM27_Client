@@ -20,7 +20,8 @@ Rectangle {
   readonly property string subscriptionText: subscribed + "/" + topics.length
   readonly property string brokerText: online ? "在线" : viewModel.connectionText
   readonly property bool online: viewModel.sessionReading.connection === "connected"
-  readonly property bool videoLive: !!video && video.showingFrame && !video.expired
+  readonly property bool stopped: viewModel.sessionReading.connection === "disconnected"
+  readonly property bool videoLive: !stopped && !!video && video.showingFrame && !video.expired
   readonly property real sizeFactor: Math.max(1, hudScale)
   width: devices.implicitWidth
   height: devices.implicitHeight
@@ -177,6 +178,7 @@ Rectangle {
       glyph: "video"
       good: root.videoLive
       text: !root.video ? "图传未启用"
+            : root.stopped ? "图传已停止"
             : root.videoLive ? "图传更新 · " + root.video.sourceLabel
             : root.video.warning
     }

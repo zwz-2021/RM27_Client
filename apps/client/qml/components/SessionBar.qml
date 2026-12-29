@@ -21,6 +21,8 @@ Rectangle {
   signal showController()
 
   function identityText() {
+    if (session.connection === "disconnected")
+      return "已停止 · 无实收身份"
     switch (session.identity) {
     case "matched":
       return "实收 " + session.reportedRobotId + (session.typeMismatch ? " · 类型不符" : " · 已匹配")

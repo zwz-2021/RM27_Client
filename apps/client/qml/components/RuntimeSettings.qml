@@ -125,6 +125,10 @@ Rectangle {
               ink: root.indicators.videoLive || !root.viewModel.videoReception ? Theme.white : Theme.amber
             }
             Item { Layout.fillHeight: true }
+            SourceControls {
+              Layout.fillWidth: true
+              viewModel: root.viewModel
+            }
           }
 
           Section {
@@ -166,11 +170,12 @@ Rectangle {
           Section {
             heading: "图传与显示"
             TaskText {
-              text: root.indicators.videoLive ? root.indicators.videoText
-                                               : root.viewModel.videoReception ? "等待有效画面" : "图传未启用"
+              text: root.indicators.stopped ? "数据源已停止 · 启动后重新接收"
+                    : root.indicators.videoLive ? root.indicators.videoText
+                    : root.viewModel.videoReception ? "等待有效画面" : "图传未启用"
             }
             TaskText {
-              visible: root.viewModel.videoReception
+              visible: root.viewModel.videoReception && !root.indicators.stopped
               text: root.viewModel.videoPresentationRateText || "等待控件交付"
             }
             TaskText {

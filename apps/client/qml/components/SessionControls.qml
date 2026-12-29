@@ -37,17 +37,16 @@ ColumnLayout {
   RowLayout {
     Layout.fillWidth: true
     spacing: 12
-    Button {
-      objectName: "startButton"
-      text: "启动数据源"
-      enabled: root.viewModel.canStart
-      onClicked: root.viewModel.start()
-    }
-    Button {
-      objectName: "stopButton"
-      text: "停止"
-      enabled: root.viewModel.active
-      onClicked: root.viewModel.stop()
+    Rectangle {
+      color: "#202528"
+      radius: 3
+      Layout.preferredWidth: 246
+      Layout.preferredHeight: 50
+      SourceControls {
+        anchors.fill: parent
+        anchors.margins: 5
+        viewModel: root.viewModel
+      }
     }
     Button {
       objectName: "competitionActionButton"
