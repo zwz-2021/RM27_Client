@@ -150,11 +150,6 @@ ScrollView {
 
     SeatPanel {
       active: root.viewModel.commanderSeat && root.viewModel.draftContext.length > 0
-      sourceComponent: DartGateControl { viewModel: root.viewModel }
-    }
-
-    SeatPanel {
-      active: root.viewModel.commanderSeat && root.viewModel.draftContext.length > 0
       sourceComponent: DartLaunchControl { viewModel: root.viewModel }
     }
 

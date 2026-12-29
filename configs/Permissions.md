@@ -125,7 +125,7 @@ UI 在同一线程调用 `reviewRemoteHeal()`。有 `error` 就显示原因。�
 
 ## 选择飞镖目标
 
-指挥席获准后登记 `dartTarget`。在主图右栏「飞镖 → 选目标」试选五个目标之一，对照实收目标与试选目标，核对后点击带目标名称的「确认选择」。通过「目标回执」可重新查看上次请求。仅试选不会发布。比赛进行中、未暂停且已确认闭闸时可更换目标，申请不附带开闸或发射。
+指挥席获准后登记 `dartTarget`。在主图右栏「飞镖 → 选目标」试选五个目标之一，对照实收目标与试选目标，核对后点击带目标名称的「确认选择」。通过「本机回执 → 目标」可重新查看上次请求。仅试选不会发布。比赛进行中、未暂停且已确认闭闸时可更换目标，申请不附带开闸或发射。
 
 UI 线程用 `dartTargets` 的下标加一得到目标编号，试选时保存 `draftContext`，用 `checkDartTarget(target)` 读条件。确认时调用 `selectDartTarget(context, target)`，返回空串表示已提交。查看 `commandStates.dartTarget` 的传输状态和后续同步，实际目标仍看 `dartReading.target`。换局、重连或身份失效后重新试选。
 
@@ -137,7 +137,7 @@ UI 用 `dartTargetAction(target)` 区分普通选择 `select` 和本项 `retarge
 
 ## 申请开闸
 
-指挥席获准后登记 `dartGate`。先看工作台的实收目标和闸门，向官方端核实实际剩余机会和冷却。仅选择核实过的剩余次数，确认无冷却后点开闸。首次关闸后冷却 15 秒。没有可靠依据时不要提交，限时及机会由官方系统判定。
+指挥席获准后登记 `dartGate`。从「飞镖 → 申请开闸」查看实收目标和闸门，向官方端核实实际剩余机会和冷却。选择核实的剩余次数，零次不能申请。勾选本次不受冷却限制，核实目标后点带目标名称的确认开闸按钮。查看「本机回执 → 开闸」并另看实收门态。首次关闸后冷却 15 秒。没有可靠依据时不要提交，限时及机会由官方系统判定。
 
 UI 线程用 `dartReading.targetId` 和试核时的 `draftContext` 调用 `openDartGate(context, target, remaining, cooldownClear)`。后两项是现场核实的剩余次数和当前无冷却结论，负数表示未核实次数。返回空串表示已提交。查看 `commandStates.dartGate` 和后续 `dartReading.gateCode`，0 为关闭、1 为开启中、2 为已开启。缺项、过期或无效时无对应编号。`generatedCount` 只表示累计产生次数，`reviewOpening` 只用于展示核对入口。
 

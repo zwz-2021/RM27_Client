@@ -1,92 +1,104 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 import RM27.Client 1.0
+import "Theme.js" as Theme
 
 ColumnLayout {
   id: root
   required property ClientViewModel viewModel
   readonly property var reading: viewModel.dartReading
-  readonly property var gateState: viewModel.commandStates.dartGate
-  readonly property int targetId: reading.targetId ?? 0
-  readonly property int generatedCount: reading.generatedCount ?? 0
-  readonly property string accessError: viewModel.draftContext
-                                        ? viewModel.operationAccessError("dartGate") : "请等待本局身份。"
-  readonly property bool canReview: !accessError && targetId > 0 && reading.reviewOpening === true
+  readonly property string accessError: viewModel.sessionReading.dartErrors?.dartGate ?? "请等待本局身份。"
+  readonly property bool ready: !accessError && reading.reviewOpening === true && !!reading.targetId
+  readonly property string terms: [viewModel.draftContext, reading.targetId, reading.gateCode,
+                                    reading.generatedCount, ready, accessError,
+                                    viewModel.commandStates.dartGate?.requestId].join("|")
+  property var draft: null
   property string refusal: ""
-  property string context: ""
-  property int remaining: 0
+  signal submitted()
+  signal back()
+  spacing: 9
 
-  function clearReview()
-  {
-    remaining = 0
-    context = ""
+  function clear() {
+    draft = null
+    cooldown.checked = false
     refusal = ""
   }
 
-  function submit()
-  {
-    const verified = remaining
-    const draft = context
-    clearReview()
-    refusal = viewModel.openDartGate(draft, targetId, verified, true)
+  function choose(count) {
+    clear()
+    if (ready)
+      draft = { context: viewModel.draftContext, target: reading.targetId, remaining: count }
   }
 
-  onVisibleChanged: clearReview()
-  onCanReviewChanged: clearReview()
-  onTargetIdChanged: clearReview()
-  onGeneratedCountChanged: clearReview()
-  Connections {
-    target: root.viewModel
-    function onDraftContextChanged()
-    {
-      root.clearReview()
-    }
+  function submit() {
+    if (!ready || !draft?.remaining || !cooldown.checked)
+      return
+    const order = draft
+    clear()
+    const error = viewModel.openDartGate(order.context, order.target, order.remaining, true)
+    if (error)
+      refusal = "本次未发送  ·  " + error
+    else
+      submitted()
   }
 
-  Label {
-    Layout.fillWidth: true
-    wrapMode: Text.Wrap
-    color: "#526078"
-    text: root.accessError || (root.canReview
-      ? "开闸前请核对官方实际余量。首次关闸后须等冷却结束，无法确认时请勿提交。"
-      : "等待有效目标、闭闸和本局开闸机会。")
+  onTermsChanged: if (cooldown) clear()
+
+  TaskText {
+    text: root.refusal || root.accessError || root.viewModel.dartLimitsText
+    color: root.refusal || !root.ready ? Theme.amber : Theme.muted
+    font.pixelSize: 14
   }
-  Flow {
+  ColumnLayout {
     Layout.fillWidth: true
-    spacing: 6
-    visible: root.canReview
-    Repeater {
-      model: root.generatedCount
-      Button {
-        required property int index
-        objectName: "verifyDartRemaining" + (index + 1)
-        Accessible.id: objectName
-        text: "核实剩余 " + (index + 1) + " 次"
-        highlighted: root.remaining === index + 1
-        onClicked: {
-          root.clearReview()
-          root.context = root.viewModel.draftContext
-          root.remaining = index + 1
+    visible: root.ready
+    spacing: 8
+    TaskText { text: "官方端核实的本次剩余机会" }
+    RowLayout {
+      Layout.fillWidth: true
+      spacing: 8
+      // 累计数只限定可填上限。不预填余额，实余为零时明确禁止申请。
+      Repeater {
+        model: root.ready ? root.reading.generatedCount + 1 : 0
+        delegate: GlassButton {
+          required property int index
+          objectName: "verifyDartRemaining" + index
+          Layout.fillWidth: true
+          Layout.preferredWidth: 1
+          Layout.minimumWidth: 0
+          selected: root.draft?.remaining === index
+          text: index + " 次"
+          onClicked: root.choose(index)
         }
       }
     }
-    Button {
+    TaskText {
+      visible: root.draft?.remaining === 0
+      text: "开闸机会已用尽。"
+      color: Theme.amber
+      font.pixelSize: 14
+    }
+    GlassCheck {
+      id: cooldown
+      objectName: "verifyDartCooldown"
+      Layout.fillWidth: true
+      Layout.minimumWidth: 0
+      enabled: !!root.draft?.remaining
+      text: "已核实本次开闸不受冷却限制"
+    }
+    GlassButton {
       objectName: "requestDartGate"
-      Accessible.id: objectName
-      text: "确认当前无冷却并开闸 · " + (root.reading.target ?? "")
-      enabled: root.remaining > 0 && root.gateState?.observation !== "waiting"
+      Layout.fillWidth: true
+      text: (root.width < 215 ? "开闸 · " : "确认开闸 · ") + (root.reading.target ?? "—")
+      enabled: root.ready && !!root.draft?.remaining && cooldown.checked
+      highlighted: true
       onClicked: root.submit()
     }
   }
-  Label {
-    objectName: "dartGateProgress"
-    Accessible.id: objectName
-    Accessible.name: text
+  GlassButton {
+    objectName: "backFromDartGate"
     Layout.fillWidth: true
-    wrapMode: Text.Wrap
-    visible: text.length > 0
-    color: root.refusal ? "#8b3b0f" : "#304d70"
-    text: root.refusal || root.gateState?.text || ""
+    text: root.ready ? "放弃并返回" : "返回飞镖"
+    onClicked: root.back()
   }
 }
